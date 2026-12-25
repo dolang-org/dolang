@@ -8,10 +8,11 @@ parameters when it matches.
 ## Declaring a Family
 
 `@match` declares a family at the top level of a file. Like an
-[alias](./aliases.md), it has no runtime binding and may be exported. A case
-written on one line holds schema items, keyed or positional, and may end with
-`=>` and its *result*: the family with its type parameters filled according to
-that case.
+[alias](aliases.md), it has no runtime binding and may be exported. Each case
+is a schema whose shape and item types determine the family's type parameters. A
+single-line case holds schema items (keyed or positional) and may end with `=>`
+followed by its *result*: the family with its parameters filled in for that
+case.
 
 ```
 @match FieldSchema[T]
@@ -32,7 +33,7 @@ that case.
 ```
 
 A case too long for one line starts with `|` and holds items in [vertical
-layout](./schemas.md#vertical-layout). Further `|` lines add alternatives to it,
+layout](schemas.md#vertical-layout). Further `|` lines add alternatives to it,
 and a `=>` line at the indentation of the `|` ends them with the result they
 share. Each alternative is a case of its own with that result, so the
 `FieldSchema` declaration above has four cases.
@@ -93,16 +94,16 @@ type. The chosen case also gives types to the items being matched: `text` is
 
 ## Telling Cases Apart
 
-A case is chosen by its shape and item types which distinguish it from other
-cases. No schema may fit two cases of a family, so a declaration is an error
-unless each two of its cases differ in at least one of these ways:
+Cases are distinguished by their shape and item types. No schema may fit two
+cases of the same family, so a declaration is an error unless every pair of
+cases differs in at least one of these ways:
 
 - One requires a key that the other can't have, as the second case of
   `FieldSchema` requires `parse:`.
 - They take different numbers of positional items.
 - An item under the same key, or at the same position among the leading
   required positional items, has types that share no value: different
-  constants, as `kind:` has, or [disjoint](./classes.md#disjoint-classes)
+  constants, as `kind:` has, or [disjoint](classes.md#disjoint-classes)
   classes such as `Int` and `Str`.
 
 Only types or constants that can be distinguished at runtime by type or
@@ -171,17 +172,17 @@ let m = chain 1
   do |v| [v]
 ```
 
-Here `v` is `Int | Str`. A repeated function may follows itself, so it must
+Here `v` is `Int | Str`. A repeated function may follow itself, so it must
 take what it returns. A list that may have no items fits no case of `Chain`.
 
 Optional and repeated items are checked only against a family of `Chain`'s
 form: one case of a single item, and one of a single item followed by the
-inclusion. A binder that case replaces, as it does `I` with `M`, must be
+inclusion. A binder that this case replaces, as it does `I` with `M`, must be
 contravariant, as a parameter's type is.
 
 The cases of such a family have only positional items, and the inclusion is
 written in the case itself, after its other items. Two cases must still
-[differ](./families.md#telling-cases-apart) whichever case the inclusion stands
+[differ](#telling-cases-apart) whichever case the inclusion stands
 for, and the arguments it is given don't count. `Chain`'s cases differ in
 length: one item, and two or more.
 
@@ -195,14 +196,14 @@ never chooses a case for a value typed with one, whatever the family is applied
 to:
 
 - `FieldSchema[A]` fits `FieldSchema[B]` according to the family's
-  [variance](./checking.md#generic-variance), which the checker infers from how
+  [variance](checking.md#generic-variance), which the checker infers from how
   each case's result uses its binders.
 - An item read from a `Field[T]`, by index or by iteration, may be any case's:
   `field[:kind:]` is `:FLAG: | :OPT: | :ARG:`. A case without the item adds
   nothing. A case's binder reads as `Value` in a result and `Never` in a
   parameter, so `field[:parse:]` is `Str -> Value`. The implementation of a
   function such as `read` tests what it reads and
-  [casts](./annotations.md#casts) where the type depends on the case.
+  [casts](annotations.md#casts) where the type depends on the case.
 - An item has no type the checker can determine if the family
-  [includes itself](./families.md#inductive-families), or if a
+  [includes itself](#inductive-families), or if a
   case's item is invariant in one of its binders, as `Array[P]` is.

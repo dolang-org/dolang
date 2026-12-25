@@ -1,4 +1,3 @@
-#
 # Process invocation: running external programs, and inspecting or controlling
 # processes that are not children of this one.
 #
@@ -102,9 +101,9 @@ pub @let Signal = $
   | :SIGTHR:
   | :SIGLIBRT:
 
-# Raised when an external program exits unsuccessfully.
+# Thrown when an external program exits unsuccessfully.
 #
-# Spawn, lookup and other I/O failures do not raise this; they raise
+# Spawn, lookup and other I/O failures do not throw this; they throw
 # [`sys.Error`](sys.Error) instead.
 #
 # `str(err)` returns a stable process-failure message, such as an exit status
@@ -261,7 +260,7 @@ pub class PipeReceiver[T]: std.Iter[T]
   # and returns an [`Io`](io.Io) that reads from it without framing. Values sent
   # by Do arrive as their bytes, with no boundaries between them.
   #
-  # While the stream is open, iterating the receiver raises
+  # While the stream is open, iterating the receiver throws
   # [`ConflictError`](std.ConflictError). Closing the stream returns the
   # receiver to values and discards whatever the stream read ahead. Of a value
   # sent by Do, any part the stream left unread is discarded too, so the next
@@ -315,7 +314,7 @@ pub class PipeSender[T]: std.Sink[T]
   # returns an [`Io`](io.Io) that writes to it. A Do receiver reads what is
   # written as it reads a program's output, in lines, not as separate values.
   #
-  # While the stream is open, sending values raises
+  # While the stream is open, sending values throws
   # [`ConflictError`](std.ConflictError). Closing the stream returns the
   # sender to values.
   #
@@ -333,12 +332,12 @@ pub class PipeSender[T]: std.Sink[T]
 
   # Closes the sender, signaling end of input to its receiver.
   #
-  # If an error is given, the receiver re-raises it after draining any buffered
+  # If an error is given, the receiver rethrows it after draining any buffered
   # values.
   #
   # ## Errors
   #
-  # | Exception                    | Condition                                 |
+  # | Error                        | Condition                                 |
   # | ---------------------------- | ----------------------------------------- |
   # | [`TypeError`](std.TypeError) | `backtrace` is not an `inspect.Backtrace` |
   pub def close
@@ -358,7 +357,7 @@ pub class PipeSender[T]: std.Sink[T]
 #
 # Returned by [`open`](proc.open).
 #
-# Using a closed handle raises [`StateError`](std.StateError).
+# Using a closed handle throws [`StateError`](std.StateError).
 pub class Proc
   # The process ID.
   #[getter]
@@ -373,7 +372,7 @@ pub class Proc
   #
   # ## Errors
   #
-  # | Exception                                      | Condition             |
+  # | Error                                          | Condition             |
   # | ---------------------------------------------- | --------------------- |
   # | [`sys.UnsupportedError`](sys.UnsupportedError) | The target is Windows |
   #
@@ -451,7 +450,7 @@ pub class Program: Func
   #
   # ## Errors
   #
-  # | Exception                | Condition                             |
+  # | Error                    | Condition                             |
   # | ------------------------ | ------------------------------------- |
   # | [`Error`](proc.Error)    | The program exited unsuccessfully     |
   #
@@ -622,7 +621,7 @@ pub def enumerate() -> Iter[Info]
 #
 # ## Errors
 #
-# | Exception                                | Condition       |
+# | Error                                    | Condition       |
 # | ---------------------------------------- | --------------- |
 # | [`sys.NotFoundError`](sys.NotFoundError) | No such process |
 #
@@ -651,7 +650,7 @@ do -> Info
 #
 # ## Errors
 #
-# | Exception                                                | Condition                                |
+# | Error                                                    | Condition                                |
 # | -------------------------------------------------------- | ---------------------------------------- |
 # | [`sys.NotFoundError`](sys.NotFoundError)                 | No such process, or the PID was recycled |
 # | [`sys.PermissionDeniedError`](sys.PermissionDeniedError) | The caller may not open the process      |

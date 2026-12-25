@@ -39,11 +39,11 @@ pub class Bytecode
   do -> Value
     ...
 
-# Raised when bytes are not valid Do bytecode.
+# Thrown when bytes are not valid Do bytecode.
 #
-# [`load`](load.load) and [`run`](load.run) raise it before any of the
+# [`load`](load.load) and [`run`](load.run) throw it before any of the
 # bytecode runs, so a caller can recompile and retry without repeating side
-# effects. A program that loads other bytecode can also raise it while running.
+# effects. A program that loads other bytecode can also throw it while running.
 #
 # ## Example
 #
@@ -120,7 +120,7 @@ do -> Value
 # registered during a callback participate in subsequent resolutions.
 #
 # Handlers run after native modules and cached Do modules. The first successful
-# handler supplies the imported value. Raise [`ImportError`](std.ImportError)
+# handler supplies the imported value. Throw [`ImportError`](std.ImportError)
 # to decline a name; any other error aborts the import.
 #
 # ## Example
@@ -186,7 +186,7 @@ do -> Bytecode
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`BytecodeError`](load.BytecodeError) | `bytecode` is a [`Bin`](std.Bin) or [`Io`](io.Io) whose bytes are not valid Do bytecode |
 # | [`StateError`](std.StateError) | `bytecode` is a [`Bytecode`](load.Bytecode) that has already run |

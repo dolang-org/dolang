@@ -11,22 +11,16 @@ run sort stdin: $["c", "a", "b"].crimp()
 
 ## Program Lookup
 
-Call `run` directly or index it with a string name or path. Indexing returns a
-[`Program`](proc.Program) proxy, which is a function:
+Call `run` directly with a program name or path, or index it to get a reusable
+[`Program`](proc.Program) proxy (which is itself callable):
 
 ```
 run git status
+run gcc -o main -O2 main.c
 run["/usr/local/bin/tool"] --version
 
 let make = run["make"]
-
 make -j4
-```
-
-Alternatively, call `run` directly with a path or name:
-
-```
-run gcc -o main -O2 main.c
 ```
 
 Calling a program resolves its executable using the current VFS and `PATH`. Use
@@ -76,8 +70,10 @@ cd build do
 
 Without explicit redirects, a program's stdin/stdout is connected to the current
 strand's input `Iter` and output `Sink`, while stderr is connected to the
-current console, [`term.output()`](term.output). Use `stdin:`, `stdout:`, and
-`stderr:` to replace those connections for one invocation.
+current console, [`term.output()`](term.output). Output is framed as lines by
+default (`:LINE:`), or binary chunks with `mode: :CHUNK:` (see
+[External I/O and Do Values](#external-io-and-do-values)). Use `stdin:`,
+`stdout:`, and `stderr:` to replace those connections for one invocation.
 
 Each redirect accepts a path, an [`io.Io`](io.Io) stream, or an `Iter`/`Sink`.
 [`std.null`](std.Null) provides empty input and discards output:
@@ -109,7 +105,7 @@ open build.log w do |log|
   log.write "done\n"
 ```
 
-See [Terminal Output](./terminal-output.md) for the distinction between
+See [Terminal Output](terminal-output.md) for the distinction between
 the output stream and the console.
 
 ## Capturing Output
@@ -228,7 +224,7 @@ custom stages, cancellation, and error handling.
 
 ## Termination
 
-A nonzero exit status raises [`proc.Error`](proc.Error). Canceling a
+A nonzero exit status throws [`proc.Error`](proc.Error). Canceling a
 strand running a program terminates that program. Background programs launched
 under `strand.spawn` or `strand.stream` are terminated as a process group on
 Unix.
@@ -244,7 +240,7 @@ run worker policy: {signal: :INT:, grace: 10.0, force: true}
 Windows uses `CTRL_BREAK_EVENT`; `signal:` overrides apply only to Unix
 targets.
 
-## External I/O and Do values
+## External I/O and Do Values
 
 An external program reads and writes byte streams, while a Do pipeline stage
 reads from an [`Iter`](std.Iter) and writes to a

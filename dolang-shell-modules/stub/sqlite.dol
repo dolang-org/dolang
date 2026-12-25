@@ -4,7 +4,7 @@
 #
 # Every SQL argument in this module is a [formatted
 # sequence](std.Fmt) -- a `t"..."` -- and passing a plain
-# [`Str`](std.Str) raises. Only a template's literal text becomes SQL;
+# [`Str`](std.Str) throws. Only a template's literal text becomes SQL;
 # an interpolated value is bound as a parameter, and `${#name}` leaves a hole
 # for a prepared statement to fill at each call. See [Parameter
 # Binding](sqlite.Statement.parameter-binding).
@@ -17,7 +17,7 @@
 #
 # ## Errors {: #sqlite.errors }
 #
-# A failed SQLite operation raises [`Error`](sqlite.Error) or one of its
+# A failed SQLite operation throws [`Error`](sqlite.Error) or one of its
 # subclasses, which group the failures callers handle differently:
 # [`Busy`](sqlite.Busy), [`ConstraintError`](sqlite.ConstraintError), and
 # [`CorruptError`](sqlite.CorruptError). Each carries a
@@ -25,7 +25,7 @@
 #
 # When the operating system's error behind a failure is known, such as a
 # database file in a directory that does not exist, the
-# [`sys.Error`](sys.Error) subclass for it is raised instead.
+# [`sys.Error`](sys.Error) subclass for it is thrown instead.
 #
 # Canceling the strand running a statement, or letting a
 # [`timeout`](time.timeout) expire around it, interrupts the statement.
@@ -69,7 +69,7 @@ pub @let ConstraintKind = $
   | :NOT_NULL:
   # `CHECK`
   | :CHECK:
-  # Any other, such as one a trigger raises
+  # Any other, such as one a trigger throws
   | :CONSTRAINT:
 
 # What is wrong with the database file; see
@@ -104,7 +104,7 @@ pub @let ErrorKind = $
   # Any other failure
   | :OTHER:
 
-# Raised when a SQLite operation fails.
+# Thrown when a SQLite operation fails.
 #
 # Catching `Error` also catches its subclasses, [`Busy`](sqlite.Busy),
 # [`ConstraintError`](sqlite.ConstraintError), and
@@ -133,7 +133,7 @@ pub class Error: RuntimeError
   pub def code self -> Int
     ...
 
-# Raised when an operation fails because the database is locked by another
+# Thrown when an operation fails because the database is locked by another
 # connection or process.
 #
 # Busy errors outside a transaction are retried automatically -- see [Busy
@@ -145,7 +145,7 @@ pub class Busy: Error
   pub def kind self -> BusyKind
     ...
 
-# Raised when a statement violates a constraint.
+# Thrown when a statement violates a constraint.
 #
 # ## Example
 #
@@ -163,12 +163,12 @@ pub class ConstraintError: Error
   pub def kind self -> ConstraintKind
     ...
 
-# Raised when the database file is damaged, or is not a SQLite database.
+# Thrown when the database file is damaged, or is not a SQLite database.
 #
-# Opening a database reads nothing, so this is raised by the first statement
+# Opening a database reads nothing, so this is thrown by the first statement
 # that does.
 pub class CorruptError: Error DataError
-  # Raised only by SQLite operations; there is no public constructor.
+  # Thrown only by SQLite operations; there is no public constructor.
   def (init) self
     ...
 
@@ -180,7 +180,7 @@ pub class CorruptError: Error DataError
 # An open database connection.
 #
 # Returned by [`open`](sqlite.open). A connection may only be used by one
-# strand at a time; concurrent access from another strand raises
+# strand at a time; concurrent access from another strand throws
 # [`ConflictError`](std.ConflictError).
 #
 # ## Busy retry {: #sqlite.Connection.busy-retry }
@@ -267,7 +267,7 @@ pub class Connection
   #
   # ## Errors
   #
-  # | Exception                             | Condition                                                            |
+  # | Error                                 | Condition                                                            |
   # | ------------------------------------- | -------------------------------------------------------------------- |
   # | [`ValueError`](std.ValueError)        | The SQL text contains a NUL, or an interpolated value can't be bound |
   # | [`Error`](sqlite.Error)               | The SQL is invalid (kind `:SQL:`)                                    |
@@ -315,7 +315,7 @@ pub class Connection
   # Runs `func` inside a database transaction.
   #
   # The transaction is committed when `func` returns and rolled back if it
-  # raises. Call [`Transaction.commit`](sqlite.Transaction.commit) or
+  # throws. Call [`Transaction.commit`](sqlite.Transaction.commit) or
   # [`Transaction.rollback`](sqlite.Transaction.rollback) to finish it early.
   #
   # A statement that hits a busy error inside the block is not retried on its
@@ -369,7 +369,7 @@ pub class Connection
 # ```
 #
 # Filling is exhaustive: every parameter must be supplied on every call, and
-# an argument naming no parameter raises. To fix some values ahead of time,
+# an argument naming no parameter throws. To fix some values ahead of time,
 # build the template in a function that interpolates them.
 #
 # Neither form ever becomes SQL text -- only the template's literal text does
@@ -387,7 +387,7 @@ pub class Connection
 #
 # The quoting case is worth naming, because it is the habit a plain string
 # teaches: `t"... WHERE name = '$name'"` needs no quotes, since `$name` is
-# bound rather than pasted. Written with them, it raises rather than doing the
+# bound rather than pasted. Written with them, it throws rather than doing the
 # wrong thing quietly.
 #
 # ### Accepted value types
@@ -408,7 +408,7 @@ pub class Connection
 #
 # Only one query can be active on a statement at a time. Starting another
 # query, or executing the statement, invalidates the iterator the previous
-# [`query`](sqlite.Statement.query) returned, which then raises
+# [`query`](sqlite.Statement.query) returned, which then throws
 # [`StateError`](std.StateError) on use.
 #
 # ```
@@ -434,7 +434,7 @@ pub class Statement[S @ {*SqlValue, *(Sym): SqlValue}]
   #
   # ## Errors
   #
-  # | Exception                                      | Condition                                                            |
+  # | Error                                          | Condition                                                            |
   # | ---------------------------------------------- | -------------------------------------------------------------------- |
   # | [`MissingPosError`](std.MissingPosError)       | A numbered parameter unfilled                                        |
   # | [`MissingKeyError`](std.MissingKeyError)       | A named parameter unfilled                                           |
@@ -502,7 +502,7 @@ pub class Statement[S @ {*SqlValue, *(Sym): SqlValue}]
 #
 # A row is a window onto the statement's current step, not a copy of it, so
 # only the most recently yielded row is valid; using an earlier one after the
-# iterator advances raises [`StateError`](std.StateError). Reusing
+# iterator advances throws [`StateError`](std.StateError). Reusing
 # or closing the statement, or closing the connection, invalidates every row it
 # yielded.
 #
@@ -628,7 +628,7 @@ pub class Transaction
 #
 # ## Errors
 #
-# | Exception                      | Condition                                                                                                         |
+# | Error                          | Condition                                                                                                         |
 # | ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
 # | [`ValueError`](std.ValueError) | `path` contains a NUL                                                                                             |
 # | [`sys.Error`](sys.Error)       | The database file can't be opened, such as [`NotFoundError`](sys.NotFoundError) when its directory does not exist |

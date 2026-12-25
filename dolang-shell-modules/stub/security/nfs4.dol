@@ -167,7 +167,7 @@ pub @let AceType = $
   | :DENY:
   # Audits attempts at the access in the entry's mask
   | :AUDIT:
-  # Raises an alarm on attempts at the access in the entry's mask
+  # Throws an alarm on attempts at the access in the entry's mask
   | :ALARM:
 
 # Whom an entry applies to.

@@ -295,7 +295,7 @@ pub class DirEntry
 
 # The interface shared by [`File`](fs.File) and [`RawFile`](fs.RawFile).
 #
-# Every operation on a closed file raises [`StateError`](std.StateError).
+# Every operation on a closed file throws [`StateError`](std.StateError).
 #
 # A file is an [`Io`](io.Io), so a function such as
 # [`zip.open`](zip.open) can use it, starting at its current position, without
@@ -331,7 +331,7 @@ pub class BaseFile: Io
   # The block's result.
   #
   # The lock is exclusive unless `shared` is true. It is released before the
-  # method returns, including when the block raises an error or is canceled.
+  # method returns, including when the block throws an error or is canceled.
   #
   # Locks are mandatory on Windows, where they prevent conflicting file access.
   # On Unix they are advisory and affect only programs that cooperate through
@@ -405,7 +405,7 @@ pub class BaseFile: Io
   # The block's result.
   #
   # The block always runs. It receives nil when another handle holds a
-  # conflicting lock. Other acquisition failures raise errors.
+  # conflicting lock. Other acquisition failures throw errors.
   #
   # ## Example
   #
@@ -431,7 +431,7 @@ pub class BaseFile: Io
   # ## Returns
   #
   # The lock, or nil when another handle holds a conflicting lock. Other
-  # acquisition failures raise errors. The lock is released as with
+  # acquisition failures throw errors. The lock is released as with
   # [`lock`](fs.BaseFile.lock) without a block.
   #
   # ## Example
@@ -514,7 +514,7 @@ pub class BaseFile: Io
   #
   # ## Errors
   #
-  # | Exception                             | Condition                                |
+  # | Error                                 | Condition                                |
   # | ------------------------------------- | ---------------------------------------- |
   # | [`StateError`](std.StateError) | `offset:` on a file opened for appending |
   #
@@ -664,9 +664,9 @@ pub class BaseFile: Io
   # Gets selected parts of the Windows security descriptor through this file's
   # existing handle.
   #
-  # The operation raises
+  # The operation throws
   # [`sys.PermissionDeniedError`](sys.PermissionDeniedError) if the file was
-  # opened without the necessary Windows access rights. Other platforms raise
+  # opened without the necessary Windows access rights. Other platforms throw
   # [`sys.UnsupportedError`](sys.UnsupportedError).
   pub def sec_desc
     self
@@ -686,10 +686,10 @@ pub class BaseFile: Io
   # Applies the components selected by a security descriptor's `mask` through
   # this file's existing handle.
   #
-  # The operation raises
+  # The operation throws
   # [`sys.PermissionDeniedError`](sys.PermissionDeniedError) if the file was
   # opened without the necessary Windows access rights. Windows may normalize
-  # the resulting descriptor. Other platforms raise
+  # the resulting descriptor. Other platforms throw
   # [`sys.UnsupportedError`](sys.UnsupportedError).
   pub def update_sec_desc
     self
@@ -942,7 +942,7 @@ pub class BaseFile: Io
 # [`RawFile`](fs.RawFile), unless the file holds pending writes or a function
 # it was passed to is reading or writing through it. Then the operation takes
 # the file exclusively while it writes them out or waits, and another operation
-# on the file raises [`ConflictError`](std.ConflictError) meanwhile.
+# on the file throws [`ConflictError`](std.ConflictError) meanwhile.
 #
 # A file reads lines and text as well as bytes. Text must be UTF-8, and line
 # endings are not translated.
@@ -1871,7 +1871,7 @@ pub class Path
 
   # Gets selected parts of the Windows security descriptor.
   #
-  # SACL access requires `SeSecurityPrivilege`. Other platforms raise
+  # SACL access requires `SeSecurityPrivilege`. Other platforms throw
   # [`sys.UnsupportedError`](sys.UnsupportedError).
   pub def sec_desc
     self
@@ -1893,7 +1893,7 @@ pub class Path
   # Applies the components selected by a `SecDesc`'s `mask`.
   #
   # Windows may normalize the descriptor when associating it with the
-  # filesystem object. Other platforms raise
+  # filesystem object. Other platforms throw
   # [`sys.UnsupportedError`](sys.UnsupportedError).
   #
   # ## Example
@@ -2328,7 +2328,7 @@ do -> Int
 #
 # ## Errors
 #
-# | Exception                                            | Condition                                           |
+# | Error                                                | Condition                                           |
 # | ---------------------------------------------------- | --------------------------------------------------- |
 # | [`ValueError`](std.ValueError)                | `range:` and `size:` together, or a malformed range |
 # | [`StateError`](std.StateError)                | `offset:` on a handle opened for appending          |
@@ -2533,7 +2533,7 @@ do -> Metadata
 #
 # ## Errors
 #
-# | Exception                                      | Condition                                      |
+# | Error                                          | Condition                                      |
 # | ---------------------------------------------- | ---------------------------------------------- |
 # | [`sys.UnsupportedError`](sys.UnsupportedError) | On Unix, `resolve:` is anything but `:TARGET:` |
 #
@@ -2577,7 +2577,7 @@ do -> FsMetadata
 #
 # ## Errors
 #
-# | Exception                                             | Condition                                        |
+# | Error                                                 | Condition                                        |
 # | ----------------------------------------------------- | ------------------------------------------------ |
 # | [`sys.UnsupportedError`](sys.UnsupportedError) | The operation is used on an unsupported platform |
 #
@@ -2680,7 +2680,7 @@ do
 #
 # ## Errors
 #
-# | Exception                                             | Condition                                                    |
+# | Error                                                 | Condition                                                    |
 # | ----------------------------------------------------- | ------------------------------------------------------------ |
 # | [`ValueError`](std.ValueError)                 | `kind: :NFS4:` or `:MACOS:` is combined with `default: true` |
 # | [`sys.UnsupportedError`](sys.UnsupportedError) | The target and ACL format combination is unsupported         |
@@ -2706,12 +2706,12 @@ do -> (security.AnyAcl | nil)
 # remove and defaults to `:POSIX:`.
 #
 # POSIX ACLs are supported on Linux and FreeBSD, NFSv4 ACLs on FreeBSD, and
-# macOS ACLs on macOS. Other target and format combinations raise
+# macOS ACLs on macOS. Other target and format combinations throw
 # [`sys.UnsupportedError`](sys.UnsupportedError).
 #
 # ## Errors
 #
-# | Exception                                             | Condition                                                                                                       |
+# | Error                                                 | Condition                                                                                                       |
 # | ----------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
 # | [`ValueError`](std.ValueError)                 | An NFSv4/macOS ACL is combined with `default: true`                                                             |
 # | [`ValueError`](std.ValueError)                 | A built ACL conflicts with the explicit `kind:`                                                                 |
@@ -2868,7 +2868,7 @@ do -> R
 #
 # With a block, passes it an iterator that reads the directory as it advances,
 # and returns the block's result. The directory is closed when the block exits,
-# and advancing the iterator after that raises
+# and advancing the iterator after that throws
 # [`StateError`](std.StateError). Use a block for a directory too large to
 # read at once, or to stop reading early.
 #
@@ -2988,7 +2988,7 @@ do -> R
 # With `follow: true`, the search follows symbolic links, as `find -L` does,
 # and a link that leads nowhere matches as itself. A followed link that leads
 # to a crossing point `stop` covers stops there. A link, junction or mount
-# that leads back to a directory the search is inside raises an error.
+# that leads back to a directory the search is inside throws an error.
 #
 # Wildcards don't match hidden entries: a name that starts with `.` and, on
 # Windows, an entry with the hidden attribute. A component that starts with a
@@ -2997,7 +2997,7 @@ do -> R
 # hidden entries too.
 #
 # A directory that doesn't exist holds nothing. Other errors reading the tree
-# raise, unless `ignore` is set. Then a directory the search can't read
+# throw, unless `ignore` is set. Then a directory the search can't read
 # matches but holds nothing, and a link it can't follow, or that leads back to
 # a directory the search is inside, matches as itself.
 #
@@ -3007,7 +3007,7 @@ do -> R
 # With `sorted: false`, the matches come in no particular order, which can
 # differ from run to run. With `limit`, which matches are returned can differ
 # too, and when several parts of the tree can't be read, so can which error is
-# raised.
+# thrown.
 #
 # With a block, passes it an iterator that searches as it advances, and
 # returns the block's result. Use a block to act on matches as they are found,
@@ -3016,12 +3016,12 @@ do -> R
 # - Matches arrive in no particular order, as with `sorted: false`, unless
 #   `sorted` is set. In sorted order the search reads one directory at a
 #   time, which is slower over a large tree.
-# - An error reading the tree raises from the step that reaches it, after the
-#   matches found before it. An invalid pattern raises before the block runs.
+# - An error reading the tree throws from the step that reaches it, after the
+#   matches found before it. An invalid pattern throws before the block runs.
 # - The search can be some way ahead of the iterator, so it may or may not
 #   find what the block changes in the tree.
 # - The search ends when the block exits, and advancing the iterator after
-#   that raises [`StateError`](std.StateError).
+#   that throws [`StateError`](std.StateError).
 #
 # ## Example
 #
@@ -3103,12 +3103,12 @@ do
 # default of `:CROSS:` keeps a remove inside one filesystem, and away from
 # btrfs snapshots and cloud folders.
 #
-# The first error raises, and starts no further work. Which parts of the tree
+# The first error throws, and starts no further work. Which parts of the tree
 # were already removed is unspecified.
 #
 # ## Errors
 #
-# | Exception                                              | Condition                                  |
+# | Error                                                  | Condition                                  |
 # | ------------------------------------------------------ | ------------------------------------------ |
 # | [`IsADirectoryError`](sys.IsADirectoryError)           | A path is a directory and `all` isn't set  |
 # | [`ResourceBusyError`](sys.ResourceBusyError)           | A stopping point is a mount point          |
@@ -3199,11 +3199,11 @@ do
 # an empty directory, as `cp -x` does.
 #
 # With `follow: true`, the copy follows links instead, `from` included, and
-# copies what they lead to, as `cp -L` does. A link that leads nowhere raises
+# copies what they lead to, as `cp -L` does. A link that leads nowhere throws
 # [`NotFoundError`](sys.NotFoundError).
 #
 # Descending into a link, junction or mount that leads back to a directory the
-# copy is inside raises rather than looping.
+# copy is inside throws rather than looping.
 #
 # The copy keeps metadata, as `cp -a` does, and skips what it can't keep, such
 # as ownership without privilege. On Unix it keeps the mode, owner, group,
@@ -3213,7 +3213,7 @@ do
 # within the copied tree are linked to each other in the copy.
 #
 # FIFOs, sockets and device nodes are made anew. Making a device node needs
-# privilege: without it, the copy raises rather than leave the node out.
+# privilege: without it, the copy throws rather than leave the node out.
 #
 # With `merge: true`, a directory the copy would make that already exists is
 # copied into instead, at every level, so `to` can be made beforehand, as a
@@ -3221,12 +3221,12 @@ do
 # metadata, and what it holds that the source doesn't is kept. Anything else
 # in the way is removed and copied anew, so the copy never writes through a
 # hard link to a file outside the tree. A directory where the source has a
-# non-directory, or the reverse, raises
+# non-directory, or the reverse, throws
 # [`IsADirectoryError`](sys.IsADirectoryError) or
 # [`NotADirectoryError`](sys.NotADirectoryError). A symbolic link in the
-# destination is never followed: where the source has a directory, it raises.
+# destination is never followed: where the source has a directory, it throws.
 # Mount points in the destination, Windows junctions included, are copied
-# into. Merging a directory into itself raises
+# into. Merging a directory into itself throws
 # [`InvalidInputError`](sys.InvalidInputError). For a `from` that isn't a
 # directory, `merge:` has no effect.
 #
@@ -3260,7 +3260,7 @@ pub def copy
   :stop @ (Stop | false) = ...
   # Follow symbolic links, copying what they lead to.
   :follow @ Bool = ...
-  # Copy a directory into one that exists, rather than raise.
+  # Copy a directory into one that exists, rather than throw.
   :merge @ Bool = ...
 do
   ...
@@ -3274,7 +3274,7 @@ do
 # If that fails because the source and destination are on different
 # filesystems, it falls back to a [`copy`](fs.copy) and then a
 # [`remove`](fs.remove), both stopping at `stop`. Before copying anything, it
-# checks that the remove can succeed, and raises as `remove` would if the
+# checks that the remove can succeed, and throws as `remove` would if the
 # source holds a mount point, or a non-empty subvolume or OneDrive folder, at a
 # stopping point. The source can still change during the move, so a move that
 # fails partway can leave both copies. The copy keeps metadata and links as
@@ -3312,7 +3312,7 @@ pub def move
   :all @ Bool = ...
   # Where a copy-and-delete stops descending. Defaults to `:CROSS:`.
   :stop @ Stop = ...
-  # Move a directory into one that exists, rather than raise.
+  # Move a directory into one that exists, rather than throw.
   :merge @ Bool = ...
 do
   ...
@@ -3373,7 +3373,7 @@ do
 #
 # ## Errors
 #
-# | Exception                                          | Condition                                |
+# | Error                                              | Condition                                |
 # | -------------------------------------------------- | ---------------------------------------- |
 # | [`sys.NotFoundError`](sys.NotFoundError)   | The target cannot be accessed on Windows |
 #
@@ -3444,7 +3444,7 @@ do
 #
 # ## Errors
 #
-# | Exception                                                       | Condition                                          |
+# | Error                                                           | Condition                                          |
 # | --------------------------------------------------------------- | -------------------------------------------------- |
 # | [`sys.NotFoundError`](sys.NotFoundError)                | The path does not exist                            |
 # | [`sys.InvalidInputError`](sys.InvalidInputError)        | The path isn't a symbolic link                     |
@@ -3553,10 +3553,10 @@ do -> Path
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --------- | --------- |
-# | `ValueError` | The paths have incompatible roots, such as different Windows drives or UNC shares, or a drive-relative path cannot be resolved. |
-# | `TypeError` | The path types cannot be converted to a common syntax. |
+# | [`ValueError`](std.ValueError) | The paths have incompatible roots, such as different Windows drives or UNC shares, or a drive-relative path cannot be resolved. |
+# | [`TypeError`](std.TypeError) | The path types cannot be converted to a common syntax. |
 #
 # ## Example
 #
@@ -3588,7 +3588,7 @@ do -> Path
 #
 # ## Errors
 #
-# Raises `TypeError` if the path types cannot be converted to a common syntax.
+# Throws `TypeError` if the path types cannot be converted to a common syntax.
 #
 # ## Example
 #

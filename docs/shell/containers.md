@@ -1,7 +1,7 @@
 # Containers
 
 The `docker` and `podman` modules allow managing containers and using [VFS
-contexts](./vfs.md) to run Do functions in container contexts. Filesystem
+contexts](vfs.md) to run Do functions in container contexts. Filesystem
 operations, external program launching, and other supported APIs target the
 container, while the interpreter remains on the host.
 
@@ -28,7 +28,7 @@ strings or symbols, and values are strings; `nil` unsets a variable and
 Starting a container waits for its VFS agent to come up with no built-in
 timeout; wrap the call in `time.timeout` if a bound is needed.
 
-Use [`vfs.with_host`](./vfs.md#returning-to-the-host) to temporarily return to
+Use [`vfs.with_host`](vfs.md#returning-to-the-host) to temporarily return to
 the host VFS context:
 
 ```
@@ -44,28 +44,23 @@ podman.with ubuntu:24.04 do
 
 The bundled `docker` and `podman` entrypoints start a temporary container from
 an image and run a local script, bytecode, or
-[bundle](./index.md#script-bundles) with it as the VFS target, as `with` does:
+[bundle](index.md#script-bundles) with it as the VFS target, as `with` does:
 
-```
+```bash
 dolang -m podman ubuntu:24.04 build.dol release
 ```
 
 The script is read on the host and the VFS agent is mounted into the container,
-so the image doesn't need Do installed. Every argument after the script path is
-passed through unchanged. Inside the target script, `shell.program` is the
-script path and `shell.args` contains only those trailing arguments. `-m` runs a
-bundled entrypoint instead, using the same `-m NAME` spelling as the top-level
-command line; with no target, it starts the REPL.
-
-`--cd` sets the initial container directory and `--pull` takes `missing`,
-`always`, or `never`. Repeat `--env` to set (`NAME=VALUE`) or inherit (`NAME`)
-an environment variable, and `--unset-env` to unset one.
+so the image doesn't need Do installed. Trailing arguments, `-m`, REPL
+fallback, and `--cd`/`--env`/`--unset-env` follow the standard
+[VFS entrypoint conventions](vfs.md#vfs-entrypoints). `--pull` takes
+`missing`, `always`, or `never`.
 
 `--exec` runs the script in a running container, named by ID or name in place of
-the image, through [`Container.with`](./containers.md#management). `--user` runs
+the image, through [`Container.with`](#management). `--user` runs
 it as another container user, and `--pull` doesn't apply:
 
-```
+```bash
 dolang -m docker --exec --user app web migrate.dol
 ```
 
@@ -211,4 +206,4 @@ Be careful to suitably restrict access to the shared directory and ensure UID
 mappings are accurate. `dolang-vfs` will refuse to create a socket in a
 directory that is not exclusively accessible by its owner (mode `0700`).
 A shared secret can be used to increase security; see
-[Connections](./vfs.md#connections).
+[Connections](vfs.md#connections).

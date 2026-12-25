@@ -48,7 +48,7 @@ pub class Decompressor: Io
   #
   # ## Errors
   #
-  # | Exception | Condition |
+  # | Error     | Condition |
   # | --- | --- |
   # | [`sys.InvalidDataError`](sys.InvalidDataError) | The compressed data is corrupt |
   # | [`sys.UnexpectedEofError`](sys.UnexpectedEofError) | The compressed data ends partway through |
@@ -78,7 +78,7 @@ pub class Compressor: Io
 
   # Compresses and writes data, given in pieces.
   #
-  # Raises [`StateError`](std.StateError) when the stream is closed.
+  # Throws [`StateError`](std.StateError) when the stream is closed.
   #
   # ## Returns
   #
@@ -107,7 +107,7 @@ pub class Compressor: Io
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `source` is not a path or an [`Io`](io.Io) |
 # | [`ValueError`](std.ValueError) | `source` is not readable, and is left open |
@@ -165,7 +165,7 @@ pub def decompress source ...options
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `sink` is not a path or an [`Io`](io.Io) |
 # | [`ValueError`](std.ValueError) | `sink` is not writable, and is left open; or `level` is not valid |

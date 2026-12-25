@@ -2,6 +2,12 @@
 
 Rust crates for embedding Do and integrating it with other Rust software.
 
+`dolang` is the main entry point for embedding the compiler and VM.
+`dolang-vfs` provides the virtualized filesystem and process abstraction used
+by the shell and remote contexts, using `dolang-rpc` for asynchronous transport
+and handle passing. `dolang-winterop` supplies Windows security and registry
+primitives that can also be inspected from non-Windows hosts.
+
 !!! warning "Unstable APIs"
     These Rust APIs have no stability guarantees. Breaking changes may occur
     at any time. Rust API compatibility will stabilize, if ever, substantially

@@ -182,7 +182,7 @@ pub @let AccessMaskSpec = $
 # ```
 #
 # A stream suffix that names more than a stream and a type, or whose type is
-# missing its leading `$`, raises a [`ValueError`](std.ValueError).
+# missing its leading `$`, throws a [`ValueError`](std.ValueError).
 #
 # [`name`](fs.Path.name), [`stem`](fs.Path.stem), and
 # [`ext`](fs.Path.ext) describe the file the stream belongs to, and the
@@ -283,7 +283,7 @@ pub class Path: fs.Path
   #
   # ## Errors
   #
-  # Raises [`sys.InvalidInputError`](sys.InvalidInputError) when removing a
+  # Throws [`sys.InvalidInputError`](sys.InvalidInputError) when removing a
   # junction from another kind of reparse point.
   #
   # ## Example
@@ -562,7 +562,7 @@ do
 #
 # ## Errors
 #
-# Raises [`sys.InvalidInputError`](sys.InvalidInputError) if the path isn't a
+# Throws [`sys.InvalidInputError`](sys.InvalidInputError) if the path isn't a
 # junction.
 #
 # ## Example

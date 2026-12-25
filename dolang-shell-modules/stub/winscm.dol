@@ -546,7 +546,7 @@ pub class ScManager
   #
   # ## Errors
   #
-  # | Exception                                        | Condition                    |
+  # | Error                                            | Condition                    |
   # | ------------------------------------------------ | ---------------------------- |
   # | [`sys.NotFoundError`](sys.NotFoundError) | The service does not exist   |
   #

@@ -1,8 +1,8 @@
 # Checking
 
 The checker attempts to infer types where they are not given by
-[annotations](./annotations.md) and checks types against annotations where they
-are provided. A [cast](./annotations.md#casts) can similarly give an expression
+[annotations](annotations.md) and checks types against annotations where they
+are provided. A [cast](annotations.md#casts) can similarly give an expression
 a type where inference can't supply one, or override its inference.
 
 Inference is only performed on local variables and blocks/lambdas. `def`s must
@@ -25,7 +25,7 @@ let count = 1
 let label @ Str = "ready"
 ```
 
-A call of a [generic](./generics.md) function infers its binders from the
+A call of a [generic](generics.md) function infers its binders from the
 arguments.
 
 ### Literal Decay
@@ -53,7 +53,7 @@ The checker recognizes truth tests, comparisons with literals, `(type value
 Class)` tests, and comparisons of `(type value)` with a class object. A truthy
 test removes `nil` and `false`, but its false branch does not assume the value
 is one of those: other values can be falsy. Short-circuiting operators also
-carry narrowing into right-hand operand.
+carry narrowing into the right-hand operand.
 
 A variable which is mutated by a closure that captures it can never be
 narrowed. Copy it to a fresh local and narrow the copy instead.
@@ -103,7 +103,7 @@ def speak a @ Animal -> Str
 ```
 
 Note that narrowing to a generic type can't determine type parameters. In
-non-strict units, they are replaced with `Unknown`. In strict units, covariant
+gradual files, they are replaced with `Unknown`. In strict files, covariant
 parameters are substituted with `Value` and contravariant with `Never`, while
 invariant parameters prevent narrowing entirely.
 
@@ -122,7 +122,7 @@ def inspect x @ Value
 
 A type test drops a union member that is a
 [final](../language/classes.md#final-classes) class not inheriting from the
-tested class, or a member [disjoint](./classes.md#disjoint-classes) from it.
+tested class, or a member [disjoint](classes.md#disjoint-classes) from it.
 `#[mixable]` classes are effectively treated like their nearest disjoint
 ancestor when determining disjointness:
 
@@ -131,14 +131,14 @@ def report x @ (std.TypeError | Dict[Str, Str])
   if (type x Dict)
     # TypeError is mixable, but its nearest disjoint ancestor, RuntimeError, is
     # unrelated to Dict, which is also disjoint.  This allows `TypeError` to
-    # be dropped, retaining the generc type arguments to `Dict`, which otherwise
+    # be dropped, retaining the generic type arguments to `Dict`, which otherwise
     # could not be determined from a type test.
     # x is Dict[Str, Str]
     echo $x
 ```
 
 A failed test for a subclass of an
-[exhaustive](./classes.md#exhaustive-classes) abstract class leaves its other
+[exhaustive](classes.md#exhaustive-classes) abstract class leaves its other
 subclasses.
 
 ### Correlated Narrowing
@@ -166,17 +166,22 @@ A subtype can be used where its supertype is expected. A union accepts values
 of any of its alternatives. Function compatibility reverses the direction for
 parameters: a replacement must accept everything the caller may pass, and
 return a value the caller expects. Strand input and output types are also
-checked as [implicit parameters](./functions.md#implicit-parameters).
+checked as [implicit parameters](functions.md#implicit-parameters).
 
 Recursive aliases are compared by structure; see
-[Recursive Aliases](./aliases.md#recursive-aliases).
+[Recursive Aliases](aliases.md#recursive-aliases).
 
 ### Unions
 
-A value fits a union when it fits one of the members; a mismatch with every
-member is an error. More granular set-theoretic inclusions are not modeled.
-They are accepted silently in gradual units and result in a warning in strict
-units.
+A value fits a union when it fits at least one of its members; a mismatch with
+every member is an error. Conversely, when a union value is used where a
+specific type is expected or an operation is applied to it, strict files require
+every member to satisfy the check, while gradual files accept it if at least one
+member does (see [Strict Checking](strict.md#adjusting-checks)).
+
+More granular set-theoretic inclusions are not modeled: they are accepted
+silently in gradual files and produce an error in strict files (controlled by
+`undecided`; see [Adjusting Checks](strict.md#adjusting-checks)).
 
 ### Generic Variance
 
@@ -204,7 +209,7 @@ forces a variance restriction according to its use of a binder.
 ## Kinds
 
 Every binder and alias has a kind: it stands for either a type or a
-[schema](./schemas.md). The checker infers kinds from declarations alone,
+[schema](schemas.md). The checker infers kinds from declarations alone,
 never from how a name is used:
 
 - A variadic binder is a schema.

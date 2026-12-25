@@ -2,7 +2,7 @@
 
 The `admin` module queries and acquires administrator privileges in a
 cross-platform manner. The elevated block runs in a modified [VFS
-context](./vfs.md), so filesystem operations and external programs both use
+context](vfs.md), so filesystem operations and external programs both use
 the elevated identity.
 
 Use `admin.with` for code that requires administrator privileges, such as
@@ -40,10 +40,10 @@ another context.
 ## Running a Script Elevated
 
 The bundled `admin` entrypoint loads a local script, bytecode, or
-[bundle](./index.md#script-bundles) and runs it in an elevated context, as
+[bundle](index.md#script-bundles) and runs it in an elevated context, as
 `admin.with` would:
 
-```
+```bash
 dolang -m admin install.dol --prefix /usr/local
 ```
 
@@ -52,13 +52,8 @@ user, so its bytecode cache and REPL history stay under that user's
 directories, whereas `sudo dolang install.dol` would create them as root. On
 Windows, it elevates a single run from an ordinary console.
 
-Every argument after the script path is passed through unchanged. Inside the
-target script, `shell.program` is the script path and `shell.args` contains only
-those trailing arguments. `-m` runs a bundled entrypoint instead, using the same
-`-m NAME` spelling as the top-level command line; with no target, it starts the
-REPL. `--cd` sets the initial elevated directory; repeat `--env` to set
-(`NAME=VALUE`) or inherit (`NAME`) an environment variable, and `--unset-env`
-to unset one.
+Trailing arguments, `-m`, REPL fallback, and `--cd`/`--env`/`--unset-env`
+follow the standard [VFS entrypoint conventions](vfs.md#vfs-entrypoints).
 
 ## Unix `sudo`
 
@@ -117,8 +112,8 @@ sudo.session do |s|
 
 On a Windows VFS target, `admin.with` launches an elevated copy of the target's
 current executable and communicates with it via a private named pipe. It also
-also works when the Windows context was entered from WSL. Cancelling the UAC
-prompt raises a permission error.
+works when the Windows context was entered from WSL. Canceling the UAC
+prompt throws a permission error.
 
 [`vfs.windows.admin()`](vfs.windows.admin) exposes the
 lower-level context when its lifetime must be controlled directly:

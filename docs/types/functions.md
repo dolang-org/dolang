@@ -13,7 +13,7 @@ let curried @ (Int -> Int -> Int) = do |a| do |b| (a + b)
 let thunk @ (() -> Str) = do "hello"
 ```
 
-A parameter list is a [schema](./schemas.md), so its items take the same
+A parameter list is a [schema](schemas.md), so its items take the same
 elements and quantifiers, and a repeating one may appear anywhere and more than
 once. A parameter's key must be a name, so a key given as a type is not allowed;
 write `**V` for a list that takes any key.
@@ -24,13 +24,13 @@ let log @ ((Sym, *Str, **Str) -> nil) = do |level *parts **opts|
 let shout @ ((...) -> nil) = do |...args| nil
 ```
 
-A `def`'s own signature is written with [annotations](./annotations.md) on its
-parameters and a [return type](./annotations.md#return-types).
+A `def`'s own signature is written with [annotations](annotations.md) on its
+parameters and a [return type](annotations.md#return-types).
 
 ## Implicit Parameters
 
 Every function also takes the strand's ambient input and output. `<T` gives the
-required input type `>T` the required output type. Both are items of the
+required input type, and `>T` the required output type. Both are items of the
 parameter list, so they may appear in any order among the others, but each at
 most once:
 
@@ -41,14 +41,14 @@ def collect count@Int <Iter[Int] >Sink[Str] -> nil
 let runner @ ((Int, <Iter[Int], >Sink[Str]) -> Int) = (do |n| n)
 ```
 
-A `def` or method that omits one is implicitly generic over it, so it may be
-called with any input or output respectively. The body can't rely on an
-unspecified input or output being anything in particular: in a
-[strict](./strict.md) file it is effectively `Value`; in a gradually-checked
-file its use is unchecked.
+A `def` or method that omits `<` or `>` is implicitly generic over that
+parameter, so it may be called with any input or output respectively. The body
+can't assume anything about an unspecified input or output: in a
+[strict](strict.md) file it is effectively `Value`; in a gradual file its use
+is unchecked.
 
-A function type among a signature's parameters or implicit parameters that
-omits either inherits the `def`'s:
+When a function type inside a `def`'s parameter list omits `<` or `>`, it
+inherits the enclosing `def`'s implicit input or output parameter:
 
 ```
 def with[R] block@(() -> R) -> R
@@ -56,22 +56,23 @@ def with[R] block@(() -> R) -> R
   block()
 ```
 
-A function type in a `do` block's parameters or implicit parameters takes the
-block's channels in the same way. The block isn't generic
-over a channel it omits. That channel is the one each use gives it: the call
-the block is passed to, or the function type expected of it.
+A function type in a `do` block's parameters inherits the block's implicit
+parameters in the same way. Unlike a `def`, a `do` block isn't generic over an
+omitted input or output; instead, its strand I/O types come from the context
+where the block is used (the call it is passed to, or the expected function
+type).
 
 ```
 def apply f @ ((Int -> nil) -> nil) <Iter[Int] >Sink[Str]
   f (do |n| put $ str(n))
 
 def run <Iter[Int] >Sink[Str]
-  # cb has the block's channels, which apply gives as its own
+  # cb inherits the block's strand I/O, which apply supplies from its own
   apply do |cb @ (Int -> nil)| cb 1
 ```
 
 Anywhere else, an omitted implicit parameter defaults to `Value`, which
-effectively disallows strand input/output in strict units. This includes a
+effectively disallows strand input/output in strict files. This includes a
 return type, since a returned function runs wherever the caller takes it. For
 callback functions which will be run later in an arbitrary context, explicitly
 specify `<Value, >Value`.
@@ -113,7 +114,7 @@ which aren't a script's.
 ## Generic Function Types
 
 `@[]` before a function type declares binders for it, written as a `def`'s
-[binders](./generics.md) are. A value of the type is a generic function: each
+[binders](generics.md) are. A value of the type is a generic function: each
 call chooses its binders, as a call of a generic `def` does.
 
 ```
@@ -165,9 +166,9 @@ pub def double x
 ```
 
 The overloads are the function's type. Its implementation's signature isn't,
-so annotating its parameters, return type or channels has no effect and is
-warned of. A strict unit doesn't require them. A method's receiver is the
-exception, as described below.
+so annotating its parameters, return type, or implicit parameters has no effect
+and produces a warning. A strict file doesn't require them. A method's receiver
+is the exception, as described below.
 
 An overload doesn't take `pub`; it's exported if its implementation is. A
 method, including a special method such as `(init)`, takes overloads in its
@@ -210,7 +211,7 @@ The annotation may use the method's own binders, which each call solves from
 its receiver. The check needs only some choice of them that every instance
 fits. A method that returns a new array of the items can take their type this
 way, so that its result doesn't make the class's binder invariant (see
-[Generic Variance](./checking.md#generic-variance)):
+[Generic Variance](checking.md#generic-variance)):
 
 ```
 @class Readable[T]
@@ -224,9 +225,9 @@ class Reader[T]: @Readable[T]
     [self.read(), self.read()]
 ```
 
-An overload's receiver must then be below the implementation's rather than
-the class, as `self @ Readable[Str]` is. The class's binders in the overload
-stand for what that receiver gives them.
+An overload's receiver must then fit the implementation's receiver rather than
+the class itself, as `self @ Readable[Str]` does. The class's binders in the
+overload stand for what that receiver gives them.
 
 Overloads have relaxed parameter shape requirements: rest parameters may appear
 anywhere and more than once, and a required parameter may follow an optional
@@ -240,10 +241,10 @@ At a call, the checker uses an overload if exactly one is compatible with the
 arguments; the implementation is not considered. Failure to select an overload
 is an error.
 
-No call may fit two overloads of one function. Each two must differ in what a
-call passes: a key one requires and the other can't take, the number of
-positional arguments, or a parameter whose types share no value. Overloads that
-don't are an error at the later one.
+No call may fit two overloads of the same function. Any two overloads must
+differ in what a call passes: a key one requires that the other can't take, the
+number of positional arguments, or a parameter whose types share no value.
+Overlapping overloads are reported as an error on the later one.
 
 ```
 @def size x @ Int -> Int
@@ -251,15 +252,16 @@ don't are an error at the later one.
 @def size x @ (Int | Str) -> Str   # error: an `Int` fits both
 ```
 
-A return type or an input or output type tells no overloads apart, and neither
-does a type argument: an empty array is both an `Array[Int]` and an
-`Array[Str]`. A parameter without an annotation is apart from any other.
+Return types, implicit parameters, and generic type arguments don't
+distinguish overloads — an empty array fits both `Array[Int]` and `Array[Str]`.
+An unannotated parameter is treated as distinct from any other, so it does not
+cause an overlap error.
 
-A method that overrides another or meets a protocol's member is compared by the
-signatures it's called with in the same way: each of the required method's
-overloads, or its signature if it has none, must be met by one of the method's
-own overloads, or its signature if it has none. A required signature that only
-several overloads meet together, such as `(Int | Str) -> (Int | Str)` by
+When a method overrides a parent's method or implements a protocol member, the
+checker compares their callable signatures: every required signature (each
+overload, or the sole signature if there are no overloads) must be satisfied by
+at least one of the overriding method's signatures. A required signature that
+only several overloads meet together, such as `(Int | Str) -> (Int | Str)` by
 `Int -> Int` and `Str -> Str`, isn't met.
 
 Overloads do not dispatch at runtime or have any runtime effect; every call
@@ -283,7 +285,7 @@ checked under each overload too.
 
 Under an overload, a branch that narrowing shows no call of it reaches isn't
 checked. Only a type test narrows away a class (see
-[Truthiness and Equality](./checking.md#truthiness-and-equality)), so test for
+[Truthiness and Equality](checking.md#truthiness-and-equality)), so test for
 an absent parameter's `nil` default with `type(x, std.Nil)`, not `x == nil`:
 
 ```

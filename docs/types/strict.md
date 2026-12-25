@@ -22,9 +22,9 @@ ones:
   `def`, it is universally quantified.
 
 A pattern that could throw an error when it doesn't match (in `let`, `bind`,
-`for`, or a block's parameters) is an error in a strict unit. To handle a
+`for`, or a block's parameters) is an error in a strict file. To handle a
 mismatch, give a `let` or `bind` an
-[`else`](../language/patterns.md#let-bind-with-else) or use a `match` statment.
+[`else`](../language/patterns.md#let-bind-with-else) or use a `match` statement.
 
 ```
 let k v = s.split "="
@@ -66,7 +66,7 @@ def (get) self name @ Str -> std.Unknown
 `@check gradual` names the default explicitly. Strictness belongs to the file,
 so strict and non-strict modules can import each other.
 
-## Adjusting checks
+## Adjusting Checks
 
 Settings after the preset adjust some of the checks it gives, as `name: value`
 on the `@check` line or one per line in an indented block:

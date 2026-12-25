@@ -102,6 +102,26 @@ func "Hello, world!"
 func 1 false nil :symbol:
 ```
 
+### `do` Blocks
+
+A `do` block passes an anonymous function as an argument (see
+[`do` Blocks](functions.md#do-blocks)):
+
+```
+items.each do |item| echo $item
+```
+
+### Spreads
+
+Prefix a sequence, symbol-keyed collection, or other spreadable value with
+`...` to unpack its elements as arguments to the call (see
+[Argument Spreading](functions.md#argument-spreading)):
+
+```
+let args = ["--verbose", "build"]
+run cargo ...args
+```
+
 ## Key Arguments
 
 Key arguments use `key: value` syntax:
@@ -128,7 +148,8 @@ Range :start :end
 A bare name without arguments is always evaluated as a
 [compact expression](expressions.md#compact-expressions), not a call. This
 applies everywhere: at statement level, in `let`/assignment right-hand sides,
-`if`/ `while` conditions, `for` iteratees, and `bind` scrutinees.
+`if`/`while` conditions, `for` iteratees, `bind` scrutinees, and
+`return`/`throw` values.
 
 To call a function with no arguments, use `()`:
 

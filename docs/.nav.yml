@@ -31,8 +31,8 @@ nav:
     - language/prelude.md
   - Type Guide:
     - types/index.md
-    - types/annotations.md
     - types/syntax.md
+    - types/annotations.md
     - types/schemas.md
     - types/generics.md
     - types/functions.md
@@ -75,3 +75,4 @@ nav:
   - Specifications:
     - spec/syntax-design.md
     - spec/bundles.md
+    - spec/test-protocol.md

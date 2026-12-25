@@ -13,12 +13,12 @@ libvirt.with
 ```
 
 Early provisioning stops in audit mode, which is the point at which
-[actions](./provisioning.md#actions) are run and `create` returns the
+[actions](provisioning.md#actions) are run and `create` returns the
 guest.
 
 Further provisioning and transitioning out of audit mode with `sysprep` are up
 to the user. You probably want to create a gold image to avoid the install
-process when creating future guests; see [`Gold Images`](./gold-images.md).
+process when creating future guests; see [Gold Images](gold-images.md).
 
 Windows guests are created with a VNC display and keyboard/mouse inputs in case
 manual intervention via GUI is necessary. Defaults differ as well: `memory:` is

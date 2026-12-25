@@ -31,6 +31,21 @@ def find_windows_command() -> Array[Str | Path]
 # Runs `block` in a WSL Linux distribution through a stdio VFS.
 #
 # The active VFS target must be Windows.
+#
+# ## Example
+#
+# ```
+# import wsl
+#
+# wsl.with_linux distro: "Ubuntu" do
+#   run uname -a
+# ```
+#
+# ## Errors
+#
+# | Error                              | Condition                                                |
+# | ---------------------------------- | -------------------------------------------------------- |
+# | [`RuntimeError`](std.RuntimeError) | The active VFS target is not Windows, or `wsl.exe` was not found |
 pub def with_linux[R]
   # Block to run in Linux.
   block @ (() -> R)
@@ -63,7 +78,24 @@ do -> R
   _wsl.with_command $argv $block :network
 
 # Runs `block` on the Windows host through WSL interoperability and a stdio
-# VFS. The active VFS target must be Linux.
+# VFS.
+#
+# The active VFS target must be Linux.
+#
+# ## Example
+#
+# ```
+# import wsl
+#
+# wsl.with_windows do
+#   run cmd.exe /c ver
+# ```
+#
+# ## Errors
+#
+# | Error                              | Condition                                                |
+# | ---------------------------------- | -------------------------------------------------------- |
+# | [`RuntimeError`](std.RuntimeError) | The active VFS target is not Linux, or neither `dolang-vfs.exe` nor `dolang.exe` was found |
 pub def with_windows[R]
   # Block to run on Windows.
   block @ (() -> R)

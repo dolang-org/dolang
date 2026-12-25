@@ -791,7 +791,7 @@ pub class Sid
   #
   # ## Errors
   #
-  # | Exception                                  | Condition                      |
+  # | Error                                      | Condition                      |
   # | ------------------------------------------ | ------------------------------ |
   # | [`sys.NotFoundError`](sys.NotFoundError)   | The SID is unmapped            |
   # | [`UnsupportedError`](std.UnsupportedError) | The active VFS target is Unix  |
@@ -824,7 +824,7 @@ pub class SidName
   #
   # ## Errors
   #
-  # | Exception                                  | Condition                     |
+  # | Error                                      | Condition                     |
   # | ------------------------------------------ | ----------------------------- |
   # | [`sys.NotFoundError`](sys.NotFoundError)   | The identity is unmapped      |
   # | [`UnsupportedError`](std.UnsupportedError) | The active VFS target is Unix |
@@ -948,7 +948,7 @@ pub @let AceQualifier = $
   | :DENY:
   # Audits attempts at the access in the entry's mask
   | :AUDIT:
-  # Raises an alarm on attempts at the access in the entry's mask
+  # Throws an alarm on attempts at the access in the entry's mask
   | :ALARM:
 
 # Inspects an allow, deny, audit, or alarm entry, including callback forms.
@@ -1124,7 +1124,7 @@ pub class Acl
 # A descriptor can also be written as a
 # [`SecDescSpec`](security.windows.SecDescSpec) wherever one is accepted.
 #
-# Component getters and their control flags raise `FieldError` when the
+# Component getters and their control flags throw `FieldError` when the
 # component was not requested. Loaded but absent components return `nil`.
 pub class SecDesc
   # Parses a security descriptor in self-relative binary form.
@@ -1158,7 +1158,7 @@ pub class SecDesc
 
   # The discretionary ACL, or `nil` when absent or present-null.
   #
-  # Raises `FieldError` when the DACL was not loaded.
+  # Throws `FieldError` when the DACL was not loaded.
   #[getter]
   pub def dacl self -> (Acl | nil)
     ...
@@ -1190,7 +1190,7 @@ pub class SecDesc
 
   # The primary group.
   #
-  # Raises `FieldError` when the group was not loaded.
+  # Throws `FieldError` when the group was not loaded.
   #[getter]
   pub def group self -> (Sid | nil)
     ...
@@ -1211,7 +1211,7 @@ pub class SecDesc
 
   # The owner.
   #
-  # Raises `FieldError` when the owner was not loaded.
+  # Throws `FieldError` when the owner was not loaded.
   #[getter]
   pub def owner self -> (Sid | nil)
     ...
@@ -1240,7 +1240,7 @@ pub class SecDesc
 
   # The system ACL, or `nil` when absent or present-null.
   #
-  # Raises `FieldError` when the SACL was not loaded.
+  # Throws `FieldError` when the SACL was not loaded.
   #[getter]
   pub def sacl self -> (Acl | nil)
     ...

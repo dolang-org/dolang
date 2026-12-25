@@ -17,7 +17,7 @@ config file.
 
 Repeats of a key are coalesced in the order written, but ordering of e.g.
 `packages` with respect to `add` is up to **cloud-init**. See
-[Provisioning](./provisioning.md) for late provisioning options.
+[Provisioning](provisioning.md) for late provisioning options.
 
 ### `packages:`
 
@@ -40,18 +40,18 @@ libvirt.create
 Writes one file during early boot, as a **cloud-init** `write_files` entry.
 Content comes from exactly one of `content:` or `source:`.
 
-| Key        | Type                                              | Description                         |
-| ---------- | ------------------------------------------------- | ----------------------------------- |
-| `target`   | [`Str`](std.Str)                                  | Guest path to write                 |
-| `source`?  | [artifact spec](./provisioning.md#artifact-specs) | File to add; excludes `content:`    |
-| `content`? | [`Str`](std.Str)\|[`Bin`](std.Bin)                | Literal content; excludes `source:` |
-| `chmod`?   | [`Int`](std.Int)                                  | File mode, e.g. `0o644`             |
-| `owner`?   | [`Str`](std.Str)                                  | `user:group` to own the file        |
-| `append`?  | [`Bool`](std.Bool)                                | Append instead of truncating        |
-| `defer`?   | [`Bool`](std.Bool)                                | Write late, after users exist       |
+| Key        | Type                                            | Description                         |
+| ---------- | ----------------------------------------------- | ----------------------------------- |
+| `target`   | [`Str`](std.Str)                                | Guest path to write                 |
+| `source`?  | [artifact spec](provisioning.md#artifact-specs) | File to add; excludes `content:`    |
+| `content`? | [`Str`](std.Str)\|[`Bin`](std.Bin)              | Literal content; excludes `source:` |
+| `chmod`?   | [`Int`](std.Int)                                | File mode, e.g. `0o644`             |
+| `owner`?   | [`Str`](std.Str)                                | `user:group` to own the file        |
+| `append`?  | [`Bool`](std.Bool)                              | Append instead of truncating        |
+| `defer`?   | [`Bool`](std.Bool)                              | Write late, after users exist       |
 
 `source:` files or `Bin` `content:` data are base64-encoded, so adding large
-files this way is not recommended; a [top-level `add:`](./provisioning.md)
+files this way is not recommended; a [top-level `add:`](provisioning.md)
 is the place for anything large.
 
 ```

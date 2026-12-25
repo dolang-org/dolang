@@ -21,7 +21,7 @@ pub @let DecodeErrorKind = $
   # Padding does not match `pad:`
   | :PADDING:
 
-# Raised when [`decode`](base64.decode) is given invalid base64.
+# Thrown when [`decode`](base64.decode) is given invalid base64.
 #
 # ## Example
 #

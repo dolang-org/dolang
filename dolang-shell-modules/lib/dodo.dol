@@ -1,3 +1,10 @@
+# Task runner for defining and executing project build and automation tasks.
+#
+# A `dodo.dol` file registers named tasks with [`rules`](dodo.rules), which the
+# `dolang -m dodo` entrypoint discovers and runs. [`make`](dodo.make) tracks
+# input and output digests to skip up-to-date work, and [`show`](dodo.show)
+# echoes commands before running them.
+
 @check strict
 
 import args exec strand term proc fs digest json
@@ -119,7 +126,7 @@ do -> Value
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`RuntimeError`](std.RuntimeError) | No task file is loading. |
 # | [`ValueError`](std.ValueError) | A task is already registered. |
@@ -261,7 +268,6 @@ do -> nil
 # lines.
 @def show
   prog @ (Str | fs.Path)
-  # Destination for standard output.
   :stdout @ (fs.Path | Str | BaseSinkable[Str])
   :stderr @ (fs.Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
   :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
@@ -286,7 +292,6 @@ do -> nil
 # lines.
 @def show
   prog @ (Str | fs.Path)
-  # Source for standard input.
   :stdin @ (fs.Path | Str | Io | BaseIterable[Str | Bin])
   :stderr @ (fs.Path | Str | BaseSinkable[Str] | :STDOUT:) = ...
   :policy @ BaseDict[{?signal: proc.Signal | Int, ?grace: time.Duration | Int | Float, ?force: Bool}] = ...
@@ -622,13 +627,13 @@ do -> Dict[Str, CacheEntry]
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`ValueError`](std.ValueError) | There are no outputs. |
 # | [`TypeError`](std.TypeError) | A [`DataSpec`](dodo.DataSpec) value can't be digested. |
 # | [`RuntimeError`](std.RuntimeError) | An enclosing `make` call is building one of the outputs. |
 #
-# A missing file input raises as [`fs.metadata`](fs.metadata) does.
+# A missing file input throws as [`fs.metadata`](fs.metadata) does.
 #
 # ## Example
 #

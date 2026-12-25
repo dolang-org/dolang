@@ -324,7 +324,7 @@ pub class Group
   #
   # ## Errors
   #
-  # | Exception                                                  | Condition                        |
+  # | Error                                                      | Condition                        |
   # | ---------------------------------------------------------- | -------------------------------- |
   # | [`sys.AlreadyExistsError`](sys.AlreadyExistsError) | The principal is already a member |
   pub def add_member
@@ -338,7 +338,7 @@ pub class Group
   #
   # ## Errors
   #
-  # | Exception                                        | Condition                     |
+  # | Error                                            | Condition                     |
   # | ------------------------------------------------ | ----------------------------- |
   # | [`sys.NotFoundError`](sys.NotFoundError) | The principal is not a member |
   pub def remove_member
@@ -580,7 +580,7 @@ pub class Connection
   #
   # ## Errors
   #
-  # | Exception                                                | Condition                                                              |
+  # | Error                                                    | Condition                                                              |
   # | -------------------------------------------------------- | ---------------------------------------------------------------------- |
   # | [`sys.ResourceBusyError`](sys.ResourceBusyError) | Files or directories are open on the connection and `force` is not set |
   pub def disconnect
@@ -933,7 +933,7 @@ do -> Share
 #
 # ## Errors
 #
-# | Exception                                                        | Condition                              |
+# | Error                                                            | Condition                              |
 # | ---------------------------------------------------------------- | -------------------------------------- |
 # | [`ValueError`](std.ValueError)                            | `persistent` requested without `local` |
 # | [`sys.AlreadyExistsError`](sys.AlreadyExistsError)       | The local device is already redirected |
@@ -978,7 +978,7 @@ do -> Share
   #
   # A persistent connection must redirect a local device: Windows only
   # remembers connections that redirect one. Asking for `persistent` without
-  # `local` raises [`ValueError`](std.ValueError) rather than silently
+  # `local` throws [`ValueError`](std.ValueError) rather than silently
   # producing a mapping that disappears at the next logon.
   :persistent @ Bool = ...
   # Override whether credentials are saved for the
@@ -1074,7 +1074,7 @@ pub def machine_info() -> MachineInfo
 #
 # ## Errors
 #
-# | Exception                                                        | Condition                                                  |
+# | Error                                                            | Condition                                                  |
 # | ---------------------------------------------------------------- | ---------------------------------------------------------- |
 # | [`sys.AlreadyExistsError`](sys.AlreadyExistsError)       | Already joined and `join_if_joined` was not set            |
 # | [`sys.InvalidInputError`](sys.InvalidInputError)         | Credentials are incomplete, or both credential forms given |
@@ -1140,7 +1140,7 @@ do
 #
 # ## Errors
 #
-# | Exception                                                        | Condition                             |
+# | Error                                                            | Condition                             |
 # | ---------------------------------------------------------------- | ------------------------------------- |
 # | [`sys.NotFoundError`](sys.NotFoundError)                 | The machine is not joined to a domain |
 # | [`sys.InvalidInputError`](sys.InvalidInputError)         | The machine is a domain controller    |

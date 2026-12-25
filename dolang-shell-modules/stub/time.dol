@@ -49,10 +49,10 @@ pub class DateTime
   #
   # ## Errors
   #
-  # | Exception        | Condition                                           |
+  # | Error            | Condition                                           |
   # | ---------------- | --------------------------------------------------- |
-  # | `TypeError`      | Neither argument was given                          |
-  # | `OverflowError`  | The combined timestamp does not fit                 |
+  # | [`TypeError`](std.TypeError)      | Neither argument was given                          |
+  # | [`OverflowError`](std.OverflowError)  | The combined timestamp does not fit                 |
   #
   # ## Example
   #
@@ -478,7 +478,7 @@ pub class Month
   #
   # ## Errors
   #
-  # | Exception                             | Condition                     |
+  # | Error                                 | Condition                     |
   # | ------------------------------------- | ----------------------------- |
   # | [`ValueError`](std.ValueError) | The number is not 1 through 12 |
   #
@@ -515,7 +515,7 @@ pub class Month
 #
 # The seven days are class fields, `Weekday.MONDAY` through `Weekday.SUNDAY`.
 # There is no constructor, and the type is not indexable the way
-# [`Month`](time.Month) is. Weekdays are not ordered, so `<` and friends raise.
+# [`Month`](time.Month) is. Weekdays are not ordered, so `<` and friends throw.
 pub class Weekday
   # Monday.
   #[class]
@@ -642,7 +642,7 @@ pub class TimeZone
   # | `:COMPATIBLE:`  | The earlier instant | Moved forward by the gap        |
   # | `:EARLIER:`     | The earlier instant | Moved back by the gap           |
   # | `:LATER:`       | The later instant   | Moved forward by the gap        |
-  # | `:REJECT:`      | Raises `ValueError` | Raises `ValueError`             |
+  # | `:REJECT:`      | Throws `ValueError` | Throws `ValueError`             |
   #
   # ## Errors
   #
@@ -871,7 +871,7 @@ do
 #
 # ## Errors
 #
-# | Exception                            | Condition                                       |
+# | Error                                | Condition                                       |
 # | ------------------------------------ | ----------------------------------------------- |
 # | [`ValueError`](std.ValueError)       | The duration is negative, or a non-finite float |
 # | [`TimedOutError`](std.TimedOutError) | The timeout elapsed before the block completed  |

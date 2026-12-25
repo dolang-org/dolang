@@ -92,7 +92,7 @@ From lowest to highest:
 A prefix operator applies to a juxtaposed call's callee or argument, not the
 whole call, so negate a call's result with `(!f(x))` rather than `(!f x)`.
 
-A cast (`@` or `!@` followed by a type), comes last in its parentheses and
+A cast (`@` or `!@` followed by a type) comes last in its parentheses and
 applies to everything before it.
 
 ### Ternary-Style Expressions
@@ -170,13 +170,14 @@ as `git log` expects. Parenthesize a range with a start: `$(start..end)`, or
 Some special statement forms expect compact expressions without `$` to avoid
 needing to write it in those cases:
 
+- The command receiver (first position of a statement-level call)
 - The right-hand side of a `let` or assignment
 - The condition of an `if` or `while`
 - The iteratee of a `for`
 - The scrutinee of a `bind`
-- After `return` or `throw`
+- The value of `return` or `throw`
 
-In fact, using `$` unnecessarily in these contexts is a syntax error.
+Using `$` in these positions is a syntax error.
 
 ## `$` as Low-Precedence Call
 

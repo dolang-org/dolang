@@ -1,12 +1,12 @@
 # Mock HTTP server, for testing code that makes requests through the
-# [`http`](../http/index.md) module.
+# [`http`](http) module.
 #
 # A [`Server`](http.mock.Server) binds a random local port; registering a mock on it
 # makes one matcher/response pair live, and the request under test goes over a
 # real socket to it.
 #
 # Starting a server follows the [network route](vfs.with_network), so outside
-# the host VFS context it raises [`UnsupportedError`](std.UnsupportedError)
+# the host VFS context it throws [`UnsupportedError`](std.UnsupportedError)
 # unless split networking is selected.
 #
 # ```
@@ -248,7 +248,7 @@ pub class Server: Func
   #
   # ## Errors
   #
-  # | Exception                                | Condition                                       |
+  # | Error                                    | Condition                                       |
   # | ---------------------------------------- | ----------------------------------------------- |
   # | [`MissingPosError`](std.MissingPosError) | No items were given                             |
   # | [`MissingKeyError`](std.MissingKeyError) | An item has no `respond:`                       |

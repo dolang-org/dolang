@@ -88,12 +88,12 @@ assert_eq $account.balance() 150
 own name. It can't reach the private members of another instance, even one of
 the same class.
 
-`pub class` exports a class from a [module](./modules.md).
+`pub class` exports a class from a [module](modules.md).
 
 ## Getters and Setters
 
 The [`getter`](std.getter) and [`setter`](std.setter)
-[decorators](./decorators.md) make a method compute a field, which is read and
+[decorators](decorators.md) make a method compute a field, which is read and
 written with ordinary field syntax:
 
 ```playground
@@ -117,13 +117,13 @@ assert_eq $t.fahrenheit 212
 ```
 
 A getter or setter runs to completion without suspending, and has a bounded
-amount of work to do it in. One that runs out raises a `RuntimeError` where the
+amount of work to do it in. One that runs out throws a `RuntimeError` where the
 field is accessed, even if it catches the error itself.
 
 ## Inheritance
 
 A class may specify parent classes. It inherits their fields and methods and may
-overrride them. A parent's method may be invoked directly as
+override them. A parent's method may be invoked directly as
 `impl(Parent).method`, passing `self` as the first argument (see
 [Instance Methods Through `impl`](#instance-methods-through-impl)).
 
@@ -188,7 +188,7 @@ assert_eq $rex.describe() "Rex is a dog! pet=companion"
 
 Parents that aren't mixable must be related, one inheriting from the other, and
 a mixable parent counts as its nearest superclass that isn't. Defining a class
-that breaks this rule raises a [`TypeError`](std.TypeError). When parents
+that breaks this rule throws a [`TypeError`](std.TypeError). When parents
 define the same
 member, the earlier parent in the list wins. A class's own members always
 override inherited ones.
@@ -210,7 +210,7 @@ do
 ### Abstract Classes
 
 The [`abstract`](std.abstract) decorator marks a class that exists to be
-inherited from. Instantiating it raises a [`TypeError`](std.TypeError), but a
+inherited from. Instantiating it throws a [`TypeError`](std.TypeError), but a
 subclass works as usual:
 
 ```playground
@@ -237,7 +237,7 @@ assert_eq $Square(3).name "square"
 Subclasses aren't abstract unless they're also decorated.
 
 An abstract class may declare abstract methods for its subclasses to override.
-An abstract method's body is `...`, and calling it raises an
+An abstract method's body is `...`, and calling it throws an
 [`UnsupportedError`](std.UnsupportedError):
 
 ```playground
@@ -270,7 +270,7 @@ not with `static`, since a static method isn't inherited.
 ### Sealed Classes
 
 A class is sealed by default: only the module that declares it can inherit from
-it. Defining a subclass anywhere else raises a [`TypeError`](std.TypeError). The
+it. Defining a subclass anywhere else throws a [`TypeError`](std.TypeError). The
 [`unsealed`](std.unsealed) decorator lets any module inherit from a class, or
 only the modules it names:
 
@@ -291,7 +291,7 @@ Built-in types are sealed too, unless their signature shows `#[unsealed]`.
 ### Final Classes
 
 The [`final`](std.final) decorator forbids subclassing a class, even in its own
-module. Defining a subclass of a final class raises a
+module. Defining a subclass of a final class throws a
 [`TypeError`](std.TypeError). A class can't be both final and unsealed.
 
 ```
@@ -499,7 +499,7 @@ assert_eq (-a) (Vec2 -1 -2)
 assert (a == Vec2 1 2)
 ```
 
-When the left operand's method is missing or raises
+When the left operand's method is missing or throws
 [`UnsupportedError`](std.UnsupportedError) for the right operand, the right
 operand's reflected method runs, with the left operand as its argument. For
 example, `5 * v` tries `Int`'s `(mul)` and then `v.(rmul) 5`:
@@ -612,9 +612,9 @@ let :x :y = p
 echo "$x, $y"   # 3, 4
 ```
 
-Without `(unpack)`, unpacking an instance raises
+Without `(unpack)`, unpacking an instance throws
 [`ShapelessError`](std.ShapelessError), so a conditional pattern fails to match
-it. An `(unpack)` may also raise it explicitly to decline a match.
+it. An `(unpack)` may also throw it explicitly to decline a match.
 
 ### `(spread)`: Spreading
 
@@ -659,7 +659,7 @@ assert_eq [...r.map(do |n| n * 2)] [0, 2, 4, 6, 8]
 
 ### `(next)`: Iterator Protocol
 
-Returns an iterator's next value, or raises `IterStop` when it's exhausted:
+Returns an iterator's next value, or throws `IterStop` when it's exhausted:
 
 ```playground
 #> import test:
@@ -689,7 +689,7 @@ assert_eq $seen [0, 1, 2]
 ```
 
 An iterator type should generally subclass [`Iter`](std.Iter) to inherit its
-extra utility methods and an `(iter)` that returs `(self)`.
+extra utility methods and an `(iter)` that returns `self`.
 
 ### `(sink)`: Obtain Sink
 
@@ -760,7 +760,7 @@ assert (bool (Vec2 1 0))
 ### `(hash)`: Hash Code
 
 Runs for [`std.hash`](std.hash) and when an instance is used as a `Dict` key.
-Without it, the hash is based instance's identity, matching the default
+Without it, the hash is based on the instance's identity, matching the default
 equality. A class that defines `(eq)` should define `(hash)` too, so that equal
 instances hash alike. `std.hash` takes several values and hashes them together:
 
@@ -857,7 +857,7 @@ echo $p   # usr/local/bin
 
 ### `(fmt)`: Formatted Conversion
 
-Runs for a [formatted interpolation](./strings.md#formatted-interpolation),
+Runs for a [formatted interpolation](strings.md#formatted-interpolation),
 with a [`FmtSpec`](std.FmtSpec). The spec's `kind` field says which conversion
 was asked for, and [`FmtSpec.pad`](std.FmtSpec.pad) applies its fill,
 alignment, width and precision to a string:
@@ -882,7 +882,7 @@ Without `(fmt)`, an instance still gets width and alignment: the default
 converts it with `(verbatim)`, `(str)` or `(dbg)`, according to `kind`, and pads
 the result.
 
-A `(fmt)` should raise an error for a spec it doesn't support.
+A `(fmt)` should throw an error for a spec it doesn't support.
 
 ### `(index)` and `(assign)`: Subscript Access
 

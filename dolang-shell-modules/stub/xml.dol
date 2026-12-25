@@ -24,7 +24,7 @@ pub @let DecodeErrorKind = $
   # A prefix is not bound, or a namespace binding is forbidden
   | :NAMESPACE:
 
-# Raised when [`decode`](xml.decode) is given XML that is not well-formed, or
+# Thrown when [`decode`](xml.decode) is given XML that is not well-formed, or
 # that uses a feature it doesn't support.
 #
 # ## Example
@@ -57,7 +57,7 @@ pub class DecodeError: std.DataError
   pub def column self -> Int
     ...
 
-# Raised when [`encode`](xml.encode) is given a document whose tree contains
+# Thrown when [`encode`](xml.encode) is given a document whose tree contains
 # itself.
 #
 # Mutation checks keep every other fault out of a tree.
@@ -108,7 +108,7 @@ pub class EncodeError: std.ValueError
 #
 # Changes are checked as they are made, so any tree without a cycle can be
 # serialized inside a document. Setting an invalid name, an empty namespace, or
-# the `xmlns` namespace raises `ValueError`, as does adding text or an attribute
+# the `xmlns` namespace throws `ValueError`, as does adding text or an attribute
 # value containing a character XML forbids.
 #[unsealed]
 pub class Element: @Index[{*(Str | (Str, Str)): Str, *Node}] @Assign[Str | (Str, Str), Str] @Spread[Node]
@@ -189,7 +189,7 @@ pub class Element: @Index[{*(Str | (Str, Str)): Str, *Node}] @Assign[Str | (Str,
   # those it inherits.
   #
   # Declaring a binding XML forbids, such as a prefix for an empty URI or
-  # another prefix for the XML namespace, raises `ValueError`.
+  # another prefix for the XML namespace, throws `ValueError`.
   #[getter]
   pub def namespaces self -> MutMap[Str, Str]
     ...
@@ -232,7 +232,7 @@ pub class Element: @Index[{*(Str | (Str, Str)): Str, *Node}] @Assign[Str | (Str,
 # Holds an XML comment body without markup delimiters.
 #
 # String coercion returns the body. Debug coercion identifies the comment.
-# Invalid XML characters, embedded `--`, and a final `-` raise `ValueError`.
+# Invalid XML characters, embedded `--`, and a final `-` throw `ValueError`.
 pub class Comment
   pub def (init) self text @ Str
     ...
@@ -243,16 +243,16 @@ pub class Comment
 # Holds a complete XML document with exactly one root element.
 #
 # Children may be elements, comments, or XML whitespace strings. Exactly one
-# child must be an element. Invalid child types raise `TypeError`; invalid
-# text or a root count other than one raises `ValueError`.
+# child must be an element. Invalid child types throw `TypeError`; invalid
+# text or a root count other than one throws `ValueError`.
 pub class Document
   pub def (init) self *children @ Node
     ...
 
   # Mutable view of the document's children in order.
   #
-  # Removing the root or clearing the view raises `StateError`. Replacement
-  # and insertion must preserve exactly one root or raise `ValueError`.
+  # Removing the root or clearing the view throws `StateError`. Replacement
+  # and insertion must preserve exactly one root or throw `ValueError`.
   # Failed operations leave the children unchanged.
   #[getter]
   pub def children self -> MutSeq[Node]
@@ -269,7 +269,7 @@ pub class Document
 # ## Errors
 #
 # [`DecodeError`](xml.DecodeError) if the document is not well-formed XML,
-# refers to a custom entity, or breaks a check that raises `ValueError` when
+# refers to a custom entity, or breaks a check that throws `ValueError` when
 # constructing the same nodes directly.
 pub def decode xml @ Str -> Document
   ...

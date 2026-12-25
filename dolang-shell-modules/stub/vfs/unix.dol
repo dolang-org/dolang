@@ -19,12 +19,12 @@ import vfs: {@Vfs}
 #
 # ## Errors
 #
-# | Exception                    | Condition                                                           |
+# | Error                        | Condition                                                           |
 # | ---------------------------- | ------------------------------------------------------------------- |
-# | `sys.NotFoundError`          | The socket path does not exist                                      |
-# | `sys.ConnectionRefusedError` | The endpoint is unavailable                                         |
-# | `sys.PermissionDeniedError`  | Authentication fails or only one endpoint was configured with a key |
-# | `sys.InvalidInputError`      | The key is shorter than 16 bytes                                    |
+# | [`sys.NotFoundError`](sys.NotFoundError)          | The socket path does not exist                                      |
+# | [`sys.ConnectionRefusedError`](sys.ConnectionRefusedError) | The endpoint is unavailable                                         |
+# | [`sys.PermissionDeniedError`](sys.PermissionDeniedError)  | Authentication fails or only one endpoint was configured with a key |
+# | [`sys.InvalidInputError`](sys.InvalidInputError)      | The key is shorter than 16 bytes                                    |
 #
 # ## Example
 #
@@ -84,9 +84,9 @@ pub class Listener
   #
   # ## Errors
   #
-  # | Exception               | Condition                                                  |
+  # | Error                   | Condition                                                  |
   # | ----------------------- | ---------------------------------------------------------- |
-  # | `sys.NotConnectedError` | The listener is closed or has already returned its session |
+  # | [`sys.NotConnectedError`](sys.NotConnectedError) | The listener is closed or has already returned its session |
   pub def accept
     self
     # Network route that entering the context selects; see
@@ -108,7 +108,7 @@ pub class Listener
 # The block's result.
 #
 # The listener is closed and the socket unlinked when the block exits, whether
-# it returns, raises an error, or is cancelled. A `Vfs` returned by
+# it returns, throws an error, or is cancelled. A `Vfs` returned by
 # [`accept`](vfs.unix.Listener.accept) outlives the listener, so the block may
 # return it.
 #
@@ -117,7 +117,7 @@ pub class Listener
 # Nothing has to report that the agent is ready, but something has to notice
 # when it never connects. Run the launcher and the accepting side together, so
 # that a launcher failure cancels the wait, and a launcher that exits without
-# the agent connecting raises an error of its own:
+# the agent connecting throws an error of its own:
 #
 # ```
 # vfs.unix.listen $socket :key do |listener|
@@ -169,10 +169,10 @@ do -> R
 #
 # ## Errors
 #
-# | Exception                | Condition                        |
+# | Error                    | Condition                        |
 # | ------------------------ | -------------------------------- |
-# | `sys.AddrInUseError`     | Something already exists at path |
-# | `sys.InvalidInputError`  | The key is shorter than 16 bytes |
+# | [`sys.AddrInUseError`](sys.AddrInUseError)     | Something already exists at path |
+# | [`sys.InvalidInputError`](sys.InvalidInputError)  | The key is shorter than 16 bytes |
 #
 # ## Example
 #

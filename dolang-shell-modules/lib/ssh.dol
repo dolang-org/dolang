@@ -27,7 +27,7 @@ pub import _ssh: {Session, @HostKeyPolicy, @Options}
 #
 # ## Errors
 #
-# | Exception                      | Condition                                 |
+# | Error                          | Condition                                 |
 # | ------------------------------ | ----------------------------------------- |
 # | [`proc.Error`](proc.Error)     | SSH exits unsuccessfully                  |
 # | [`sys.Error`](sys.Error)       | SSH or the remote VFS cannot be contacted |

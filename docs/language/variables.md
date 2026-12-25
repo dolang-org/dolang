@@ -26,6 +26,22 @@ It can also be a complete command statement:
 let response = http.get https://google.com
 ```
 
+At module top level, `pub let` exports the binding (see
+[Exporting with `pub`](modules.md#exporting-with-pub)).
+
+`let` also supports destructuring patterns and an optional diverging `else`
+branch when a pattern fails to match:
+
+```
+let first second = [1, 2]
+let :host :port = {host: "localhost", port: 8080}
+
+let key value = pair.split "="
+else throw std.ValueError "expected KEY=VALUE"
+```
+
+See [Patterns](patterns.md) for the full set of destructuring forms.
+
 ## Assignment
 
 Reassign an existing variable with `=`:

@@ -56,16 +56,16 @@ A generic protocol's arguments are inferred from the members: a class whose
 
 A protocol's members may name the protocol itself, directly or through another
 protocol. Conformance checking of such recursive protocols must eventually
-"bottom" out in the manner of recursive aliases.
+bottom out in the manner of recursive aliases.
 
 A protocol that names no runtime superclass, and whose public members are all
 ones every value has, such as `(str)` and `(hash)`, would admit every possible
-value. The compiler issues a warning in this case. One with no public members
+value. The checker issues a warning in this case. One with no public members
 at all is treated as an intentional marker protocol and does not generate a
 warning; a class must explicitly claim it to conform to it.
 
 The standard protocols are summarized under [Standard
-Types](./standard.md#protocols).
+Types](standard.md#protocols).
 
 ## Protocol Claims
 
@@ -102,16 +102,17 @@ is indexed both by integers and by ranges:
 pub @class Seq[T]: Index[T] Index[{*(Range[Int]): Seq[T]}]
 ```
 
-Such a protocol isn't an ancestor of the declaration naming it: a value is below
-it by its members. A generic class reached more than once is reached as its
-first instance, which must be below the others.
+A generic protocol repeated this way isn't a nominal ancestor of the
+declaration: a value fits it structurally through its members. A generic class
+reached more than once is inherited at its first instantiation, which must fit
+every other instantiation.
 
 ## Receiver Binders
 
-A method may take its receiver through a binder bounded by its class, or by a
-supertype of it. An override, or a method meeting a protocol's, may bound that
-binder by its own class instead, provided the binder appears elsewhere in the
-signature only in positive positions, such as the result:
+A method may type its receiver with a binder bounded by its class or a
+supertype. An override (or a method implementing a protocol) may tighten that
+bound to its own class, provided the binder appears elsewhere in the signature
+only in covariant (output) positions, such as the return type:
 
 ```
 class Base
@@ -132,7 +133,7 @@ narrowed the same way inside `Type`, as in `cls @ Type[X]`.
 Every class is disjoint unless it is decorated with the prelude's
 [`mixable`](std.mixable). A class can't inherit from two disjoint classes
 unless one of the two inherits from the other. The checker reports such a
-class, and defining it raises a [`TypeError`](std.TypeError) in unchecked code
+class, and defining it throws a [`TypeError`](std.TypeError) in unchecked code
 too.
 
 ```
@@ -150,7 +151,7 @@ class Tile: Square Image   # error: unrelated disjoint classes `Square` and `Ima
 
 Diamond inheritance is allowed when every class in its middle is mixable.
 Classes whose nearest disjoint superclasses are unrelated have no instances in
-common, so a [type test](./checking.md#narrowing) for one can narrow the other
+common, so a [type test](checking.md#narrowing) for one can narrow the other
 out of a union.
 
 A [final](../language/classes.md#final-classes) class has no subclasses, so the
@@ -373,14 +374,17 @@ measure $Shape
 measure $Circle
 ```
 
-A `Type[Shape]` may hold a subclass's object, so it neither constructs through
-`(init)` nor reaches static members, which subclasses don't inherit. Only a
-`Meta[Shape]`, such as the name `Shape`, does both, including when it's passed
-where a function is expected. A `Type[Shape]` can be called only through a
-`#[class]` `(call)` method. A class method's unannotated first parameter is
-`Type` of its class. The argument of `Meta` must be a class. A generic class's
-object fits each of its applications, so `Array` is a `Meta[Array[Int]]`, which
-constructs an `Array[Int]`.
+Because a `Type[Shape]` may hold a subclass's object, it cannot construct
+instances through `(init)` (subclasses may have different signatures) and cannot
+reach static members (which subclasses do not inherit). A `Type[Shape]` can only
+be called if `Shape` defines a `#[class]` `(call)` method. A class method's
+unannotated first parameter has type `Type` of its class.
+
+By contrast, `Meta[Shape]` is the exact class object `Shape`: it exposes static
+members and supports construction — including when passed where a function is
+expected. The argument to `Meta` must be a class. A generic class's object fits
+each of its applications, so `Array` fits `Meta[Array[Int]]` and constructs an
+`Array[Int]`.
 
 A class object conforms to a protocol by the members it's accessed with: its
 class's class-level members, its static members if it's a `Meta`, and then

@@ -61,7 +61,7 @@ func
 ## Vertical Data
 
 `$` followed by an indented block builds an array, a `Dict` or a
-[`Record`](./data-structures.md#records-record). Positional items alone make an
+[`Record`](data-structures.md#records-record). Positional items alone make an
 array, keys alone a `Dict`, and both together a `Record`:
 
 ```playground
@@ -194,9 +194,9 @@ assert_eq $pairs [1, 10, 2, 20]
 
 ## `match` in Vertical Layout
 
-A [`match`](./patterns.md#match) adds the items of the first arm that matches,
+A [`match`](patterns.md#match) adds the items of the first arm that matches,
 or none. An arm's names are in scope for its items. As with other forms,
-inline bin-packed items may be followed in contexts that allow them:
+inline bin-packed items may follow `=>` in contexts that allow them:
 
 ```playground
 #> import test:
@@ -230,5 +230,5 @@ assert_eq $all [1, 2, 3, 4, 5, 6]
 ```
 
 A block of spreads alone makes an array; a `Dict` or `Record` needs at least
-one written key. See [Spreading](./data-structures.md#spreading) for what each
+one written key. See [Spreading](data-structures.md#spreading) for what each
 kind of value contributes.

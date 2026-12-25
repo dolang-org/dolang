@@ -1,4 +1,3 @@
-#
 # Concurrency primitives.
 #
 # Every strand has a current input, which it reads values from, and a current
@@ -99,7 +98,7 @@ pub class Key[T]
     ...
 
   # Runs `block` with a temporary value for this key in the calling strand.
-  # Restores the previous binding when the block returns or raises. Child
+  # Restores the previous binding when the block returns or throws. Child
   # strands created inside the block inherit the temporary value.
   #
   # ## Example
@@ -133,7 +132,7 @@ pub class Key[T]
 # `Lazy` while another strand runs `block` waits for it to finish. The `Lazy`
 # drops `block` once it starts, along with what it captured.
 #
-# If `block` raises, every later call raises the same error, including from
+# If `block` throws, every later call throws the same error, including from
 # strands that were waiting for it, and `block` doesn't run again. Only the
 # first call's error has a backtrace through `block`. Cancellation of the
 # strand running `block` is such an error.
@@ -150,9 +149,9 @@ pub class Lazy[T]: Func
   #
   # ## Errors
   #
-  # | Exception | Condition |
+  # | Error     | Condition |
   # | --- | --- |
-  # | the error `block` raised | `block` raised, on this call or an earlier one |
+  # | the error `block` threw | `block` threw, on this call or an earlier one |
   # | [`DeadlockError`](std.DeadlockError) | `block` is running on the calling strand, or on a scoped parent of it, as in a [`fork`](strand.fork) inside `block` |
   pub def (call) self -> T
     ...
@@ -162,7 +161,7 @@ pub class Lazy[T]: Func
   #
   # ## Errors
   #
-  # The error `block` raised, if it raised.
+  # The error `block` threw, if it threw.
   pub def get[D = nil]
     self
     # Given if the value isn't ready.
@@ -174,7 +173,7 @@ pub class Lazy[T]: Func
 
   # How far computing the value has gone: `:PENDING:` before the first call,
   # `:RUNNING:` while `block` runs, `:DONE:` once it has returned and
-  # `:ERROR:` once it has raised.
+  # `:ERROR:` once it has thrown.
   #[getter]
   pub def state self -> (:PENDING: | :RUNNING: | :DONE: | :ERROR:)
     ...
@@ -183,7 +182,7 @@ pub class Lazy[T]: Func
 #
 # [`Mutex.with`](strand.Mutex.with) passes one to its block. The guard is live
 # until the block exits or [`release`](strand.Lock.release) is called; using a
-# dead guard raises [`StateError`](std.StateError). A live guard works from any
+# dead guard throws [`StateError`](std.StateError). A live guard works from any
 # strand.
 pub class Lock[T]
   # Gets or sets the protected value.
@@ -213,7 +212,7 @@ pub class Lock[T]
   # `predicate` must depend only on the value: it can't suspend, and it runs
   # with no input and its output discarded.
   #
-  # A strand canceled while waiting takes the lock again before it raises, so
+  # A strand canceled while waiting takes the lock again before it throws, so
   # cleanup around the call runs with the lock held.
   #
   # ## Example
@@ -250,13 +249,13 @@ pub class Lock[T]
 # echo (total.with do |g| g.value)
 # ```
 #
-# Strands take the lock in the order they asked for it. A block that raises or
+# Strands take the lock in the order they asked for it. A block that throws or
 # is canceled releases the lock and leaves the value as it was at that point;
 # restore invariants with `try`/`finally`. Bound a wait with
 # [`time.timeout`](time.timeout).
 #
 # A strand that is aborted (as by `shell.exit`) while holding a lock poisons the mutex
-# since its cleanup may have been cut short: every later attempt to take the lock raises
+# since its cleanup may have been cut short: every later attempt to take the lock throws
 # [`StateError`](std.StateError).
 pub class Mutex[T]
   # Creates a mutex guarding `value`.
@@ -333,7 +332,7 @@ pub class ReadLock[T]
 # with `for` or `next()`.
 #
 # Receivers are returned by [`channel`](strand.channel). Once the channel is
-# closed and drained, `next()` raises `IterStop`; a sender error is re-raised after any
+# closed and drained, `next()` throws `IterStop`; a sender error is rethrown after any
 # buffered values are drained.
 pub class Receiver[T]: std.Iter[T]
   # Closes the receiver. This prevents any more values from being sent and
@@ -350,7 +349,7 @@ pub class Receiver[T]: std.Iter[T]
 pub class Resource
   # Creates a resource with `count` concurrent reservations.
   #
-  # Raises [`ValueError`](std.ValueError) if `count` is zero.
+  # Throws [`ValueError`](std.ValueError) if `count` is zero.
   pub def (init)
     self
     # Maximum number of concurrent reservations.
@@ -406,8 +405,8 @@ pub class Resource
 pub class Scope[T]: std.Iter[Task[T]]
   # Starts a strand and returns its task.
   #
-  # An error the function raises is kept in the task, and
-  # [`join`](strand.Task.join) re-raises it. The scope re-raises it on exit if
+  # An error the function throws is kept in the task, and
+  # [`join`](strand.Task.join) rethrows it. The scope rethrows it on exit if
   # the task was never joined and never yielded by the handle.
   #
   # ## Errors
@@ -422,8 +421,8 @@ pub class Scope[T]: std.Iter[Task[T]]
 
   # Starts a strand that has no task.
   #
-  # An error the function raises cancels the strand running the scope's block,
-  # and the scope raises it, as [`fork`](strand.fork) does. The handle never
+  # An error the function throws cancels the strand running the scope's block,
+  # and the scope throws it, as [`fork`](strand.fork) does. The handle never
   # yields the strand.
   #
   # ## Errors
@@ -442,9 +441,9 @@ pub class Scope[T]: std.Iter[Task[T]]
   # their channels, as [`join`](strand.Stream.join) does. To let streams that use
   # each other finish, [`wait`](strand.Scope.wait) for them in the block.
   #
-  # An error the function raises is kept in the stream. The scope re-raises it on
+  # An error the function throws is kept in the stream. The scope rethrows it on
   # exit if the stream was never joined and never yielded by the handle, and its
-  # iterator never raised the error. It doesn't re-raise `std.IterStop` or
+  # iterator never thrown the error. It doesn't rethrow `std.IterStop` or
   # `std.SinkStop`.
   #
   # ## Errors
@@ -489,9 +488,9 @@ pub class Scope[T]: std.Iter[Task[T]]
 # become a write lock: release it, take the write lock, and check the value
 # again.
 #
-# Taking the lock raises [`DeadlockError`](std.DeadlockError) where
+# Taking the lock throws [`DeadlockError`](std.DeadlockError) where
 # [`Mutex.with`](strand.Mutex.with) does, including a second read by a strand
-# that already holds a read lock. A block that raises or is canceled releases
+# that already holds a read lock. A block that throws or is canceled releases
 # the lock, and an aborted one poisons it, as for a [`Mutex`](strand.Mutex).
 pub class RwLock[T]
   # Creates a lock guarding `value`.
@@ -546,7 +545,7 @@ pub class Sender[T]: std.Sink[T]
   #
   # ## Errors
   #
-  # | Exception                            | Condition                          |
+  # | Error                                | Condition                          |
   # | ------------------------------------ | ---------------------------------- |
   # | [`StateError`](std.StateError)       | The sender is closed               |
   # | [`SinkStop`](std.SinkStop)           | The receiver is closed             |
@@ -559,8 +558,8 @@ pub class Sender[T]: std.Sink[T]
 
   # Closes the sender, signaling the end of values to the receiver.
   #
-  # Later sends raise [`StateError`](std.StateError). The receiver stops after
-  # it drains any buffered values; if `error` is given, it raises `error`
+  # Later sends throw [`StateError`](std.StateError). The receiver stops after
+  # it drains any buffered values; if `error` is given, it throws `error`
   # instead of stopping.
   #
   # ## Example
@@ -571,7 +570,7 @@ pub class Sender[T]: std.Sink[T]
   # ```
   pub def close
     self
-    # Error for the receiver to raise.
+    # Error for the receiver to throw.
     error @ Value = ...
     # Backtrace to report with `error`.
     :backtrace @ Backtrace = ...
@@ -599,9 +598,9 @@ pub class Strand
 
   # Cancels the strand.
   #
-  # The strand raises [`CanceledError`](std.CanceledError) at once if it is
+  # The strand throws [`CanceledError`](std.CanceledError) at once if it is
   # suspended, and otherwise the next time it suspends or periodically yields.
-  # Cancellation is permanent: each later attempt to suspend raises it again. The strands of one
+  # Cancellation is permanent: each later attempt to suspend throws it again. The strands of one
   # [`fork`](strand.fork) or [`pipeline`](strand.pipeline) share cancellation,
   # so canceling one cancels the others; the parent sees the error when it joins
   # them.
@@ -653,32 +652,32 @@ pub class Task[R]: Strand
 
   # Waits until the strand completes and returns its result.
   #
-  # If the strand exited with an error, re-raises it.
+  # If the strand exited with an error, rethrows it.
   pub def join self -> R
     ...
 
   # Waits until the strand completes, without returning its result or
-  # re-raising its error as [`join`](strand.Task.join) does.
+  # rethrowing its error as [`join`](strand.Task.join) does.
   pub def wait self
     ...
 
 # A [`Task`](strand.Task) with channel-backed input and output, created by
 # [`stream`](strand.stream) or [`Scope.stream`](strand.Scope.stream).
 #
-# Its iterator re-raises a strand error after draining output; its sink reports
+# Its iterator rethrows a strand error after draining output; its sink reports
 # ordinary shutdown after input closes.
 pub class Stream[R, I, O]: Task[R] Iterable[I] Sinkable[O] @Spread[I]
   # Closes both channels, then waits for the strand to complete and returns its
   # result.
   #
-  # If the strand exited with an error, re-raises it. Closing the channels first
+  # If the strand exited with an error, rethrows it. Closing the channels first
   # keeps the wait from deadlocking on a strand that is waiting for more input or
   # for its output to be read.
   pub def join self -> R
     ...
 
   # Waits for the strand to complete. Unlike [`join`](strand.Stream.join), this
-  # does not close the channels, return the strand's result, or re-raise its
+  # does not close the channels, return the strand's result, or rethrow its
   # error.
   pub def wait self
     ...
@@ -714,11 +713,11 @@ pub @class StreamIter[T]: std.Iter[T]
 pub @class StreamSink[T]: std.Sink[T]
   # Closes the strand's input, signaling end of input to the strand.
   #
-  # If an error is given, the strand re-raises it after draining any buffered
+  # If an error is given, the strand rethrows it after draining any buffered
   # values.
   pub def close
     self
-    # Error for the strand to raise.
+    # Error for the strand to throw.
     error @ Value = ...
     # Backtrace to report with `error`.
     :backtrace @ Backtrace = ...
@@ -1024,7 +1023,7 @@ pub def put[T] value@T >BaseSink[T]
 # [`Sink.prelocked`](std.Sink.prelocked), so strands started inside `block`,
 # which share them, take turns calling `next` and `put`.
 #
-# The previous input and output are restored when `block` returns or raises.
+# The previous input and output are restored when `block` returns or throws.
 #
 # ## Example
 #
@@ -1078,8 +1077,8 @@ pub def redirect ...args
 # with [`input`](strand.input) or [`output`](strand.output) exactly. Strands
 # started inside `block` share the values as they are.
 #
-# The previous input and output are restored when `block` returns or raises.
-# Omitted channels are unchanged.
+# The previous input and output are restored when `block` returns or throws.
+# Whichever of `input:` or `output:` is omitted is left unchanged.
 #
 # ## Example
 #
@@ -1132,7 +1131,7 @@ pub def with_io ...args
 #   task.join()
 # ```
 #
-# If the block raises, the other strands are canceled, and `scope` raises the
+# If the block throws, the other strands are canceled, and `scope` throws the
 # error after they complete.
 pub def scope[T, R]
   # Block to run with the handle.
@@ -1161,9 +1160,9 @@ pub def stream[R, I, O]
 do -> Stream[R, O, I]
   ...
 
-# Raises a value as an exception.
+# Throws a value as an exception.
 pub def throw
-  # Value to raise.
+  # Value to throw.
   value @ Value
   # Backtrace to report instead of the current strand's calls.
   :backtrace @ Backtrace = ...

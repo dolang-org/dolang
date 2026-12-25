@@ -1,7 +1,7 @@
 # SSH Remoting
 
 The `ssh` module runs a block on another host through a remote
-[VFS context](./vfs.md). Filesystem access, external programs,
+[VFS context](vfs.md). Filesystem access, external programs,
 environment, working directory, system information, and security queries use
 the remote host for the duration of the block.
 
@@ -36,7 +36,7 @@ standard error.
 must pass through or interpret those trailing `dolang-vfs` arguments.
 
 When the block returns, throws, or is canceled, `ssh.with` stops the VFS and
-waits for the SSH stream to finish. Connection failure raises an error and
+waits for the SSH stream to finish. Connection failure throws an error and
 invalidates files and other handles opened through that session. Prefer
 `ssh.with` to constructing a stream-backed `Vfs` manually.
 
@@ -68,26 +68,15 @@ once. Both also take `network:`, which selects the
 ## Connection Options
 
 `ssh.with` and `ssh.session` accept the common options needed for unattended
-automation, listed in [`ssh.Options`](ssh.Options):
-
-- `user:` and `port:` select the SSH account and server port.
-- `identity:` may be repeated; `identities_only:` restricts authentication to
-  the configured identities.
-- `jump:` may be repeated to form a proxy-jump chain.
-- `forward_agent:` enables authentication-agent forwarding. It is disabled by
-  default.
-- `connect_timeout:`, `keepalive_interval:`, and `keepalive_count:` control
-  connection failure detection.
-- `batch:` disables interactive SSH prompts.
-- `host_key:` accepts `:DEFAULT:`, `:STRICT:`, or `:ACCEPT_NEW:`.
-- `known_hosts:` selects a known-hosts file instead of the user's default.
-- `command:` replaces the remote VFS command when it is installed elsewhere.
-- `login_env:` controls the [login environment](#login-environment) import.
+automation — including `user:`, `port:`, `identity:`, `identities_only:`,
+`jump:`, `forward_agent:`, `connect_timeout:`, `keepalive_interval:`,
+`keepalive_count:`, `batch:`, `host_key:`, `known_hosts:`, `command:`, and
+`login_env:`. See [`ssh.Options`](ssh.Options) for the complete reference.
 
 SSH configuration continues to supply settings not represented by these
-options. Use `:STRICT:` for hosts whose keys have already been provisioned;
-`:ACCEPT_NEW:` trusts a host on first use but still rejects a changed key.
-The default policy is the user's normal SSH host-key policy.
+options. Use `host_key: :STRICT:` for hosts whose keys have already been
+provisioned; `:ACCEPT_NEW:` trusts a host on first use but still rejects a
+changed key. The default policy is the user's normal SSH host-key policy.
 
 Authentication is delegated to the user's `ssh` executable, configuration,
 agent, and credential providers. Do does not replace or weaken that setup.
@@ -167,37 +156,20 @@ operations available to that identity.
 ## Running a Script over SSH
 
 The bundled `ssh` entrypoint loads a local script, bytecode, or
-[bundle](./index.md#script-bundles) and runs it with an SSH VFS context:
+[bundle](index.md#script-bundles) and runs it with an SSH VFS context:
 
-```
+```bash
 dolang -m ssh --batch --user builder build.example.com build.dol release
 ```
 
-The destination and script follow the SSH options. Every argument after the
-script path is passed through unchanged, including arguments beginning with
-`-`. Inside the target script, `shell.program` is the script path and
-`shell.args` contains only those trailing arguments.
+The destination and script follow the SSH options. Trailing arguments, `-m`,
+REPL fallback, entrypoint chaining, and `--cd`/`--env`/`--unset-env` follow the
+standard [VFS entrypoint conventions](vfs.md#vfs-entrypoints):
 
-`-m` runs a bundled entrypoint over the connection instead of a local script,
-using the same `-m NAME` spelling as the top-level command line:
-
-```
+```bash
 dolang -m ssh --batch build.example.com -m test tests/
-```
-
-The entrypoint sees its own name as `shell.program`, so it behaves as it would
-when run directly. With no target, the REPL starts on the remote host.
-
-Entrypoints that run a target in another context chain, and the script is still
-read locally. This runs `build.dol` with administrator privileges on the remote
-host:
-
-```
 dolang -m ssh build.example.com -m admin build.dol
 ```
-
-The `admin`, [`wsl`](./wsl.md#running-a-script-across-wsl), `docker` and
-`podman` entrypoints work the same way.
 
 The entrypoint accepts the [connection options](#connection-options) using
 hyphenated command-line names, such as `--identity`, `--jump`,
@@ -206,24 +178,12 @@ hosts preserve their order.
 
 Use `--command` with a shell-quoted string to replace the remote VFS launcher:
 
-```
+```bash
 dolang -m ssh --command "sudo -n /opt/dolang-vfs" host script.dol
 ```
 
 The string is split into arguments locally; it is not run through a remote
-shell. `--cd` selects the initial remote directory. Remote environment
-overrides may be repeated:
-
-```
-dolang -m ssh \
-  --env MODE=release \
-  --env HOME \
-  --unset-env DEBUG \
-  host script.dol
-```
-
-`NAME=VALUE` sets a value, while a bare `NAME` inherits its local value.
-`--unset-env` takes precedence when the same name is also passed with `--env`.
-`--no-login-env` skips the [login environment](#login-environment) import, and
-`--login-shell` names the shell to import it from. Run `dolang -m ssh --help`
-for the complete option list.
+shell. `--unset-env` takes precedence when the same name is also passed with
+`--env`. `--no-login-env` skips the [login environment](#login-environment)
+import, and `--login-shell` names the shell to import it from. Run
+`dolang -m ssh --help` for the complete option list.

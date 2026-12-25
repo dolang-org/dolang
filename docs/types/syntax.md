@@ -1,35 +1,35 @@
 # Type Syntax
 
 An annotation or return type is a compact type expression which admits only
-dotted type names, application of generic arguments; whitespace terminates the
+dotted type names and generic type application; whitespace terminates the
 type expression. More complex type expressions require delimiters for grouping.
 This applies *even inside an expression's delimiters*: in `(do
 |x @ Int| -> Array[Int] [x])`, the space after `Array[Int]` ends the type and
 begins the lambda body. Within a type's own `()`, `[]`, and `{}`, whitespace is
 insignificant.
 
-| Syntax                                | Meaning                    |
-| ------------------------------------- | -------------------------- |
-| `Str`, `time.Duration`                | Named type                 |
-| `:SYM:`, `"str"`, `42`, `true`, `nil` | Constant                   |
-| `Array[Int]`                          | Apply generic arguments    |
-| `(Str | Path)`                        | Union                      |
-| `(Int, Str)`, `(name: Str, Int)`      | Tuple or `Pack`            |
-| `{name: Str, ?port: Int}`             | [Schema](./schemas.md)     |
-| `((Int, ?Int) -> Int)`                | [Function](./functions.md) |
+| Syntax                                | Meaning                  |
+| ------------------------------------- | ------------------------ |
+| `Str`, `time.Duration`                | Named type               |
+| `:SYM:`, `"str"`, `42`, `true`, `nil` | Constant                 |
+| `Array[Int]`                          | Apply generic arguments  |
+| `(Str | Path)`                        | Union                    |
+| `(Int, Str)`, `(name: Str, Int)`      | Tuple or `Pack`          |
+| `{name: Str, ?port: Int}`             | [Schema](schemas.md)     |
+| `((Int, ?Int) -> Int)`                | [Function](functions.md) |
 
 ## Names
 
 A name is an identifier, or a `.`-separated name such as `time.Duration`.
 
-A name may refers to a [binder](./generics.md), or to what the same identifier
+A name may refer to a [binder](generics.md), or to what the same identifier
 would refer to as a variable where the type is written. A `class`, protocol,
 alias, or import can be named anywhere in its block; any other binding must come
 before the type. A dotted name must begin with an import.
 
 The compiler does not consider types when it warns about unused variables, so a
 binding named only in types is still reported as unused unless its name begins
-with `_`. A [checker-only import](./aliases.md#checker-only-imports) can be
+with `_`. A [checker-only import](aliases.md#checker-only-imports) can be
 used to avoid binding a runtime variable.
 
 ## Constants
@@ -58,12 +58,12 @@ As in a call, `:Name` is short for `Name: Name`:
 class Keyed[T, :Key = Int]
   pub field key @ Key = nil
 
-def key_of[:Key] x @ Keyed[Str, :Key] -> K
+def key_of[:Key] x @ Keyed[Str, :Key] -> Key
   x.key
 ```
 
 Arguments are the items of a schema, so they take
-[quantifiers](./schemas.md#type-arguments) and include schemas with `...`, as
+[quantifiers](schemas.md#type-arguments) and include schemas with `...`, as
 in `Tuple[*Str]` and `Record[Int, ...Fields]`.
 
 ## Unions
@@ -80,7 +80,7 @@ let target @ (
 ```
 
 A value fits a union when it fits one of the members; see
-[Unions](./checking.md#unions) for how the checker decides.
+[Unions](checking.md#unions) for how the checker decides.
 
 ## Collections
 
@@ -94,7 +94,7 @@ standard class:
 
 Other collection types name their class. A parameter that only reads should name
 a less specific type than `Array[T]` or `Dict[S]`, such as `Seq[T]`,
-`Iterable[T]`, or `BaseDict[S]`; see [Standard Types](./standard.md).
+`Iterable[T]`, or `BaseDict[S]`; see [Standard Types](standard.md).
 
 ```
 let pair @ (Int, Str) = (1, "a")
@@ -119,7 +119,7 @@ a quantifier or trailing comma is merely a grouping.
 | `(Int, **)` | A `Pack`            |
 
 In parentheses, `**V`, `**`, and `...` admit only symbol keys; see [Keys by
-Delimiter](./schemas.md#keys-by-delimiter).
+Delimiter](schemas.md#keys-by-delimiter).
 
 An inclusion `...S` never makes a form a `Pack`. In a tuple, including a schema
 that may admit keyed items is an error; write `Pack[...S]` instead. For a

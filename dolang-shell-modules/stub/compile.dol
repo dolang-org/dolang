@@ -60,7 +60,7 @@ pub @let Prelude = $
 # bytecode.
 #
 # A running [`check`](compile.check) holds its units until it finishes. Using a
-# unit meanwhile, or adding it to another check, raises
+# unit meanwhile, or adding it to another check, throws
 # [`ConflictError`](std.ConflictError).
 #
 # ## Example
@@ -93,10 +93,10 @@ pub class Unit
   #
   # ## Errors
   #
-  # | Exception        | Condition                                          |
+  # | Error            | Condition                                          |
   # | ---------------- | -------------------------------------------------- |
-  # | `std.ValueError` | The unit was compiled without `typecheck: true` or `document: true`, or failed to compile |
-  # | `std.StateError` | The unit was emitted                               |
+  # | [`std.ValueError`](std.ValueError) | The unit was compiled without `typecheck: true` or `document: true`, or failed to compile |
+  # | [`std.StateError`](std.StateError) | The unit was emitted                               |
   #[getter]
   pub def imports self -> Seq[Str]
     ...
@@ -155,7 +155,7 @@ pub class Unit
   #
   # ## Errors
   #
-  # Raises `std.StateError` if the unit was emitted.
+  # Throws `std.StateError` if the unit was emitted.
   #
   # ## Example
   #
@@ -179,7 +179,7 @@ pub class Unit
   #
   # ## Errors
   #
-  # Raises `std.StateError` if the unit was emitted.
+  # Throws `std.StateError` if the unit was emitted.
   pub def byte_range
     self
     # A span of this unit.
@@ -191,7 +191,7 @@ pub class Unit
   #
   # ## Errors
   #
-  # Raises `std.StateError` if the unit was emitted.
+  # Throws `std.StateError` if the unit was emitted.
   pub def end
     self
     # A span of this unit.
@@ -203,10 +203,10 @@ pub class Unit
   #
   # ## Errors
   #
-  # | Exception          | Condition                                          |
+  # | Error              | Condition                                          |
   # | ------------------ | -------------------------------------------------- |
-  # | `std.CompileError` | Compilation failed                                 |
-  # | `std.StateError`   | The unit, its node iterators, or its nodes are used after emission |
+  # | [`std.CompileError`](std.CompileError) | Compilation failed                                 |
+  # | [`std.StateError`](std.StateError)   | The unit, its node iterators, or its nodes are used after emission |
   @def emit self -> Bin
 
   # Consumes the unit and writes its bytecode to `output`, which stays open.
@@ -214,11 +214,11 @@ pub class Unit
   #
   # ## Errors
   #
-  # | Exception          | Condition                                          |
+  # | Error              | Condition                                          |
   # | ------------------ | -------------------------------------------------- |
-  # | `std.CompileError` | Compilation failed                                 |
-  # | `std.StateError`   | The unit, its node iterators, or its nodes are used after emission |
-  # | `std.ValueError`   | `output` is not writable                           |
+  # | [`std.CompileError`](std.CompileError) | Compilation failed                                 |
+  # | [`std.StateError`](std.StateError)   | The unit, its node iterators, or its nodes are used after emission |
+  # | [`std.ValueError`](std.ValueError)   | `output` is not writable                           |
   @def emit
     self
     # Where to write the bytecode.
@@ -248,11 +248,11 @@ pub class Typelib
   #
   # ## Errors
   #
-  # | Exception          | Condition                                            |
+  # | Error              | Condition                                            |
   # | ------------------ | ---------------------------------------------------- |
-  # | `std.DataError`    | `bytes` is malformed, or from another version of Do  |
-  # | `std.TypeError`    | `bytes` is neither a `Bin` nor an `Io`               |
-  # | `std.ValueError`   | `bytes` is not readable                              |
+  # | [`std.DataError`](std.DataError)    | `bytes` is malformed, or from another version of Do  |
+  # | [`std.TypeError`](std.TypeError)    | `bytes` is neither a `Bin` nor an `Io`               |
+  # | [`std.ValueError`](std.ValueError)   | `bytes` is not readable                              |
   pub def (init)
     self
     # Bytes from [`Checked.typelib`](compile.Checked.typelib), or a stream of
@@ -1142,10 +1142,10 @@ pub class Pos
 #
 # ## Errors
 #
-# | Exception          | Condition                                            |
+# | Error              | Condition                                            |
 # | ------------------ | ---------------------------------------------------- |
-# | `std.TypeError`    | `source` is neither a `Str` nor an `Io`              |
-# | `std.ValueError`   | `prelude` is malformed, or `source` is not readable or not UTF-8 |
+# | [`std.TypeError`](std.TypeError)    | `source` is neither a `Str` nor an `Io`              |
+# | [`std.ValueError`](std.ValueError)   | `prelude` is malformed, or `source` is not readable or not UTF-8 |
 #
 # ## Example
 #
@@ -1237,12 +1237,12 @@ do -> Unit
 #
 # ## Errors
 #
-# | Exception          | Condition                                           |
+# | Error              | Condition                                           |
 # | ------------------ | --------------------------------------------------- |
-# | `ValueError`       | A unit was compiled without `typecheck: true`       |
-# | `ValueError`       | Two units are compiled as the same module           |
-# | `StateError`       | A unit was emitted                                  |
-# | `ConflictError`    | A unit is given twice, or another check holds it    |
+# | [`ValueError`](std.ValueError)       | A unit was compiled without `typecheck: true`       |
+# | [`ValueError`](std.ValueError)       | Two units are compiled as the same module           |
+# | [`StateError`](std.StateError)       | A unit was emitted                                  |
+# | [`ConflictError`](std.ConflictError)    | A unit is given twice, or another check holds it    |
 #
 # ## Example
 #
@@ -1307,11 +1307,11 @@ pub class Check
   #
   # ## Errors
   #
-  # | Exception           | Condition                                                                       |
+  # | Error               | Condition                                                                       |
   # | ------------------- | ------------------------------------------------------------------------------- |
-  # | `std.ValueError`    | `input` was compiled without `typecheck: true`, or its module was already added |
-  # | `std.StateError`    | `input` was emitted                                                             |
-  # | `std.ConflictError` | A check holds `input`                                                           |
+  # | [`std.ValueError`](std.ValueError)    | `input` was compiled without `typecheck: true`, or its module was already added |
+  # | [`std.StateError`](std.StateError)    | `input` was emitted                                                             |
+  # | [`std.ConflictError`](std.ConflictError) | A check holds `input`                                                           |
   pub def add
     self
     input @ (Unit | Typelib)
@@ -1329,10 +1329,10 @@ pub class Check
   #
   # ## Errors
   #
-  # | Exception           | Condition                                        |
+  # | Error               | Condition                                        |
   # | ------------------- | ------------------------------------------------ |
-  # | `std.StateError`    | A unit was emitted after it was added            |
-  # | `std.ConflictError` | A unit is added twice, or another check holds it |
+  # | [`std.StateError`](std.StateError)    | A unit was emitted after it was added            |
+  # | [`std.ConflictError`](std.ConflictError) | A unit is added twice, or another check holds it |
   pub def run self -> Checked
     ...
 
@@ -1352,10 +1352,10 @@ pub class Checked
   #
   # ## Errors
   #
-  # | Exception          | Condition                                                   |
+  # | Error              | Condition                                                   |
   # | ------------------ | ----------------------------------------------------------- |
-  # | `std.ValueError`   | The check wasn't given `typelibs: true`, or `unit` wasn't checked |
-  # | `std.CompileError` | `unit` is a typelib or not a module, imports a module that wasn't checked with it, or has a private declaration in its public interface; a module that is or imports `strand` also needs `proc` |
+  # | [`std.ValueError`](std.ValueError)   | The check wasn't given `typelibs: true`, or `unit` wasn't checked |
+  # | [`std.CompileError`](std.CompileError) | `unit` is a typelib or not a module, imports a module that wasn't checked with it, or has a private declaration in its public interface; a module that is or imports `strand` also needs `proc` |
   @def typelib
     self
     # A unit added to the check.
@@ -1367,10 +1367,10 @@ pub class Checked
   #
   # ## Errors
   #
-  # | Exception          | Condition                                                   |
+  # | Error              | Condition                                                   |
   # | ------------------ | ----------------------------------------------------------- |
-  # | `std.ValueError`   | The check wasn't given `typelibs: true`, `unit` wasn't checked, or `output` is not writable |
-  # | `std.CompileError` | `unit` is a typelib or not a module, imports a module that wasn't checked with it, or has a private declaration in its public interface; a module that is or imports `strand` also needs `proc` |
+  # | [`std.ValueError`](std.ValueError)   | The check wasn't given `typelibs: true`, `unit` wasn't checked, or `output` is not writable |
+  # | [`std.CompileError`](std.CompileError) | `unit` is a typelib or not a module, imports a module that wasn't checked with it, or has a private declaration in its public interface; a module that is or imports `strand` also needs `proc` |
   @def typelib
     self
     # A unit added to the check.

@@ -58,7 +58,7 @@ Several positions are compact expressions by default (no `$` needed):
 - The iteratee in `for`
 - The scrutinee in `bind`
 - The right-hand side of `let` and assignment
-- The value in `return`
+- The value in `return` and `throw`
 
 ## Types
 

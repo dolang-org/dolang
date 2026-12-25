@@ -1,8 +1,17 @@
 # XDG Base Directory Specification helpers.
 #
-# Returns `fs.Path` values for standard user directories, respecting environment
-# variable overrides per the
+# Returns [`fs.Path`](fs.Path) values for standard user and system directories,
+# respecting environment variable overrides per the
 # [XDG spec](https://specifications.freedesktop.org/basedir-spec/latest/).
+#
+# ## Example
+#
+# ```
+# import xdg
+#
+# let config = (xdg.config_home() / "myapp" / "config.toml")
+# let cache = (xdg.cache_home() / "myapp")
+# ```
 
 @check strict
 

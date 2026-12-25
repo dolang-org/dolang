@@ -347,7 +347,7 @@ assert_eq $seq[1].value $name
 assert_eq $seq.format() "hello    Alice!"
 ```
 
-A `Fmt` is never converted to text implicitly: `str` and `"$seq"` raise an
+A `Fmt` is never converted to text implicitly: `str` and `"$seq"` throw an
 error, so call [`format()`](std.Fmt.format) instead.
 
 `t|`, `t|-`, `t>` and `t>-` are the here string forms:
@@ -370,7 +370,7 @@ such as a SQL placeholder. Each becomes a [`FmtParam`](std.FmtParam) segment.
 add a format specification.
 
 [`format()`](std.Fmt.format) fills numbered holes from its positional arguments
-and named holes from its key arguments, and raises an error for a hole left
+and named holes from its key arguments, and throws an error for a hole left
 unfilled:
 
 ```playground

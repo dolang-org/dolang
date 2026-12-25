@@ -202,11 +202,11 @@ A script may also `return` from its top level, but a module may not.
 
 ### `throw`
 
-`throw` raises an error, which unwinds the call stack until a `try` catches
+`throw` signals an error and unwinds the call stack until a `try` catches
 it:
 
 ```
 throw std.ValueError "port out of range: $port"
 ```
 
-See [Error Handling](error-handling.md) for raising and catching errors.
+See [Error Handling](error-handling.md) for throwing and catching errors.

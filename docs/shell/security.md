@@ -20,7 +20,7 @@ echo "running as $(security.user_name())"
 [`security.unix.group_name`](security.unix.group_name),
 and [`security.unix.group_id`](security.unix.group_id)
 resolve accounts in the target's user and group databases. Calling these
-functions when the current VFS context does not target a Unix system raises
+functions when the current VFS context does not target a Unix system throws
 [`sys.UnsupportedError`](sys.UnsupportedError).
 
 ## Unix Identity
@@ -38,12 +38,24 @@ for gid = identity.groups
   echo "group $gid: $(group_name(gid))"
 ```
 
-## POSIX ACLs
+## Access Control Lists (ACLs)
 
-[`security.unix.Acl`](security.unix.Acl) is an immutable collection
-of [`security.unix.Ace`](security.unix.Ace) entries. The object model
-is available on every platform. Filesystem get and set operations are supported
-on Linux and FreeBSD.
+Each ACL submodule provides an immutable `Acl` collection of `Ace` entries.
+The object models can be constructed and inspected on any platform; reading
+and writing filesystem ACLs with [`fs.acl`](fs.acl) and
+[`fs.set_acl`](fs.set_acl) requires a matching VFS target:
+
+| Module                              | Format   | Target Support   |
+| ----------------------------------- | -------- | ---------------- |
+| [`security.unix`](security.unix)    | POSIX.1e | Linux, FreeBSD   |
+| [`security.nfs4`](security.nfs4)    | NFSv4    | FreeBSD          |
+| [`security.macos`](security.macos)  | macOS    | macOS            |
+
+### POSIX ACLs
+
+[`security.unix.Acl`](security.unix.Acl) and
+[`security.unix.Ace`](security.unix.Ace) represent POSIX.1e ACLs (the default
+format for `fs.acl`):
 
 ```
 import fs
@@ -65,23 +77,19 @@ let access = Acl $
 fs.set_acl config.ini $access
 ```
 
-Use [`fs.acl`](fs.acl) to read
-stored ACL metadata. It returns `nil` when no ACL is stored; it does not
-construct an ACL from file mode bits. Pass `nil` to
-[`fs.set_acl`](fs.set_acl) to
-remove the ACL. Set `default: true` to operate on a directory's inheritable
+[`fs.acl`](fs.acl) returns `nil` when no ACL is stored; it does not construct
+an ACL from file mode bits. Pass `nil` to [`fs.set_acl`](fs.set_acl) to remove
+the ACL, or set `default: true` to operate on a directory's inheritable
 default ACL.
 
 `Acl` validates the required base entries and requires a mask when named user
 or group entries are present. It preserves the supplied mask without
 recalculating it.
 
-## NFSv4 ACLs
+### NFSv4 ACLs
 
-[`security.nfs4.Acl`](security.nfs4.Acl) is an immutable collection
-of [`security.nfs4.Ace`](security.nfs4.Ace) entries. The object
-model is available on every platform. Filesystem get and set operations are
-supported on FreeBSD only.
+[`security.nfs4.Acl`](security.nfs4.Acl) and
+[`security.nfs4.Ace`](security.nfs4.Ace) represent NFSv4 ACLs on FreeBSD:
 
 ```
 import fs
@@ -97,24 +105,20 @@ let access = Acl $
 fs.set_acl config.ini $access
 ```
 
-Pass `kind: :NFS4:` to `fs.acl` to read an NFSv4 ACL instead of the default
-POSIX one; a built ACL supplies its format to `fs.set_acl`. Declarative ACE
-sequences require `kind: :NFS4:`. `default:
-true` is not valid with an NFSv4 ACL — inheritance is expressed through
-[`Ace`](security.nfs4.Ace) flags instead of a separate default-ACL
-object. Unlike a POSIX ACL, an NFSv4 ACL is a file's native security
-descriptor: it can be replaced with `fs.set_acl`, but FreeBSD provides no
-operation to remove it back to "none".
+Pass `kind: :NFS4:` to `fs.acl` to read an NFSv4 ACL; a built `Acl` supplies
+its format to `fs.set_acl`, while declarative ACE sequences require
+`kind: :NFS4:`. `default: true` is not valid with an NFSv4 ACL — inheritance
+is expressed through [`Ace`](security.nfs4.Ace) flags instead of a separate
+default-ACL object. Unlike a POSIX ACL, an NFSv4 ACL is a file's native
+security descriptor: it can be replaced with `fs.set_acl`, but FreeBSD
+provides no operation to remove it back to "none".
 
-## macOS ACLs
+### macOS ACLs
 
-[`security.macos.Acl`](security.macos.Acl) is an immutable
-collection of [`security.macos.Ace`](security.macos.Ace) entries.
-The object model is available on every platform. Filesystem get and set
-operations are supported on macOS only.
-
-Unlike NFSv4 or POSIX.1e ACL entries, macOS resolves every principal to a
-UUID before it reaches the file's ACL, so an `Ace`'s principal is a
+[`security.macos.Acl`](security.macos.Acl) and
+[`security.macos.Ace`](security.macos.Ace) represent macOS extended ACLs.
+Unlike NFSv4 or POSIX.1e entries, macOS resolves every principal to a UUID
+before it reaches the file's ACL, so an `Ace`'s principal is a
 [`uuid.Uuid`](uuid.Uuid) rather than a special-cased qualifier:
 
 ```
@@ -128,13 +132,11 @@ let access = Acl $
 fs.set_acl config.ini $access
 ```
 
-Pass `kind: :MACOS:` to `fs.acl` to read a macOS extended ACL instead of the
-default POSIX one; a built ACL supplies its format to `fs.set_acl`.
-Declarative ACE sequences require `kind: :MACOS:`.
-`default: true` is not valid with a macOS ACL, the same as with an NFSv4
-one. Unlike an NFSv4 ACL, a macOS extended ACL is an optional overlay on top
-of POSIX permissions, so it can be removed back to "none" with `fs.set_acl
-config.ini nil kind: :MACOS:`.
+Pass `kind: :MACOS:` to `fs.acl` (and to `fs.set_acl` when passing declarative
+ACE sequences or `nil`). As with NFSv4, `default: true` is not valid. Unlike
+an NFSv4 ACL, a macOS extended ACL is an optional overlay on top of POSIX
+permissions, so `fs.set_acl config.ini nil kind: :MACOS:` removes it back to
+"none".
 
 Since ACL principals are UUIDs, building or inspecting a macOS ACE usually
 means converting between a Unix uid/gid and its UUID.
@@ -208,7 +210,7 @@ echo "$(admins.sid): $(admins.qualified_name) ($(admins.kind))"
 echo $admins.sid.lookup().qualified_name
 ```
 
-SIDs and other identity types can always inspected on a Unix host once
+SIDs and other identity types can always be inspected on a Unix host once
 obtained, but resolution is only possible on an active Windows VFS target.
 
 ## Filesystem Security Descriptors

@@ -12,7 +12,7 @@ import vfs: {@Vfs}
 # its Windows host. The target resolves its own executable; callers cannot
 # select another program.
 #
-# Windows displays a User Account Control prompt, and cancelling it raises
+# Windows displays a User Account Control prompt, and cancelling it throws
 # [`sys.PermissionDeniedError`](sys.PermissionDeniedError).
 #
 # Windows does not reliably allow the elevated process to use console handles
