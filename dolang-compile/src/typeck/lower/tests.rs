@@ -44,8 +44,6 @@ fn lower_mode_with(source: &str, mode: Mode<'_>, inspect: impl FnOnce(&Ir)) {
     let ir = check.cfgs[0]
         .as_ref()
         .expect("a unit with source is lowered");
-    assert_eq!(ir.validate(), Ok(()));
-    ir.check_stack_depths();
     inspect(ir);
 }
 

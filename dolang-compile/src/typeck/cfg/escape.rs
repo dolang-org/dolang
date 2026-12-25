@@ -22,7 +22,7 @@
 use bitvec::{bitbox, boxed::BitBox};
 use rustc_hash::FxHashMap;
 
-use super::{BlockId, FuncId, Ir, Origin, Pattern, Step, Tag, Target, Terminal, VarFlags, VarId};
+use super::{BlockId, FuncId, Ir, Origin, Pattern, Step, Target, Terminal, VarFlags, VarId};
 
 /// Trace under `typeck.escape`
 macro_rules! trace {
@@ -143,17 +143,7 @@ fn analyze(ir: &Ir) -> (Vec<BitBox>, Vec<VarId>) {
     }
     let width = |ir: &Ir, block: BlockId| ir.func(ir.block(block).func).vars.len();
     // Where each function's `finally` bodies end continuing to, by depth
-    let mut ends: FxHashMap<(FuncId, u32), Vec<BlockId>> = FxHashMap::default();
-    for (_, data) in ir.blocks() {
-        if let &Terminal::Leave {
-            entry,
-            tag: Tag::Goto(target),
-        } = &data.terminal
-        {
-            let depth = ir.block(entry).depth;
-            ends.entry((data.func, depth)).or_default().push(target);
-        }
-    }
+    let ends = ir.finally_ends();
     let mut entries: Vec<BitBox> = ir
         .blocks()
         .map(|(id, _)| bitbox![0; width(ir, id)])
@@ -181,13 +171,8 @@ fn analyze(ir: &Ir) -> (Vec<BitBox>, Vec<VarId>) {
         let walk = walk(block, &entries[block.index()]);
         let mut flows: Vec<(BlockId, BitBox)> = Vec::new();
         for target in data.terminal.successors() {
-            let pattern = match &data.terminal {
-                Terminal::Unpack { pattern, then, .. } if *then == target => Some(pattern),
-                Terminal::Next { pattern, body, .. } if *body == target => Some(pattern),
-                _ => None,
-            };
             let mut bits = walk.bits.clone();
-            if let Some(pattern) = pattern {
+            if let Some(pattern) = data.terminal.edge_pattern(target) {
                 let mut edge = Walk {
                     bits,
                     seen: bitbox![0; 0],

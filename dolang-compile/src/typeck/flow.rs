@@ -1424,7 +1424,7 @@ impl<'a, 'u> Flow<'a, 'u> {
             Step::Let { pattern, value } => {
                 let link = self.source_link(at, state, value);
                 let source = self.source_var(at, value);
-                let mut operands = Self::operands(state, holes(value));
+                let mut operands = Self::operands(state, value.operands());
                 let expected = match *pattern {
                     Pattern::Bind(var) => self.annotation(var),
                     Pattern::Unpack { .. } => None,
@@ -1449,13 +1449,10 @@ impl<'a, 'u> Flow<'a, 'u> {
             }
             Step::Assign(target) => {
                 let value = target.value();
-                let count = match target {
-                    Target::Var { .. } | Target::Import { .. } => 0,
-                    Target::Field { object, .. } => holes(object),
-                    Target::Index { object, args, .. } => holes(object) + holes(args[0].pos()),
-                };
+                let mut count = 0;
+                target.walk_exprs(&mut |expr| count += expr.operands());
                 let link = self.source_link(at, state, value);
-                let mut operands = Self::operands(state, count + holes(value));
+                let mut operands = Self::operands(state, count);
                 match *target {
                     Target::Var { var, .. } => {
                         let expected = match self.annotation(var) {
@@ -1518,7 +1515,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                 if presence == Some(Presence::Present) {
                     return true;
                 }
-                let mut operands = Self::operands(state, holes(value));
+                let mut operands = Self::operands(state, value.operands());
                 let annotation = self.annotation(*var);
                 // Without an annotation, what the default leaves open may be
                 // what the item has where it's present
@@ -1557,12 +1554,12 @@ impl<'a, 'u> Flow<'a, 'u> {
                 }
             }
             Step::Eval(value) => {
-                let mut operands = Self::operands(state, holes(value));
+                let mut operands = Self::operands(state, value.operands());
                 self.eval(at, state, &mut operands, value);
             }
             Step::Push(value) => {
                 let link = self.source_link(at, state, value);
-                let mut operands = Self::operands(state, holes(value));
+                let mut operands = Self::operands(state, value.operands());
                 let ty = self.eval(at, state, &mut operands, value);
                 state.stack.push(Operand { ty, link });
             }
@@ -2023,12 +2020,12 @@ impl<'a, 'u> Flow<'a, 'u> {
         match &data.terminal {
             &Terminal::Branch { target, .. } => self.flow(at.ctx, target, state),
             Terminal::If { cond, then, else_ } => {
-                if has_rule(cond) {
+                if cond.has_rule() {
                     self.raise(at.ctx, data.handler, &state);
                 }
                 let dup = state.dup && matches!(cond.kind, ExprKind::Operand);
                 state.dup = false;
-                let mut operands = Self::operands(&mut state, holes(cond));
+                let mut operands = Self::operands(&mut state, cond.operands());
                 self.eval(at, &mut state, &mut operands, cond);
                 if self.step.diverged.is_some() {
                     return;
@@ -2056,7 +2053,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                 else_,
             } => {
                 let source = self.source_var(at, value);
-                let mut operands = Self::operands(&mut state, holes(value));
+                let mut operands = Self::operands(&mut state, value.operands());
                 self.raise(at.ctx, data.handler, &state);
                 let ty = self.eval(at, &mut state, &mut operands, value);
                 if self.step.diverged.is_some() {
@@ -2069,9 +2066,9 @@ impl<'a, 'u> Flow<'a, 'u> {
                 self.flow(at.ctx, *else_, state);
             }
             Terminal::Catch { clauses, otherwise } => {
-                let count = clauses.iter().map(|(class, _)| holes(class)).sum();
+                let count = clauses.iter().map(|(class, _)| class.operands()).sum();
                 let mut operands = Self::operands(&mut state, count);
-                if clauses.iter().any(|(class, _)| has_rule(class)) {
+                if clauses.iter().any(|(class, _)| class.has_rule()) {
                     self.raise(at.ctx, data.handler, &state);
                 }
                 let gas = Gas::default();
@@ -2138,10 +2135,10 @@ impl<'a, 'u> Flow<'a, 'u> {
                 }
             }
             Terminal::Throw(value) => {
-                if has_rule(value) {
+                if value.has_rule() {
                     self.raise(at.ctx, data.handler, &state);
                 }
-                let mut operands = Self::operands(&mut state, holes(value));
+                let mut operands = Self::operands(&mut state, value.operands());
                 self.eval(at, &mut state, &mut operands, value);
                 if self.step.diverged.is_some() {
                     return;
@@ -2172,12 +2169,12 @@ impl<'a, 'u> Flow<'a, 'u> {
                 self.flow(at.ctx, *next, state);
             }
             Terminal::ReturnFrom { func, value } => {
-                if has_rule(value) {
+                if value.has_rule() {
                     self.raise(at.ctx, data.handler, &state);
                 }
                 let result = self.ir.func(*func).result;
                 let expected = self.result_expectation(result, at);
-                let mut operands = Self::operands(&mut state, holes(value));
+                let mut operands = Self::operands(&mut state, value.operands());
                 let ty = self.expect(at, &mut state, &mut operands, value, expected);
                 if self.step.diverged.is_some() {
                     return;
@@ -2252,19 +2249,6 @@ fn declared_function(db: &Database, tables: &Tables<'_>, decl: DeclId) -> Option
     tables.declared_signature(db, decl, tables.primary_sig(decl))
 }
 
-/// How many operand holes an expression has
-fn holes(expr: &Expr) -> usize {
-    let mut count = 0;
-    expr.walk(&mut |expr| count += usize::from(matches!(expr.kind, ExprKind::Operand)));
-    count
-}
-
-fn has_rule(expr: &Expr) -> bool {
-    let mut found = false;
-    expr.walk(&mut |expr| found |= expr.is_rule());
-    found
-}
-
 /// The span of the source a step evaluates, or `INVALID_SPAN` if it evaluates
 /// none
 fn step_span(step: &Step) -> Span {
@@ -2287,17 +2271,17 @@ fn step_span(step: &Step) -> Span {
 /// Whether a step can throw: it has a rule, which may call or fail, or it unpacks
 fn throws(step: &Step) -> bool {
     match step {
-        Step::Let { pattern, value } => {
-            matches!(pattern, Pattern::Unpack { .. }) || has_rule(value)
+        Step::Let {
+            pattern: Pattern::Unpack { .. },
+            ..
+        } => true,
+        Step::Assign(target) if !matches!(target, Target::Var { .. }) => true,
+        Step::Assume(_) => false,
+        _ => {
+            let mut found = false;
+            step.walk_exprs(&mut |expr| found |= expr.has_rule());
+            found
         }
-        Step::Assign(target) => !matches!(target, Target::Var { .. }) || has_rule(target.value()),
-        Step::Default { value, .. } | Step::Eval(value) | Step::Push(value) => has_rule(value),
-        Step::Dup
-        | Step::Pop
-        | Step::Assume(_)
-        | Step::Capture(_)
-        | Step::Cache(_)
-        | Step::Escape { .. } => false,
     }
 }
 

@@ -4,7 +4,7 @@ use std::slice;
 
 use dolang_util::alias;
 
-use super::{FuncId, Pattern, VarId};
+use super::{FuncId, Pattern, PatternItem, VarId};
 use crate::{
     diag::Span,
     lex::Op,
@@ -24,10 +24,7 @@ pub(crate) enum ExprKind {
     /// A runtime class test; its branch assumptions carry the narrowing.
     TypeTest {
         value: Box<Expr>,
-        #[cfg_attr(
-            not(feature = "debug"),
-            expect(dead_code, reason = "read by the debug dump")
-        )]
+        #[cfg(feature = "debug")]
         class: Option<DeclId>,
     },
     /// A cast, `(value @ ty)`, or an unchecked one, `(value !@ ty)`, whose result
@@ -221,6 +218,23 @@ impl Target {
             Target::Index { args, .. } => args[1].pos(),
         }
     }
+
+    /// Visit each expression evaluated by this target, in evaluation order
+    pub(crate) fn walk_exprs<'a>(&'a self, visit: &mut dyn FnMut(&'a Expr)) {
+        match self {
+            Target::Var { value, .. } | Target::Import { value, .. } => visit(value),
+            Target::Field { object, value, .. } => {
+                visit(object);
+                visit(value.pos());
+            }
+            Target::Index { object, args, .. } => {
+                visit(object);
+                for arg in args.iter() {
+                    visit(arg.pos());
+                }
+            }
+        }
+    }
 }
 
 impl Expr {
@@ -290,6 +304,20 @@ impl Expr {
                 | ExprKind::FmtParam { .. }
         )
     }
+
+    /// How many [`ExprKind::Operand`] holes this expression contains
+    pub(crate) fn operands(&self) -> usize {
+        let mut count = 0;
+        self.walk(&mut |expr| count += usize::from(matches!(expr.kind, ExprKind::Operand)));
+        count
+    }
+
+    /// Whether this expression or any sub-expression is a checking rule
+    pub(crate) fn has_rule(&self) -> bool {
+        let mut found = false;
+        self.walk(&mut |expr| found |= expr.is_rule());
+        found
+    }
 }
 
 impl Item {
@@ -324,10 +352,12 @@ impl Item {
 impl Pattern {
     /// The variables it binds
     pub(crate) fn vars(&self) -> impl Iterator<Item = VarId> {
-        let vars: Vec<VarId> = match self {
-            Pattern::Bind(var) => vec![*var],
-            Pattern::Unpack { items, .. } => items.iter().filter_map(|item| item.var).collect(),
+        let (single, items): (Option<VarId>, &[PatternItem]) = match self {
+            Pattern::Bind(var) => (Some(*var), &[]),
+            Pattern::Unpack { items, .. } => (None, items),
         };
-        vars.into_iter()
+        single
+            .into_iter()
+            .chain(items.iter().filter_map(|item| item.var))
     }
 }

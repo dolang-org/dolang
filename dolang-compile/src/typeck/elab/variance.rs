@@ -520,12 +520,7 @@ impl<'t> Collect<'t, '_> {
 
     /// Whether a field's type is an application of `std.Phantom`
     fn phantom(&self, ty: &TypeExpr) -> bool {
-        let TypeExpr::App { base, .. } = ty.ungrouped() else {
-            return false;
-        };
-        matches!(base.ungrouped(), TypeExpr::Name(head)
-            if matches!(self.referent(head), Some(Referent::Decl(decl))
-                if self.tables.designated.get(decl) == Some(&Designated::Phantom)))
+        self.tables.is_phantom(ty)
     }
 
     /// Record a use of a binder at the current position.

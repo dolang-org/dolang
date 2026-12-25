@@ -40,7 +40,7 @@ pub(crate) fn primary_method(methods: &[Method]) -> &Method {
 /// Construct a post-seal solver, attaching debug names when enabled.
 pub(super) fn solver<'d>(
     db: &'d Database,
-    #[cfg_attr(not(feature = "debug"), allow(unused_variables))] tables: &Tables<'_>,
+    #[cfg_attr(not(feature = "debug"), allow(unused_variables))] tables: &'d Tables<'_>,
     gas: &'d Gas,
 ) -> Solver<'d> {
     #[cfg_attr(not(feature = "debug"), allow(unused_mut))]
@@ -649,6 +649,16 @@ impl<'u> Tables<'u> {
     /// The declaration designated `role`, if it is checked
     pub(crate) fn designated_decl(&self, role: Designated) -> Option<DeclId> {
         self.designated_decls.get(&role).copied()
+    }
+
+    /// Whether a type is an application of `std.Phantom`, which only marks variance
+    pub(crate) fn is_phantom(&self, ty: &TypeExpr) -> bool {
+        let TypeExpr::App { base, .. } = ty.ungrouped() else {
+            return false;
+        };
+        matches!(base.ungrouped(), TypeExpr::Name(head)
+            if matches!(self.linked(head.link), Some(Referent::Decl(decl))
+                if self.designated.get(decl) == Some(&Designated::Phantom)))
     }
 
     /// The first name written in a type that brings in the dynamic type: `std.Unknown`,

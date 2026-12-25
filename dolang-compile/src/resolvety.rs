@@ -17,30 +17,77 @@ use rustc_hash::FxHashSet;
 
 use crate::{
     ast::{
-        AliasBody, Annot, Arg, Arm, ArrayElem, Binders, Block, Class, ClassMember, Decorator, Def,
-        DictElem, Expr, ExprBody, FamilyCase, FieldInit, For, Function, Ident, If, ImportElement,
-        LValue, Match, NameMut, NameRef, Origin, PatBind, PatIdent, PatItem, Pattern, PrimStmt,
-        Res, Root, Stmt, TypeDecl, TypeEntry, TypeExpr, TypeParam, TypeRes, Var, VarFlags,
-        implicit_tys_mut, visit::Node,
+        AliasBody, Annot, Arg, ArrayElem, Binders, Block, Class, ClassMember, Decorator, DictElem,
+        Expr, ExprBody, FamilyCase, FieldInit, For, Function, Ident, If, ImportElement, LValue,
+        Match, NameMut, NameRef, Origin, PatBind, PatIdent, PatItem, Pattern, PrimStmt, Res, Root,
+        Stmt, TypeDecl, TypeEntry, TypeExpr, TypeParam, TypeRes, Var, VarFlags, implicit_tys_mut,
+        visit::Node,
     },
     diag::{AnnotationKind, Severity},
     source::{Annotate, Diagnose, Diags, File, Span},
     sym,
 };
 
-struct UnboundType(Span);
+#[derive(Clone, Copy)]
+enum DiagKind {
+    UnboundType,
+    DottedNonImport,
+    UnusedBinder,
+    UnusedTypeImport,
+    OverloadWithoutImpl,
+    RepeatedMethod,
+    TypeShadowsValue,
+    AliasShadowsEarly,
+    ValueShadowsType,
+}
 
-impl Diagnose for UnboundType {
+struct SimpleDiag {
+    kind: DiagKind,
+    span: Span,
+}
+
+impl SimpleDiag {
+    fn new(kind: DiagKind, span: Span) -> Self {
+        Self { kind, span }
+    }
+}
+
+impl Diagnose for SimpleDiag {
     fn severity(&self) -> Severity {
-        Severity::Error
+        match self.kind {
+            DiagKind::UnboundType | DiagKind::OverloadWithoutImpl | DiagKind::RepeatedMethod => {
+                Severity::Error
+            }
+            DiagKind::DottedNonImport
+            | DiagKind::UnusedBinder
+            | DiagKind::UnusedTypeImport
+            | DiagKind::TypeShadowsValue
+            | DiagKind::AliasShadowsEarly
+            | DiagKind::ValueShadowsType => Severity::Warning,
+        }
     }
 
     fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "unbound type name")
+        let msg = match self.kind {
+            DiagKind::UnboundType => "unbound type name",
+            DiagKind::DottedNonImport => "a dotted type name must begin with an import",
+            DiagKind::UnusedBinder => "unused binder",
+            DiagKind::UnusedTypeImport => "unused type import",
+            DiagKind::OverloadWithoutImpl => "checker-only def has no implementation",
+            DiagKind::RepeatedMethod => {
+                "method is already declared; declare overloads with `@def`"
+            }
+            DiagKind::TypeShadowsValue => "type name shadows a value of the same name",
+            DiagKind::AliasShadowsEarly => {
+                "type name refers to its block's alias, not the outer type it shadows"
+            }
+            DiagKind::ValueShadowsType => "value name shadows a type of the same name",
+        };
+        write!(w, "{msg}")
     }
 
     fn span(&self) -> Span {
-        self.0
+        self.span
     }
 }
 
@@ -88,134 +135,6 @@ impl Annotate for UnboundUnderAlt {
 
     fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
         write!(w, "not bound by this alternative")
-    }
-}
-
-struct DottedNonImport(Span);
-
-impl Diagnose for DottedNonImport {
-    fn severity(&self) -> Severity {
-        Severity::Warning
-    }
-
-    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "a dotted type name must begin with an import")
-    }
-
-    fn span(&self) -> Span {
-        self.0
-    }
-}
-
-struct UnusedBinder(Span);
-
-impl Diagnose for UnusedBinder {
-    fn severity(&self) -> Severity {
-        Severity::Warning
-    }
-
-    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "unused binder")
-    }
-
-    fn span(&self) -> Span {
-        self.0
-    }
-}
-
-struct UnusedTypeImport(Span);
-
-impl Diagnose for UnusedTypeImport {
-    fn severity(&self) -> Severity {
-        Severity::Warning
-    }
-
-    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "unused type import")
-    }
-
-    fn span(&self) -> Span {
-        self.0
-    }
-}
-
-struct OverloadWithoutImpl(Span);
-
-impl Diagnose for OverloadWithoutImpl {
-    fn severity(&self) -> Severity {
-        Severity::Error
-    }
-
-    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "checker-only def has no implementation")
-    }
-
-    fn span(&self) -> Span {
-        self.0
-    }
-}
-
-struct RepeatedMethod(Span);
-
-impl Diagnose for RepeatedMethod {
-    fn severity(&self) -> Severity {
-        Severity::Error
-    }
-
-    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        write!(
-            w,
-            "method is already declared; declare overloads with `@def`"
-        )
-    }
-
-    fn span(&self) -> Span {
-        self.0
-    }
-}
-
-struct TypeShadowsValue(Span);
-
-impl Diagnose for TypeShadowsValue {
-    fn severity(&self) -> Severity {
-        Severity::Warning
-    }
-    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "type name shadows a value of the same name")
-    }
-    fn span(&self) -> Span {
-        self.0
-    }
-}
-
-struct AliasShadowsEarly(Span);
-
-impl Diagnose for AliasShadowsEarly {
-    fn severity(&self) -> Severity {
-        Severity::Warning
-    }
-    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        write!(
-            w,
-            "type name refers to its block's alias, not the outer type it shadows"
-        )
-    }
-    fn span(&self) -> Span {
-        self.0
-    }
-}
-
-struct ValueShadowsType(Span);
-
-impl Diagnose for ValueShadowsType {
-    fn severity(&self) -> Severity {
-        Severity::Warning
-    }
-    fn message(&self, _file: &File<'_>, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "value name shadows a type of the same name")
-    }
-    fn span(&self) -> Span {
-        self.0
     }
 }
 
@@ -430,15 +349,15 @@ impl TypeName {
 }
 
 impl<'s> Frame<'s> {
-    fn scope<T: Element>(outer: Option<&'s Frame<'s>>, vars: &'s mut [Var], elems: &[T]) -> Self {
+    fn block_scope(outer: Option<&'s Frame<'s>>, vars: &'s mut [Var], stmts: &[Stmt]) -> Self {
         let mut decls = Decls {
             decls: vec![None; vars.len()],
             modules: Vec::new(),
         };
         let mut types = Vec::new();
-        for elem in elems {
-            elem.declare(&mut decls);
-            elem.declare_types(&mut |decl| types.push(TypeName::new(decl)));
+        for stmt in stmts {
+            declare_stmt(stmt, &mut decls);
+            stmt.type_decls(&mut |decl| types.push(TypeName::new(decl)));
         }
         Frame {
             outer,
@@ -446,6 +365,18 @@ impl<'s> Frame<'s> {
                 vars: Cell::from_mut(vars).as_slice_of_cells(),
                 decls,
                 types,
+                in_body: Cell::new(false),
+            },
+        }
+    }
+
+    fn elem_scope(outer: &'s Frame<'s>, vars: &'s mut [Var]) -> Self {
+        Frame {
+            outer: Some(outer),
+            kind: FrameKind::Scope {
+                vars: Cell::from_mut(vars).as_slice_of_cells(),
+                decls: Decls::default(),
+                types: Vec::new(),
                 in_body: Cell::new(false),
             },
         }
@@ -498,6 +429,48 @@ fn declare(decls: &mut Decls, ident: &Ident, decl: Decl) -> Option<usize> {
     let slot = decls.decls.get_mut(index)?;
     *slot = Some(decl);
     Some(index)
+}
+
+/// Record how a statement declares variables of its enclosing block.
+fn declare_stmt(stmt: &Stmt, decls: &mut Decls) {
+    match stmt {
+        Stmt::NlGuard(guard) => declare_stmt(&guard.body, decls),
+        Stmt::Def(def) => {
+            declare(decls, &def.ident, Decl::Hoisted);
+        }
+        Stmt::Class(class) => {
+            declare(decls, &class.ident, Decl::Hoisted);
+        }
+        Stmt::Import(import) => {
+            for element in &import.elements {
+                match element {
+                    ImportElement::ModuleAsIs {
+                        module,
+                        bind,
+                        type_only: None,
+                        ..
+                    } => declare_module(decls, bind, ModulePath::Dotted(*module)),
+                    ImportElement::ModuleRenamed {
+                        bind,
+                        type_only: None,
+                        ..
+                    } => declare_module(decls, bind, ModulePath::Bind),
+                    ImportElement::ModuleAsIs {
+                        type_only: Some(_), ..
+                    }
+                    | ImportElement::ModuleRenamed {
+                        type_only: Some(_), ..
+                    } => {}
+                    ImportElement::Items { items, .. } => {
+                        for item in items {
+                            declare(decls, item.bind(), Decl::Import);
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Record a module import, which binds only the head of the path it names.
@@ -575,7 +548,15 @@ impl Check<'_> {
 
     fn warn_value_name(&self, frame: &Frame<'_>, ident: &Ident) {
         if self.has_type(frame, self.file.str(ident.span), ident.span.start) {
-            self.diags.push(ValueShadowsType(ident.span));
+            self.diags
+                .push(SimpleDiag::new(DiagKind::ValueShadowsType, ident.span));
+        }
+    }
+
+    fn warn_type_name(&self, frame: &Frame<'_>, span: Span) {
+        if self.has_value(frame, self.file.str(span), span.start) {
+            self.diags
+                .push(SimpleDiag::new(DiagKind::TypeShadowsValue, span));
         }
     }
 
@@ -606,10 +587,13 @@ impl Check<'_> {
                     && let Some(outer) = current.outer
                     && (self.has_type(outer, name, site) || self.has_value(outer, name, site))
                 {
-                    self.diags.push(AliasShadowsEarly(Span {
-                        start: site,
-                        end: site + name.len() as u32,
-                    }));
+                    self.diags.push(SimpleDiag::new(
+                        DiagKind::AliasShadowsEarly,
+                        Span {
+                            start: site,
+                            end: site + name.len() as u32,
+                        },
+                    ));
                 }
                 let entry = match current.kind {
                     FrameKind::Scope { .. } => TypeEntry::Type(index),
@@ -703,13 +687,14 @@ impl Check<'_> {
                 };
                 match &mut *self.unbound.borrow_mut() {
                     Some(unbound) => unbound.push(span),
-                    None => self.diags.push(UnboundType(span)),
+                    None => self.diags.push(SimpleDiag::new(DiagKind::UnboundType, span)),
                 }
             }
             Some((found, import)) => {
                 *res = Some(found);
                 if dotted && !import {
-                    self.diags.push(DottedNonImport(head));
+                    self.diags
+                        .push(SimpleDiag::new(DiagKind::DottedNonImport, head));
                 }
             }
         }
@@ -747,7 +732,7 @@ impl Check<'_> {
         for group in unbound.chunk_by(|(left, _), (right, _)| left == right) {
             let span = group[0].0;
             if group.len() == count {
-                self.diags.push(UnboundType(span));
+                self.diags.push(SimpleDiag::new(DiagKind::UnboundType, span));
             } else {
                 let bars = group
                     .iter()
@@ -765,9 +750,11 @@ impl Check<'_> {
                 continue;
             }
             if name.import {
-                self.diags.push(UnusedTypeImport(name.report_span()));
+                self.diags
+                    .push(SimpleDiag::new(DiagKind::UnusedTypeImport, name.report_span()));
             } else {
-                self.diags.push(UnusedBinder(name.report_span()));
+                self.diags
+                    .push(SimpleDiag::new(DiagKind::UnusedBinder, name.report_span()));
             }
         }
     }
@@ -781,7 +768,7 @@ impl Check<'_> {
             body,
             ..
         } = func;
-        let frame = Frame::scope(outer, &mut body.vars, &body.stmts);
+        let frame = Frame::block_scope(outer, &mut body.vars, &body.stmts);
         for param in params.iter_mut() {
             self.param(&frame, param);
         }
@@ -791,26 +778,36 @@ impl Check<'_> {
         if let Some(ret) = ret {
             self.ty(&frame, &mut ret.ty);
         }
+        self.check_stmts(&frame, &mut body.stmts);
+    }
+
+    /// Enter a block frame's body, check overloads and statements, and report unused
+    /// type names declared in it.
+    fn check_stmts(&mut self, frame: &Frame<'_>, stmts: &mut [Stmt]) {
         frame.enter_body();
-        self.overloads(&body.stmts);
-        for stmt in body.stmts.iter_mut() {
-            self.stmt(&frame, stmt);
+        self.overloads(stmts);
+        for stmt in stmts {
+            self.stmt(frame, stmt);
         }
-        self.unused_types(&frame);
+        self.unused_types(frame);
     }
 
     /// Report a type-only def that no def of the same name among its block's
     /// statements implements.
-    fn overloads<T: Element>(&self, elems: &[T]) {
-        let impls: FxHashSet<&str> = elems
-            .iter()
-            .filter_map(Element::def)
+    fn overloads(&self, stmts: &[Stmt]) {
+        let defs = stmts.iter().filter_map(|stmt| match stmt {
+            Stmt::Def(def) => Some(def),
+            _ => None,
+        });
+        let impls: FxHashSet<&str> = defs
+            .clone()
             .filter(|def| !def.is_type_only())
             .map(|def| self.file.str(def.ident.span))
             .collect();
-        for def in elems.iter().filter_map(Element::def) {
+        for def in defs {
             if def.is_type_only() && !impls.contains(self.file.str(def.ident.span)) {
-                self.diags.push(OverloadWithoutImpl(def.ident.span));
+                self.diags
+                    .push(SimpleDiag::new(DiagKind::OverloadWithoutImpl, def.ident.span));
             }
         }
     }
@@ -835,38 +832,43 @@ impl Check<'_> {
     }
 
     fn param(&mut self, frame: &Frame<'_>, param: &mut PatItem) {
+        let warn_bind = |this: &mut Self, bind: &mut PatBind| match bind {
+            PatBind::Ident(ident) => this.warn_value_name(frame, ident),
+            PatBind::Nested { pattern, .. } => this.pattern(frame, pattern),
+        };
         match param {
-            PatItem::Pos { bind, .. }
-            | PatItem::Key { bind, .. }
-            | PatItem::ConstKey { bind, .. } => match bind {
-                PatBind::Ident(ident) => self.warn_value_name(frame, ident),
-                PatBind::Nested { pattern, .. } => self.pattern(frame, pattern),
-            },
-            PatItem::Rest {
-                ident: Some(ident), ..
-            } => self.warn_value_name(frame, ident),
-            PatItem::Rest { ident: None, .. } => {}
-        }
-        match param {
-            PatItem::Pos { ty, default, .. } | PatItem::Key { ty, default, .. } => {
+            PatItem::Pos {
+                bind, ty, default, ..
+            }
+            | PatItem::Key {
+                bind, ty, default, ..
+            } => {
+                warn_bind(self, bind);
                 if let Some(default) = default {
                     self.expr(frame, &mut default.expr);
                 }
                 self.annot(frame, ty);
             }
             PatItem::ConstKey {
+                bind,
                 key_expr,
                 ty,
                 default,
                 ..
             } => {
+                warn_bind(self, bind);
                 self.expr(frame, key_expr);
                 if let Some(default) = default {
                     self.expr(frame, &mut default.expr);
                 }
                 self.annot(frame, ty);
             }
-            PatItem::Rest { ty, .. } => self.annot(frame, ty),
+            PatItem::Rest { ident, ty, .. } => {
+                if let Some(ident) = ident {
+                    self.warn_value_name(frame, ident);
+                }
+                self.annot(frame, ty);
+            }
         }
     }
 
@@ -901,14 +903,14 @@ impl Check<'_> {
             Stmt::Let(node) => {
                 self.prim(frame, &mut node.rhs);
                 if let Some((body, _)) = &mut node.else_branch {
-                    self.branch(frame, &mut **body, None);
+                    self.block(frame, body, None);
                 }
                 self.pattern(frame, &mut node.bind);
             }
             Stmt::Bind(node) => {
                 self.expr(frame, &mut node.expr);
                 if let Some((body, _)) = &mut node.else_branch {
-                    self.branch(frame, &mut **body, None);
+                    self.block(frame, body, None);
                 }
                 self.pattern(frame, &mut node.bind);
             }
@@ -928,18 +930,10 @@ impl Check<'_> {
                             bind,
                             type_only: Some(_),
                             ..
-                        } => {
-                            if self.has_value(frame, self.file.str(bind.span), bind.span.start) {
-                                self.diags.push(TypeShadowsValue(bind.span));
-                            }
-                        }
+                        } => self.warn_type_name(frame, bind.span),
                         ImportElement::Items { items, .. } => {
                             for item in items.iter().filter(|item| item.is_type_only()) {
-                                let bind = item.bind();
-                                if self.has_value(frame, self.file.str(bind.span), bind.span.start)
-                                {
-                                    self.diags.push(TypeShadowsValue(bind.span));
-                                }
+                                self.warn_type_name(frame, item.bind().span);
                             }
                         }
                         _ => {}
@@ -948,13 +942,7 @@ impl Check<'_> {
             }
             Stmt::Break(..) | Stmt::Continue(..) => {}
             Stmt::TypeAlias(alias) => {
-                if self.has_value(
-                    frame,
-                    self.file.str(alias.ident.span),
-                    alias.ident.span.start,
-                ) {
-                    self.diags.push(TypeShadowsValue(alias.ident.span));
-                }
+                self.warn_type_name(frame, alias.ident.span);
                 let inner = Frame::binders(frame, alias.binders.as_deref());
                 self.binder_types(&inner, alias.binders.as_deref_mut());
                 // An opaque alias has no body to use its binders in
@@ -964,13 +952,7 @@ impl Check<'_> {
                 }
             }
             Stmt::TypeFamily(family) => {
-                if self.has_value(
-                    frame,
-                    self.file.str(family.ident.span),
-                    family.ident.span.start,
-                ) {
-                    self.diags.push(TypeShadowsValue(family.ident.span));
-                }
+                self.warn_type_name(frame, family.ident.span);
                 let inner = Frame::binders(frame, family.binders.as_deref());
                 self.binder_types(&inner, family.binders.as_deref_mut());
                 for case in &mut family.cases {
@@ -992,11 +974,8 @@ impl Check<'_> {
                 if class.is_protocol() {
                     // A protocol is visible throughout its block, so a value of the
                     // block is diagnosed where the value is bound
-                    let name = self.file.str(class.ident.span);
-                    if let Some(enclosing) = frame.outer
-                        && self.has_value(enclosing, name, class.ident.span.start)
-                    {
-                        self.diags.push(TypeShadowsValue(class.ident.span));
+                    if let Some(enclosing) = frame.outer {
+                        self.warn_type_name(enclosing, class.ident.span);
                     }
                 } else {
                     self.warn_value_name(frame, &class.ident);
@@ -1009,10 +988,10 @@ impl Check<'_> {
                 }
             }
             Stmt::Throw(node) => self.expr(frame, &mut node.expr),
-            Stmt::Loop(node) => self.branch(frame, &mut node.body, None),
+            Stmt::Loop(node) => self.block(frame, &mut node.body, None),
             Stmt::While(node) => {
                 self.expr(frame, &mut node.expr);
-                self.branch(
+                self.block(
                     frame,
                     &mut node.body,
                     node.bind.as_mut().map(|bind| &mut bind.pattern),
@@ -1022,7 +1001,7 @@ impl Check<'_> {
                 if let Some(expr) = &mut node.expr {
                     self.expr(frame, expr);
                 }
-                self.branch(frame, &mut node.body, Some(&mut node.bind));
+                self.block(frame, &mut node.body, Some(&mut node.bind));
             }
         }
     }
@@ -1080,7 +1059,8 @@ impl Check<'_> {
                 instance,
             );
             if !plain.insert(key) {
-                self.diags.push(RepeatedMethod(method.name_span));
+                self.diags
+                    .push(SimpleDiag::new(DiagKind::RepeatedMethod, method.name_span));
             }
         }
         for member in &mut class.body.members {
@@ -1090,7 +1070,10 @@ impl Check<'_> {
                         && !impls
                             .contains(&(method.special.is_some(), self.file.str(method.name_span)))
                     {
-                        self.diags.push(OverloadWithoutImpl(method.name_span));
+                        self.diags.push(SimpleDiag::new(
+                            DiagKind::OverloadWithoutImpl,
+                            method.name_span,
+                        ));
                     }
                     for decorator in &mut method.decorators {
                         self.expr(&inner, &mut decorator.expr);
@@ -1118,8 +1101,8 @@ impl Check<'_> {
     fn prim(&mut self, frame: &Frame<'_>, prim: &mut PrimStmt) {
         match prim {
             PrimStmt::Expr(expr) => self.expr(frame, expr),
-            PrimStmt::If(node) => self.if_body(frame, node),
-            PrimStmt::Match(node) => self.match_body(frame, node),
+            PrimStmt::If(node) => self.visit_if_with(frame, node, Self::block),
+            PrimStmt::Match(node) => self.match_stmt(frame, node),
             PrimStmt::Try(node) => {
                 self.function(Some(frame), &mut node.body);
                 for handler in &mut node.handlers {
@@ -1135,68 +1118,150 @@ impl Check<'_> {
         }
     }
 
-    fn branch<T: Body>(&mut self, frame: &Frame<'_>, body: &mut T, pattern: Option<&mut Pattern>) {
-        let (vars, elems) = body.parts();
-        let inner = Frame::scope(Some(frame), vars, elems);
+    fn block(&mut self, frame: &Frame<'_>, block: &mut Block, pattern: Option<&mut Pattern>) {
+        let inner = Frame::block_scope(Some(frame), &mut block.vars, &block.stmts);
         if let Some(pattern) = pattern {
             self.pattern(&inner, pattern);
         }
-        inner.enter_body();
-        self.overloads(elems);
-        for elem in elems.iter_mut() {
-            elem.check(self, &inner);
-        }
-        self.unused_types(&inner);
+        self.check_stmts(&inner, &mut block.stmts);
     }
 
-    /// A `match` of either form
-    fn match_body<T: Body>(&mut self, frame: &Frame<'_>, node: &mut Match<T>) {
+    fn match_stmt(&mut self, frame: &Frame<'_>, node: &mut Match<Block>) {
         self.expr(frame, &mut node.scrutinee);
         for arm in &mut node.arms {
-            self.arm(frame, arm);
-        }
-    }
-
-    /// A `match` arm, whose guard sees the names its pattern binds
-    fn arm<T: Body>(&mut self, frame: &Frame<'_>, arm: &mut Arm<T>) {
-        let (vars, elems) = arm.body.parts();
-        let inner = Frame::scope(Some(frame), vars, elems);
-        self.pattern(&inner, &mut arm.pattern);
-        if let Some(guard) = &mut arm.guard {
-            self.expr(&inner, &mut guard.expr);
-            if let Some(bind) = &mut guard.bind {
-                self.pattern(&inner, &mut bind.pattern);
+            let inner = Frame::block_scope(Some(frame), &mut arm.body.vars, &arm.body.stmts);
+            self.pattern(&inner, &mut arm.pattern);
+            if let Some(guard) = &mut arm.guard {
+                self.expr(&inner, &mut guard.expr);
+                if let Some(bind) = &mut guard.bind {
+                    self.pattern(&inner, &mut bind.pattern);
+                }
             }
+            self.check_stmts(&inner, &mut arm.body.stmts);
         }
-        inner.enter_body();
-        self.overloads(elems);
-        for elem in elems.iter_mut() {
-            elem.check(self, &inner);
-        }
-        self.unused_types(&inner);
     }
 
-    fn if_body<T: Body>(&mut self, frame: &Frame<'_>, node: &mut If<T>) {
+    fn visit_if_with<B>(
+        &mut self,
+        frame: &Frame<'_>,
+        node: &mut If<B>,
+        mut visit_body: impl FnMut(&mut Self, &Frame<'_>, &mut B, Option<&mut Pattern>),
+    ) {
         for branch in
             std::iter::once(&mut node.tbranch).chain(node.elif_branches.iter_mut().map(|(b, _)| b))
         {
             self.expr(frame, &mut branch.expr);
-            self.branch(
+            visit_body(
+                self,
                 frame,
                 &mut branch.body,
                 branch.bind.as_mut().map(|b| &mut b.pattern),
             );
         }
         if let Some((body, _)) = &mut node.else_branch {
-            self.branch(frame, body, None);
+            visit_body(self, frame, body, None);
         }
     }
 
-    fn for_elem<T: Element>(&mut self, frame: &Frame<'_>, node: &mut For<ExprBody<T>>) {
+    fn visit_elem_body<T>(
+        &mut self,
+        frame: &Frame<'_>,
+        body: &mut ExprBody<T>,
+        pattern: Option<&mut Pattern>,
+        visit_elem: fn(&mut Self, &Frame<'_>, &mut T),
+    ) {
+        let inner = Frame::elem_scope(frame, &mut body.vars);
+        if let Some(pattern) = pattern {
+            self.pattern(&inner, pattern);
+        }
+        for elem in &mut body.elems {
+            visit_elem(self, &inner, elem);
+        }
+    }
+
+    fn visit_elem_if<T>(
+        &mut self,
+        frame: &Frame<'_>,
+        node: &mut If<ExprBody<T>>,
+        visit_elem: fn(&mut Self, &Frame<'_>, &mut T),
+    ) {
+        self.visit_if_with(frame, node, |this, frame, body, pattern| {
+            this.visit_elem_body(frame, body, pattern, visit_elem);
+        });
+    }
+
+    fn visit_elem_for<T>(
+        &mut self,
+        frame: &Frame<'_>,
+        node: &mut For<ExprBody<T>>,
+        visit_elem: fn(&mut Self, &Frame<'_>, &mut T),
+    ) {
         if let Some(expr) = &mut node.expr {
             self.expr(frame, expr);
         }
-        self.branch(frame, &mut node.body, Some(&mut node.bind));
+        self.visit_elem_body(frame, &mut node.body, Some(&mut node.bind), visit_elem);
+    }
+
+    fn visit_elem_match<T>(
+        &mut self,
+        frame: &Frame<'_>,
+        node: &mut Match<ExprBody<T>>,
+        visit_elem: fn(&mut Self, &Frame<'_>, &mut T),
+    ) {
+        self.expr(frame, &mut node.scrutinee);
+        for arm in &mut node.arms {
+            let inner = Frame::elem_scope(frame, &mut arm.body.vars);
+            self.pattern(&inner, &mut arm.pattern);
+            if let Some(guard) = &mut arm.guard {
+                self.expr(&inner, &mut guard.expr);
+                if let Some(bind) = &mut guard.bind {
+                    self.pattern(&inner, &mut bind.pattern);
+                }
+            }
+            for elem in &mut arm.body.elems {
+                visit_elem(self, &inner, elem);
+            }
+        }
+    }
+
+    fn arg(&mut self, frame: &Frame<'_>, arg: &mut Arg) {
+        match arg {
+            Arg::Pos(node) => self.expr(frame, &mut node.expr),
+            Arg::Key(node) => self.expr(frame, &mut node.expr),
+            Arg::Expand(node) => self.expr(frame, &mut node.expr),
+            Arg::DynamicKey(node) => {
+                self.expr(frame, &mut node.key);
+                self.expr(frame, &mut node.value);
+            }
+            Arg::For(node) => self.visit_elem_for(frame, node, Self::arg),
+            Arg::If(node) => self.visit_elem_if(frame, node, Self::arg),
+            Arg::Match(node) => self.visit_elem_match(frame, node, Self::arg),
+        }
+    }
+
+    fn array_elem(&mut self, frame: &Frame<'_>, elem: &mut ArrayElem) {
+        match elem {
+            ArrayElem::Single(node) => self.expr(frame, &mut node.expr),
+            ArrayElem::Expand(node) => self.expr(frame, &mut node.expr),
+            ArrayElem::For(node) => self.visit_elem_for(frame, node, Self::array_elem),
+            ArrayElem::If(node) => self.visit_elem_if(frame, node, Self::array_elem),
+            ArrayElem::Match(node) => self.visit_elem_match(frame, node, Self::array_elem),
+        }
+    }
+
+    fn dict_elem(&mut self, frame: &Frame<'_>, elem: &mut DictElem) {
+        match elem {
+            DictElem::Single(node) => self.expr(frame, &mut node.expr),
+            DictElem::Key(node) => self.expr(frame, &mut node.expr),
+            DictElem::Pair(node) => {
+                self.expr(frame, &mut node.key);
+                self.expr(frame, &mut node.value);
+            }
+            DictElem::Expand(node) => self.expr(frame, &mut node.expr),
+            DictElem::For(node) => self.visit_elem_for(frame, node, Self::dict_elem),
+            DictElem::If(node) => self.visit_elem_if(frame, node, Self::dict_elem),
+            DictElem::Match(node) => self.visit_elem_match(frame, node, Self::dict_elem),
+        }
     }
 
     fn lvalue(&mut self, frame: &Frame<'_>, value: &mut LValue) {
@@ -1243,23 +1308,23 @@ impl Check<'_> {
             Expr::Call { arg0, args, .. } => {
                 self.expr(frame, arg0);
                 for arg in args {
-                    arg.check(self, frame);
+                    self.arg(frame, arg);
                 }
             }
             Expr::Get { object, .. } => self.expr(frame, object),
             Expr::Array { elems, .. } | Expr::Tuple { elems, .. } => {
                 for elem in elems {
-                    elem.check(self, frame);
+                    self.array_elem(frame, elem);
                 }
             }
             Expr::Pack { args, .. } => {
                 for arg in args {
-                    arg.check(self, frame);
+                    self.arg(frame, arg);
                 }
             }
             Expr::Dict { elems, .. } => {
                 for elem in elems {
-                    elem.check(self, frame);
+                    self.dict_elem(frame, elem);
                 }
             }
             Expr::Concat { exprs, .. }
@@ -1294,146 +1359,6 @@ impl Check<'_> {
             | Expr::Nil(_)
             | Expr::Sym(_)
             | Expr::Error => {}
-        }
-    }
-}
-
-/// The body of a construct that opens a scope, whether statements or the elements of a
-/// literal
-trait Body {
-    type Element: Element;
-    fn parts(&mut self) -> (&mut [Var], &mut [Self::Element]);
-}
-
-impl Body for Block {
-    type Element = Stmt;
-    fn parts(&mut self) -> (&mut [Var], &mut [Stmt]) {
-        (&mut self.vars, &mut self.stmts)
-    }
-}
-
-impl<T: Element> Body for ExprBody<T> {
-    type Element = T;
-    fn parts(&mut self) -> (&mut [Var], &mut [T]) {
-        (&mut self.vars, &mut self.elems)
-    }
-}
-
-trait Element {
-    fn check(&mut self, check: &mut Check<'_>, frame: &Frame<'_>);
-
-    /// Record how the element declares variables of its enclosing block.
-    fn declare(&self, _decls: &mut Decls) {}
-
-    /// Visit the type-only declarations the element makes in its enclosing block.
-    fn declare_types<'a>(&'a self, _f: &mut impl FnMut(TypeDecl<'a>)) {}
-
-    /// The `def` the element is, if it is one.
-    fn def(&self) -> Option<&Def> {
-        None
-    }
-}
-
-impl Element for Stmt {
-    fn check(&mut self, check: &mut Check<'_>, frame: &Frame<'_>) {
-        check.stmt(frame, self);
-    }
-
-    fn declare(&self, decls: &mut Decls) {
-        match self {
-            Stmt::NlGuard(guard) => guard.body.declare(decls),
-            Stmt::Def(def) => {
-                declare(decls, &def.ident, Decl::Hoisted);
-            }
-            Stmt::Class(class) => {
-                declare(decls, &class.ident, Decl::Hoisted);
-            }
-            Stmt::Import(import) => {
-                for element in &import.elements {
-                    match element {
-                        ImportElement::ModuleAsIs {
-                            module,
-                            bind,
-                            type_only: None,
-                            ..
-                        } => declare_module(decls, bind, ModulePath::Dotted(*module)),
-                        ImportElement::ModuleRenamed {
-                            bind,
-                            type_only: None,
-                            ..
-                        } => declare_module(decls, bind, ModulePath::Bind),
-                        ImportElement::ModuleAsIs {
-                            type_only: Some(_), ..
-                        }
-                        | ImportElement::ModuleRenamed {
-                            type_only: Some(_), ..
-                        } => {}
-                        ImportElement::Items { items, .. } => {
-                            for item in items {
-                                declare(decls, item.bind(), Decl::Import);
-                            }
-                        }
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
-    fn declare_types<'a>(&'a self, f: &mut impl FnMut(TypeDecl<'a>)) {
-        self.type_decls(f);
-    }
-
-    fn def(&self) -> Option<&Def> {
-        match self {
-            Stmt::Def(def) => Some(def),
-            _ => None,
-        }
-    }
-}
-
-impl Element for Arg {
-    fn check(&mut self, check: &mut Check<'_>, frame: &Frame<'_>) {
-        match self {
-            Self::Pos(node) => check.expr(frame, &mut node.expr),
-            Self::Key(node) => check.expr(frame, &mut node.expr),
-            Self::Expand(node) => check.expr(frame, &mut node.expr),
-            Self::DynamicKey(node) => {
-                check.expr(frame, &mut node.key);
-                check.expr(frame, &mut node.value);
-            }
-            Self::For(node) => check.for_elem(frame, node),
-            Self::If(node) => check.if_body(frame, node),
-            Self::Match(node) => check.match_body(frame, node),
-        }
-    }
-}
-
-impl Element for ArrayElem {
-    fn check(&mut self, check: &mut Check<'_>, frame: &Frame<'_>) {
-        match self {
-            Self::Single(node) => check.expr(frame, &mut node.expr),
-            Self::Expand(node) => check.expr(frame, &mut node.expr),
-            Self::For(node) => check.for_elem(frame, node),
-            Self::If(node) => check.if_body(frame, node),
-            Self::Match(node) => check.match_body(frame, node),
-        }
-    }
-}
-
-impl Element for DictElem {
-    fn check(&mut self, check: &mut Check<'_>, frame: &Frame<'_>) {
-        match self {
-            Self::Single(node) => check.expr(frame, &mut node.expr),
-            Self::Key(node) => check.expr(frame, &mut node.expr),
-            Self::Pair(node) => {
-                check.expr(frame, &mut node.key);
-                check.expr(frame, &mut node.value);
-            }
-            Self::Expand(node) => check.expr(frame, &mut node.expr),
-            Self::For(node) => check.for_elem(frame, node),
-            Self::If(node) => check.if_body(frame, node),
-            Self::Match(node) => check.match_body(frame, node),
         }
     }
 }

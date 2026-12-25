@@ -20,8 +20,7 @@ use dolang_util::sort::SortDyn;
 use rustc_hash::FxHashMap;
 
 use crate::typeck::cfg::{
-    Against, BlockId, Expr, ExprKind, FuncId, FuncKind, Ir, Pattern, Step, Tag, Target, Terminal,
-    VarId,
+    BlockId, Expr, ExprKind, FuncId, FuncKind, Ir, Pattern, Step, Target, Terminal, VarId,
 };
 
 /// What a block or edge does to its function's slots, in order
@@ -74,40 +73,15 @@ impl Collect<'_> {
     }
 
     fn step(&mut self, step: &Step) {
+        step.walk_exprs(&mut |expr| self.expr(expr));
         match step {
-            Step::Let { pattern, value } => {
-                self.expr(value);
-                self.pattern(pattern);
-            }
-            Step::Assign(target) => match target {
-                Target::Var { var, value } => {
-                    self.expr(value);
-                    self.write(*var);
-                }
-                Target::Field { object, value, .. } => {
-                    self.expr(object);
-                    self.expr(value.pos());
-                }
-                Target::Index { object, args, .. } => {
-                    self.expr(object);
-                    args.iter().for_each(|arg| self.expr(arg.pos()));
-                }
-                Target::Import { value, .. } => self.expr(value),
-            },
-            Step::Default { var, value } => {
-                self.expr(value);
+            Step::Let { pattern, .. } => self.pattern(pattern),
+            Step::Assign(Target::Var { var, .. }) => self.write(*var),
+            Step::Default { var, .. } => {
                 self.read(*var);
                 self.write(*var);
             }
-            Step::Eval(value) | Step::Push(value) => self.expr(value),
-            Step::Dup | Step::Pop => {}
-            Step::Assume(assume) => {
-                match &assume.against {
-                    Against::Class(expr) | Against::Value(expr) => self.expr(expr),
-                    Against::Decl(_) | Against::Shape(_) => {}
-                }
-                self.read(assume.var);
-            }
+            Step::Assume(assume) => self.read(assume.var),
             Step::Capture(funcs) => {
                 for &func in funcs {
                     for &var in &self.ir.func(func).escapes {
@@ -123,27 +97,14 @@ impl Collect<'_> {
                     self.read(var);
                 }
             }
+            Step::Assign(_) | Step::Eval(_) | Step::Push(_) | Step::Dup | Step::Pop => {}
         }
     }
 
     fn terminal(&mut self, terminal: &Terminal) {
-        match terminal {
-            Terminal::If { cond: value, .. }
-            | Terminal::Unpack { value, .. }
-            | Terminal::Throw(value)
-            | Terminal::ReturnFrom { value, .. } => self.expr(value),
-            Terminal::Catch { clauses, .. } => {
-                clauses.iter().for_each(|(class, _)| self.expr(class))
-            }
-            Terminal::Next { iter, .. } => iter.iter().for_each(|&var| self.read(var)),
-            Terminal::Branch { .. }
-            | Terminal::Return
-            | Terminal::ElseFallthrough { .. }
-            | Terminal::Leave { .. }
-            | Terminal::EndFinally
-            | Terminal::Guard { .. }
-            | Terminal::Escape(_)
-            | Terminal::Unreachable => {}
+        terminal.walk_exprs(&mut |expr| self.expr(expr));
+        if let Terminal::Next { iter: Some(var), .. } = terminal {
+            self.read(*var);
         }
     }
 }
@@ -171,7 +132,7 @@ pub(super) fn live(
     let mut blocks = Vec::new();
     let mut edges: FxHashMap<BlockId, (BlockId, Transfer)> = FxHashMap::default();
     // Where each function's `finally` bodies end continuing to, by depth
-    let mut ends: FxHashMap<(FuncId, u32), Vec<BlockId>> = FxHashMap::default();
+    let ends = ir.finally_ends();
     for (id, data) in ir.blocks() {
         let func = ir.func(data.func);
         let mut block = collect(data.func);
@@ -190,25 +151,13 @@ pub(super) fn live(
         data.steps.iter().for_each(|step| block.step(step));
         block.terminal(&data.terminal);
         blocks.push(block.transfer);
-        match &data.terminal {
-            Terminal::Unpack { pattern, then, .. } => {
+        for target in data.terminal.successors() {
+            if let Some(pattern) = data.terminal.edge_pattern(target) {
                 let mut edge = collect(data.func);
                 edge.pattern(pattern);
-                edges.insert(id, (*then, edge.transfer));
+                edges.insert(id, (target, edge.transfer));
+                break;
             }
-            Terminal::Next { pattern, body, .. } => {
-                let mut edge = collect(data.func);
-                edge.pattern(pattern);
-                edges.insert(id, (*body, edge.transfer));
-            }
-            &Terminal::Leave {
-                entry,
-                tag: Tag::Goto(target),
-            } => {
-                let depth = ir.block(entry).depth;
-                ends.entry((data.func, depth)).or_default().push(target);
-            }
-            _ => {}
         }
     }
     let mut order: Vec<BlockId> = ir.blocks().map(|(id, _)| id).collect();
