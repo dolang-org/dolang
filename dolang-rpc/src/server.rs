@@ -22,7 +22,7 @@ use tokio::sync::{mpsc, oneshot};
 use crate::{
     Error, Limits, Protocol,
     driver::{Drain, DrainSignal, DrainWatch, drain_signal},
-    fragment::{self, Event, Kind, Message},
+    fragment::{self, ErrorCode, Event, Kind, Lane, Message},
     serde::{decode_payload, encode_payload},
     session::{self, Cite, Gift, InvalidOpaque, OpaqueGuard, OpaqueResource, Session},
     trailer::{RecvShared, SendShared, TrailerRecv, TrailerSend},
@@ -97,6 +97,7 @@ enum Outgoing<R> {
     },
     Error {
         id: u64,
+        code: ErrorCode,
     },
     Cancel {
         id: u64,
@@ -318,12 +319,12 @@ struct Cancellation {
 /// Refuses a fragment the peer had no business sending, before the
 /// reassembler can allocate anything for it.
 ///
-/// Unlike the client's gate, this needs no id: a client never asks this end
-/// for anything, so a response in this direction names nothing at all.
+/// A server does not yet originate calls, so a server-lane `Message` arriving
+/// here names nothing at all.
 fn check_header(header: &fragment::FragmentHeader) -> Result<(), Error> {
-    if header.kind == Kind::Response {
+    if header.kind == Kind::Message && Lane::from_id(header.id) != Lane::Client {
         return Err(Error::Protocol(
-            "server received a Response fragment".into(),
+            "server received a server-lane Message fragment".into(),
         ));
     }
     Ok(())
@@ -564,7 +565,7 @@ where
                     (None, None)
                 }
                 Event::Aborted {
-                    kind: Kind::Request,
+                    kind: Kind::Message,
                     ..
                 } => (None, None),
                 Event::Aborted { kind, .. } => {
@@ -573,9 +574,12 @@ where
                     )));
                 }
                 Event::Message(message) => (Some(message), None),
-                Event::Ack { id, message } => {
+                Event::Error { .. } => {
+                    break 'main Err(Error::Protocol("unexpected Error frame".into()));
+                }
+                Event::Ack { id } => {
                     let _ = self.outgoing.send(Outgoing::Ack { id });
-                    (message, None)
+                    (None, None)
                 }
                 Event::Trailer {
                     shared: trailer,
@@ -592,7 +596,12 @@ where
                     self.shared.trailer_session.refund(id, count as usize);
                     (None, None)
                 }
-                Event::PayloadCredit { count } => {
+                Event::PayloadCredit { lane, count } => {
+                    if lane != Lane::Client {
+                        break 'main Err(Error::Protocol(
+                            "server received PayloadCredit for server lane".into(),
+                        ));
+                    }
                     self.shared.payload_budget.credit(count as usize);
                     (None, None)
                 }
@@ -603,11 +612,12 @@ where
                 payload,
                 handles,
                 trailer,
+                want_ack,
                 charge,
             }) = message
             {
                 match kind {
-                    Kind::Request if draining => {
+                    Kind::Message if draining => {
                         // A drain finishes the calls already dispatched; it
                         // does not take on new ones. Refusing here rather
                         // than letting the reassembler reject it keeps the
@@ -621,11 +631,18 @@ where
                         // is what tells the peer to stop sending, and a
                         // refused request that left its trailer streaming
                         // would go on consuming the drain it is not part of.
-                        let _ = self.outgoing.send(Outgoing::Error { id });
+                        drop(handles);
+                        if want_ack {
+                            let _ = self.outgoing.send(Outgoing::Ack { id });
+                        }
+                        let _ = self.outgoing.send(Outgoing::Error {
+                            id,
+                            code: ErrorCode::ShuttingDown,
+                        });
                         drop(trailer.map(TrailerRecv::new));
                         drop(charge);
                     }
-                    Kind::Request => {
+                    Kind::Message => {
                         // This message has already left payload phase, so it
                         // is no longer in the reassembler's count and has to
                         // be added back.
@@ -638,6 +655,9 @@ where
                             Ok(request) => request,
                             Err(error) => break Err(error),
                         };
+                        if want_ack {
+                            let _ = self.outgoing.send(Outgoing::Ack { id });
+                        }
                         let trailer = trailer.map(TrailerRecv::new);
                         let handler = self.handler.clone();
                         let task_shared = self.shared.clone();
@@ -876,14 +896,14 @@ impl<P: Protocol> SendDriver<P> {
                 };
                 let handles = self.shared.finish_handles(id, put_handles.inner);
                 self.scheduler
-                    .admit_message(Kind::Response, id, payload, handles, trailer, ledger);
+                    .admit_message(Kind::Message, id, payload, handles, trailer, ledger);
             }
-            Outgoing::Error { id } => self.scheduler.admit_empty(Kind::Error, id),
+            Outgoing::Error { id, code } => self.scheduler.admit_error(id, code),
             Outgoing::Cancel { id } => match self.scheduler.try_cancel_active(id) {
                 fragment::AbortOutcome::NotActive => {}
                 fragment::AbortOutcome::Discarded { started, .. } => {
                     if started {
-                        self.scheduler.admit_abort(Kind::Response, id);
+                        self.scheduler.admit_abort(Kind::Message, id);
                     }
                     if !started {
                         self.shared.discard_unsent_escrow(id);
@@ -900,7 +920,9 @@ impl<P: Protocol> SendDriver<P> {
             Outgoing::Ack { id } => self.scheduler.admit_empty(Kind::Ack, id),
             Outgoing::Release { id, count } => self.scheduler.admit_release(id, count),
             Outgoing::Credit { id, count } => self.scheduler.admit_credit(id, count),
-            Outgoing::PayloadCredit { count } => self.scheduler.admit_payload_credit(count),
+            Outgoing::PayloadCredit { count } => {
+                self.scheduler.admit_payload_credit(Lane::Client, count)
+            }
         }
         Ok(())
     }
@@ -998,7 +1020,7 @@ impl<P: Protocol> CallContext<P> {
     pub fn respond_with_trailer(mut self, response: P::Response) -> TrailerSend<()> {
         drop(self.request_trailer.take());
         let shared = SendShared::new(
-            Kind::Response,
+            Kind::Message,
             self.id,
             &self.shared.limits,
             self.shared.trailer_session.clone(),
@@ -1180,7 +1202,10 @@ impl<P: Protocol> Drop for CallContext<P> {
                 .unwrap()
                 .outstanding
                 .remove(&self.id);
-            let _ = self.outgoing.send(Outgoing::Error { id: self.id });
+            let _ = self.outgoing.send(Outgoing::Error {
+                id: self.id,
+                code: ErrorCode::Cancelled,
+            });
         }
     }
 }
@@ -1222,7 +1247,7 @@ mod tests {
         /// Queues a whole request, small enough to arrive in one fragment
         /// and be dispatched the moment it lands.
         fn request(&mut self, id: u64, value: u32) {
-            self.admit(Kind::Request, id, postcard::to_stdvec(&value).unwrap());
+            self.admit(Kind::Message, id, postcard::to_stdvec(&value).unwrap());
         }
 
         /// Queues a request far too large for one fragment, so it stays in
@@ -1230,12 +1255,14 @@ mod tests {
         /// the rest of it. Its bytes are never decoded, so they need not be
         /// a valid request.
         fn partial_request(&mut self, id: u64) {
-            self.admit(Kind::Request, id, vec![0; 64 * FRAGMENT_SIZE]);
+            self.admit(Kind::Message, id, vec![0; 64 * FRAGMENT_SIZE]);
         }
 
-        /// Queues a fragment of a kind only a server may send.
+        /// Queues a server-lane message fragment (odd id), which only a
+        /// server may originate.
         fn response(&mut self, id: u64) {
-            self.admit(Kind::Response, id, postcard::to_stdvec(&0u32).unwrap());
+            assert_eq!(Lane::from_id(id), Lane::Server);
+            self.admit(Kind::Message, id, postcard::to_stdvec(&0u32).unwrap());
         }
 
         fn admit(&mut self, kind: Kind, id: u64, payload: Vec<u8>) {
@@ -1374,16 +1401,16 @@ mod tests {
     async fn a_call_still_arriving_counts_against_dispatched_ones() {
         bounded(async {
             let (mut peer, serve, mut dispatched) = hostile_session(2).await;
-            peer.request(1, 7);
+            peer.request(2, 7);
             peer.send(1).await;
             dispatched.recv().await.unwrap();
-            peer.request(2, 8);
+            peer.request(4, 8);
             peer.send(1).await;
             dispatched.recv().await.unwrap();
 
             // Two of two are dispatched and unanswered, so a third is over
             // the limit from its very first fragment.
-            peer.partial_request(3);
+            peer.partial_request(6);
             peer.send(1).await;
 
             assert!(matches!(
@@ -1401,15 +1428,15 @@ mod tests {
     async fn a_dispatched_call_counts_against_ones_still_arriving() {
         bounded(async {
             let (mut peer, serve, mut dispatched) = hostile_session(2).await;
-            peer.request(1, 7);
+            peer.request(2, 7);
             peer.send(1).await;
             dispatched.recv().await.unwrap();
 
             // Two of two: one dispatched and unanswered, one still arriving.
-            peer.partial_request(2);
+            peer.partial_request(4);
             peer.send(1).await;
 
-            peer.request(3, 9);
+            peer.request(6, 9);
             peer.send(2).await;
 
             assert!(matches!(
@@ -1426,7 +1453,7 @@ mod tests {
     async fn a_zero_call_limit_refuses_the_first_request() {
         bounded(async {
             let (mut peer, serve, _dispatched) = hostile_session(0).await;
-            peer.request(1, 7);
+            peer.request(2, 7);
             peer.send(1).await;
             assert!(matches!(
                 serve.await.unwrap(),
@@ -1440,21 +1467,21 @@ mod tests {
     async fn a_request_reusing_a_live_call_id_is_refused() {
         bounded(async {
             let (mut peer, serve, mut dispatched) = hostile_session(4).await;
-            peer.request(1, 7);
+            peer.request(2, 7);
             peer.send(1).await;
             dispatched.recv().await.unwrap();
-            peer.request(1, 8);
+            peer.request(2, 8);
             peer.send(1).await;
             assert!(matches!(
                 serve.await.unwrap(),
-                Err(Error::Protocol(message)) if message == "duplicate active request id 1"
+                Err(Error::Protocol(message)) if message == "duplicate active request id 2"
             ));
         })
         .await;
     }
 
     /// The gate in front of the reassembler: nobody calls a client, so a
-    /// response arriving here answers nothing.
+    /// server-lane message arriving here answers nothing.
     #[tokio::test]
     async fn a_response_from_the_peer_is_refused() {
         bounded(async {
@@ -1463,7 +1490,7 @@ mod tests {
             peer.send(1).await;
             assert!(matches!(
                 serve.await.unwrap(),
-                Err(Error::Protocol(message)) if message == "server received a Response fragment"
+                Err(Error::Protocol(message)) if message == "server received a server-lane Message fragment"
             ));
         })
         .await;
@@ -1489,8 +1516,8 @@ mod tests {
             })
             .await;
 
-            for id in 1..=16 {
-                peer.partial_request(id);
+            for i in 1..=16 {
+                peer.partial_request(i * 2);
             }
             // One fragment of each, round-robin, until the sum of the
             // reassembly buffers passes the quota. Driven from its own task

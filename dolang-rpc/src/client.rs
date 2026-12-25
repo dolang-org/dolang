@@ -31,8 +31,8 @@ use crate::session::SessionHandles;
 use crate::{
     Error, Limits, Protocol,
     fragment::{
-        self, AbortOutcome, Event, Flags, FragmentHeader, Kind, Message, Reassembler, Scheduler,
-        Trailer,
+        self, AbortOutcome, Event, Flags, FragmentHeader, Kind, Lane, Message, Reassembler,
+        Scheduler, Trailer,
     },
     serde::{decode_payload, encode_payload},
     session::{Ledger, ReleaseSink, Session, SessionFrame},
@@ -703,7 +703,7 @@ impl<P: Protocol> Client<P> {
     pub fn call_with_trailer(&self, request: P::Request) -> TrailerSend<Call<P>> {
         let ((id, rx, cancel_sent), shared) = self.begin(|id| {
             let shared = SendShared::new(
-                Kind::Request,
+                Kind::Message,
                 id,
                 &self.inner.shared.limits,
                 self.inner.shared.trailer_session.clone(),
@@ -743,7 +743,7 @@ impl<P: Protocol> Client<P> {
         let id = {
             let mut next = self.inner.next_id.lock().unwrap();
             let id = *next;
-            *next = id.checked_add(1).expect("request identifiers exhausted");
+            *next = id.checked_add(2).expect("request identifiers exhausted");
             id
         };
         let (message, value) = build(id);
@@ -946,7 +946,7 @@ impl<P: Protocol> SendDriver<P> {
                 Ok(())
             }
             Outgoing::PayloadCredit { count } => {
-                self.scheduler.admit_payload_credit(count);
+                self.scheduler.admit_payload_credit(Lane::Client, count);
                 Ok(())
             }
             Outgoing::Terminal => unreachable!("handled by the writer loop"),
@@ -984,7 +984,7 @@ impl<P: Protocol> SendDriver<P> {
         };
         let handles = self.shared.finish_handles(id, put_handles.inner);
         self.scheduler
-            .admit_message(Kind::Request, id, payload, handles, trailer, ledger);
+            .admit_message(Kind::Message, id, payload, handles, trailer, ledger);
         // The call takes its slot here, where its request actually reaches
         // the scheduler — never on the way in. A request that fails to encode
         // is completed locally above and never goes out, so no response and
@@ -1004,7 +1004,7 @@ impl<P: Protocol> SendDriver<P> {
                 dispatched,
             } => {
                 if started {
-                    self.scheduler.admit_abort(Kind::Request, id);
+                    self.scheduler.admit_abort(Kind::Message, id);
                 }
                 if !started {
                     self.shared.discard_unsent_escrow(id);
@@ -1158,10 +1158,11 @@ impl<P: Protocol> RecvDriver<P> {
             payload,
             handles,
             trailer,
+            want_ack,
             charge,
         } = message;
         match kind {
-            Kind::Response => {
+            Kind::Message => {
                 // Decoding happens here, in the reader task, *before*
                 // `complete` discovers whether anyone still wants this
                 // response. Decoding is what mirrors any opaque the payload
@@ -1171,6 +1172,9 @@ impl<P: Protocol> RecvDriver<P> {
                 // response nobody is waiting on would look like an
                 // optimization and would silently leak every handle in it.
                 let response = self.shared.decode(&payload, handles)?;
+                if want_ack && let Some(inner) = self.inner.upgrade() {
+                    inner.send(Outgoing::Ack { id });
+                }
                 let trailer = trailer.map(TrailerRecv::new);
                 self.shared.finish_call(id);
                 if let Some(inner) = self.inner.upgrade() {
@@ -1182,13 +1186,6 @@ impl<P: Protocol> RecvDriver<P> {
                             charge: Some(charge),
                         }),
                     );
-                    inner.send(Outgoing::Terminal);
-                }
-            }
-            Kind::Error => {
-                self.shared.finish_call(id);
-                if let Some(inner) = self.inner.upgrade() {
-                    inner.complete(id, Err(Error::Cancelled));
                     inner.send(Outgoing::Terminal);
                 }
             }
@@ -1220,13 +1217,14 @@ impl<P: Protocol> RecvDriver<P> {
         header: &FragmentHeader,
     ) -> Result<(), Error> {
         match header.kind {
-            // A server cannot originate a call, so this is never admissible in
-            // this direction, whatever id it names.
-            Kind::Request => Err(Error::Protocol("client received a Request fragment".into())),
-            // Ids are minted by this end, so an id that names no live call is
-            // fabricated. Tolerating it would let a peer open unbounded
+            // A server cannot originate a call yet, so only client-lane
+            // responses are admissible, and on `FIRST` the id must name a live
+            // call. Tolerating unknown ids would let a peer open unbounded
             // reassembly buffers for calls that were never made.
-            Kind::Response
+            Kind::Message if Lane::from_id(header.id) != Lane::Client => Err(Error::Protocol(
+                "client received a server-initiated Message fragment".into(),
+            )),
+            Kind::Message
                 if header.flags.contains(Flags::FIRST)
                     && !active_calls.lock().unwrap().contains(&header.id) =>
             {
@@ -1285,7 +1283,7 @@ impl<P: Protocol> RecvDriver<P> {
                     // The header gate already refused every kind a client
                     // may not receive, and the reassembler only ever aborts a
                     // message it opened.
-                    debug_assert_eq!(kind, Kind::Response, "aborted a non-response message");
+                    debug_assert_eq!(kind, Kind::Message, "aborted a non-message frame");
                     if !dispatched {
                         self.shared.finish_call(id);
                         if let Some(inner) = self.inner.upgrade() {
@@ -1300,15 +1298,16 @@ impl<P: Protocol> RecvDriver<P> {
                         return;
                     }
                 }
-                Event::Ack { id, message } => {
+                Event::Error { id, code } => {
+                    self.shared.finish_call(id);
+                    if let Some(inner) = self.inner.upgrade() {
+                        inner.complete(id, Err(Error::from(code)));
+                        inner.send(Outgoing::Terminal);
+                    }
+                }
+                Event::Ack { id } => {
                     if let Some(inner) = self.inner.upgrade() {
                         inner.send(Outgoing::Ack { id });
-                    }
-                    if let Some(message) = message
-                        && let Err(error) = self.dispatch(message)
-                    {
-                        fail(&self.inner, error);
-                        return;
                     }
                 }
                 Event::Trailer { shared, len, .. } => {
@@ -1333,7 +1332,14 @@ impl<P: Protocol> RecvDriver<P> {
                     // would shrink the pool on every transfer.
                     self.shared.trailer_session.refund(id, count as usize);
                 }
-                Event::PayloadCredit { count } => {
+                Event::PayloadCredit { lane, count } => {
+                    if lane != Lane::Client {
+                        fail(
+                            &self.inner,
+                            Error::Protocol("client received PayloadCredit for server lane".into()),
+                        );
+                        return;
+                    }
                     // Applied here for the same reason as trailer credit, and
                     // with the same indifference to whether the send it pays
                     // for still exists: the pool lives on `Shared`, and
@@ -1380,25 +1386,27 @@ mod tests {
     /// and nothing else.
     #[test]
     fn header_gate_refuses_requests_and_responses_to_calls_never_made() {
-        let active = Mutex::new(HashSet::from([7u64]));
+        let active = Mutex::new(HashSet::from([6u64]));
         let check = |header| RecvDriver::<Test>::check_header(&active, &header);
 
+        // Odd ids belong to the server lane and are refused.
         assert!(matches!(
-            check(header(Kind::Request, Flags::FIRST | Flags::LAST, 7)),
+            check(header(Kind::Message, Flags::FIRST | Flags::LAST, 7)),
             Err(Error::Protocol(_)),
         ));
+        // Even ids belong to the client lane, but must name an active call on FIRST.
         assert!(matches!(
-            check(header(Kind::Response, Flags::FIRST, 9)),
+            check(header(Kind::Message, Flags::FIRST, 8)),
             Err(Error::Protocol(_)),
         ));
-        assert!(check(header(Kind::Response, Flags::FIRST, 7)).is_ok());
+        assert!(check(header(Kind::Message, Flags::FIRST, 6)).is_ok());
         // A continuation names a message this end already accepted, so the
         // reassembler owns rejecting an id it has no entry for.
-        assert!(check(header(Kind::Response, Flags::LAST, 9)).is_ok());
+        assert!(check(header(Kind::Message, Flags::LAST, 8)).is_ok());
         // Trailer credit and opaque releases outlive the call they name, so
-        // control frames are not gated on it — and payload credit names no
-        // call at all.
-        assert!(check(header(Kind::Credit, Flags::FIRST | Flags::LAST, 9)).is_ok());
+        // control frames are not gated on it — and payload credit carries only
+        // a lane id.
+        assert!(check(header(Kind::Credit, Flags::FIRST | Flags::LAST, 8)).is_ok());
         assert!(check(header(Kind::PayloadCredit, Flags::FIRST | Flags::LAST, 0)).is_ok());
     }
 

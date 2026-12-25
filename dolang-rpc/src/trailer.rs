@@ -1504,7 +1504,7 @@ mod tests {
 
     fn send_shared_id(id: u64, limits: Limits) -> Arc<Mutex<SendShared>> {
         let session = Arc::new(SessionWindow::new(limits.trailer_session_window));
-        let shared = SendShared::new(Kind::Request, id, &limits, session);
+        let shared = SendShared::new(Kind::Message, id, &limits, session);
         // These tests stand in for a message the scheduler has already
         // admitted; the unstarted case has its own test below.
         SendShared::start(&shared);
@@ -1614,7 +1614,7 @@ mod tests {
         ));
         let header = FragmentHeader {
             flags: Flags::NONE,
-            kind: Kind::Request,
+            kind: Kind::Message,
             id: 1,
             payload_len: 4,
         }
@@ -1766,7 +1766,7 @@ mod tests {
             let inner = lock(&shared);
             let header_len = FragmentHeader {
                 flags: Flags::NONE,
-                kind: Kind::Request,
+                kind: Kind::Message,
                 id: 1,
                 payload_len: data.len(),
             }
@@ -1782,7 +1782,7 @@ mod tests {
         );
         let header_len = FragmentHeader {
             flags: Flags::NONE,
-            kind: Kind::Request,
+            kind: Kind::Message,
             id: 1,
             payload_len: data.len(),
         }
@@ -1816,7 +1816,7 @@ mod tests {
 
         let header = FragmentHeader {
             flags: Flags::NONE,
-            kind: Kind::Request,
+            kind: Kind::Message,
             id: 7,
             payload_len: data.len(),
         }
@@ -1862,7 +1862,7 @@ mod tests {
         // Ordinary staging limits, so the write after `start` completes
         // against the buffer rather than demanding a transport grant this
         // test has no driver to supply.
-        let shared = SendShared::new(Kind::Request, 1, &Limits::default(), session.clone());
+        let shared = SendShared::new(Kind::Message, 1, &Limits::default(), session.clone());
         let mut trailer = TrailerSend::new(shared.clone(), ());
 
         let mut cx = Context::from_waker(Waker::noop());
@@ -1886,7 +1886,7 @@ mod tests {
         let (sender, _) = generic(futures::io::empty(), futures::io::sink());
         let mut sender = AnySender::Generic(sender);
         let session = Arc::new(SessionWindow::new(4));
-        let shared = SendShared::new(Kind::Request, 1, &zero_copy_limits(), session.clone());
+        let shared = SendShared::new(Kind::Message, 1, &zero_copy_limits(), session.clone());
         SendShared::start(&shared);
         let mut trailer = TrailerSend::new(shared.clone(), ());
 
@@ -1937,7 +1937,7 @@ mod tests {
             max_fragment_size: 1024,
             ..zero_copy_limits()
         };
-        let shared = SendShared::new(Kind::Request, 1, &limits, session.clone());
+        let shared = SendShared::new(Kind::Message, 1, &limits, session.clone());
         SendShared::start(&shared);
         let mut trailer = TrailerSend::new(shared.clone(), ());
         let mut total = 0;
@@ -1966,8 +1966,8 @@ mod tests {
         let mut sender = AnySender::Generic(sender);
         let session = Arc::new(SessionWindow::new(4));
         let limits = zero_copy_limits();
-        let first = SendShared::new(Kind::Request, 1, &limits, session.clone());
-        let second = SendShared::new(Kind::Request, 2, &limits, session.clone());
+        let first = SendShared::new(Kind::Message, 1, &limits, session.clone());
+        let second = SendShared::new(Kind::Message, 2, &limits, session.clone());
         SendShared::start(&first);
         SendShared::start(&second);
 
@@ -2014,7 +2014,7 @@ mod tests {
         let (sender, _) = generic(futures::io::empty(), futures::io::sink());
         let mut sender = AnySender::Generic(sender);
         let session = Arc::new(SessionWindow::new(64));
-        let shared = SendShared::new(Kind::Request, 1, &zero_copy_limits(), session.clone());
+        let shared = SendShared::new(Kind::Message, 1, &zero_copy_limits(), session.clone());
         SendShared::start(&shared);
         let mut trailer = TrailerSend::new(shared.clone(), ());
         demand(&mut trailer, b"abcdefgh");

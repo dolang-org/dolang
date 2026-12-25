@@ -2549,7 +2549,10 @@ async fn a_drain_refuses_new_calls_but_finishes_the_ones_it_has() {
 
     // Refused rather than dispatched: a drain finishes what it has, it does
     // not take on more. Were it dispatched it would answer with `BIG` bytes.
-    assert!(client.call(DrainRequest::Big).await.is_err());
+    assert!(matches!(
+        client.call(DrainRequest::Big).await,
+        Err(Error::ConnectionClosed)
+    ));
 
     // The call that was already in flight still answers, and only once it
     // does can the drain seal and the server return.
