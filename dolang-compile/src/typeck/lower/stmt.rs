@@ -17,9 +17,12 @@ use crate::{
     },
     diag,
     source::Span,
-    typeck::cfg::{
-        BlockId, ElseKind, EscapeKind, Expr, ExprKind, Item, Pattern, Step, Target, Terminal,
-        VarFlags, VarId,
+    typeck::{
+        cfg::{
+            BlockId, ElseKind, EscapeKind, Expr, ExprKind, Item, Pattern, Step, Target, Terminal,
+            VarFlags, VarId,
+        },
+        types::TypeId,
     },
 };
 
@@ -64,7 +67,13 @@ impl<'u> Scope<'_, '_, 'u> {
             }
             Stmt::Prim(prim) => self.prim(prim, dest),
             Stmt::Let(node) => {
-                let value = self.prim_value(&node.rhs);
+                let expected = match &node.bind {
+                    ast::Pattern::Ident(ast::PatIdent {
+                        ty: Some(annot), ..
+                    }) => self.annotation(annot),
+                    _ => None,
+                };
+                let value = self.prim_value(&node.rhs, expected);
                 if let Some((body, span)) = &node.else_branch {
                     self.binding_else(&node.bind, value, body, *span, ElseKind::Let, dest);
                 } else {
@@ -169,12 +178,12 @@ impl<'u> Scope<'_, '_, 'u> {
     }
 
     /// The value of a statement's right-hand side. An `if`, `match` or `try` leaves it in a
-    /// synthetic variable.
-    fn prim_value(&mut self, prim: &'u PrimStmt) -> Expr {
+    /// synthetic variable, carrying `expected` to its leaves when present.
+    fn prim_value(&mut self, prim: &'u PrimStmt, expected: Option<TypeId>) -> Expr {
         match prim {
             PrimStmt::Expr(node) => self.expr(node),
             PrimStmt::If(_) | PrimStmt::Match(_) | PrimStmt::Try(_) => {
-                let var = self.synthetic();
+                let var = self.synthetic_expected(expected);
                 self.prim(prim, Some(var));
                 expr(ExprKind::Copy(var), self.locate(prim.span()))
             }
@@ -248,8 +257,10 @@ impl<'u> Scope<'_, '_, 'u> {
     fn assignment(&mut self, node: &'u Assign, dest: Option<VarId>) {
         let span = node.equal_span;
         if let LValue::Ident(ident) = &node.lhs {
-            let value = self.prim_value(&node.rhs);
-            let Some(var) = self.var(ident) else {
+            let var = self.var(ident);
+            let expected = var.and_then(|var| self.graph().var(var).annotation);
+            let value = self.prim_value(&node.rhs, expected);
+            let Some(var) = var else {
                 self.emit(Step::Eval(value));
                 self.value_nil(dest, self.locate(span));
                 return;
@@ -264,7 +275,8 @@ impl<'u> Scope<'_, '_, 'u> {
             && let private = matches!(node.lhs, LValue::PrivateField { .. })
             && let Some((var, dispatches)) = self.own_field(object, *field, private)
         {
-            let value = self.prim_value(&node.rhs);
+            let expected = self.graph().var(var).annotation;
+            let value = self.prim_value(&node.rhs, expected);
             // A setter overriding the field may observe the others
             if dispatches {
                 self.emit(Step::Escape {
@@ -281,12 +293,12 @@ impl<'u> Scope<'_, '_, 'u> {
         // The target's operands would lie below the value's, so a value that is
         // lowered to blocks is bound first
         let early = (!matches!(node.rhs, PrimStmt::Expr(_))).then(|| {
-            let value = self.prim_value(&node.rhs);
+            let value = self.prim_value(&node.rhs, None);
             self.temporary(value)
         });
         let value = |scope: &mut Self| match early {
             Some(var) => expr(ExprKind::Copy(var), scope.locate(node.rhs.span())),
-            None => scope.prim_value(&node.rhs),
+            None => scope.prim_value(&node.rhs, None),
         };
         let target = match &node.lhs {
             LValue::Ident(_) => unreachable!("assigned above"),

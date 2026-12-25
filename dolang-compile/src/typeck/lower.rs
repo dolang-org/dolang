@@ -35,7 +35,7 @@ use super::{
         VarId,
     },
     elab::{DeclAst, Tables, surface::SiteId},
-    types::{Database, DeclId, Literal, MemberKey, SymbolId, UnitId},
+    types::{Database, DeclId, Literal, MemberKey, SymbolId, TypeId, UnitId},
 };
 use crate::{
     ast::{Class, Function, Stmt},
@@ -595,6 +595,16 @@ impl<'u> Scope<'_, '_, 'u> {
     fn synthetic(&self) -> VarId {
         self.graph()
             .alloc_var(self.ctx.func, Origin::Synthetic, None)
+    }
+
+    /// A synthetic variable for an `if`/`match`/`try` RHS, carrying `expected`
+    /// to its leaves when present
+    fn synthetic_expected(&self, expected: Option<TypeId>) -> VarId {
+        let origin = match expected {
+            Some(_) => Origin::Expect,
+            None => Origin::Synthetic,
+        };
+        self.graph().alloc_var(self.ctx.func, origin, expected)
     }
 
     fn assign(&self, var: VarId, value: Expr) {

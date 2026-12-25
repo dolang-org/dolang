@@ -1399,6 +1399,9 @@ impl<'a, 'u> Flow<'a, 'u> {
                     Target::Var { var, .. } => {
                         let expected = match self.annotation(var) {
                             Some(annotation) => Some(annotation),
+                            None if self.ir.var(var).origin == Origin::Expect => {
+                                self.ir.var(var).annotation
+                            }
                             None => self.result_expectation(var, at),
                         };
                         let ty = self.expect(at, state, &mut operands, value, expected);
