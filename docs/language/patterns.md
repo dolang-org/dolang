@@ -16,7 +16,7 @@ assert_eq $a 1
 assert_eq $b 2
 ```
 
-The pattern must account for every item, or unpacking raises an error. A
+The pattern must account for every item, or unpacking throws an error. A
 `...rest` item collects the surplus, and `...` alone discards it:
 
 ```playground
@@ -112,7 +112,7 @@ for key value = options
 ```
 
 A rest may be a view into the original container, so it may see later changes
-to the container or raise `StateError` if subsequent modification invalidates
+to the container or throw `StateError` if subsequent modification invalidates
 it.
 
 ## Iterators
@@ -367,7 +367,7 @@ A pattern fails to match, taking the `else` branch, when:
 A default fills in a missing item, so an item with a default never fails for
 being missing. A nested pattern matches only if every level does.
 
-A plain `let`, `bind` or `for` raises instead: a
+A plain `let`, `bind` or `for` throws instead: a
 [`ShapeError`](std.ShapeError) for a value's items, and a `TypeError` for a
 failed type test or constant. Any other error propagates as usual, even from a
 conditional pattern.
@@ -425,7 +425,7 @@ else
 ```
 
 The `else` body must not finish: it has to return, throw, break, continue, or
-call something that never returns. Reaching its end raises `std.RuntimeError`
+call something that never returns. Reaching its end throws `std.RuntimeError`
 naming the statement, and the type checker warns when it finds a path there.
 The pattern's names aren't in scope inside `else`.
 
@@ -482,7 +482,7 @@ bind point
     y: py
 ```
 
-`C $` works in a `bind` block, at the end of a `bind … =>` pattern, and in
+`C $` works in a `bind` block, at the end of a `bind ... =>` pattern, and in
 nested vertical patterns.
 
 ## Alternatives
@@ -549,9 +549,9 @@ do
 ```
 
 When no alternative matches, a conditional pattern takes its `else` branch. A
-plain `let`, `bind` or `for` raises the error the last alternative would raise
+plain `let`, `bind` or `for` throws the error the last alternative would throw
 on its own. An error that isn't a failure to match (see
-[What Counts as a Match](./patterns.md#what-counts-as-a-match)) propagates
+[What Counts as a Match](#what-counts-as-a-match)) propagates
 without trying the remaining alternatives.
 
 ## Optional Sub-patterns
@@ -655,7 +655,7 @@ pattern, and its items may have defaults. Its names are in scope only in that
 arm.
 
 An arm starting with `|` lists its alternatives vertically, as a vertical
-[alternatives](./patterns.md#alternatives) block does. Then `do` on its own
+[alternatives](#alternatives) block does. Then `do` on its own
 line ends them and starts the body as a block, or `=>` there takes a body on
 the same line:
 
@@ -682,7 +682,7 @@ Single names aren't subject to truthiness tests as in `if let`, so they act
 as catch-all arms.
 
 A failure to match moves on to the next arm, but other errors propagate, as
-described in [What Counts as a Match](./patterns.md#what-counts-as-a-match).
+described in [What Counts as a Match](#what-counts-as-a-match).
 
 ### Guards
 
@@ -709,7 +709,7 @@ assert_eq (sign 500) :LARGE:
 ```
 
 A guard can also be `if let` or `if bind`, which matches a pattern of its own
-as in [Conditional Matching](./patterns.md#conditional-matching). Its names
+as in [Conditional Matching](#conditional-matching). Its names
 are in scope in the body along with the arm's.
 
 ### Fallback and the Result

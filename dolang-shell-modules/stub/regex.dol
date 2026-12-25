@@ -37,7 +37,7 @@ pub @let PatternErrorKind = $
   # The compiled pattern would exceed the size limit
   | :TOO_BIG:
 
-# Raised when [`Regex`](regex.Regex) is given a pattern it can't compile.
+# Thrown when [`Regex`](regex.Regex) is given a pattern it can't compile.
 #
 # ## Example
 #
@@ -151,7 +151,7 @@ pub class Regex
   #
   # ## Errors
   #
-  # | Exception                                 | Condition                                  |
+  # | Error                                     | Condition                                  |
   # | ----------------------------------------- | ------------------------------------------ |
   # | [`MissingPosError`](std.MissingPosError) | A numbered capture hole cannot be filled   |
   # | [`MissingKeyError`](std.MissingKeyError) | A named capture hole cannot be filled      |
@@ -353,7 +353,7 @@ do
   #
   # ## Errors
   #
-  # | Exception                                 | Condition                                          |
+  # | Error                                     | Condition                                          |
   # | ----------------------------------------- | -------------------------------------------------- |
   # | [`IndexError`](std.IndexError)           | The pattern has no such group                      |
   # | [`MissingPosError`](std.MissingPosError) | The positional group didn't participate in the match |

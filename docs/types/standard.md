@@ -76,7 +76,7 @@ the method produces or accepts:
 | [`Unpack[S]`](std.Unpack)             | `(unpack)`     | Destructuring patterns        |
 
 `Index`, `Assign`, `Spread`, and `Unpack` take a [schema](./schemas.md) of the
-available item, so `Index[{name: Str, ?port: Int}]` reads `name` as a
+available items, so `Index[{name: Str, ?port: Int}]` reads `name` as a
 `Str`.
 
 [`Iterable`](std.Iterable), [`Iter`](std.Iter), [`Sinkable`](std.Sinkable), and

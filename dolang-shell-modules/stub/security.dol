@@ -14,7 +14,7 @@ pub @let AnyAcl = (security.unix.Acl | security.nfs4.Acl | security.macos.Acl)
 # entries.
 pub @let AclSpec = (security.unix.AclSpec | security.nfs4.AclSpec | security.macos.AclSpec)
 
-# Get the current user's name.
+# Returns the current user's name.
 #
 # This is the real user ID's name on Unix, or the access token's user SID's
 # name on Windows.

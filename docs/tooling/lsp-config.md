@@ -27,7 +27,7 @@ The `prelude` table lists the imports the server assumes are in scope. When no
 configuration sets it, the prelude is `dolang`'s, which includes the core
 language prelude.
 
-```
+```toml
 # .dolang-lsp.toml
 [prelude]
 my_module = true

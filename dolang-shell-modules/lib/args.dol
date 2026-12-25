@@ -251,7 +251,7 @@ pub class Args[S @ {...}, :Parent]: @Spread[S] @Unpack[S, Rest: MixedRest[S], Po
 # Public: error type
 # ===========================================================================
 
-# Raised when argument parsing fails.
+# Thrown when argument parsing fails.
 #[final]
 pub class Error: std.RuntimeError
   # Description of the specific problem, such as `unknown option: --foo`.
@@ -269,7 +269,7 @@ pub class Error: std.RuntimeError
   pub def (str) self -> Str
     self.message
 
-# Raised by [`with`](args.with) when help is requested and `exit` is `false`.
+# Thrown by [`with`](args.with) when help is requested and `exit` is `false`.
 pub class Help
   # Rendered help text.
   pub field message @ Str = nil
@@ -844,7 +844,7 @@ def prog_default() -> Str
 # ## Errors
 #
 # [`Error`](args.Error) for an unknown option, a missing required argument, or
-# an invalid value. `--help` and `-h` do not raise.
+# an invalid value. `--help` and `-h` do not throw.
 #
 # ## Example
 #
@@ -899,7 +899,7 @@ do -> Args[{...(K): T}, Parent: nil]
 #
 # ## Errors
 #
-# | Exception                      | Condition                                                                             |
+# | Error                          | Condition                                                                             |
 # | ------------------------------ | ------------------------------------------------------------------------------------- |
 # | [`Error`](args.Error)          | With `exit: false`: as for [`parse`](args.parse), or no command where one is required |
 # | [`Help`](args.Help)            | With `exit: false`: help was requested                                                |
@@ -925,7 +925,7 @@ do -> Args[{...(K): T}, Parent: nil]
 pub def with[*K @ Sym, *T, R, I, O]
   # Arguments to parse. Defaults to `shell.args`.
   :args @ Iterable[Str] = nil
-  # Print errors or help and exit. When `false`, raise
+  # Print errors or help and exit. When `false`, throw
   # [`Error`](args.Error) or [`Help`](args.Help) instead.
   :exit @ Bool = true
   # Program name shown in help output and error messages.

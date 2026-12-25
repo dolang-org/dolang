@@ -50,9 +50,9 @@ A schema item maps a type the same way; see
 [Inclusions](./schemas.md#inclusions).
 
 A `*` rest collects only positional arguments and a `**` rest only key
-arguments, so a schema annotating one, or each schema binder its mapping names,
-must be bounded to that lane: `{*Value}` for `*`, `{*(Sym): Value}` for `**`.
-Only a `...` rest takes both:
+arguments, so any schema annotating one (or any schema binder mapped into it)
+must be bounded accordingly: `{*Value}` for `*`, and `{*(Sym): Value}` for
+`**`. Only a `...` rest accepts both positional and keyed items:
 
 ```
 def options[S @ {*(Sym): Value}] **specs @ ...Option[S] -> Parsed[S]

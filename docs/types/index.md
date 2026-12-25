@@ -31,15 +31,15 @@ behavior. They describe but do not influence how it runs.
   variable's type on the branches they select. Constants such as `:STABLE:` and
   `"x"` are types of their own, so unions of them act as enumerations.
 - **Schemas.** A [schema](./schemas.md) describes the items in a tuple,
-    dictionary, argument pack, or other type. They support keyed and positional
-    items with optionality and repetition quantifiers.
+  dictionary, argument pack, or other type. They support keyed and positional
+  items with optionality and repetition quantifiers.
 - **Generics.** Functions, classes, and aliases take
   [binders](./generics.md) with bounds and defaults, including variadic binders
   that stand for whole schemas. The checker infers each class binder's
   [variance](./checking.md#generic-variance) from its members.
-- [**Function types**](./functions.md) describe function signatures, including
-  parameter schemas, return types, and streaming input/output types.
-  [Overloads](./functions.md#overloads) give one function
+- **Function types.** [Function types](./functions.md) describe function
+  signatures, including parameter schemas, return types, and streaming
+  input/output types. [Overloads](./functions.md#overloads) give one function
   several signatures.
 - **Recursive aliases.** An [alias](./aliases.md) may refer to itself, as a
   JSON type does, and recursive types are compared by structure.

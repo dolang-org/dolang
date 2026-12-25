@@ -3,22 +3,9 @@
 #
 # ## Style options {: #term.style-options }
 #
-# The styling functions -- [`print`](term.print),
-# [`text`](term.text) and [`Style`](term.Style) -- all accept the same
-# key options:
-#
-# | Name            | Type                                                                                                   | Description                        |
-# | --------------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------- |
-# | `fg`            | [`Sym`](std.Sym)\|[`Int`](std.Int)\|[`Array`](std.Array)\|[`Tuple`](std.Tuple)? | Foreground color                   |
-# | `bg`            | [`Sym`](std.Sym)\|[`Int`](std.Int)\|[`Array`](std.Array)\|[`Tuple`](std.Tuple)? | Background color                   |
-# | `bold`          | [`Bool`](std.Bool)\|[`Sym`](std.Sym)?                                                      | Enables bold                       |
-# | `dim`           | [`Bool`](std.Bool)\|[`Sym`](std.Sym)?                                                      | Enables dim intensity              |
-# | `italic`        | [`Bool`](std.Bool)\|[`Sym`](std.Sym)?                                                      | Enables italics                    |
-# | `underline`     | [`Bool`](std.Bool)\|[`Sym`](std.Sym)?                                                      | Enables underlining                |
-# | `blink`         | [`Bool`](std.Bool)\|[`Sym`](std.Sym)?                                                      | Enables blinking                   |
-# | `reverse`       | [`Bool`](std.Bool)\|[`Sym`](std.Sym)?                                                      | Reverses foreground and background |
-# | `hidden`        | [`Bool`](std.Bool)\|[`Sym`](std.Sym)?                                                      | Hides text                         |
-# | `strikethrough` | [`Bool`](std.Bool)\|[`Sym`](std.Sym)?                                                      | Enables strikethrough              |
+# The styling functions — [`print`](term.print), [`text`](term.text), and
+# [`Style`](term.Style) — all accept the [`StyleOptions`](term.StyleOptions)
+# key options.
 #
 # Attribute options accept `true` or `:INHERIT:`. `false` is not accepted.
 #
@@ -28,7 +15,7 @@
 # 256-color palette index, and a three-integer array or tuple an RGB color;
 # numeric values must be 0 through 255. Color options also accept `:INHERIT:`.
 #
-# A [`ValueError`](std.ValueError) is raised for an attribute option
+# A [`ValueError`](std.ValueError) is thrown for an attribute option
 # whose value is neither `true` nor `:INHERIT:`, an unknown color name, a
 # numeric value out of range, or an RGB value that is not three integers.
 
@@ -44,15 +31,25 @@ pub @let Attribute = (true | :INHERIT:)
 
 # The [style options](term.style-options), as key arguments.
 pub @let StyleOptions = $
+  # Foreground color
   ?fg: Color
+  # Background color
   ?bg: Color
+  # Enables bold
   ?bold: Attribute
+  # Enables dim intensity
   ?dim: Attribute
+  # Enables italics
   ?italic: Attribute
+  # Enables underlining
   ?underline: Attribute
+  # Enables blinking
   ?blink: Attribute
+  # Reverses foreground and background
   ?reverse: Attribute
+  # Hides text
   ?hidden: Attribute
+  # Enables strikethrough
   ?strikethrough: Attribute
 
 # The console interface: where human-readable output goes.
@@ -266,7 +263,7 @@ pub class Geometry
 #
 # ## Errors
 #
-# | Exception                             | Condition                       |
+# | Error                                 | Condition                       |
 # | ------------------------------------- | ------------------------------- |
 # | [`TypeError`](std.TypeError)          | The stream is not an `Io`       |
 # | [`StateError`](std.StateError)        | The console is closed           |
@@ -440,7 +437,7 @@ pub class Style: Func
 # string still drops the styling. Each segment is rendered as a separate
 # argument would be, so the rules above apply to it unchanged.
 #
-# A sequence containing a [`FmtParam`](std.FmtParam) hole raises a
+# A sequence containing a [`FmtParam`](std.FmtParam) hole throws a
 # [`ValueError`](std.ValueError).
 #
 # ## Example

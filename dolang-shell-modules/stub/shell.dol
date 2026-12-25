@@ -1,5 +1,5 @@
 # Shell context: standard streams, environment, working directory, invocation
-# identity, and the [VFS context](../vfs/index.md) the whole lot is routed through.
+# identity, and the [VFS context](vfs) the whole lot is routed through.
 #
 # For how byte streams are divided into values when communicating with external
 # programs, see [Output mode](../../shell/external-programs.md#output-mode).
@@ -143,7 +143,7 @@ pub class Stdout: Io
   #
   # ## Errors
   #
-  # | Exception                           | Condition                       |
+  # | Error                               | Condition                       |
   # | ----------------------------------- | ------------------------------- |
   # | [`TypeError`](std.TypeError) | A piece is not a `Str` or `Bin`  |
   #
@@ -181,7 +181,7 @@ pub class Stdout: Io
   # A value contributes exactly its own bytes and nothing else: no line ending
   # is appended and none is translated. The type checker rejects a value that
   # is neither a [`Str`](std.Str) nor a [`Bin`](std.Bin). At runtime, `put`
-  # converts it to a string, while [`write`](shell.Stdout.write) raises an error.
+  # converts it to a string, while [`write`](shell.Stdout.write) throws an error.
   # Convert it explicitly, as in `put "$n"`.
   #
   # To terminate values, say so with
@@ -449,7 +449,7 @@ pub def line_ending() -> Str
 #
 # ## Errors
 #
-# | Exception                           | Condition                         |
+# | Error                               | Condition                         |
 # | ----------------------------------- | --------------------------------- |
 # | [`TypeError`](std.TypeError) | `args` is not iterable            |
 # | [`TypeError`](std.TypeError) | `program` is not a string or path |
@@ -468,7 +468,7 @@ do -> R
 
 # The type of [`args`](shell.args), an immutable sequence.
 #
-# Assigning to an index raises [`ImmutableError`](std.ImmutableError).
+# Assigning to an index throws [`ImmutableError`](std.ImmutableError).
 pub @class Args: Seq[Str]
   @def (index)[K] self key@K -> std.IndexItem[{*Str}, K]
   @def (index) self range@Range[Int] -> Array[Str]
@@ -493,7 +493,7 @@ pub let args @ Args = ...
 # The type of [`env`](shell.env), which reads, writes, iterates, spreads, and
 # destructures like a [`Dict`](std.Dict) of variable names and values.
 #
-# Use `delete` to unset a variable. Reading a name that is not set raises; use
+# Use `delete` to unset a variable. Reading a name that is not set throws; use
 # [`get`](std.Map.get) for a default instead.
 pub @class Env: MutMap[Str, Str] Func
   # Calls `body` with overrides from a dict in place, restoring them when it

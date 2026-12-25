@@ -98,13 +98,14 @@ pub @let AccessRight = $
   | :WOW64_64KEY:
   # Uses the 32-bit registry view
   | :WOW64_32KEY:
-  # Query values, enumerate subkeys, receive change notifications, and read
+  # Queries values, enumerates subkeys, receives change notifications, and reads
   # security information
   | :READ:
-  # Set values, create subkeys, and read security information
+  # Sets values, creates subkeys, and reads security information
   | :WRITE:
   # `:READ:` and `:WRITE:` together
   | :READ_WRITE:
+  # Generic Windows access right
   | WindowsAccessRight
 
 # Access rights for a registry key.
@@ -229,10 +230,10 @@ pub class Key
   #
   # ## Errors
   #
-  # | Exception                                        | Condition                                              |
+  # | Error                                            | Condition                                              |
   # | ------------------------------------------------ | ------------------------------------------------------ |
   # | [`sys.NotFoundError`](sys.NotFoundError) | The subkey does not exist                              |
-  # | `sys.DirectoryNotEmptyError`                     | The subkey has children and `all: true` was not passed |
+  # | [`sys.DirectoryNotEmptyError`](sys.DirectoryNotEmptyError)                     | The subkey has children and `all: true` was not passed |
   #
   # ## Example
   #
@@ -301,7 +302,7 @@ pub class Key
 
   # Reads a value as a [`Value`](winreg.Value), or `nil` when it does not exist.
   #
-  # Unlike [`get`](winreg.Key.get) this never raises for a missing value, and it keeps
+  # Unlike [`get`](winreg.Key.get) this never throws for a missing value, and it keeps
   # the value's kind rather than only its coerced data -- use it to test for
   # existence or to inspect a raw `REG_*` kind.
   #
@@ -328,10 +329,10 @@ pub class Key
   #
   # ## Errors
   #
-  # | Exception                | Condition                                           |
+  # | Error                    | Condition                                           |
   # | ------------------------ | --------------------------------------------------- |
-  # | `sys.AlreadyExistsError` | The destination already exists and was not modified |
-  # | `sys.InvalidInputError`  | A path contains NUL                                 |
+  # | [`sys.AlreadyExistsError`](sys.AlreadyExistsError) | The destination already exists and was not modified |
+  # | [`sys.InvalidInputError`](sys.InvalidInputError)  | A path contains NUL                                 |
   #
   # ## Example
   #
@@ -356,7 +357,7 @@ pub class Key
   #
   # ## Errors
   #
-  # | Exception                                                        | Condition                 |
+  # | Error                                                            | Condition                 |
   # | ---------------------------------------------------------------- | ------------------------- |
   # | [`sys.NotFoundError`](sys.NotFoundError)                 | The subkey does not exist |
   # | [`sys.PermissionDeniedError`](sys.PermissionDeniedError) | Access was denied         |
@@ -406,10 +407,10 @@ pub class Key
   #
   # ## Errors
   #
-  # | Exception               | Condition                   |
+  # | Error                   | Condition                   |
   # | ----------------------- | --------------------------- |
-  # | `sys.InvalidInputError` | The key is not a link       |
-  # | `sys.InvalidDataError`  | The link value is malformed |
+  # | [`sys.InvalidInputError`](sys.InvalidInputError) | The key is not a link       |
+  # | [`sys.InvalidDataError`](sys.InvalidDataError)  | The link value is malformed |
   #
   # ## Example
   #
@@ -667,7 +668,7 @@ pub def open root ...options
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # |---|---|
 # | [`sys.PermissionDeniedError`](sys.PermissionDeniedError) | The token isn't elevated. |
 # | [`sys.ResourceBusyError`](sys.ResourceBusyError) | The file is in use, such as the `NTUSER.DAT` of a logged-on user, whose hive is under `:USERS:` by SID. |

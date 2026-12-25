@@ -30,7 +30,7 @@ once.
 An error from the handler gives the client a 500. A
 [`BrokenPipeError`](sys.BrokenPipeError) is dropped, since it means the client
 left. Any other [`RuntimeError`](std.RuntimeError) goes to `on_error:`, which
-by default raises it again and so ends `serve`. Pass a callable to carry on:
+by default throws it again and so ends `serve`. Pass a callable to carry on:
 
 ```
 serve port: 8080 $handler on_error: do |err|
@@ -119,7 +119,7 @@ An [`Admitted`](http.server.Admitted) has the request's head, so a script can
 route on it before choosing a strand to handle it on.
 
 If the client goes away, the block given to `handle` is canceled, and `handle`
-raises [`BrokenPipeError`](sys.BrokenPipeError).
+throws [`BrokenPipeError`](sys.BrokenPipeError).
 
 [`Listener.shutdown`](http.server.Listener.shutdown) stops a server
 gracefully: the listener's iteration ends, and each connection's iteration

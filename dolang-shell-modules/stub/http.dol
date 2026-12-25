@@ -10,7 +10,7 @@
 # [`url.Url`](url.Url).
 #
 # Requests follow the [network route](vfs.with_network): outside the host VFS
-# context, a request function or `Client` construction raises
+# context, a request function or `Client` construction throws
 # [`UnsupportedError`](std.UnsupportedError) unless split networking is
 # selected. A `Client` built on the host works in any context.
 #
@@ -31,15 +31,15 @@
 # - Request bodies are buffered, not streamed. A request whose body is a block
 #   is sent once the block exits.
 # - The [`Client`](http.Client) options `unix_socket`, `named_pipe`, `proxy`,
-#   `cookies`, `ca_cert`, `identity`, `password` and `invalid_certs` raise
+#   `cookies`, `ca_cert`, `identity`, `password` and `invalid_certs` throw
 #   [`UnsupportedError`](std.UnsupportedError).
 #
 # ## Errors {: #http.errors }
 #
-# A request that fails raises a subclass of [`Error`](http.Error). The
+# A request that fails throws a subclass of [`Error`](http.Error). The
 # subclasses group the failures by how a caller should respond:
 #
-# | Class                                   | Raised when                                  | Usual response             |
+# | Class                                   | Thrown when                                  | Usual response             |
 # | --------------------------------------- | -------------------------------------------- | -------------------------- |
 # | [`TransportError`](http.TransportError) | Connecting fails or the connection breaks    | Retry                      |
 # | [`DataError`](http.DataError)           | The response is malformed                    | Propagate                  |
@@ -50,7 +50,7 @@
 # [`cause`](http.Error.cause) gives the operating system's error behind the
 # failure, if any.
 #
-# Bad arguments raise the standard classes instead, such as
+# Bad arguments throw the standard classes instead, such as
 # [`ValueError`](std.ValueError) for a URL with a scheme other than `http` or
 # `https`.
 
@@ -69,7 +69,7 @@ import
   url:
     - @Url
 
-# Raised when a request fails; never raised itself.
+# Thrown when a request fails; never thrown itself.
 #
 # Catching `Error` catches its subclasses, which group the failures callers
 # handle differently. See [Errors](http.errors).
@@ -134,7 +134,7 @@ pub @let TransportErrorKind = $
   # Another I/O failure, such as a reset; [`cause`](http.Error.cause) says which
   | :IO:
 
-# Raised when the exchange with the server breaks down: connecting, the TLS
+# Thrown when the exchange with the server breaks down: connecting, the TLS
 # handshake, or the connection failing before the response is complete.
 #
 # These failures are often temporary, so this is the class to retry.
@@ -165,11 +165,11 @@ pub @let DataErrorKind = $
   # The body's framing, such as a malformed chunk
   | :BODY:
 
-# Raised when the server's response is malformed.
+# Thrown when the server's response is malformed.
 #
 # This is also a [`std.DataError`](std.DataError).
 pub class DataError: Error std.DataError
-  # Raised only by requests; there is no public constructor.
+  # Thrown only by requests; there is no public constructor.
   def (init) self
     ...
 
@@ -185,7 +185,7 @@ pub @let RequestErrorKind = $
   # Any other failure
   | :OTHER:
 
-# Raised when a request fails for a reason other than the transport, the
+# Thrown when a request fails for a reason other than the transport, the
 # response's format, or its status.
 pub class RequestError: Error
   # Why the request failed.
@@ -195,7 +195,7 @@ pub class RequestError: Error
 
 # A response whose status is outside `200..=299`.
 #
-# Raised by a request that completes normally but reports a failure status,
+# Thrown by a request that completes normally but reports a failure status,
 # unless `status: :IGNORE:` was passed. The response metadata and the first
 # 64 KiB of the body are kept on the error, so a failed request can be
 # diagnosed without a second round trip.
@@ -241,7 +241,7 @@ pub class StatusError: Error
   #
   # ## Errors
   #
-  # | Exception                             | Condition                    |
+  # | Error                                 | Condition                    |
   # | ------------------------------------- | ---------------------------- |
   # | [`DataError`](std.DataError) | The excerpt is not valid UTF-8 |
   pub def text self -> Str
@@ -287,7 +287,7 @@ pub class Event
 #
 # A response may hold an open connection while its body is still pending, so it
 # owns a resource until it is closed. The body can be read once, whole or as a
-# stream. Once the response is closed, most methods raise.
+# stream. Once the response is closed, most methods throw.
 #
 # The reliable way to bound that lifetime is the trailing block a request
 # accepts, which closes the response however the block exits:
@@ -326,7 +326,7 @@ pub class Response
   # Reads the whole body as bytes.
   #
   # Reading the body consumes it: `body`, `text`, `json`, `io` and `events` each
-  # take it, and a second raises [`StateError`](std.StateError).
+  # take it, and a second throws [`StateError`](std.StateError).
   # The status and headers stay readable until the response is closed.
   pub def body self -> Bin
     ...
@@ -336,7 +336,7 @@ pub class Response
   #
   # ## Errors
   #
-  # | Exception                               | Condition                                         |
+  # | Error                                   | Condition                                         |
   # | --------------------------------------- | ------------------------------------------------- |
   # | [`StateError`](std.StateError)          | The body was read or the response closed          |
   # | [`TransportError`](http.TransportError) | The connection breaks before the body is complete |
@@ -349,7 +349,7 @@ pub class Response
   #
   # ## Errors
   #
-  # | Exception                               | Condition                                         |
+  # | Error                                   | Condition                                         |
   # | --------------------------------------- | ------------------------------------------------- |
   # | [`StateError`](std.StateError)          | The body was read or the response closed          |
   # | [`TransportError`](http.TransportError) | The connection breaks before the body is complete |
@@ -372,7 +372,7 @@ pub class Response
   # such as [`compress.decompress`](compress.decompress). Closing the response
   # closes it.
   #
-  # A failure reading the body raises from the stream's methods as an I/O
+  # A failure reading the body throws from the stream's methods as an I/O
   # error, not an [`Error`](http.Error): the error behind it where there is
   # one, such as a [`sys.ConnectionResetError`](sys.ConnectionResetError).
   #
@@ -400,7 +400,7 @@ pub class Response
   #
   # ## Errors
   #
-  # | Exception                               | Condition                                         |
+  # | Error                                   | Condition                                         |
   # | --------------------------------------- | ------------------------------------------------- |
   # | [`StateError`](std.StateError)          | The body was read or the response closed          |
   # | [`TransportError`](http.TransportError) | The connection breaks before the body is complete |
@@ -417,7 +417,7 @@ pub class Response
   pub def events self -> Iter[Event]
     ...
 
-  # Raises [`StatusError`](http.StatusError) when the status is outside `200..=299`, and
+  # Throws [`StatusError`](http.StatusError) when the status is outside `200..=299`, and
   # does nothing otherwise.
   #
   # This is what a request does for you unless `status: :IGNORE:` was passed,
@@ -440,7 +440,7 @@ pub @let RequestOptions = $
   # Query parameters -- see [`query`](http.Client.query)
   ?query: BaseDict[Value, Value]
   # `:IGNORE:` to return a response whose status is outside `200..=299` instead
-  # of raising [`StatusError`](http.StatusError)
+  # of throwing [`StatusError`](http.StatusError)
   ?status: :IGNORE:
 
 # Options of a request with a body: those of
@@ -478,7 +478,7 @@ pub @let BodyOptions[I, O] = $
 # send the items of an iterable, wrap it in an [`io.Concat`](io.Concat).
 #
 # An exception from the stream fails the request, as it fails any function that
-# accepts an [`io.Io`](io.Io). A stream that does not read raises
+# accepts an [`io.Io`](io.Io). A stream that does not read throws
 # [`ValueError`](std.ValueError).
 #
 # ```
@@ -495,7 +495,7 @@ pub @let BodyOptions[I, O] = $
 #
 # A block writes the body to the [`io.Io`](io.Io) it is called with, while the
 # request is sent. The body ends when the block exits, and the block's value is
-# ignored. If the block raises, the request is aborted.
+# ignored. If the block throws, the request is aborted.
 #
 # ```
 # client.put https://api.example.com/upload.gz
@@ -505,7 +505,7 @@ pub @let BodyOptions[I, O] = $
 # ```
 #
 # A server may respond, or disconnect, without reading the whole body. Writes
-# then raise a [`sys.BrokenPipeError`](sys.BrokenPipeError). If the block
+# then throw a [`sys.BrokenPipeError`](sys.BrokenPipeError). If the block
 # doesn't catch it, the request ends as it would have without the error: with
 # the response, or with a [`TransportError`](http.TransportError) if there was
 # none.
@@ -557,7 +557,7 @@ pub @let BodyOptions[I, O] = $
 # `if-modified-since` expects.
 #
 # A name or value that HTTP doesn't allow in a header, such as one containing a
-# newline, raises a [`ValueError`](std.ValueError).
+# newline, throws a [`ValueError`](std.ValueError).
 #
 # ```
 # client.get https://api.example.com/users
@@ -583,7 +583,7 @@ pub @let BodyOptions[I, O] = $
 pub class Client: Func
   # Builds a client.
   #
-  # Browser builds accept only `func`; any other option raises
+  # Browser builds accept only `func`; any other option throws
   # [`UnsupportedError`](std.UnsupportedError).
   #
   # ## Example
@@ -599,17 +599,17 @@ pub class Client: Func
   @def (call)
     self
     # Path to a Unix domain socket to connect
-    # through. Unix only; elsewhere it raises
+    # through. Unix only; elsewhere it throws
     # [`UnsupportedError`](std.UnsupportedError).
     #
     # The path names a socket on the host running the Do process, not one in
     # the VFS context's filesystem.
     :unix_socket @ Str = ...
-    # Windows named pipe to connect through. Windows only; elsewhere it raises
+    # Windows named pipe to connect through. Windows only; elsewhere it throws
     # [`UnsupportedError`](std.UnsupportedError).
     #
     # Accepts a pipe name on this machine, such as `docker_engine`, or a full
-    # name such as `\\.\pipe\docker_engine`. Any other path raises
+    # name such as `\\.\pipe\docker_engine`. Any other path throws
     # [`ValueError`](std.ValueError), as does passing both `unix_socket` and
     # `named_pipe`. The pipe is on the host running the Do process, not in the
     # VFS context's filesystem.
@@ -620,7 +620,7 @@ pub class Client: Func
     # By default the client honors the system proxy environment
     # (`HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`). Passing `nil` explicitly
     # disables proxy detection entirely rather than selecting the default. An
-    # invalid proxy URL raises [`ValueError`](std.ValueError).
+    # invalid proxy URL throws [`ValueError`](std.ValueError).
     :proxy @ (Str | (Url | nil)) = ...
     # Give the client a cookie jar, so cookies it
     # receives are replayed on later requests.
@@ -629,15 +629,15 @@ pub class Client: Func
     # the module-level request functions included.
     :cookies @ Bool = ...
     # PEM-encoded CA
-    # certificate to add to the trust store. One that does not parse raises
+    # certificate to add to the trust store. One that does not parse throws
     # [`DataError`](std.DataError).
     :ca_cert @ (Str | Bin) = ...
     # PKCS#12/PFX client
     # certificate, for mutual TLS. One that does not parse, or a wrong
-    # `password`, raises [`DataError`](std.DataError).
+    # `password`, throws [`DataError`](std.DataError).
     :identity @ (Str | Bin) = ...
     # Password for `identity`. Defaults to empty.
-    # Passing it without `identity` raises
+    # Passing it without `identity` throws
     # [`ValueError`](std.ValueError).
     :password @ Str = ...
     # Pass `:DANGER_ACCEPT:` to disable TLS certificate validation. This is
@@ -648,7 +648,7 @@ pub class Client: Func
   # Builds a client and calls `func` with it. The client is closed when `func`
   # returns.
   #
-  # Browser builds accept only `func`; any other option raises
+  # Browser builds accept only `func`; any other option throws
   # [`UnsupportedError`](std.UnsupportedError).
   @def (call)[R]
     self
@@ -670,7 +670,7 @@ pub class Client: Func
     # certificate, for mutual TLS.
     :identity @ (Str | Bin) = ...
     # Password for `identity`. Defaults to empty.
-    # Passing it without `identity` raises
+    # Passing it without `identity` throws
     # [`ValueError`](std.ValueError).
     :password @ Str = ...
     # Pass `:DANGER_ACCEPT:` to disable TLS certificate validation. This is
@@ -701,7 +701,7 @@ pub class Client: Func
   #
   # ## Errors
   #
-  # | Exception                               | Condition                                            |
+  # | Error                                   | Condition                                            |
   # | --------------------------------------- | ---------------------------------------------------- |
   # | [`StatusError`](http.StatusError)       | The response is non-2xx and `status:` was not passed |
   # | [`TransportError`](http.TransportError) | Connecting fails or the connection breaks            |
@@ -744,7 +744,7 @@ pub class Client: Func
   #
   # ## Errors
   #
-  # | Exception                               | Condition                                            |
+  # | Error                                   | Condition                                            |
   # | --------------------------------------- | ---------------------------------------------------- |
   # | [`StatusError`](http.StatusError)       | The response is non-2xx and `status:` was not passed |
   # | [`TransportError`](http.TransportError) | Connecting fails or the connection breaks            |
@@ -926,7 +926,7 @@ pub class Client: Func
   @def request[I, O]
     self
     # Method name, sent as given. Methods are case-sensitive, and the standard
-    # ones are uppercase. One that HTTP doesn't allow raises a
+    # ones are uppercase. One that HTTP doesn't allow throws a
     # [`ValueError`](std.ValueError).
     method @ Str
     # URL to request.
@@ -966,7 +966,7 @@ pub class Client: Func
 #
 # ## Errors
 #
-# | Exception                               | Condition                                            |
+# | Error                                   | Condition                                            |
 # | --------------------------------------- | ---------------------------------------------------- |
 # | [`StatusError`](http.StatusError)       | The response is non-2xx and `status:` was not passed |
 # | [`TransportError`](http.TransportError) | Connecting fails or the connection breaks            |
@@ -1005,7 +1005,7 @@ pub def get url ...options
 #
 # ## Errors
 #
-# | Exception                               | Condition                                            |
+# | Error                                   | Condition                                            |
 # | --------------------------------------- | ---------------------------------------------------- |
 # | [`StatusError`](http.StatusError)       | The response is non-2xx and `status:` was not passed |
 # | [`TransportError`](http.TransportError) | Connecting fails or the connection breaks            |
@@ -1177,7 +1177,7 @@ pub def patch url ...options
 # ```
 @def request[I, O]
   # Method name, sent as given. Methods are case-sensitive, and the standard
-  # ones are uppercase. One that HTTP doesn't allow raises a
+  # ones are uppercase. One that HTTP doesn't allow throws a
   # [`ValueError`](std.ValueError).
   method @ Str
   # URL to request.

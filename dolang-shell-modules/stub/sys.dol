@@ -7,7 +7,7 @@ import
   fs:
     - @Path
 
-# `Error` is raised for system and I/O failures.
+# `Error` is thrown for system and I/O failures.
 #
 # It can be subclassed for library-specific operational failures.
 #[unsealed]
@@ -199,7 +199,7 @@ pub class AddrNotAvailableError: Error
   do
     ...
 
-# Raised when creating or renaming something would conflict with an existing
+# Thrown when creating or renaming something would conflict with an existing
 # filesystem path or other system resource.
 pub class AlreadyExistsError: Error
   # Creates a resource-conflict error. Parameters match
@@ -412,7 +412,7 @@ pub class InvalidFilenameError: Error
   do
     ...
 
-# Raised when a system operation receives invalid input.
+# Thrown when a system operation receives invalid input.
 pub class InvalidInputError: Error std.ValueError
   # Creates an invalid-input error. Parameters match
   # [`Error`](sys.Error.(init)).
@@ -497,7 +497,7 @@ pub class NotConnectedError: Error
   do
     ...
 
-# Raised when a filesystem path, program, or other system resource cannot be
+# Thrown when a filesystem path, program, or other system resource cannot be
 # found.
 pub class NotFoundError: Error
   # Creates a missing-resource error. Parameters match
@@ -541,7 +541,7 @@ pub class OutOfMemoryError: Error
   do
     ...
 
-# Raised when a system operation is not permitted by filesystem, process, or
+# Thrown when a system operation is not permitted by filesystem, process, or
 # platform access rules.
 pub class PermissionDeniedError: Error
   # Creates a permission error. Parameters match [`Error`](sys.Error.(init)).
@@ -626,7 +626,7 @@ pub class StorageFullError: Error
   do
     ...
 
-# Raised when a system operation times out.
+# Thrown when a system operation times out.
 pub class TimedOutError: Error std.TimedOutError
   # Creates a timeout error. Parameters match [`Error`](sys.Error.(init)).
   pub def (init)
@@ -668,7 +668,7 @@ pub class UnexpectedEofError: Error
   do
     ...
 
-# Raised when a system operation is unsupported.
+# Thrown when a system operation is unsupported.
 pub class UnsupportedError: Error std.UnsupportedError
   # Creates an unsupported-operation error. Parameters match
   # [`Error`](sys.Error.(init)).

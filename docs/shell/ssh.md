@@ -36,7 +36,7 @@ standard error.
 must pass through or interpret those trailing `dolang-vfs` arguments.
 
 When the block returns, throws, or is canceled, `ssh.with` stops the VFS and
-waits for the SSH stream to finish. Connection failure raises an error and
+waits for the SSH stream to finish. Connection failure throws an error and
 invalidates files and other handles opened through that session. Prefer
 `ssh.with` to constructing a stream-backed `Vfs` manually.
 
@@ -169,35 +169,18 @@ operations available to that identity.
 The bundled `ssh` entrypoint loads a local script, bytecode, or
 [bundle](./index.md#script-bundles) and runs it with an SSH VFS context:
 
-```
+```bash
 dolang -m ssh --batch --user builder build.example.com build.dol release
 ```
 
-The destination and script follow the SSH options. Every argument after the
-script path is passed through unchanged, including arguments beginning with
-`-`. Inside the target script, `shell.program` is the script path and
-`shell.args` contains only those trailing arguments.
+The destination and script follow the SSH options. Trailing arguments, `-m`,
+REPL fallback, entrypoint chaining, and `--cd`/`--env`/`--unset-env` follow the
+standard [VFS entrypoint conventions](./vfs.md#vfs-entrypoints):
 
-`-m` runs a bundled entrypoint over the connection instead of a local script,
-using the same `-m NAME` spelling as the top-level command line:
-
-```
+```bash
 dolang -m ssh --batch build.example.com -m test tests/
-```
-
-The entrypoint sees its own name as `shell.program`, so it behaves as it would
-when run directly. With no target, the REPL starts on the remote host.
-
-Entrypoints that run a target in another context chain, and the script is still
-read locally. This runs `build.dol` with administrator privileges on the remote
-host:
-
-```
 dolang -m ssh build.example.com -m admin build.dol
 ```
-
-The `admin`, [`wsl`](./wsl.md#running-a-script-across-wsl), `docker` and
-`podman` entrypoints work the same way.
 
 The entrypoint accepts the [connection options](#connection-options) using
 hyphenated command-line names, such as `--identity`, `--jump`,
@@ -206,24 +189,12 @@ hosts preserve their order.
 
 Use `--command` with a shell-quoted string to replace the remote VFS launcher:
 
-```
+```bash
 dolang -m ssh --command "sudo -n /opt/dolang-vfs" host script.dol
 ```
 
 The string is split into arguments locally; it is not run through a remote
-shell. `--cd` selects the initial remote directory. Remote environment
-overrides may be repeated:
-
-```
-dolang -m ssh \
-  --env MODE=release \
-  --env HOME \
-  --unset-env DEBUG \
-  host script.dol
-```
-
-`NAME=VALUE` sets a value, while a bare `NAME` inherits its local value.
-`--unset-env` takes precedence when the same name is also passed with `--env`.
-`--no-login-env` skips the [login environment](#login-environment) import, and
-`--login-shell` names the shell to import it from. Run `dolang -m ssh --help`
-for the complete option list.
+shell. `--unset-env` takes precedence when the same name is also passed with
+`--env`. `--no-login-env` skips the [login environment](#login-environment)
+import, and `--login-shell` names the shell to import it from. Run
+`dolang -m ssh --help` for the complete option list.

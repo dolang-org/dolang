@@ -545,7 +545,7 @@ class Cache
 #
 # ## Errors
 #
-# | Exception                            | Condition                                                                                      |
+# | Error                                | Condition                                                                                      |
 # | ------------------------------------ | ---------------------------------------------------------------------------------------------- |
 # | [`NotFoundError`](sys.NotFoundError) | A local `source` does not exist                                                                |
 # | [`ValueError`](std.ValueError)       | A local `source` is not a file, the digest does not match, or `app` and `cache` are both given |
@@ -1243,7 +1243,7 @@ class ZipUnpack
     finish_links $root $placed $outputs
     finish_metadata $root $placed
 
-# Raised when unpacking a raw compressed stream (gzip, Zstandard, XZ) fails.
+# Thrown when unpacking a raw compressed stream (gzip, Zstandard, XZ) fails.
 #[final]
 pub class ArchiveError: std.RuntimeError
   # The stream that failed to unpack.

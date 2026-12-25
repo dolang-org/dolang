@@ -82,7 +82,7 @@ The bundled `wsl` entrypoint loads a local script, bytecode, or
 boundary. From a Windows target it enters Linux, as `with_linux` does; from
 Linux it enters Windows, as `with_windows` does:
 
-```
+```bash
 dolang -m wsl --distro Ubuntu build.dol release
 ```
 
@@ -90,13 +90,8 @@ The direction follows the active VFS target, so the entrypoint also works after
 another one, such as `ssh`, that entered a Windows host. The script is always
 read where the interpreter started.
 
-Every argument after the script path is passed through unchanged. Inside the
-target script, `shell.program` is the script path and `shell.args` contains only
-those trailing arguments. `-m` runs a bundled entrypoint instead, using the same
-`-m NAME` spelling as the top-level command line; with no target, it starts the
-REPL.
+Trailing arguments, `-m`, REPL fallback, and `--cd`/`--env`/`--unset-env`
+follow the standard [VFS entrypoint conventions](./vfs.md#vfs-entrypoints).
 
-`--distro` and `--user` apply only when entering Linux. `--command` replaces the
-destination VFS launcher with a shell-quoted command, and `--cd` sets the
-initial destination directory. Repeat `--env` to set (`NAME=VALUE`) or inherit
-(`NAME`) an environment variable, and `--unset-env` to unset one.
+`--distro` and `--user` apply only when entering Linux, and `--command`
+replaces the destination VFS launcher with a shell-quoted command.

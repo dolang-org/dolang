@@ -205,7 +205,7 @@ pub class Acl
   #
   # ## Errors
   #
-  # | Exception                                     | Condition                                                     |
+  # | Error                                         | Condition                                                     |
   # | --------------------------------------------- | ------------------------------------------------------------- |
   # | [`ValueError`](std.ValueError)      | A required owner-user, owner-group, or other entry is missing |
   # | [`ValueError`](std.ValueError)      | Entry qualifiers are duplicated                               |
@@ -313,7 +313,7 @@ do -> Acl
 #
 # ## Errors
 #
-# Raises [`UnsupportedError`](std.UnsupportedError) when the active
+# Throws [`UnsupportedError`](std.UnsupportedError) when the active
 # VFS target is not Unix.
 #
 # ## Example
@@ -329,7 +329,7 @@ pub def id() -> Identity
 #
 # ## Errors
 #
-# | Exception                                             | Condition                                                      |
+# | Error                                                 | Condition                                                      |
 # | ----------------------------------------------------- | -------------------------------------------------------------- |
 # | [`sys.NotFoundError`](sys.NotFoundError)   | The ID is unknown                                              |
 # | [`UnsupportedError`](std.UnsupportedError)  | The active VFS target is not Unix                              |
@@ -346,7 +346,7 @@ do -> Str
 #
 # ## Errors
 #
-# | Exception                                            | Condition                         |
+# | Error                                                | Condition                         |
 # | ---------------------------------------------------- | --------------------------------- |
 # | [`sys.NotFoundError`](sys.NotFoundError)  | The name is unknown               |
 # | [`UnsupportedError`](std.UnsupportedError) | The active VFS target is not Unix |
@@ -360,7 +360,7 @@ do -> Int
 #
 # ## Errors
 #
-# | Exception                                             | Condition                                                      |
+# | Error                                                 | Condition                                                      |
 # | ----------------------------------------------------- | -------------------------------------------------------------- |
 # | [`sys.NotFoundError`](sys.NotFoundError)   | The ID is unknown                                              |
 # | [`UnsupportedError`](std.UnsupportedError)  | The active VFS target is not Unix                              |
@@ -377,7 +377,7 @@ do -> Str
 #
 # ## Errors
 #
-# | Exception                                            | Condition                         |
+# | Error                                                | Condition                         |
 # | ---------------------------------------------------- | --------------------------------- |
 # | [`sys.NotFoundError`](sys.NotFoundError)  | The name is unknown               |
 # | [`UnsupportedError`](std.UnsupportedError) | The active VFS target is not Unix |

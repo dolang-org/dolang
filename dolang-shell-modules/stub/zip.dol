@@ -22,14 +22,14 @@ pub @let Compression = $
 # An open ZIP archive.
 #
 # Returned by [`open`](zip.open). Only one file can be open at a time
-# within an archive; opening a second one while another is open raises
+# within an archive; opening a second one while another is open throws
 # [`ConflictError`](std.ConflictError).
 pub class Archive
   # Immutable array-like view of [`Entry`](zip.Entry) objects for every entry
   # in the archive.
   #
   # Available in read mode only; reading it on an archive opened in write mode
-  # raises [`StateError`](std.StateError). A view obtained before the
+  # throws [`StateError`](std.StateError). A view obtained before the
   # archive is closed is empty afterward.
   #
   # ## Example
@@ -109,11 +109,11 @@ pub class Archive
   # content and so have no use for a write handle.
   #
   # `mode`, `size`, and `compression` apply to entries being created; passing
-  # any of them in read mode raises [`TypeError`](std.TypeError).
+  # any of them in read mode throws [`TypeError`](std.TypeError).
   #
   # ## Errors
   #
-  # | Exception                            | Condition                                     |
+  # | Error                                | Condition                                     |
   # | ------------------------------------ | --------------------------------------------- |
   # | [`NotFoundError`](sys.NotFoundError) | In read mode, the archive has no entry `name` |
   # | [`ConflictError`](std.ConflictError) | Another file is already open in the archive   |
@@ -355,7 +355,7 @@ pub class File: Io
   #
   # ## Errors
   #
-  # | Exception                      | Condition                                           |
+  # | Error                          | Condition                                           |
   # | ------------------------------ | --------------------------------------------------- |
   # | [`StateError`](std.StateError) | The file was opened in write mode                   |
   # | [`DataError`](std.DataError)   | The entry's data does not match its CRC-32 checksum |
@@ -432,7 +432,7 @@ pub @let OpenMode = $
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `source` is not a path or an [`Io`](io.Io) |
 # | [`ValueError`](std.ValueError) | `source` cannot be read or written as `mode` needs; it is left open |

@@ -31,7 +31,7 @@
 #
 # `connect`, `listen`, [`resolve`](net.resolve) and
 # [`wait_port`](net.wait_port) follow the [network route](vfs.with_network):
-# outside the host VFS context they raise
+# outside the host VFS context they throw
 # [`UnsupportedError`](std.UnsupportedError) unless split networking is
 # selected. A stream or listener that is already open works in any context, as
 # do addresses. None of them takes a timeout; use
@@ -294,7 +294,7 @@ pub class SockAddr
 #
 # ## Errors
 #
-# | Exception                      | Condition                    |
+# | Error                          | Condition                    |
 # | ------------------------------ | ---------------------------- |
 # | [`DataError`](std.DataError)   | The text isn't an IP address |
 # | [`ValueError`](std.ValueError) | The bytes aren't 4 or 16     |
@@ -327,7 +327,7 @@ pub def ip_addr value @ (Str | Bin | IpAddr) -> IpAddr
 pub def sock_addr value @ (Str | SockAddr) -> SockAddr
   ...
 
-# Raised when a host name or an interface name can't be resolved, and the system
+# Thrown when a host name or an interface name can't be resolved, and the system
 # gives no reason that another [`sys`](sys) class fits.
 pub class ResolveError: sys.Error
 
@@ -335,7 +335,7 @@ pub class ResolveError: sys.Error
 # [`net.unix.Stream`](net.unix.Stream).
 #
 # One strand can read while another writes. Reads don't queue: a read while
-# another is in progress raises [`ConflictError`](std.ConflictError). Writes
+# another is in progress throws [`ConflictError`](std.ConflictError). Writes
 # do, and each [`write`](net.Stream.write) sends all of its data before the
 # next begins. The same holds for native code given the stream, such as
 # [`io.copy`](io.copy), except that each write that code makes counts by itself.
@@ -353,7 +353,7 @@ pub class Stream: Io
   #
   # ## Errors
   #
-  # | Exception                                          | Condition                                         |
+  # | Error                                              | Condition                                         |
   # | -------------------------------------------------- | ------------------------------------------------- |
   # | [`BrokenPipeError`](sys.BrokenPipeError)           | The sending side was shut down, or the peer left  |
   # | [`ConnectionResetError`](sys.ConnectionResetError) | The peer reset the connection                     |
@@ -379,7 +379,7 @@ pub class Stream: Io
   pub def shutdown_write self
     ...
 
-  # Closes the connection. A read or write in progress raises
+  # Closes the connection. A read or write in progress throws
   # [`StateError`](std.StateError).
   pub def close self
     ...
@@ -423,7 +423,7 @@ pub class TcpStream: Stream
 # A listening TCP socket. Iterating it accepts connections.
 #
 # Iteration ends once the listener is shut down or closed. A failure to accept
-# raises from the iteration, except one that concerns only the connection being
+# throws from the iteration, except one that concerns only the connection being
 # accepted, which is skipped. Several strands may accept from one listener.
 pub class TcpListener: std.Iter[Accepted]
   # The bound address. Its port is the one the system picked when none was
@@ -524,13 +524,13 @@ do -> Array[SockAddr]
 #
 # ## Errors
 #
-# If every address fails, the first failure is raised.
+# If every address fails, the first failure is thrown.
 #
-# | Exception                                              | Condition                                                      |
+# | Error                                                  | Condition                                                      |
 # | ------------------------------------------------------ | -------------------------------------------------------------- |
 # | [`ResolveError`](net.ResolveError)                     | The host name can't be resolved                                |
 # | [`ConnectionRefusedError`](sys.ConnectionRefusedError) | Nothing listens on the port                                    |
-# | [`sys.Error`](sys.Error)                               | The connection fails in another way, raised as its own subclass |
+# | [`sys.Error`](sys.Error)                               | The connection fails in another way, thrown as its own subclass |
 #
 # ## Example
 #
@@ -567,7 +567,7 @@ do -> TcpListener
 #
 # ## Errors
 #
-# | Exception                                    | Condition                       |
+# | Error                                        | Condition                       |
 # | -------------------------------------------- | ------------------------------- |
 # | [`AddrInUseError`](sys.AddrInUseError)       | The port is taken               |
 # | [`ResolveError`](net.ResolveError)           | The host name can't be resolved |
@@ -612,7 +612,7 @@ do -> nil
 # booting.
 #
 # It tries again while the connection is refused, unreachable or unanswered, or
-# the host name can't be resolved, and raises any other failure. It waits
+# the host name can't be resolved, and throws any other failure. It waits
 # forever unless something stops it.
 #
 # ## Example

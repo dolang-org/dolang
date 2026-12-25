@@ -56,11 +56,11 @@ A generic protocol's arguments are inferred from the members: a class whose
 
 A protocol's members may name the protocol itself, directly or through another
 protocol. Conformance checking of such recursive protocols must eventually
-"bottom" out in the manner of recursive aliases.
+bottom out in the manner of recursive aliases.
 
 A protocol that names no runtime superclass, and whose public members are all
 ones every value has, such as `(str)` and `(hash)`, would admit every possible
-value. The compiler issues a warning in this case. One with no public members
+value. The checker issues a warning in this case. One with no public members
 at all is treated as an intentional marker protocol and does not generate a
 warning; a class must explicitly claim it to conform to it.
 
@@ -102,16 +102,17 @@ is indexed both by integers and by ranges:
 pub @class Seq[T]: Index[T] Index[{*(Range[Int]): Seq[T]}]
 ```
 
-Such a protocol isn't an ancestor of the declaration naming it: a value is below
-it by its members. A generic class reached more than once is reached as its
-first instance, which must be below the others.
+A generic protocol repeated this way isn't a nominal ancestor of the
+declaration: a value fits it structurally through its members. A generic class
+reached more than once is inherited at its first instantiation, which must fit
+every other instantiation.
 
 ## Receiver Binders
 
-A method may take its receiver through a binder bounded by its class, or by a
-supertype of it. An override, or a method meeting a protocol's, may bound that
-binder by its own class instead, provided the binder appears elsewhere in the
-signature only in positive positions, such as the result:
+A method may type its receiver with a binder bounded by its class or a
+supertype. An override (or a method implementing a protocol) may tighten that
+bound to its own class, provided the binder appears elsewhere in the signature
+only in covariant (output) positions, such as the return type:
 
 ```
 class Base
@@ -132,7 +133,7 @@ narrowed the same way inside `Type`, as in `cls @ Type[X]`.
 Every class is disjoint unless it is decorated with the prelude's
 [`mixable`](std.mixable). A class can't inherit from two disjoint classes
 unless one of the two inherits from the other. The checker reports such a
-class, and defining it raises a [`TypeError`](std.TypeError) in unchecked code
+class, and defining it throws a [`TypeError`](std.TypeError) in unchecked code
 too.
 
 ```

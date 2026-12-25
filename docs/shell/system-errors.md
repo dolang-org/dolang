@@ -1,11 +1,11 @@
 # System Errors
 
-System and I/O failures raise [`sys.Error`](sys.Error) or one of its
+System and I/O failures throw [`sys.Error`](sys.Error) or one of its
 categorized subclasses.
 
 The subclasses cover common network, filesystem, resource, data, and
 control-flow failures, so a script can catch them without inspecting
-platform-specific codes. A failure that fits none of them raises
+platform-specific codes. A failure that fits none of them throws
 [`sys.Error`](sys.Error) itself.
 
 ## Catching Categorized Failures
@@ -66,5 +66,5 @@ host operating through a Windows VFS receives `sys.windows.WinError` codes; a
 Windows interpreter operating on Linux receives `Errno`.
 
 A failure in the connection to a remote target, rather than in the operation
-itself, still raises `sys.Error`, but its code may be `nil` or may come from
+itself, still throws `sys.Error`, but its code may be `nil` or may come from
 the host system rather than the target.

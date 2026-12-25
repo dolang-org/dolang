@@ -171,17 +171,17 @@ let m = chain 1
   do |v| [v]
 ```
 
-Here `v` is `Int | Str`. A repeated function may follows itself, so it must
+Here `v` is `Int | Str`. A repeated function may follow itself, so it must
 take what it returns. A list that may have no items fits no case of `Chain`.
 
 Optional and repeated items are checked only against a family of `Chain`'s
 form: one case of a single item, and one of a single item followed by the
-inclusion. A binder that case replaces, as it does `I` with `M`, must be
+inclusion. A binder that this case replaces, as it does `I` with `M`, must be
 contravariant, as a parameter's type is.
 
 The cases of such a family have only positional items, and the inclusion is
 written in the case itself, after its other items. Two cases must still
-[differ](./families.md#telling-cases-apart) whichever case the inclusion stands
+[differ](#telling-cases-apart) whichever case the inclusion stands
 for, and the arguments it is given don't count. `Chain`'s cases differ in
 length: one item, and two or more.
 
@@ -204,5 +204,5 @@ to:
   function such as `read` tests what it reads and
   [casts](./annotations.md#casts) where the type depends on the case.
 - An item has no type the checker can determine if the family
-  [includes itself](./families.md#inductive-families), or if a
+  [includes itself](#inductive-families), or if a
   case's item is invariant in one of its binders, as `Array[P]` is.

@@ -1,7 +1,7 @@
 # Type Syntax
 
 An annotation or return type is a compact type expression which admits only
-dotted type names, application of generic arguments; whitespace terminates the
+dotted type names and generic type application; whitespace terminates the
 type expression. More complex type expressions require delimiters for grouping.
 This applies *even inside an expression's delimiters*: in `(do
 |x @ Int| -> Array[Int] [x])`, the space after `Array[Int]` ends the type and
@@ -22,7 +22,7 @@ insignificant.
 
 A name is an identifier, or a `.`-separated name such as `time.Duration`.
 
-A name may refers to a [binder](./generics.md), or to what the same identifier
+A name may refer to a [binder](./generics.md), or to what the same identifier
 would refer to as a variable where the type is written. A `class`, protocol,
 alias, or import can be named anywhere in its block; any other binding must come
 before the type. A dotted name must begin with an import.
@@ -58,7 +58,7 @@ As in a call, `:Name` is short for `Name: Name`:
 class Keyed[T, :Key = Int]
   pub field key @ Key = nil
 
-def key_of[:Key] x @ Keyed[Str, :Key] -> K
+def key_of[:Key] x @ Keyed[Str, :Key] -> Key
   x.key
 ```
 

@@ -12,7 +12,7 @@ pub @let DecodeErrorKind = $
   # The document ends inside a value
   | :EOF:
 
-# Raised when [`decode`](json.decode) is given invalid JSON.
+# Thrown when [`decode`](json.decode) is given invalid JSON.
 #
 # ## Example
 #
@@ -51,7 +51,7 @@ pub @let EncodeErrorKind = $
   # A `Float` key is not finite
   | :KEY:
 
-# Raised when [`encode`](json.encode) is given a value that can't be written as
+# Thrown when [`encode`](json.encode) is given a value that can't be written as
 # JSON as it stands.
 #
 # ## Example
@@ -167,7 +167,7 @@ do -> DecodeValue
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | A value has no JSON form, such as a `Bin`, or a key is not a `Str`, `Sym`, `Int`, `Float`, or `Bool`. |
 # | [`EncodeError`](json.EncodeError) | The value contains itself, an `Int` is outside the signed 64-bit range, or a `Float` key is not finite. |

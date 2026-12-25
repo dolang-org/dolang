@@ -169,7 +169,7 @@ pub @let Units = $
 # ```
 #
 # The [`Indicator`](progress.Indicator) is only valid inside its callback.
-# Using it after the callback returns raises [`StateError`](std.StateError).
+# Using it after the callback returns throws [`StateError`](std.StateError).
 pub def show[R]
   # Total value. The indicator starts in bar mode
   # when given and in spinner mode otherwise; the mode changes with `total`.
@@ -213,7 +213,7 @@ pub @let Step[I, O] = (((<I, >O) -> Value) | BaseRecord[...StepSpec[I, O]])
 # unchanged. If there is no overall message, a named step uses its name by
 # itself.
 #
-# If a step raises an error, the remaining steps are skipped and the error is
+# If a step throws an error, the remaining steps are skipped and the error is
 # propagated.
 #
 # ## Returns

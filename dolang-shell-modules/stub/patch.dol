@@ -11,7 +11,7 @@ pub @let EncodeValue = (Patch | BaseIterable[Patch])
 # A value returned by [`decode`](patch.decode).
 pub @let DecodeValue = PatchIter
 
-# Raised when a patch does not apply cleanly.
+# Thrown when a patch does not apply cleanly.
 #
 # [`Patch.apply`](patch.Patch.apply) throws `ApplyError` when the patch cannot
 # be applied to the base content it is given.
@@ -29,7 +29,7 @@ pub @let DecodeValue = PatchIter
 # ```
 pub class ApplyError: RuntimeError
 
-# Raised for malformed patch data.
+# Thrown for malformed patch data.
 #
 # [`decode`](patch.decode) throws `ParseError` when its input cannot be
 # parsed as a patch stream.
@@ -66,7 +66,7 @@ pub class Patch
   # Source path of the patch as a [`Path`](fs.Path).
   #
   # Present for delete, modify, move, and copy operations; reading it for a
-  # create raises [`FieldError`](std.FieldError).
+  # create throws [`FieldError`](std.FieldError).
   #
   # ## Example
   #
@@ -88,7 +88,7 @@ pub class Patch
   # Target path of the patch as a [`Path`](fs.Path).
   #
   # Present for create, modify, move, and copy operations; reading it for a
-  # delete raises [`FieldError`](std.FieldError).
+  # delete throws [`FieldError`](std.FieldError).
   #
   # ## Example
   #

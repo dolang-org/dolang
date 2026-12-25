@@ -18,7 +18,7 @@ pub class WinError: sys.ErrorCode
   #
   # ## Errors
   #
-  # Raises [`IndexError`](std.IndexError) if the name is not a known code.
+  # Throws [`IndexError`](std.IndexError) if the name is not a known code.
   #[class]
   pub def (index)
     self

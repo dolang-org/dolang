@@ -605,7 +605,7 @@ def frame_record frame @ inspect.Frame -> Json
     location: $(location_record frame.location)
 
 # The `test-end` event for a case. `outcome` is `:passed:`, `:failed:`,
-# `:skipped:` or `:ignored:`, and `error` is what the test raised, if anything.
+# `:skipped:` or `:ignored:`, and `error` is what the test threw, if anything.
 def test_end_record
   case @ TestCase
   outcome @ Outcome
@@ -929,7 +929,7 @@ pub def tags
 do
   collect_key.value.add_tags $(check_tags "test tags" values)
 
-# Raised when an assertion fails.
+# Thrown when an assertion fails.
 #[unsealed]
 pub class Assert: std.RuntimeError
   # The assertion's message, or `nil` if none was given.
@@ -951,9 +951,9 @@ pub class Assert: std.RuntimeError
     self.actual = actual
     self.expected = expected
 
-# Raised to skip a test case.
+# Thrown to skip a test case.
 #
-# Raise it from a test function, or call [`skip`](test.skip), to mark the test
+# Throw it from a test function, or call [`skip`](test.skip), to mark the test
 # as skipped rather than failed.
 #[unsealed]
 pub class Skip: std.RuntimeError
@@ -968,14 +968,14 @@ pub class Skip: std.RuntimeError
         "test skipped"
     self.message = message
 
-# Skips the current test by raising [`Skip`](test.Skip).
+# Skips the current test by throwing [`Skip`](test.Skip).
 pub def skip
   # Reason to report.
   msg @ Str = nil
 do -> Never
   throw Skip $msg
 
-# Raised to omit a test case from the report.
+# Thrown to omit a test case from the report.
 #[unsealed]
 pub class Ignore: std.RuntimeError
   # Ignore message, or `nil` if none was given.
@@ -989,7 +989,7 @@ pub class Ignore: std.RuntimeError
         "test ignored"
     self.message = message
 
-# Omits the current test from the report by raising
+# Omits the current test from the report by throwing
 # [`Ignore`](test.Ignore).
 pub def ignore
   # Reason to record.
@@ -997,7 +997,7 @@ pub def ignore
 do -> Never
   throw Ignore $msg
 
-# Fails the current test by raising [`Assert`](test.Assert).
+# Fails the current test by throwing [`Assert`](test.Assert).
 #
 # ## Errors
 #
@@ -1089,7 +1089,7 @@ def catch_error[E] type@Type[E] str@(Str | nil) msg@(Str | nil) block@(() -> Val
   else
     throw Assert "$type thrown"
 
-# Asserts that `block` raises an error of `type`.
+# Asserts that `block` throws an error of `type`.
 #
 # [`assert_catch`](test.assert_catch) also returns the error.
 #
@@ -1109,7 +1109,7 @@ do
   catch_error $type $str $msg $block
   nil
 
-# Asserts that `block` raises an error of `type`, and returns the error.
+# Asserts that `block` throws an error of `type`, and returns the error.
 #
 # ## Errors
 #

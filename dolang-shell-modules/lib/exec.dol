@@ -121,7 +121,7 @@ pub class Module
   #
   # ## Errors
   #
-  # Raises [`std.TypeError`](std.TypeError) if the program returns a value other
+  # Throws [`std.TypeError`](std.TypeError) if the program returns a value other
   # than a module, as a script does.
   pub def run self -> std.Module
     initialize $self.#program

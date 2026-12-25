@@ -186,7 +186,7 @@ do -> Session
             let agent = listener.accept :network
             connected = true
             put $agent
-  # A failed launch surfaces here: the output channel re-raises the strand's
+  # A failed launch surfaces here: the output channel rethrows the strand's
   # error once it is exhausted, so `else:` only covers a clean exit that
   # produced nothing.
   let started = false

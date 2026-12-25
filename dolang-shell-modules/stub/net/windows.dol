@@ -18,7 +18,7 @@
 # `docker_engine`, or in full, as in `\\.\pipe\docker_engine`. The full form also
 # names one on another machine, as in `\\server\pipe\name`.
 #
-# Outside Windows, both functions raise
+# Outside Windows, both functions throw
 # [`UnsupportedError`](std.UnsupportedError). They follow the
 # [network route](vfs.with_network).
 
@@ -44,7 +44,7 @@ pub @let ImpersonationLevel = $
 # Either end of a named pipe connection.
 #
 # One strand can read while another writes. Reads don't queue: a read while
-# another is in progress raises [`ConflictError`](std.ConflictError). Writes do,
+# another is in progress throws [`ConflictError`](std.ConflictError). Writes do,
 # and each [`write`](net.windows.Pipe.write) sends all of its data before the
 # next begins.
 pub class Pipe: Io
@@ -60,7 +60,7 @@ pub class Pipe: Io
   #
   # ## Errors
   #
-  # | Exception                                | Condition            |
+  # | Error                                    | Condition            |
   # | ---------------------------------------- | -------------------- |
   # | [`BrokenPipeError`](sys.BrokenPipeError) | The other end closed |
   # | [`StateError`](std.StateError)           | The pipe is closed   |
@@ -73,7 +73,7 @@ pub class Pipe: Io
 
   # Closes the connection, flushing all data written to it.
   #
-  # A read or write in progress raises [`StateError`](std.StateError).
+  # A read or write in progress throws [`StateError`](std.StateError).
   #
   # ## Errors
   #
@@ -150,7 +150,7 @@ do -> Pipe
 #
 # ## Errors
 #
-# | Exception                                            | Condition                                       |
+# | Error                                                | Condition                                       |
 # | ---------------------------------------------------- | ----------------------------------------------- |
 # | [`NotFoundError`](sys.NotFoundError)                 | No server has a pipe of this name               |
 # | [`PermissionDeniedError`](sys.PermissionDeniedError) | The pipe's security descriptor doesn't allow it |
@@ -199,7 +199,7 @@ do -> Listener
 #
 # ## Errors
 #
-# | Exception                                            | Condition                                                             |
+# | Error                                                | Condition                                                             |
 # | ---------------------------------------------------- | --------------------------------------------------------------------- |
 # | [`PermissionDeniedError`](sys.PermissionDeniedError) | A pipe has this name already, or `sec_desc` doesn't let the server in |
 # | [`ValueError`](std.ValueError)                       | The name isn't one of a pipe on this machine                          |

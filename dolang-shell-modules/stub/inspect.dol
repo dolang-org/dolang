@@ -1,4 +1,3 @@
-#
 # Source locations of running code: backtraces of a strand's calls, and where
 # functions are defined.
 #

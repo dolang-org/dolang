@@ -54,18 +54,6 @@ starts at the working directory captured when the handle was created; `cd`
 and environment changes made during one entry do not change the starting state
 of later entries.
 
-The following operations use the active context:
-
-| Operation                  | Target behavior                                               |
-| -------------------------- | ------------------------------------------------------------- |
-| [`fs`](fs)                 | Reads and writes the target filesystem                        |
-| [`proc.run`](proc.run)     | Resolves and launches programs on the target                  |
-| `shell.env` and `shell.cd` | Use target environment and path conventions                   |
-| [`sys`](sys)               | Reports the target OS and CPU                                 |
-| [`security`](security)     | Reports and resolves the target identity                      |
-| VFS-aware extensions       | Use files or services exposed through the active VFS          |
-| Other APIs                 | Remain in the interpreter process unless documented otherwise |
-
 ## Paths, Scopes and Handles
 
 A [`Path`](fs.Path) captures its Unix or Windows path style, but
@@ -115,7 +103,7 @@ context, including its original working directory and environment.
 
 Network APIs follow the active context like files and programs do, but no VFS
 forwards networking yet. Outside the host context, connecting, binding,
-resolving a name or sending a request raises
+resolving a name or sending a request throws
 [`UnsupportedError`](std.UnsupportedError). This covers [`net`](net) and
 [`http`](http) with its server and mock modules.
 Passing `network: :HOST:` on entry selects split networking, which sends
@@ -185,29 +173,47 @@ the VFS process and clean up related local resources. Prefer helpers such as
 `ssh.with`, `docker.with`, `podman.with`, `wsl.with_linux`, and `admin.with`;
 they clean up their VFS sessions when the block returns or throws.
 
-### Errors
+## VFS Entrypoints
+
+The bundled [`ssh`](./ssh.md#running-a-script-over-ssh),
+[`docker`](./containers.md#running-a-script-in-a-container),
+[`podman`](./containers.md#running-a-script-in-a-container),
+[`wsl`](./wsl.md#running-a-script-across-wsl),
+[`admin`](./admin.md#running-a-script-elevated), and
+[`libvirt`](../vm/provisioning.md#running-a-script-in-a-guest) entrypoints all
+load a local script, bytecode, or [bundle](./index.md#script-bundles) and run it
+through a target VFS context. They share the same command-line conventions:
+
+- Every argument after the script path is passed through unchanged, including
+  arguments starting with `-`. Inside the script, `shell.program` is the local
+  script path and `shell.args` holds those trailing arguments.
+- `-m NAME` runs a bundled entrypoint instead of a local script, using the same
+  spelling as the top-level command line. Entrypoints chain, and scripts are
+  still read locally (for example, `dolang -m ssh host -m admin build.dol`).
+- With no target script or `-m`, most entrypoints start an interactive REPL in
+  the target context.
+- `--cd DIR` sets the initial target working directory; repeatable `--env`
+  sets (`NAME=VALUE`) or inherits (`NAME`) an environment variable; and
+  `--unset-env NAME` unsets one.
+
+## Errors
 
 Target system errors cross the transport without being converted to the
 interpreter host's error model. A Windows target returns Windows native error
 codes even when the interpreter runs on Linux; see
 [System Errors](./system-errors.md).
 
-### Version Compatibility
+## Version Compatibility
 
 The VFS protocol does not currently negotiate versions. Use `dolang` and
 `dolang-vfs` from the same build or release. Other combinations are unsupported
 and may fail with a protocol error. Protocol versioning is planned for a
 stable release.
 
-### Trust Boundary
+## Trust Boundary
 
 `dolang-vfs` executes arbitrary operations with its target identity. Always
 restrict access to its client endpoint. Do not run the client endpoint on a
 system you do not trust, as a local administrator could possibly take control
 of it. The protocol is not encrypted, so always tunnel it over a secure channel
 such as SSH if traversing a network.
-
-## Limitations
-
-Only APIs documented as VFS-aware follow the target. Network APIs raise
-outside the host context unless split networking is selected.

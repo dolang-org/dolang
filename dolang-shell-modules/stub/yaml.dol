@@ -16,7 +16,7 @@ pub @let DecodeErrorKind = $
   # An integer is too large for an `Int`
   | :RANGE:
 
-# Raised when [`decode`](yaml.decode) is given invalid YAML, or YAML that uses
+# Thrown when [`decode`](yaml.decode) is given invalid YAML, or YAML that uses
 # a feature it doesn't support.
 #
 # ## Example
@@ -54,7 +54,7 @@ pub @let EncodeErrorKind = $
   # An `Int` is outside the signed 64-bit range
   | :RANGE:
 
-# Raised when [`encode`](yaml.encode) is given a value that can't be written as
+# Thrown when [`encode`](yaml.encode) is given a value that can't be written as
 # YAML as it stands.
 #
 # ## Example
@@ -166,7 +166,7 @@ do -> DecodeValue
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | A value has no YAML form, such as a `Bin` or a custom object. |
 # | [`EncodeError`](yaml.EncodeError) | The value contains itself, or an `Int` is outside the signed 64-bit range. |

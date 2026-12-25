@@ -1,6 +1,6 @@
 # VFS contexts: other machines, containers, and privilege levels that
 # filesystem access, external programs, and the rest of the
-# [shell context](../shell/index.md) can be routed through.
+# [shell context](shell) can be routed through.
 #
 # [`vfs.unix`](vfs.unix) connects over Unix sockets, and
 # [`vfs.windows`](vfs.windows) elevates on Windows. For how contexts are
@@ -28,10 +28,9 @@ pub class Vfs
   # - External programs run through the VFS daemon
   # - [`env`](shell.env) reads and writes that context's environment
   # - [`cd`](shell.cd) changes that context's working directory
-  # - [`fs`](../fs/index.md) operations use that context's filesystem view
-  # - [`sys`](../sys/index.md) reports that context's operating system and CPU
-  # - [`security`](../security/index.md) reports that context's identity
-  #
+  # - [`fs`](fs) operations use that context's filesystem view
+  # - [`sys`](sys) reports that context's operating system and CPU
+  # - [`security`](security) reports that context's identity
   # - Network APIs such as [`http`](http) route to that context's
   #   target; see [`with_network`](vfs.with_network)
   #
@@ -113,7 +112,7 @@ do -> R
 #
 # `:HOST:` means the interpreter's own network: always in the host context,
 # and elsewhere under split networking. `:TARGET:` means the context's target,
-# which no VFS forwards yet, so network APIs raise there.
+# which no VFS forwards yet, so network APIs throw there.
 pub def network() -> (:HOST: | :TARGET:)
   ...
 
@@ -124,7 +123,7 @@ pub def network() -> (:HOST: | :TARGET:)
 # [`Vfs.with`](vfs.Vfs.with), or to the function that makes the `Vfs`.
 #
 # No VFS forwards networking yet, so outside the host context, connecting,
-# binding or sending a request raises
+# binding or sending a request throws
 # [`UnsupportedError`](std.UnsupportedError). `:HOST:` selects split
 # networking: network APIs use the interpreter's own network while files and
 # programs still go to the target. The VFS, working directory and environment

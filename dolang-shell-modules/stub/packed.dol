@@ -88,7 +88,7 @@ pub class Layout[...S @ {*(Sym): Value}]
   #
   # ## Errors
   #
-  # Raises [`DataError`](std.DataError) unless `data` is exactly
+  # Throws [`DataError`](std.DataError) unless `data` is exactly
   # [`size`](packed.Layout.size) bytes.
   pub def decode
     self
@@ -122,7 +122,7 @@ pub class Layout[...S @ {*(Sym): Value}]
   #
   # ## Errors
   #
-  # | Exception | Condition |
+  # | Error     | Condition |
   # | --- | --- |
   # | [`ValueError`](std.ValueError) | An integer or float doesn't fit its item, or a `Bin` isn't its item's length |
   # | [`TypeError`](std.TypeError) | A value isn't of its item's type |
@@ -135,7 +135,7 @@ pub class Layout[...S @ {*(Sym): Value}]
   #
   # ## Errors
   #
-  # Raises [`DataError`](std.DataError) if the stream ends before the record
+  # Throws [`DataError`](std.DataError) if the stream ends before the record
   # does.
   pub def read
     self
@@ -183,10 +183,10 @@ pub class Layout[...S @ {*(Sym): Value}]
   #
   # ## Errors
   #
-  # | Exception | Condition |
+  # | Error     | Condition |
   # | --- | --- |
   # | [`ValueError`](std.ValueError) | The layout's [`size`](packed.Layout.size) is zero |
-  # | [`DataError`](std.DataError) | The stream ends inside a record; raised by the iterator |
+  # | [`DataError`](std.DataError) | The stream ends inside a record; thrown by the iterator |
   pub def records
     self
     # Stream to read from.
@@ -199,7 +199,7 @@ pub class Layout[...S @ {*(Sym): Value}]
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`ValueError`](std.ValueError) | An item has an unknown type or key, lacks a key its type needs, or repeats a name |
 # | [`TypeError`](std.TypeError) | An item isn't a dict, or one of its values is of the wrong type |

@@ -18,7 +18,7 @@ content a chore.
 Another approach builds everything in a general-purpose language. Ad-hoc logic
 is then easy, but declarative content requires more boilerplate. Sometimes you
 just want a big list of source files or a build matrix; formats like TOML or
-YAML make this simple and readable. General purpose langauges also tend to
+YAML make this simple and readable. General purpose languages also tend to
 require more boilerplate to invoke external programs than shell script, and
 most build/automation pipelines spend substantial time doing precisely that.
 
@@ -62,18 +62,18 @@ levels provide them:
 Some positions are [compact expressions](../language/expressions.md#implicit)
 without a `$`. Each is a position where a literal string would be useless:
 
-| Position                | String literal there would be... |
-| ----------------------- | -------------------------------- |
-| A command's receiver    | Not be callable                  |
-| `if`/`while` condition  | Always true                      |
-| `for` iteratee          | Not be iterable                  |
-| `bind` scrutinee        | Not be destructurable            |
-| `let` right-hand side   | Rarely be intended               |
-| `return`/`throw` value  | Rarely be intended               |
+| Position                | A string literal there would... |
+| ----------------------- | ------------------------------- |
+| A command's receiver    | Not be callable                 |
+| `if`/`while` condition  | Always be true                  |
+| `for` iteratee          | Not be iterable                 |
+| `bind` scrutinee        | Not be destructurable           |
+| `let` right-hand side   | Rarely be intended              |
+| `return`/`throw` value  | Rarely be intended              |
 
 Requiring `$` everywhere would be more uniform, but `if foo` would always test
 a string literal, and every command would have to start with `$func`, since a
-string can't be called. The compiler raises an error or warning with a quick
+string can't be called. The compiler reports an error or warning with a quick
 fix when a superfluous `$` is used in these positions rather than ascribing it
 some other meaning.
 
@@ -115,7 +115,7 @@ at once, and the rule that decides between them is:
   external programs, but don't "compose" well with other YAML constructs, so
   they are restricted to vertical command arguments or an explicit `$` block.
 
-This means the first line of a command behave differently from subsequent
+This means the first line of a command behaves differently from subsequent
 continuation lines with regard to key arguments:
 
 ```

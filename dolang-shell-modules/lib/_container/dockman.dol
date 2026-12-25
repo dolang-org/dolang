@@ -469,7 +469,7 @@ let RMI_RACE_ERRORS @ Array[Str] = $
 let RMI_RETRY_ATTEMPTS = 10
 let RMI_RETRY_SLEEP = 0.2
 
-# Raised when an image reference is malformed.
+# Thrown when an image reference is malformed.
 #[final]
 pub class InvalidImageReferenceError: RuntimeError
   # The malformed reference.
@@ -479,7 +479,7 @@ pub class InvalidImageReferenceError: RuntimeError
     self.ref = ref
     impl(RuntimeError).(init) $self "invalid image reference: $ref"
 
-# Raised when a registry rejects the credentials for an image.
+# Thrown when a registry rejects the credentials for an image.
 #[final]
 pub class RegistryAuthError: RuntimeError
   # The image reference.
@@ -489,7 +489,7 @@ pub class RegistryAuthError: RuntimeError
     self.ref = ref
     impl(RuntimeError).(init) $self "registry authentication failed: $ref"
 
-# Raised when an image archive cannot be read or written.
+# Thrown when an image archive cannot be read or written.
 #[final]
 pub class ArchiveError: RuntimeError
   # The archive.
@@ -499,7 +499,7 @@ pub class ArchiveError: RuntimeError
     self.source = source
     impl(RuntimeError).(init) $self "archive operation failed: $source"
 
-# Raised when an image reference cannot be found.
+# Thrown when an image reference cannot be found.
 #
 # ```
 # try
@@ -519,7 +519,7 @@ pub class NoImageError: RuntimeError
   pub def (dbg) self -> Str
     "<NoImageError ref: $(dbg self.ref)>"
 
-# Raised when a container ID or name cannot be found.
+# Thrown when a container ID or name cannot be found.
 #[final]
 pub class NoContainerError: RuntimeError
   # The container ID or name that was not found.
@@ -532,7 +532,7 @@ pub class NoContainerError: RuntimeError
   pub def (dbg) self -> Str
     "<NoContainerError ref: $(dbg self.ref)>"
 
-# Raised by `Container.wait` when the container exits unsuccessfully.
+# Thrown by `Container.wait` when the container exits unsuccessfully.
 #[final]
 pub class ContainerExitError: RuntimeError
   # Numeric container exit status.
@@ -596,7 +596,7 @@ def ensure_image runtime@Runtime img@Str policy@PullPolicy
 def normalize_known[K] mapping@Dict[Str, K] value@Str -> (K | Str)
   mapping.get $value default: $value
 
-# Raises the error for inspect output of an unexpected shape
+# Throws the error for inspect output of an unexpected shape
 def malformed what @ Str -> Never
   throw TypeError "inspect: unexpected $what"
 
@@ -1536,7 +1536,7 @@ pub class Builder
     self.#ctr_name = name
     self.#handle = handle
     try
-      # A failed launch surfaces here: the output channel re-raises the
+      # A failed launch surfaces here: the output channel rethrows the
       # strand's error once it is exhausted, so `else:` only covers a clean
       # exit that produced nothing.
       self.#agent = handle.iter().next else: do

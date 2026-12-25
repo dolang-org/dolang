@@ -20,7 +20,7 @@ echo "running as $(security.user_name())"
 [`security.unix.group_name`](security.unix.group_name),
 and [`security.unix.group_id`](security.unix.group_id)
 resolve accounts in the target's user and group databases. Calling these
-functions when the current VFS context does not target a Unix system raises
+functions when the current VFS context does not target a Unix system throws
 [`sys.UnsupportedError`](sys.UnsupportedError).
 
 ## Unix Identity
@@ -208,7 +208,7 @@ echo "$(admins.sid): $(admins.qualified_name) ($(admins.kind))"
 echo $admins.sid.lookup().qualified_name
 ```
 
-SIDs and other identity types can always inspected on a Unix host once
+SIDs and other identity types can always be inspected on a Unix host once
 obtained, but resolution is only possible on an active Windows VFS target.
 
 ## Filesystem Security Descriptors

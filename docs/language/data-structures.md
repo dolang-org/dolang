@@ -190,7 +190,7 @@ assert_eq (Record $ (1, tag: "x")) {1, tag: "x"}
 ```
 
 A spread alone doesn't make a record, so `{...source}` is still a dict, which
-raises an error if `source` has positional items. Use `Record $source` for
+throws an error if `source` has positional items. Use `Record $source` for
 those.
 
 A record literal's keys must be written as symbols. Spread a dict to add a
@@ -238,7 +238,7 @@ s.user = "root"
 echo $s.host # localhost
 ```
 
-Reading a name with no item raises [FieldError](std.FieldError). Assigning one
+Reading a name with no item throws [FieldError](std.FieldError). Assigning one
 adds an item at the end. A key appears at most once.
 
 The `struct` function builds a struct from its arguments, and `Struct` from one
@@ -344,12 +344,12 @@ contributes depends on both the value and the context:
 | --------------------------- | ------------------------------------- | --------------------------------------------------------------- |
 | Arguments, `Pack` or record | Array, tuple, set, [`Iter`](std.Iter) | Positional items, including pair elements                       |
 | Arguments, `Pack` or record | `Pack`, record, struct                | Positional items stay positional, symbol keys are key arguments |
-| Arguments, `Pack` or record | Dict                                  | Symbol keys are key arguments; another key raises an error      |
+| Arguments, `Pack` or record | Dict                                  | Symbol keys are key arguments; another key throws an error      |
 | Array or tuple              | Array, tuple, set, [`Iter`](std.Iter) | Positional elements                                             |
-| Array or tuple              | `Pack`, record, struct                | Positional elements; a keyed entry raises an error              |
-| Array or tuple              | Dict                                  | Raises an error, since every entry is keyed                     |
-| Dict                        | Array, tuple, set, [`Iter`](std.Iter) | Raises an error, since every element is positional              |
-| Dict                        | Dict, `Pack`, record, struct          | Keyed entries; a positional item raises an error                |
+| Array or tuple              | `Pack`, record, struct                | Positional elements; a keyed entry throws an error              |
+| Array or tuple              | Dict                                  | Throws an error, since every entry is keyed                     |
+| Dict                        | Array, tuple, set, [`Iter`](std.Iter) | Throws an error, since every element is positional              |
+| Dict                        | Dict, `Pack`, record, struct          | Keyed entries; a positional item throws an error                |
 | Any                         | `kv()` adapter                        | Keyed entries; arrays and tuples reject them                    |
 
 Spread a dict directly to keep its keys, duplicates and order:

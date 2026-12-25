@@ -1,21 +1,16 @@
 # Concurrency
 
-Do supports concurrent execution through **strands** - lightweight asynchronous
-tasks. See the [`strand`](strand) module for full API
+Do supports concurrent execution through **strands** — lightweight,
+cancellable asynchronous tasks. See the [`strand`](strand) module for full API
 details.
 
 ## Strand Concepts
 
-Key features of strands:
-
-- **Lightweight**: Strands are not full OS threads
-- **Asynchronous**: Strands suspend when performing operations that would
-  otherwise block, such as file I/O, allowing other strands to run. This is
-  handled transparently, without explicit `async` or `await` syntax. A strand
-  that runs without suspending still yields periodically so CPU-bound work
-  doesn't keep other strands from running.
-- **Cancellable**: You can terminate a strand early, in which case it will
-  raise a `CanceledError` when it next suspends or yields.
+Strands are not full OS threads. They suspend transparently on operations that
+would otherwise block, such as file or network I/O, without `async`/`await`
+syntax. A strand that runs without suspending still yields periodically so
+CPU-bound work doesn't starve other strands. Canceling a strand makes it throw
+[`CanceledError`](std.CanceledError) at its next suspension or yield.
 
 ### Scoped vs Background Strands
 
@@ -36,7 +31,7 @@ The strand runs independently and may outlive the spawning context, but not its
 [Task](strand.Task) handle: it is canceled once nothing refers to the handle, or
 when the program's main strand finishes. Keep the handle, and call
 [`join`](strand.Task.join) to wait for completion or
-[`cancel`](strand.Strand.cancel) to terminate the strand. An error it raises is
+[`cancel`](strand.Strand.cancel) to terminate the strand. An error it throws is
 lost if nobody joins it. For work that has to finish, use
 [`Scope.launch`](strand.Scope.launch).
 
@@ -218,13 +213,13 @@ assert_eq (balance.with do |g| g.value) 20
 
 The block receives a guard whose `value` field reads and writes the protected
 value. The guard becomes invalid when the block exits. Note that a `Mutex`
-can't prevent the contents of a mutable value, such as an `Array`, from having
-its contents mutated outside a lock.
+can't prevent a mutable value, such as an `Array`, from having its contents
+mutated outside a lock.
 
 A [`strand.RwLock`](strand.RwLock) lets any number of strands
 [`read`](strand.RwLock.read) at once, or one [`write`](strand.RwLock.write).
 
-Taking a lock that the current strand already holds raises
+Taking a lock that the current strand already holds throws
 [`DeadlockError`](std.DeadlockError), as does taking one held by a scoped
 parent, which can't release it until its child finishes. Pass the guard to the
 child instead. Background strands created with `spawn` or `stream` wait for the
@@ -248,12 +243,12 @@ queue.with do |g|
 echo $consumer.join()
 ```
 
-A block that raises or is canceled releases its lock and leaves the value as it
+A block that throws or is canceled releases its lock and leaves the value as it
 was at that point. Use `try`/`finally` inside the block to restore an invariant.
 A strand aborted while holding a lock may not have restored it, so it poisons
-the lock: every later attempt to take it raises `StateError`.
+the lock: every later attempt to take it throws `StateError`.
 
-### Lazy values
+### Lazy Values
 
 A [`strand.Lazy`](strand.Lazy) computes a value on its first call and gives
 the same value on every later call:
@@ -275,17 +270,14 @@ assert_eq $loads 1
 ```
 
 A strand that calls it while another strand runs the block waits for the
-result. If the block raises, every later call raises the same error, and the
+result. If the block throws, every later call throws the same error, and the
 block doesn't run again. [`get`](strand.Lazy.get) reads the value without
 running the block, and [`state`](strand.Lazy.state) tells whether it has run.
 
 ## Pipelines
 
-### `pipeline`
-
-The
-[`strand.pipeline`](strand.pipeline)
-function connects multiple stages into a data processing pipeline:
+[`strand.pipeline`](strand.pipeline) connects multiple stages into a data
+processing pipeline:
 
 ```playground
 #> import test:
@@ -320,10 +312,8 @@ Several functions are designed to work as pipeline stages:
 
 ## Channel Communication
 
-### `channel`
-
-The [`strand.channel`](strand.channel) function creates a
-sender/receiver pair for communicating between strands:
+[`strand.channel`](strand.channel) creates a sender/receiver pair for
+communicating between strands:
 
 ```playground
 let send recv = strand.channel()
@@ -344,14 +334,11 @@ Channels have a fixed capacity (default 1).
 
 ## Streams
 
-### `stream`
-
-The [`strand.stream`](strand.stream) function creates a
-background strand with channels pre-wired to its input and output, returning a
-[Stream](strand.Stream) handle. A Stream implements `Iterable` for
-its output side and `Sinkable` for its input side, making it easy to bridge
-background processing with the rest of your program without manually creating
-and threading channels.
+[`strand.stream`](strand.stream) creates a background strand with channels
+pre-wired to its input and output, returning a [`Stream`](strand.Stream)
+handle. A `Stream` implements `Iterable` for its output side and `Sinkable` for
+its input side, bridging background processing with the rest of a program
+without manually wiring channels.
 
 ```playground
 #> import test:
@@ -374,24 +361,24 @@ functions like `each` and `where` work unchanged.
 When a strand exits with an error:
 
 - If you call [`join`](strand.Task.join), the error is
-  re-raised
+  rethrown
 - In `fork` and `pipeline` strands, all sibling strands are canceled.
-  After all strands complete, one of their errors is re-raised, in preference
+  After all strands complete, one of their errors is rethrown, in preference
   to the errors the cancellation itself causes: `CanceledError`, and in
   pipelines `IterStop` and `SinkStop` from closed stages.
 - In a `scope`, an error in the block cancels the strands it started, and the
-    scope re-raises it. An error in a strand started with
-    [`Scope.spawn`](strand.Scope.spawn) stays in its task; the scope re-raises
+    scope rethrows it. An error in a strand started with
+    [`Scope.spawn`](strand.Scope.spawn) stays in its task; the scope rethrows
     it on exit if the task was never joined and never yielded by the handle.
     [`Scope.stream`](strand.Scope.stream) works the same way, except that
-    reading the error from the stream also counts, and the scope never re-raises
+    reading the error from the stream also counts, and the scope never rethrows
     `IterStop` or `SinkStop`. An error in a strand started with
     [`Scope.launch`](strand.Scope.launch) cancels the block, and the scope
-    re-raises it.
+    rethrows it.
 
 ## Cancellation
 
-When a strand is cancelled (either by propagation from a parent strand or
+When a strand is canceled (either by propagation from a parent strand or
 explicitly), current and subsequent suspending operations fail with a
 `CanceledError`, and so does its next periodic yield, so a loop that never
 suspends is canceled too. This effect is masked during `finally` blocks in
@@ -404,7 +391,7 @@ interrupt (Ctrl-C), or on the first once the script has called
 [`exit`](shell.exit) or its main strand has finished. A termination request
 (`SIGTERM` on Unix, Ctrl-Break on Windows) only cancels, however often it
 arrives. On Unix, a `SIGQUIT` (Ctrl-\\) aborts them at once. An aborted strand
-raises [`AbortError`](std.AbortError), which can't be caught, at its next
+throws [`AbortError`](std.AbortError), which can't be caught, at its next
 suspension or periodic yield, and `finally` blocks don't mask it. They still run
 as the strand unwinds, but only until they next suspend or yield.
 
@@ -447,5 +434,5 @@ observe the same strand, and [`id`](strand.Strand.id) is never reused, so
 strands can be matched across snapshots. A handle can list the strand's
 [`children`](strand.Strand.children), capture its
 [`backtrace`](strand.Strand.backtrace), or
-[`cancel`](strand.Strand.cancel) it. A strand that has exited raises
+[`cancel`](strand.Strand.cancel) it. A strand that has exited throws
 `std.StateError` for operations that need it running.

@@ -175,9 +175,9 @@ stderr. It is a comma-separated list of `key=value` pairs, all optional:
 bars and similar) — `tty=false` disables that even on a real terminal;
 `tty=true` allows it even on a pipe, which is useful for capturing an
 extension's rendered output deterministically. An unrecognized key or an
-unparseable value is ignored rather than raising an error.
+unparseable value is ignored rather than throwing an error.
 
-```text
+```bash
 DOLANG_CONSOLE=tty=false,cols=120,style=true dolang script.dol
 ```
 

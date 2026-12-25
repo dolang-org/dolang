@@ -1,7 +1,7 @@
 # Schemas
 
 A schema is not itself a type, but a description of positional and keyed items
-and their types which can parameterize type, describe an argument pack, etc.
+and their types which can parameterize a type, describe an argument pack, etc.
 Schemas are closed: they admit only the items they list, unless a
 [quantifier](#quantifiers) or an [open item](#open-items) admits more.
 
@@ -26,7 +26,7 @@ that element the schema admits:
 | -------- | -------------------------------------------- |
 | `T`      | A positional item                            |
 | `key: T` | A keyed item                                 |
-| `(K): T` | A keyed item whose keys type `K`             |
+| `(K): T` | A keyed item whose keys have type `K`        |
 | `**V`    | Any number of keyed items of type `V`        |
 
 ## Positional Items
@@ -58,12 +58,13 @@ schema `S` in `...S`:
 let style @ Dict[{?width: Int, ...Colors}] = {}
 ```
 
-`...` before a type that names schemas, such as
-[schema binders](./generics.md#schema-binders), maps the type over their items,
-as a [rest binding's annotation](./annotations.md#rest-bindings) does. Each
-schema name stands for one of its items, and each item gives one item of the
-result, with its key and quantifier. Schemas named together give their items in
-step. Here the result has a box for each argument:
+`...` before a type that references one or more
+[schema binders](./generics.md#schema-binders) maps that type element-by-element
+over their items, just like a
+[rest binding's annotation](./annotations.md#rest-bindings). Each binder stands
+for one item at a time, preserving its key and quantifier; when multiple schema
+binders appear together, they are zipped item-for-item. Here the result holds a
+`Box` for each argument:
 
 ```
 def boxes[*Ts] *values @ ...Ts -> Tuple[...Box[Ts]]
@@ -72,21 +73,23 @@ def boxes[*Ts] *values @ ...Ts -> Tuple[...Box[Ts]]
 
 A type that names no schema is an error.
 
-A keyed inclusion `...(K): V` maps its key as well, and keys each item of the
-result by the key's type. Here `K` holds the arguments' keys, so calling
-`parse verbose: a count: b` makes `K` the symbols `:verbose:` and `:count:`.
-The bound `Sym` keeps each key a symbol, as a `...` rest and `Struct` require:
+A keyed inclusion `...(K): V` maps its key as well, keying each resulting item
+by the key's type. Here `K` captures the arguments' keys, so calling
+`parse verbose: a count: b` binds `K` to `:verbose:` and `:count:`. Bounding
+`K` by `Sym` ensures every key is a symbol, as `...` rests and `Struct`
+require:
 
 ```
 def parse[*K @ Sym, *V] ...specs @ {...(K): Spec[V]} -> Struct[...(K): V]
   ...
 ```
 
-The function's body reads each item at its schema names' bounds: iterating
-`specs` gives each key as a `Sym` and each value as a `Spec[Value]`. A name
-the type only takes, as a function's parameter does, reads as `Never`. An
-item whose type both gives and takes the name, as `Array[V]` does, has no
-type the checker can determine; [cast](./annotations.md#casts) the value there.
+Inside the function body, each item is read using its schema binders' bounds:
+iterating `specs` yields each key as a `Sym` and each value as a `Spec[Value]`.
+A binder that appears only in contravariant (input) positions, such as a
+function parameter, reads as `Never`. If a binder appears in an invariant
+position, such as `Array[V]`, the checker cannot determine the item's type —
+use a [cast](./annotations.md#casts) there.
 
 ## Quantifiers
 

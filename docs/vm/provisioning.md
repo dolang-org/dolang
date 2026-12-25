@@ -157,7 +157,7 @@ matching the running interpreter's version
 | ------------------------------ | ------------------------------------------------------------------------ |
 | a version tag, e.g. `"v0.1.1"` | Fetch that release's artifact for `os:`/`arch:`.                         |
 | a [`Path`](fs.Path)            | Use a local archive directly.                                            |
-| a [`Url`](url.Url)             | Fetch an achive, bypassing release resolution.                           |
+| a [`Url`](url.Url)             | Fetch an archive, bypassing release resolution.                          |
 | an artifact spec               | An archive with a pinned digest — see [Artifact Specs](#artifact-specs). |
 | `{version: tag}`               | Explicit form of the version tag.                                        |
 
@@ -177,26 +177,15 @@ The bundled `libvirt` entrypoint loads a local script, bytecode, or
 [bundle](../shell/index.md#script-bundles) and runs it through an existing
 Do-created guest's VFS:
 
-```
+```bash
 dolang -m libvirt freebsd-build build.dol release
 ```
 
-Every argument after the script path is passed through unchanged. Inside the
-target script, `shell.program` is the local script path and `shell.args`
-contains only those trailing arguments.
+Trailing arguments, `-m`, and `--cd`/`--env`/`--unset-env` follow the standard
+[VFS entrypoint conventions](../shell/vfs.md#vfs-entrypoints):
 
-`--cd` sets the initial remote working directory; repeat `--env` to set or
-inherit (a bare `NAME`, with no `=`, inherits the local value) an
-environment variable; `--unset-env` unsets one:
-
-```
+```bash
 dolang -m libvirt --cd build --env CARGO_TERM_COLOR freebsd-build build.dol
-```
-
-`-m` runs a bundled entrypoint in the guest instead of a local script, using
-the same `-m NAME` spelling as the top-level command line:
-
-```
 dolang -m libvirt freebsd-build -m test tests/
 ```
 

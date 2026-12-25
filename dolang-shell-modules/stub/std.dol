@@ -1,4 +1,3 @@
-#
 # The `std` module provides core language facilities.
 
 @check strict
@@ -156,7 +155,7 @@ pub def dbg value @ Value -> Str
 # The function-call syntax cannot specify other key types; use a [horizontal
 # dictionary literal](../../language/data-structures.md#literals) or [vertical
 # data](../../language/vertical-layout.md#vertical-data) instead. A positional
-# argument raises [`UnexpectedPosError`](std.UnexpectedPosError).
+# argument throws [`UnexpectedPosError`](std.UnexpectedPosError).
 pub def dict[...Ts @ {*(Sym): Value}] ...pairs @ Ts -> Dict[Ts]
   ...
 
@@ -184,7 +183,7 @@ pub def dict[...Ts @ {*(Sym): Value}] ...pairs @ Ts -> Dict[Ts]
 #
 # ## Errors
 #
-# Indexing the proxy raises [`IndexError`](std.IndexError) for a key that isn't a
+# Indexing the proxy throws [`IndexError`](std.IndexError) for a key that isn't a
 # member it can read, or set when assigning.
 pub def fields[T] value @ T -> FieldProxy[Fields[T], MutFields[T]]
   ...
@@ -192,14 +191,14 @@ pub def fields[T] value @ T -> FieldProxy[Fields[T], MutFields[T]]
 # Decorator forbidding instances of a class other than its subclasses', or
 # declaring a method its subclasses override.
 #
-# Calling an abstract class, or passing it to `impl(Type).(call)`, raises a
+# Calling an abstract class, or passing it to `impl(Type).(call)`, throws a
 # [`TypeError`](std.TypeError), which the type checker reports too. A subclass isn't
 # abstract unless it's also decorated, and its `(init)` may call the abstract
 # class's. An abstract class with a class-level `(call)` can still be called, for
 # example to choose a subclass to instantiate.
 #
 # An abstract method belongs to an abstract class, and its body is `...`.
-# Calling it raises [`UnsupportedError`](std.UnsupportedError) without running
+# Calling it throws [`UnsupportedError`](std.UnsupportedError) without running
 # anything. The type checker requires a class that isn't abstract to override
 # each abstract method it inherits. `abstract` combines with `getter`, `setter`
 # and `class` in either order, but not with `static`.
@@ -225,7 +224,7 @@ pub def fields[T] value @ T -> FieldProxy[Fields[T], MutFields[T]]
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `member` isn't a class written in Do, a function, a getter or a setter, or is `static`. |
 # | [`StateError`](std.StateError) | `member` is a class that's already defined. |
@@ -260,13 +259,13 @@ pub def abstract[T] member @ T -> T
 # ```
 #
 # The mark has no effect at runtime, except that defining a class that is both
-# exhaustive and [`unsealed`](std.unsealed) raises a [`StateError`](std.StateError).
+# exhaustive and [`unsealed`](std.unsealed) throws a [`StateError`](std.StateError).
 # The type checker requires each direct subclass of a public exhaustive class to be
 # public. See [Exhaustive Classes](../../types/classes.md#exhaustive-classes).
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do. |
 # | [`StateError`](std.StateError) | `cls` is already defined. |
@@ -278,7 +277,7 @@ pub def exhaustive[T] cls @ Meta[T] -> Meta[T]
 # A class that inherits from a final class fails to be created. Since a final
 # class has no subclasses, the type checker knows that its instances belong to
 # no class other than its supertypes. Defining a class that is both final and
-# [`unsealed`](std.unsealed) raises a [`StateError`](std.StateError).
+# [`unsealed`](std.unsealed) throws a [`StateError`](std.StateError).
 #
 # ```playground
 # #[final]
@@ -288,7 +287,7 @@ pub def exhaustive[T] cls @ Meta[T] -> Meta[T]
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do. |
 # | [`StateError`](std.StateError) | `cls` is already defined. |
@@ -301,7 +300,7 @@ pub def final[T] cls @ Meta[T] -> Meta[T]
 # disjoint classes neither of which inherits from the other. A mixable class
 # takes the place of its nearest disjoint superclass, so subclasses of unrelated
 # disjoint classes may share it as a superclass. Defining a class that breaks
-# this rule raises a [`TypeError`](std.TypeError), and the type checker reports
+# this rule throws a [`TypeError`](std.TypeError), and the type checker reports
 # it. The checker relies on the rule to know that unrelated disjoint classes
 # share no instances. See
 # [Disjoint Classes](../../types/classes.md#disjoint-classes).
@@ -321,7 +320,7 @@ pub def final[T] cls @ Meta[T] -> Meta[T]
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do. |
 # | [`StateError`](std.StateError) | `cls` is already defined. |
@@ -338,11 +337,11 @@ pub def mixable[T] cls @ Meta[T] -> Meta[T]
 #
 # Only direct inheritance is checked, so any module can inherit from an unsealed
 # subclass of a sealed class. Code outside a module, such as a script, counts as
-# one module. Inheriting from a class sealed against the module raises a
+# one module. Inheriting from a class sealed against the module throws a
 # [`TypeError`](std.TypeError), and the type checker reports it. See
 # [Sealed Classes](../../language/classes.md#sealed-classes). Defining a class that
 # is both unsealed and either [`final`](std.final) or [`exhaustive`](std.exhaustive)
-# raises a [`StateError`](std.StateError).
+# throws a [`StateError`](std.StateError).
 #
 # ```playground
 # #[unsealed]
@@ -353,7 +352,7 @@ pub def mixable[T] cls @ Meta[T] -> Meta[T]
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `cls` isn't a class written in Do, or a module name isn't a string. |
 # | [`StateError`](std.StateError) | `cls` is already defined. |
@@ -366,7 +365,7 @@ pub def unsealed ...args
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`DataError`](std.DataError) | The string is empty or malformed. |
 # | [`TypeError`](std.TypeError) | The value cannot be converted. |
@@ -453,7 +452,7 @@ pub def impl[T] cls @ Meta[T] -> Impl[T]
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`DataError`](std.DataError) | The string is empty or malformed. |
 # | [`ValueError`](std.ValueError) | The base is outside 2–36. |
@@ -557,7 +556,7 @@ pub def str value @ Value -> Str
 #
 # ## Errors
 #
-# Raises [`ValueError`](std.ValueError) when a key is repeated.
+# Throws [`ValueError`](std.ValueError) when a key is repeated.
 pub def struct[...Ts]
   # Positional and key item values.
   ...items @ Ts
@@ -673,9 +672,9 @@ pub class RuntimeError: Error
 # missing or unexpected.
 #
 # Binding arguments and destructuring share one mechanism, so `def f x y`,
-# `bind args`, and `let a b = parts` all raise the same errors. A conditional
+# `bind args`, and `let a b = parts` all throw the same errors. A conditional
 # pattern, such as a `match` arm, fails to match on any `ShapeError` rather than
-# raising it. Subclass one of its concrete subtypes, not `ShapeError` itself.
+# throwing it. Subclass one of its concrete subtypes, not `ShapeError` itself.
 #[abstract, exhaustive]
 pub class ShapeError: RuntimeError
 
@@ -692,7 +691,7 @@ pub @class BaseIterable[T]
 # protocol. A class that implements it gets the methods of [`Iter`](std.Iter),
 # and a default `(iter)`, by also subclassing `Iter`.
 pub @class BaseIter[T]
-  # Returns the next value, raising [`IterStop`](std.IterStop) once exhausted.
+  # Returns the next value, throwing [`IterStop`](std.IterStop) once exhausted.
   pub def (next) self -> T
 
 
@@ -780,7 +779,7 @@ pub @class Unpack[S @ {...}, :Rest @ UnpackRest[S] = UnpackRest[S], :Pos @ Unpac
 # destructures as `S`, leaving rests of the same kind.
 #
 # Iterating, spreading or unpacking it does not consume it, though changes to
-# its source may show through or raise.
+# its source may show through or throw.
 pub @class SeqRest[S @ {...}]: Iterable[Values[S]] Spread[S] Unpack[S, Rest: SeqRest[S]]
 
 
@@ -790,7 +789,7 @@ pub @class SeqRest[S @ {...}]: Iterable[Values[S]] Spread[S] Unpack[S, Rest: Seq
 # and `*name` rests that are a [`SeqRest`](std.SeqRest).
 #
 # Iterating, spreading or unpacking it does not consume it, though changes to
-# its source may show through or raise.
+# its source may show through or throw.
 pub @class MixedRest[S @ {...}]:
   Iterable[Entries[S]] Spread[S] Unpack[S, Rest: MixedRest[S], Pos: SeqRest[S]]
 do
@@ -998,7 +997,7 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Errors
   #
-  # Raises [`ValueError`](std.ValueError) if `n` isn't positive.
+  # Throws [`ValueError`](std.ValueError) if `n` isn't positive.
   #
   # ## Example
   #
@@ -1026,7 +1025,7 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Errors
   #
-  # Getting an item raises [`TypeError`](std.TypeError) if it is neither a `Str`
+  # Getting an item throws [`TypeError`](std.TypeError) if it is neither a `Str`
   # nor a `Bin`.
   #
   # ## Example
@@ -1050,7 +1049,7 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Errors
   #
-  # Raises [`TypeError`](std.TypeError) for an item, or a terminator, that is
+  # Throws [`TypeError`](std.TypeError) for an item, or a terminator, that is
   # neither a `Str` nor a `Bin`, or if a `Bin` terminator would leave a `Str` item
   # invalid UTF-8.
   #
@@ -1077,7 +1076,7 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Errors
   #
-  # Raises [`RuntimeError`](std.RuntimeError) if no item matches and there is
+  # Throws [`RuntimeError`](std.RuntimeError) if no item matches and there is
   # no `default` or `else`.
   pub def find[D = T]
     self @ BaseIterable[T]
@@ -1107,7 +1106,7 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Errors
   #
-  # Getting an item raises [`TypeError`](std.TypeError) if the next item isn't
+  # Getting an item throws [`TypeError`](std.TypeError) if the next item isn't
   # iterable.
   #
   # ## Example
@@ -1163,7 +1162,7 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Errors
   #
-  # Raises [`IterStop`](std.IterStop) if there are no items and no `default`.
+  # Throws [`IterStop`](std.IterStop) if there are no items and no `default`.
   #
   # ## Example
   #
@@ -1184,7 +1183,7 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Errors
   #
-  # Raises [`IterStop`](std.IterStop) if there are no items and no `default`.
+  # Throws [`IterStop`](std.IterStop) if there are no items and no `default`.
   pub def min[D = T]
     self @ BaseIterable[T]
     :default @ D = ...
@@ -1196,7 +1195,7 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Errors
   #
-  # Raises [`ValueError`](std.ValueError) if `n` is negative.
+  # Throws [`ValueError`](std.ValueError) if `n` is negative.
   pub def skip self@BaseIterable[T] n@Int -> Iter[T]
     ...
 
@@ -1209,7 +1208,7 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Errors
   #
-  # Raises [`ValueError`](std.ValueError) if `n` is negative.
+  # Throws [`ValueError`](std.ValueError) if `n` is negative.
   pub def take self@BaseIterable[T] n@Int -> Iter[T]
     ...
 
@@ -1229,8 +1228,8 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Errors
   #
-  # Raises [`ValueError`](std.ValueError) if `n` isn't positive. Getting an item
-  # raises `ValueError` if the items run out partway through a tuple.
+  # Throws [`ValueError`](std.ValueError) if `n` isn't positive. Getting an item
+  # throws `ValueError` if the items run out partway through a tuple.
   pub def tuples[N @ Int] self@BaseIterable[T] n@N -> Iter[Tuple[...Repeat[T, N]]]
     ...
 
@@ -1240,7 +1239,7 @@ pub class Iterable[T]: @BaseIterable[T]
   #
   # ## Errors
   #
-  # Raises [`ValueError`](std.ValueError) if `n` isn't positive.
+  # Throws [`ValueError`](std.ValueError) if `n` isn't positive.
   #
   # ## Example
   #
@@ -1300,7 +1299,7 @@ pub class Sinkable[T]: @BaseSinkable[T]
   #
   # ## Errors
   #
-  # Putting a value raises [`TypeError`](std.TypeError) if it is neither a
+  # Putting a value throws [`TypeError`](std.TypeError) if it is neither a
   # `Str` nor a `Bin`.
   #
   # ## Example
@@ -1324,7 +1323,7 @@ pub class Sinkable[T]: @BaseSinkable[T]
   #
   # ## Errors
   #
-  # Raises [`TypeError`](std.TypeError) for a value, or a terminator, that is
+  # Throws [`TypeError`](std.TypeError) for a value, or a terminator, that is
   # neither a `Str` nor a `Bin`, or if a `Bin` terminator would leave a `Str` value
   # invalid UTF-8.
   #
@@ -1465,11 +1464,11 @@ pub class Sink[T]: Sinkable[T] @BaseSink[T]
     ...
 
 
-# Raised to end the program: by [`shell.exit`](shell.exit) and
+# Thrown to end the program: by [`shell.exit`](shell.exit) and
 # [`shell.exec`](shell.exec), and in every strand the host aborts, as `dolang`
 # does on a second interrupt.
 #
-# Cannot be caught or constructed. An aborted strand raises it again at its next suspension or
+# Cannot be caught or constructed. An aborted strand throws it again at its next suspension or
 # periodic yield, even in a `finally` block.
 #[final]
 pub class AbortError: Error
@@ -1562,7 +1561,7 @@ pub class BaseArray[T]: Iterable[T] @Seq[T]
   # assert_eq $arr[-1] 30
   # ```
   #
-  # An index out of bounds raises [`IndexError`](std.IndexError); `get` returns
+  # An index out of bounds throws [`IndexError`](std.IndexError); `get` returns
   # a default instead.
   #
   # Arrays also accept [`Range`](std.Range) values for slicing:
@@ -1696,7 +1695,7 @@ pub class Array[T]: BaseArray[T] Sinkable[T] @MutSeq[T]
   #
   # ## Errors
   #
-  # Raises [`IndexError`](std.IndexError) if the element does not exist and
+  # Throws [`IndexError`](std.IndexError) if the element does not exist and
   # there is no `default` or `else`.
   #
   # ## Example
@@ -1789,9 +1788,9 @@ pub class Array[T]: BaseArray[T] Sinkable[T] @MutSeq[T]
   #
   # A slice's replacement must be an [`Array`](std.Array) or a
   # [`Tuple`](std.Tuple), and its length may differ from the slice's. Any other
-  # value, including a [`Range`](std.Range) or an iterator, raises
+  # value, including a [`Range`](std.Range) or an iterator, throws
   # [`TypeError`](std.TypeError). A slice with a step other than 1 can't be
-  # assigned and raises [`IndexError`](std.IndexError).
+  # assigned and throws [`IndexError`](std.IndexError).
   pub def (assign) self key value
     ...
 
@@ -1908,7 +1907,7 @@ pub class Bin: @Index[Range[Int], Bin]
     # byte window to search; the whole value when omitted
     #
     # Bounded as a slice is: negative bounds count from the end, and an
-    # out-of-range bound raises [`IndexError`](std.IndexError).
+    # out-of-range bound throws [`IndexError`](std.IndexError).
     :range @ Range[Int] = ...
   do -> (Int | nil)
     ...
@@ -1992,7 +1991,7 @@ pub class Bin: @Index[Range[Int], Bin]
     # byte window to search; the whole value when omitted
     #
     # Bounded as a slice is: negative bounds count from the end, and an
-    # out-of-range bound raises [`IndexError`](std.IndexError).
+    # out-of-range bound throws [`IndexError`](std.IndexError).
     :range @ Range[Int] = ...
   do -> (Int | nil)
     ...
@@ -2397,7 +2396,7 @@ pub class BinBuf: @Index[Int] @Assign[Int] Io
   #
   # ## Errors
   #
-  # Raises a [`RuntimeError`](std.RuntimeError) if the contents are not valid
+  # Throws a [`RuntimeError`](std.RuntimeError) if the contents are not valid
   # UTF-8, leaving them in the buffer.
   #
   # ## Example
@@ -2592,7 +2591,7 @@ pub class Bool
     ...
 
 
-# Raised when a strand is canceled. During `finally` blocks, cancellation is
+# Thrown when a strand is canceled. During `finally` blocks, cancellation is
 # masked so cleanup can complete. See
 # [Concurrency](../../language/concurrency.md) for details.
 pub class CanceledError: Error
@@ -2628,7 +2627,7 @@ pub class CanceledError: Error
 # for the full semantics.
 pub let class @ Value = ...
 
-# Raised on compilation errors.
+# Thrown on compilation errors.
 #[mixable, unsealed]
 pub class CompileError: RuntimeError
   # Builds an error reporting a compilation failure.
@@ -2656,13 +2655,13 @@ pub class ConcurrencyError: RuntimeError
   do
     ...
 
-  # Raises [`TypeError`](std.TypeError): construct a subtype instead.
+  # Throws [`TypeError`](std.TypeError): construct a subtype instead.
   #[static]
   pub def (call) ...args @ Value -> Never
     ...
 
 
-# Raised when an operation is refused because an existing use still holds the
+# Thrown when an operation is refused because an existing use still holds the
 # resource, such as a second file opened in an archive. The existing use is
 # unaffected. Overlapping uses within one strand count.
 #[mixable, unsealed]
@@ -2676,7 +2675,7 @@ pub class ConflictError: ConcurrencyError
     ...
 
 
-# Raised when a cyclic module dependency is detected.
+# Thrown when a cyclic module dependency is detected.
 #[mixable, unsealed]
 pub class CyclicImportError: RuntimeError
   # Builds an error naming the module at which an import cycle was detected.
@@ -2688,7 +2687,7 @@ pub class CyclicImportError: RuntimeError
     ...
 
 
-# Raised when an external document or stream being parsed, decoded, or read is
+# Thrown when an external document or stream being parsed, decoded, or read is
 # invalid.
 #
 # Module parse and decode errors subclass `DataError`. It is a sibling of
@@ -2706,10 +2705,10 @@ pub class DataError: RuntimeError
     ...
 
 
-# Raised when a wait could never finish, such as taking a
+# Thrown when a wait could never finish, such as taking a
 # [`strand.Mutex`](strand.Mutex) that the calling strand already holds.
 #
-# Only waits the runtime can recognize raise it: two strands taking two locks
+# Only waits the runtime can recognize throw it: two strands taking two locks
 # in opposite orders still wait forever.
 #[mixable, unsealed]
 pub class DeadlockError: ConcurrencyError
@@ -2837,7 +2836,7 @@ do
   # assert_eq $d[:name:] "Alice"
   # ```
   #
-  # A missing key raises [`IndexError`](std.IndexError).
+  # A missing key throws [`IndexError`](std.IndexError).
   #
   # [`Range`](std.Range) values are treated as ordinary keys, not as slices.
   pub def (index)[K] self key@K -> IndexItem[S, K]
@@ -2895,7 +2894,7 @@ pub class Dict[S @ {**}]: BaseDict[S] @MutMap[S] @Assign[S]
   # Builds a dictionary by spreading one source, as `{...source}` does.
   #
   # A dictionary holds only keyed items, so a source with positional items,
-  # such as an array of pairs, raises
+  # such as an array of pairs, throws
   # [`UnexpectedPosError`](std.UnexpectedPosError). Adapt pairs with
   # [`Iter.kv`](std.Iter.kv) instead:
   #
@@ -2974,7 +2973,7 @@ pub class Dict[S @ {**}]: BaseDict[S] @MutMap[S] @Assign[S]
   #
   # ## Errors
   #
-  # Raises [`IndexError`](std.IndexError) if the key is missing and there is no
+  # Throws [`IndexError`](std.IndexError) if the key is missing and there is no
   # `default` or `else`.
   #
   # ## Example
@@ -3077,7 +3076,7 @@ do
 
   # Returns a positional item, or the last value of a key.
   #
-  # A missing item raises [`IndexError`](std.IndexError).
+  # A missing item throws [`IndexError`](std.IndexError).
   pub def (index)[K] self key@K -> IndexItem[Ts, K]
     ...
 
@@ -3166,7 +3165,7 @@ pub class Record[...Ts @ {*Value, *(Sym): Value}]: BaseRecord[...Ts] @MutMixed[T
   #
   # ## Errors
   #
-  # Raises [`IndexError`](std.IndexError) if the position is past the end.
+  # Throws [`IndexError`](std.IndexError) if the position is past the end.
   pub def insert[K]
     self
     # the position or key
@@ -3190,7 +3189,7 @@ pub class Record[...Ts @ {*Value, *(Sym): Value}]: BaseRecord[...Ts] @MutMixed[T
   #
   # ## Errors
   #
-  # Raises [`IndexError`](std.IndexError) if the item is missing and there is
+  # Throws [`IndexError`](std.IndexError) if the item is missing and there is
   # no `default` or `else`.
   pub def pop
     self
@@ -3212,7 +3211,7 @@ pub class Record[...Ts @ {*Value, *(Sym): Value}]: BaseRecord[...Ts] @MutMixed[T
     ...
 
 
-# Raised when accessing a nonexistent field on an object.
+# Thrown when accessing a nonexistent field on an object.
 #[mixable, unsealed]
 pub class FieldError: RuntimeError
   # Builds an error naming a field that does not exist.
@@ -3266,7 +3265,7 @@ pub class Float
 
   # Returns the magnitude of the value.
   #
-  # Raises [`OverflowError`](std.OverflowError) if the result is not
+  # Throws [`OverflowError`](std.OverflowError) if the result is not
   # representable.
   pub def abs self -> Float
     ...
@@ -3305,7 +3304,7 @@ pub class Float
 
   # Restricts the value to the inclusive interval from `lower` to `upper`.
   #
-  # Raises [`ValueError`](std.ValueError) if `lower > upper`. If a comparison
+  # Throws [`ValueError`](std.ValueError) if `lower > upper`. If a comparison
   # is unordered, which input is returned is unspecified.
   pub def clamp[N @ (Int | Float)] self@N lower@N upper@N -> N
     ...
@@ -3419,7 +3418,7 @@ pub class FmtParam: Func
   #
   # ## Errors
   #
-  # | Exception                      | Condition                              |
+  # | Error                          | Condition                              |
   # | ------------------------------ | -------------------------------------- |
   # | [`TypeError`](std.TypeError) | `name` is neither an `Int` nor a `Sym` |
   #
@@ -3861,7 +3860,7 @@ pub @let FmtSegment[V] = (Str | FmtValue[V] | FmtParam)
 #
 # Toward that end, **no conversion implicitly expands a sequence**, so it can't
 # be expanded by accident before it reaches its consumer. `str` and plain
-# interpolation (`"$seq"`, `"${seq}"`, `"${seq:s}"`) raise a
+# interpolation (`"$seq"`, `"${seq}"`, `"${seq:s}"`) throw a
 # [`TypeError`](std.TypeError). `dbg` and `verbatim`, and so the `!` conversion
 # and command arguments, give the source form, reconstructed from the literal
 # text and each interpolation's [`source`](std.FmtValue.source). An interpolation built at runtime has no
@@ -3927,7 +3926,7 @@ pub class Fmt[V, S @ {*, *(Int | Sym): Value}]: @Index[FmtSegment[V]] @Spread[Fm
   #
   # ## Errors
   #
-  # | Exception                      | Condition                                           |
+  # | Error                          | Condition                                           |
   # | ------------------------------ | --------------------------------------------------- |
   # | [`TypeError`](std.TypeError) | A segment is not a `Str`, `FmtValue`, or `FmtParam` |
   #
@@ -3978,7 +3977,7 @@ pub class Fmt[V, S @ {*, *(Int | Sym): Value}]: @Index[FmtSegment[V]] @Spread[Fm
   #
   # ## Errors
   #
-  # | Exception                                         | Condition                     |
+  # | Error                                             | Condition                     |
   # | ------------------------------------------------- | ----------------------------- |
   # | [`MissingPosError`](std.MissingPosError)       | A numbered parameter unfilled |
   # | [`MissingKeyError`](std.MissingKeyError)       | A named parameter unfilled    |
@@ -4011,7 +4010,7 @@ pub class Fmt[V, S @ {*, *(Int | Sym): Value}]: @Index[FmtSegment[V]] @Spread[Fm
   # assert_eq $greeting[1].source r"$name"
   # ```
   #
-  # Assigning to a segment raises an [`ImmutableError`](std.ImmutableError).
+  # Assigning to a segment throws an [`ImmutableError`](std.ImmutableError).
   @def (index)[K] self key@K -> IndexItem[{*FmtSegment[V]}, K]
   @def (index) self range@Range[Int] -> Seq[FmtSegment[V]]
   pub def (index) self key
@@ -4042,7 +4041,7 @@ pub class Fmt[V, S @ {*, *(Int | Sym): Value}]: @Index[FmtSegment[V]] @Spread[Fm
     ...
 
   # Formats the sequence's source form for `dbg` and `verbatim`. Display
-  # formatting raises [`TypeError`](std.TypeError); see
+  # formatting throws [`TypeError`](std.TypeError); see
   # [Trust](std.Fmt.trust).
   pub def (fmt) self spec @ FmtSpec -> Str
     ...
@@ -4075,7 +4074,7 @@ pub @class Getter[T, R]
   field func @Phantom[(T -> R)]
 
 
-# Raised when attempting to mutate an immutable value.
+# Thrown when attempting to mutate an immutable value.
 #[mixable, unsealed]
 pub class ImmutableError: RuntimeError
   # Builds an error reporting an attempt to mutate an immutable object.
@@ -4090,7 +4089,7 @@ pub class Impl[T]
   field implementation @ Phantom[(T -> T)]
 
 
-# Raised when a module import fails (e.g. module not found).
+# Thrown when a module import fails (e.g. module not found).
 #[mixable, unsealed]
 pub class ImportError: RuntimeError
   # Builds an error naming a module that could not be found.
@@ -4102,7 +4101,7 @@ pub class ImportError: RuntimeError
     ...
 
 
-# Raised when accessing an array or other indexed collection with an out-of-bounds
+# Thrown when accessing an array or other indexed collection with an out-of-bounds
 # index.
 #[mixable, unsealed]
 pub class IndexError: RuntimeError
@@ -4149,7 +4148,7 @@ pub class Int
 
   # Returns the magnitude of the value.
   #
-  # Raises [`OverflowError`](std.OverflowError) if the result is not
+  # Throws [`OverflowError`](std.OverflowError) if the result is not
   # representable.
   pub def abs self -> Int
     ...
@@ -4188,7 +4187,7 @@ pub class Int
 
   # Restricts the value to the inclusive interval from `lower` to `upper`.
   #
-  # Raises [`ValueError`](std.ValueError) if `lower > upper`. If a comparison
+  # Throws [`ValueError`](std.ValueError) if `lower > upper`. If a comparison
   # is unordered, which input is returned is unspecified.
   pub def clamp[N @ (Int | Float)] self@N lower@N upper@N -> N
     ...
@@ -4275,7 +4274,7 @@ pub class Int
   pub def (verbatim) self -> Str
     ...
 
-# Error raised to signal that an iterator is exhausted. This is used
+# Error thrown to signal that an iterator is exhausted. This is used
 # internally by the iteration protocol and can be caught in `try`/`catch`
 # statements.
 pub class IterStop: Error
@@ -4334,7 +4333,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   # The result and every rest captured from it share one buffer, which holds
   # each item until every reachable cursor has passed it. Unpacking reads only
   # as far as the pattern needs, but that still advances the source: `let a b =
-  # it` reads a third item to rule out extras. An error raised while reading
+  # it` reads a third item to rule out extras. An error thrown while reading
   # propagates instead of failing the match. Spreading and `next` consume the
   # buffer as usual, starting with the items it already holds.
   #
@@ -4485,7 +4484,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   #
   # ## Errors
   #
-  # Raises [`IterStop`](std.IterStop) when exhausted and there is no `default`
+  # Throws [`IterStop`](std.IterStop) when exhausted and there is no `default`
   # or `else`.
   pub def next[D = T]
     self
@@ -4530,7 +4529,7 @@ pub class Iter[T]: Iterable[T] @BaseIter[T] @Spread[T]
   pub def zip[*Us] self@BaseIter[T] *values@...BaseIterable[Us] -> Iter[Tuple[T, ...Us]]
     ...
 
-  # Returns the next value, raising [`IterStop`](std.IterStop) once exhausted.
+  # Returns the next value, throwing [`IterStop`](std.IterStop) once exhausted.
   #[abstract]
   pub def (next) self -> T
     ...
@@ -4601,7 +4600,7 @@ pub @class UnpackIter[T]: Iter[T] Unpack[T, Rest: UnpackIter[T], Key: SeqRest[T]
 pub class MissingItemError: ShapeError
 
 
-# Raised when a required key item is not provided.
+# Thrown when a required key item is not provided.
 #[mixable, unsealed]
 pub class MissingKeyError: MissingItemError
   # Builds an error naming a missing key item.
@@ -4613,7 +4612,7 @@ pub class MissingKeyError: MissingItemError
     ...
 
 
-# Raised when a required positional item is not provided.
+# Thrown when a required positional item is not provided.
 #[mixable, unsealed]
 pub class MissingPosError: MissingItemError
   # Builds an error naming a missing positional item.
@@ -4668,7 +4667,7 @@ pub class Null: Iter[Never] @UnpackIter[Never] Sink[Value] Io
     ...
 
 
-# Raised on integer overflow.
+# Thrown on integer overflow.
 #[mixable, unsealed]
 pub class OverflowError: RuntimeError
   # Builds an error reporting numeric overflow.
@@ -4725,7 +4724,7 @@ pub class Range[T @ Step[T]]: Iterable[T] @Spread[T]
   # `step`, which defaults to `1`. A range whose end lies on the wrong side of
   # its start for the step is empty: `5..1` has no values, while
   # `(5..1).by -1` yields 5, 4, 3, 2. A range with no `end` iterates forever.
-  # Iterating with a zero step raises [`ValueError`](std.ValueError).
+  # Iterating with a zero step throws [`ValueError`](std.ValueError).
   pub def (init) self start@(T|nil) = ... end@(T|nil) = ... step@(T|nil) = ...
     ...
 
@@ -4758,7 +4757,7 @@ pub class Range[T @ Step[T]]: Iterable[T] @Spread[T]
   # Tests whether the given value lies in the range: from `start` (inclusive)
   # toward `end` (exclusive) in the step's direction. With an explicit `step`,
   # the value must also be a whole number of steps from `start`. Without one,
-  # any value in the interval matches. Raises [`ValueError`](std.ValueError)
+  # any value in the interval matches. Throws [`ValueError`](std.ValueError)
   # for a zero step.
   #
   # ## Example
@@ -4798,7 +4797,7 @@ pub class Range[T @ Step[T]]: Iterable[T] @Spread[T]
 # Stores an immutable sequence of positional items and symbol-keyed items.
 #
 # A `Pack` keeps its items in order, and a key may repeat. A lookup finds the
-# latest value for a key. Spreading a repeated key into a call raises
+# latest value for a key. Spreading a repeated key into a call throws
 # [`UnexpectedKeyError`](std.UnexpectedKeyError) if it names a parameter;
 # duplicates captured by a rest remain in order. Keys are read by indexing,
 # not as fields:
@@ -4838,7 +4837,7 @@ do
   #
   # ## Errors
   #
-  # Raises [`UnexpectedKeyError`](std.UnexpectedKeyError) for a key that is
+  # Throws [`UnexpectedKeyError`](std.UnexpectedKeyError) for a key that is
   # not a symbol.
   pub def (init) self source @ Spread[Ts]
     ...
@@ -4920,7 +4919,7 @@ do
   #
   # ## Errors
   #
-  # Raises [`UnexpectedPosError`](std.UnexpectedPosError) for positional arguments.
+  # Throws [`UnexpectedPosError`](std.UnexpectedPosError) for positional arguments.
   pub def with self **updates @ Value -> Pack
     ...
 
@@ -4940,7 +4939,7 @@ do
   #
   # ## Errors
   #
-  # | Exception | Condition |
+  # | Error     | Condition |
   # | --------- | --------- |
   # | [`TypeError`](std.TypeError) | A key is not a symbol |
   # | [`UnexpectedKeyError`](std.UnexpectedKeyError) | A key argument is supplied |
@@ -5117,12 +5116,12 @@ pub @class Setter[T, V]
   field func @Phantom[((T, V) -> nil)]
 
 
-# Raised when a value with no items is unpacked, such as an `Int`, or an
+# Thrown when a value with no items is unpacked, such as an `Int`, or an
 # instance of a class without an
 # [`(unpack)`](../../language/classes.md#unpack-pattern-unpacking) method.
 #
-# An `(unpack)` method can raise it to decline, so that a conditional pattern
-# fails to match. `Str` and `Bin` raise it too: unpack a view such as
+# An `(unpack)` method can throw it to decline, so that a conditional pattern
+# fails to match. `Str` and `Bin` throw it too: unpack a view such as
 # `s.scalars()` instead.
 #[mixable, unsealed]
 pub class ShapelessError: ShapeError
@@ -5135,7 +5134,7 @@ pub class ShapelessError: ShapeError
     ...
 
 
-# Error raised to signal that a sink has been closed.
+# Error thrown to signal that a sink has been closed.
 pub class SinkStop: Error
   # Builds the signal that a sink has been closed.
   #
@@ -5148,7 +5147,7 @@ pub class SinkStop: Error
     ...
 
 
-# Raised when an operation is invalid for the current object or runtime state,
+# Thrown when an operation is invalid for the current object or runtime state,
 # such as using a closed handle or stale reference.
 #[mixable, unsealed]
 pub class StateError: RuntimeError
@@ -5274,7 +5273,7 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Errors
   #
-  # Raises [`ValueError`](std.ValueError) if the string contains zero or multiple
+  # Throws [`ValueError`](std.ValueError) if the string contains zero or multiple
   # Unicode scalar values.
   #
   # ## Example
@@ -5366,7 +5365,7 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Errors
   #
-  # Raises [`RuntimeError`](std.RuntimeError) if a bound of `range` does not
+  # Throws [`RuntimeError`](std.RuntimeError) if a bound of `range` does not
   # fall on a UTF-8 boundary.
   pub def find
     self
@@ -5375,7 +5374,7 @@ pub class Str: @Index[Range[Int], Str]
     # byte window to search; the whole value when omitted
     #
     # Bounded as a slice is: negative bounds count from the end, and an
-    # out-of-range bound raises [`IndexError`](std.IndexError).
+    # out-of-range bound throws [`IndexError`](std.IndexError).
     :range @ Range[Int] = ...
   do -> (Int | nil)
     ...
@@ -5476,7 +5475,7 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Errors
   #
-  # Raises [`RuntimeError`](std.RuntimeError) if a bound of `range` does not
+  # Throws [`RuntimeError`](std.RuntimeError) if a bound of `range` does not
   # fall on a UTF-8 boundary.
   pub def replace
     self
@@ -5509,7 +5508,7 @@ pub class Str: @Index[Range[Int], Str]
   #
   # ## Errors
   #
-  # Raises [`RuntimeError`](std.RuntimeError) if a bound of `range` does not
+  # Throws [`RuntimeError`](std.RuntimeError) if a bound of `range` does not
   # fall on a UTF-8 boundary.
   pub def rfind
     self
@@ -5518,7 +5517,7 @@ pub class Str: @Index[Range[Int], Str]
     # byte window to search; the whole value when omitted
     #
     # Bounded as a slice is: negative bounds count from the end, and an
-    # out-of-range bound raises [`IndexError`](std.IndexError).
+    # out-of-range bound throws [`IndexError`](std.IndexError).
     :range @ Range[Int] = ...
   do -> (Int | nil)
     ...
@@ -6088,7 +6087,7 @@ do
   #
   # ## Errors
   #
-  # Raises [`FieldError`](std.FieldError) when no item has the key.
+  # Throws [`FieldError`](std.FieldError) when no item has the key.
   pub def (get)[K] self key@K -> IndexItem[Ts, K]
     ...
 
@@ -6097,7 +6096,7 @@ do
   #
   # ## Errors
   #
-  # Raises [`IndexError`](std.IndexError) when no item has the key.
+  # Throws [`IndexError`](std.IndexError) when no item has the key.
   pub def (index)[K] self key@K -> IndexItem[Ts, K]
     ...
 
@@ -6149,7 +6148,7 @@ pub class Struct[...Ts @ {*Value, *(Sym): Value}]: BaseStruct[...Ts] @Assign[Ts]
   #
   # ## Errors
   #
-  # | Exception | Condition |
+  # | Error     | Condition |
   # | --------- | --------- |
   # | [`UnexpectedKeyError`](std.UnexpectedKeyError) | A key is not a symbol |
   # | [`ValueError`](std.ValueError) | A symbol key is repeated |
@@ -6165,7 +6164,7 @@ pub class Struct[...Ts @ {*Value, *(Sym): Value}]: BaseStruct[...Ts] @Assign[Ts]
   #
   # ## Errors
   #
-  # Raises [`IndexError`](std.IndexError) for a position with no item.
+  # Throws [`IndexError`](std.IndexError) for a position with no item.
   pub def (assign)[K] self key@K value@AssignItem[Ts, K]
     ...
 
@@ -6231,7 +6230,7 @@ pub class Sym
     ...
 
 
-# Raised when a strand times out. As with cancellation, a strand raises it the
+# Thrown when a strand times out. As with cancellation, a strand throws it the
 # next time it suspends.
 #[mixable, unsealed]
 pub class TimedOutError: RuntimeError
@@ -6376,7 +6375,7 @@ do
     ...
 
 
-# Raised when an operation receives a value of the wrong type.
+# Thrown when an operation receives a value of the wrong type.
 #[mixable, unsealed]
 pub class TypeError: RuntimeError
   # Builds an error reporting a value of the wrong type.
@@ -6406,7 +6405,7 @@ pub class Type[T]: Func
 pub class UnexpectedItemError: ShapeError
 
 
-# Raised when a key item is unexpected or repeats a named parameter.
+# Thrown when a key item is unexpected or repeats a named parameter.
 #[mixable, unsealed]
 pub class UnexpectedKeyError: UnexpectedItemError
   # Builds an error naming an unexpected key item.
@@ -6418,7 +6417,7 @@ pub class UnexpectedKeyError: UnexpectedItemError
     ...
 
 
-# Raised when an unexpected positional item is passed.
+# Thrown when an unexpected positional item is passed.
 #[mixable, unsealed]
 pub class UnexpectedPosError: UnexpectedItemError
   # Builds an error naming an unexpected positional item.
@@ -6430,7 +6429,7 @@ pub class UnexpectedPosError: UnexpectedItemError
     ...
 
 
-# Raised when an unsupported operation is attempted.
+# Thrown when an unsupported operation is attempted.
 #[mixable, unsealed]
 pub class UnsupportedError: RuntimeError
   # Builds an error reporting that an operation is not supported.
@@ -6442,14 +6441,14 @@ pub class UnsupportedError: RuntimeError
     ...
 
 
-# Raised when the caller passes a value with an acceptable type but invalid
+# Thrown when the caller passes a value with an acceptable type but invalid
 # contents, range, or meaning for the operation.
 #
 # `ValueError` covers the options, modes, and settings that control how an
 # operation works. Invalid contents in what the operation exists to parse or
-# decode raise [`DataError`](std.DataError), which is deliberately a sibling of
-# `ValueError` rather than a subtype: `int "abc"` raises `DataError`, and
-# `indent: -1` raises `ValueError`.
+# decode throw [`DataError`](std.DataError), which is deliberately a sibling of
+# `ValueError` rather than a subtype: `int "abc"` throws `DataError`, and
+# `indent: -1` throws `ValueError`.
 #[mixable, unsealed]
 pub class ValueError: RuntimeError
   # Builds an error reporting a value of the right type but unusable contents.
@@ -6512,7 +6511,7 @@ pub @class Verbatim
   # Returns the form to pass to an external program.
   pub def (verbatim) self -> Str
 
-# Raised on integer division or modulo by zero.
+# Thrown on integer division or modulo by zero.
 #[mixable, unsealed]
 pub class ZeroDivError: RuntimeError
   # Builds an error reporting division by an integer zero.

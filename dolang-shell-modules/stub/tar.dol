@@ -142,7 +142,7 @@ pub class Entry: Iter[Bin] Io
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`StateError`](std.StateError) | The entry's scope has ended |
 # | [`ValueError`](std.ValueError) | A write would exceed the declared size; nothing of it is written |
@@ -219,10 +219,10 @@ pub class Writer
   #
   # ## Errors
   #
-  # | Exception    | Condition                                            |
+  # | Error        | Condition                                            |
   # | ------------ | ---------------------------------------------------- |
-  # | `ValueError` | `path` is absolute, empty, or contains `..` or a NUL |
-  # | `ValueError` | `owner_name` or `group_name` contains a NUL          |
+  # | [`ValueError`](std.ValueError) | `path` is absolute, empty, or contains `..` or a NUL |
+  # | [`ValueError`](std.ValueError) | `owner_name` or `group_name` contains a NUL          |
   #
   # ## Example
   #
@@ -260,12 +260,12 @@ pub class Writer
   #
   # ## Errors
   #
-  # | Exception          | Condition                                                    |
+  # | Error              | Condition                                                    |
   # | ------------------ | ------------------------------------------------------------ |
-  # | `ValueError`       | `path` is absolute, empty, or contains `..` or a NUL         |
-  # | `ConflictError`    | Another entry is created while an entry scope is active      |
-  # | `ValueError`       | The number of bytes written differs from the declared `size` |
-  # | `ValueError`       | `owner_name` or `group_name` contains a NUL                  |
+  # | [`ValueError`](std.ValueError)       | `path` is absolute, empty, or contains `..` or a NUL         |
+  # | [`ConflictError`](std.ConflictError)    | Another entry is created while an entry scope is active      |
+  # | [`ValueError`](std.ValueError)       | The number of bytes written differs from the declared `size` |
+  # | [`ValueError`](std.ValueError)       | `owner_name` or `group_name` contains a NUL                  |
   #
   # ## Example
   #
@@ -305,11 +305,11 @@ pub class Writer
   #
   # ## Errors
   #
-  # | Exception    | Condition                                            |
+  # | Error        | Condition                                            |
   # | ------------ | ---------------------------------------------------- |
-  # | `ValueError` | `path` is absolute, empty, or contains `..` or a NUL |
-  # | `ValueError` | `target` is empty or contains a NUL                  |
-  # | `ValueError` | `owner_name` or `group_name` contains a NUL          |
+  # | [`ValueError`](std.ValueError) | `path` is absolute, empty, or contains `..` or a NUL |
+  # | [`ValueError`](std.ValueError) | `target` is empty or contains a NUL                  |
+  # | [`ValueError`](std.ValueError) | `owner_name` or `group_name` contains a NUL          |
   #
   # ## Example
   #
@@ -347,11 +347,11 @@ pub class Writer
   #
   # ## Errors
   #
-  # | Exception    | Condition                                            |
+  # | Error        | Condition                                            |
   # | ------------ | ---------------------------------------------------- |
-  # | `ValueError` | `path` is absolute, empty, or contains `..` or a NUL |
-  # | `ValueError` | `target` is empty or contains a NUL                  |
-  # | `ValueError` | `owner_name` or `group_name` contains a NUL          |
+  # | [`ValueError`](std.ValueError) | `path` is absolute, empty, or contains `..` or a NUL |
+  # | [`ValueError`](std.ValueError) | `target` is empty or contains a NUL                  |
+  # | [`ValueError`](std.ValueError) | `owner_name` or `group_name` contains a NUL          |
   #
   # ## Example
   #
@@ -396,11 +396,11 @@ pub class Writer
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `source` is not a path or an [`Io`](io.Io) |
 # | [`ValueError`](std.ValueError) | `source` is not readable, and is left open |
-# | [`DataError`](std.DataError) | The archive is malformed or truncated, raised as it is read |
+# | [`DataError`](std.DataError) | The archive is malformed or truncated, thrown as it is read |
 # | [`DataError`](std.DataError) | The archive mixes GNU and pax headers, is a UNIX v7 archive, or has an entry type that pax doesn't define |
 #
 # ## Example
@@ -437,7 +437,7 @@ do -> R
 #
 # ## Errors
 #
-# | Exception | Condition |
+# | Error     | Condition |
 # | --- | --- |
 # | [`TypeError`](std.TypeError) | `sink` is not a path or an [`Io`](io.Io) |
 # | [`ValueError`](std.ValueError) | `sink` is not writable, and is left open |

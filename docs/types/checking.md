@@ -53,7 +53,7 @@ The checker recognizes truth tests, comparisons with literals, `(type value
 Class)` tests, and comparisons of `(type value)` with a class object. A truthy
 test removes `nil` and `false`, but its false branch does not assume the value
 is one of those: other values can be falsy. Short-circuiting operators also
-carry narrowing into right-hand operand.
+carry narrowing into the right-hand operand.
 
 A variable which is mutated by a closure that captures it can never be
 narrowed. Copy it to a fresh local and narrow the copy instead.
@@ -131,7 +131,7 @@ def report x @ (std.TypeError | Dict[Str, Str])
   if (type x Dict)
     # TypeError is mixable, but its nearest disjoint ancestor, RuntimeError, is
     # unrelated to Dict, which is also disjoint.  This allows `TypeError` to
-    # be dropped, retaining the generc type arguments to `Dict`, which otherwise
+    # be dropped, retaining the generic type arguments to `Dict`, which otherwise
     # could not be determined from a type test.
     # x is Dict[Str, Str]
     echo $x

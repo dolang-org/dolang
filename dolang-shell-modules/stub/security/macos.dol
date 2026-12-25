@@ -314,7 +314,7 @@ do -> Acl
 #
 # ## Errors
 #
-# Raises [`UnsupportedError`](std.UnsupportedError) when the active
+# Throws [`UnsupportedError`](std.UnsupportedError) when the active
 # VFS target is not macOS.
 #
 # ## Example
@@ -332,7 +332,7 @@ do -> Uuid
 #
 # ## Errors
 #
-# Raises [`UnsupportedError`](std.UnsupportedError) when the active
+# Throws [`UnsupportedError`](std.UnsupportedError) when the active
 # VFS target is not macOS.
 pub def uuid_for_gid
   # Unix group ID.
@@ -347,7 +347,7 @@ do -> Uuid
 #
 # ## Errors
 #
-# Raises [`UnsupportedError`](std.UnsupportedError) when the active
+# Throws [`UnsupportedError`](std.UnsupportedError) when the active
 # VFS target is not macOS.
 #
 # ## Example

@@ -18,7 +18,7 @@ guest.
 
 Further provisioning and transitioning out of audit mode with `sysprep` are up
 to the user. You probably want to create a gold image to avoid the install
-process when creating future guests; see [`Gold Images`](./gold-images.md).
+process when creating future guests; see [Gold Images](./gold-images.md).
 
 Windows guests are created with a VNC display and keyboard/mouse inputs in case
 manual intervention via GUI is necessary. Defaults differ as well: `memory:` is

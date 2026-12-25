@@ -25,7 +25,7 @@ A test is named after its function unless `name:` gives another name. Its
 without its extension: `test/math/adds` for the first test above in
 `test/math.dol`.
 
-A test fails when it raises an error. The assertion functions raise
+A test fails when it throws an error. The assertion functions throw
 [`Assert`](test.Assert):
 
 | Function                                 | Asserts                               |
@@ -34,13 +34,13 @@ A test fails when it raises an error. The assertion functions raise
 | [`assert_not`](test.assert_not)          | A value is falsy                      |
 | [`assert_eq`](test.assert_eq)            | Two values are equal                  |
 | [`assert_ne`](test.assert_ne)            | Two values are not equal              |
-| [`assert_throws`](test.assert_throws)    | A block raises an error of a type     |
+| [`assert_throws`](test.assert_throws)    | A block throws an error of a type     |
 | [`assert_catch`](test.assert_catch)      | The same, and returns the error       |
 | [`assert_type`](test.assert_type)        | A value has a type                    |
 | [`assert_some`](test.assert_some)        | A value is not `nil`                  |
 | [`assert_cast`](test.assert_cast)        | A value has a type                    |
 
-[`fail`](test.fail) raises `Assert` unconditionally, as in a `let` pattern's
+[`fail`](test.fail) throws `Assert` unconditionally, as in a `let` pattern's
 `else`.
 
 `assert_some` returns the value without `nil` in its type, and `assert_cast`
@@ -66,7 +66,7 @@ if (shell.env.get("DATABASE_URL") == nil)
 
 ### Tags
 
-Tags label tests for [selection](./testing.md#selecting-tests). `test` takes
+Tags label tests for [selection](#selecting-tests). `test` takes
 them with `tags:`, and [`tags`](test.tags) adds tags to every test the module
 registers after it:
 
@@ -300,7 +300,7 @@ Each event's `event` field names it:
     - `message`: the [`Skip`](test.Skip) or [`Ignore`](test.Ignore) message,
       which may be `null`, or the string form of the error.
     - `failure_location`: the location of the innermost call in the test's
-      file when the error was raised, or `null`. This is the failing line
+      file when the error was thrown, or `null`. This is the failing line
       even when the error comes from an assertion function, a fixture or a
       helper.
     - `output`: what the test wrote, when it wrote anything.

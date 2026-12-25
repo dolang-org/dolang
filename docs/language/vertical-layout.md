@@ -196,7 +196,7 @@ assert_eq $pairs [1, 10, 2, 20]
 
 A [`match`](./patterns.md#match) adds the items of the first arm that matches,
 or none. An arm's names are in scope for its items. As with other forms,
-inline bin-packed items may be followed in contexts that allow them:
+inline bin-packed items may follow `=>` in contexts that allow them:
 
 ```playground
 #> import test:

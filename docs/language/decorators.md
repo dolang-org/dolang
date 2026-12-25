@@ -136,7 +136,7 @@ direct subclasses as its only kinds. See
 [Sealed Classes](./classes.md#sealed-classes),
 [Final Classes](./classes.md#final-classes) and
 [Exhaustive Classes](./classes.md#exhaustive-classes). Use them only to decorate
-a class declaration: once the class is defined, they raise a
+a class declaration: once the class is defined, they throw a
 [`StateError`](std.StateError).
 
 ## Method Decorators
@@ -169,7 +169,7 @@ config.port = 9090
 assert_eq $config.port 9090
 ```
 
-The prelude's `abstract` decorator makes a method abstract: calling it raises an
+The prelude's `abstract` decorator makes a method abstract: calling it throws an
 error until a subclass overrides it. See
 [Abstract Classes](./classes.md#abstract-classes).
 

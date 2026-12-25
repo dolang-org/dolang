@@ -241,7 +241,7 @@ pub class Url
   #
   # ## Errors
   #
-  # | Exception | Condition |
+  # | Error     | Condition |
   # | --- | --- |
   # | [`ValueError`](std.ValueError) | This URL has no path to extend, such as a `mailto:` URL |
   # | [`DataError`](std.DataError) | An absolute path is not a valid URL reference |

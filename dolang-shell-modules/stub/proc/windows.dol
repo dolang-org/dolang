@@ -1,4 +1,3 @@
-#
 # Encodes and decodes arguments for Windows native process launches.
 #
 # These functions follow the MSVC-compatible convention used by Rust process
@@ -10,7 +9,7 @@
 #
 # ## Errors
 #
-# | Exception                            | Condition                            |
+# | Error                                | Condition                            |
 # | ------------------------------------ | ------------------------------------ |
 # | [`ValueError`](std.ValueError) | A value contains a NUL character     |
 #
@@ -30,7 +29,7 @@ do -> Str
 #
 # ## Errors
 #
-# | Exception                             | Condition                          |
+# | Error                                 | Condition                          |
 # | ------------------------------------- | ---------------------------------- |
 # | [`ValueError`](std.ValueError) | The argument contains a NUL character |
 #
@@ -50,7 +49,7 @@ do -> Str
 #
 # ## Errors
 #
-# | Exception                           | Condition                                 |
+# | Error                               | Condition                                 |
 # | ----------------------------------- | ----------------------------------------- |
 # | [`TypeError`](std.TypeError) | `command_line` is not a `Str`             |
 #

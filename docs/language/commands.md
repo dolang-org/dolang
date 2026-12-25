@@ -128,7 +128,8 @@ Range :start :end
 A bare name without arguments is always evaluated as a
 [compact expression](expressions.md#compact-expressions), not a call. This
 applies everywhere: at statement level, in `let`/assignment right-hand sides,
-`if`/ `while` conditions, `for` iteratees, and `bind` scrutinees.
+`if`/`while` conditions, `for` iteratees, `bind` scrutinees, and
+`return`/`throw` values.
 
 To call a function with no arguments, use `()`:
 

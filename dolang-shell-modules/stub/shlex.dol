@@ -15,7 +15,7 @@
 #
 # ## Errors
 #
-# | Exception                      | Condition                                                    |
+# | Error                          | Condition                                                    |
 # | ------------------------------ | ------------------------------------------------------------ |
 # | [`ValueError`](std.ValueError) | The value contains a NUL byte, which no shell word can carry |
 #
@@ -40,7 +40,7 @@ do -> Str
 #
 # ## Errors
 #
-# | Exception                      | Condition                   |
+# | Error                          | Condition                   |
 # | ------------------------------ | --------------------------- |
 # | [`ValueError`](std.ValueError) | A value contains a NUL byte |
 #

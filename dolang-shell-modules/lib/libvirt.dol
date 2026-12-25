@@ -490,7 +490,7 @@ def normalized_state text @ Str -> (DomainState | Str)
   let text = text.trim()
   DOMAIN_STATES.get $text.lower() default: $text
 
-# Raised when a requested libvirt domain does not exist.
+# Thrown when a requested libvirt domain does not exist.
 #[final]
 pub class NoDomainError: std.RuntimeError
   # The domain name.
@@ -599,7 +599,7 @@ class Profile
 #
 # It refuses to install without q35, UEFI with secure boot, and a TPM 2.0, and
 # its own floor is 4 GiB of memory, two CPUs and a 64 GB disk. Those sizes are
-# that floor, not a recommendation: a build guest should raise them with
+# that floor, not a recommendation: a build guest should throw them with
 # `memory:`/`vcpus:`/`disk_size:`, exactly as the FreeBSD guests already do.
 class WindowsProfile: Profile
   def (init)
@@ -912,7 +912,7 @@ class Guest
         self.probe_output = output.freeze_str().trim()
         time.sleep $READY_SLEEP
 
-  # The probe `probe` names, as the function the waits below poll. It raises if
+  # The probe `probe` names, as the function the waits below poll. It throws if
   # the guest does not answer, and prints why to the console for the caller to
   # capture.
   #
@@ -1678,8 +1678,8 @@ class DomainImpl
   #
   # | Error           | Condition |
   # | --------------- | ---------------------------------------------- |
-  # | `TimedOutError` | The guest did not answer within `timeout` |
-  # | `ValueError`    | The domain has no `dolang:vm` metadata |
+  # | [`TimedOutError`](std.TimedOutError) | The guest did not answer within `timeout` |
+  # | [`ValueError`](std.ValueError)    | The domain has no `dolang:vm` metadata |
   pub def wait_ready
     self
     # Readiness probe.
@@ -2253,7 +2253,7 @@ pub class Domain
   #
   # ## Errors
   #
-  # | Exception                      | Condition                                                                                                       |
+  # | Error                          | Condition                                                                                                       |
   # | ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
   # | [`StateError`](std.StateError) | The domain is not shut off, or did not shut down cleanly and `force:` was not given                             |
   # | [`ValueError`](std.ValueError) | The domain was not made by `create`, does not have exactly one file-backed disk, or the destination is unusable |
@@ -2310,7 +2310,7 @@ pub class Domain
   #
   # ## Errors
   #
-  # | Exception                      | Condition                                                 |
+  # | Error                          | Condition                                                 |
   # | ------------------------------ | --------------------------------------------------------- |
   # | [`ValueError`](std.ValueError) | The domain was not made by `create`, or it is not running |
   #
@@ -2347,7 +2347,7 @@ pub def attach
   :connect_uri @ Str = DEFAULT_CONNECT_URI
 do -> Domain
   let impl = DomainImpl $name $connect_uri
-  # Reading the domain back is what proves it exists: a missing one raises
+  # Reading the domain back is what proves it exists: a missing one throws
   # `NoDomainError` from here rather than from the caller's first real use.
   impl.dumpxml()
   Domain $impl
@@ -3512,7 +3512,7 @@ class BundleSource: Source
 #
 # ## Errors
 #
-# | Exception                            | Condition                                                                                                                                                                                                                                                                                                                    |
+# | Error                                | Condition                                                                                                                                                                                                                                                                                                                    |
 # | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 # | [`ValueError`](std.ValueError)       | None or more than one of `image`, `bundle`, and `installer` are given, `os` is omitted with `image`, an argument is given that `bundle` already answers or that the guest's provisioning method cannot act on, `arch` is not the host's, the bundle was exported from another `app`, or a domain named `name` already exists |
 # | [`RuntimeError`](std.RuntimeError)   | No forwarded SSH port could be allocated, or a host program the requested configuration needs is not on `PATH`                                                                                                                                                                                                               |

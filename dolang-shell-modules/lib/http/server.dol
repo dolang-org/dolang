@@ -57,7 +57,7 @@ def raise err @ RuntimeError
 # A [`BrokenPipeError`](sys.BrokenPipeError) from the handler is dropped,
 # since it means the peer left. Any other
 # [`RuntimeError`](std.RuntimeError) is passed to `on_error`, and the server
-# carries on if that returns. By default it raises the error again, which
+# carries on if that returns. By default it throws the error again, which
 # ends `dispatch`, as any other error from the handler does.
 pub def dispatch
   # Listener to serve.
@@ -69,8 +69,8 @@ pub def dispatch
   # Requests handled at once on one connection. 16 by default. Only HTTP/2
   # connections carry more than one.
   :requests @ Int = 16
-  # Called with a [`RuntimeError`](std.RuntimeError) the handler raised. By
-  # default it raises the error again.
+  # Called with a [`RuntimeError`](std.RuntimeError) the handler threw. By
+  # default it throws the error again.
   :on_error @ (RuntimeError -> nil) = raise
 do
   strand.pool $connections $listener do |accepted|
@@ -97,8 +97,8 @@ pub def serve
   :connections @ Int = 64
   # Requests handled at once on one connection. 16 by default.
   :requests @ Int = 16
-  # Called with a [`RuntimeError`](std.RuntimeError) the handler raised. By
-  # default it raises the error again.
+  # Called with a [`RuntimeError`](std.RuntimeError) the handler threw. By
+  # default it throws the error again.
   :on_error @ (RuntimeError -> nil) = raise
 do
   listen :host :port do |listener|
