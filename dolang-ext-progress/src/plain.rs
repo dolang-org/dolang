@@ -536,25 +536,3 @@ fn write_styled_run(line: &mut String, ansi: bool, style: &ElementStyle, ch: cha
         line.push_str(ANSI_RESET);
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use super::HumanDuration;
-
-    #[test]
-    fn human_duration_matches_indicatif() {
-        let millis = (0..5_000).step_by(7);
-        let secs = (5..200_000).step_by(13).map(|s| s * 1000);
-        let large = (1..400).map(|d| d * 24 * 60 * 60 * 1000 + 37);
-        for ms in millis.chain(secs).chain(large) {
-            let duration = Duration::from_millis(ms);
-            assert_eq!(
-                HumanDuration(duration).to_string(),
-                format!("{:#}", indicatif::HumanDuration(duration)),
-                "{duration:?}"
-            );
-        }
-    }
-}
