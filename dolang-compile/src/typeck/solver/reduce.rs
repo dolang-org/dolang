@@ -927,8 +927,13 @@ impl Solver<'_> {
         view: TypeView,
         members: &[UnionMember],
     ) -> Result<(), Issue> {
-        let verdict =
-            UnionRefutation::check(self, obligation, self.closed(actual), view, members, |member| {
+        let verdict = UnionRefutation::check(
+            self,
+            obligation,
+            self.closed(actual),
+            view,
+            members,
+            |member| {
                 let Ok(expected) = self.reify(member) else {
                     return Ok(MemberVerdict::Open);
                 };
@@ -939,7 +944,8 @@ impl Solver<'_> {
                     (Status::Unresolved, true) => MemberVerdict::Cycle,
                     (Status::Unresolved, false) => MemberVerdict::Open,
                 })
-            })?;
+            },
+        )?;
         match verdict {
             UnionVerdict::Proven => Ok(()),
             UnionVerdict::Outside => Err(Issue::Contradiction(Contradiction::Outside)),

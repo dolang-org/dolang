@@ -441,8 +441,9 @@ impl<'u> Scope<'_, '_, 'u> {
                     self.check_var(var);
                 }
             }
-            Step::Assign(super::cfg::Target::Var { var, .. })
-            | Step::Default { var, .. } => self.check_var(*var),
+            Step::Assign(super::cfg::Target::Var { var, .. }) | Step::Default { var, .. } => {
+                self.check_var(*var)
+            }
             Step::Assume(assume) => self.check_var(assume.var),
             Step::Cache(vars) => {
                 for &var in vars {
@@ -521,7 +522,11 @@ impl<'u> Scope<'_, '_, 'u> {
                 );
             }
             Terminal::EndFinally => {
-                debug_assert!(depth > 0, "EndFinally outside finally in b{}", self.bb.index());
+                debug_assert!(
+                    depth > 0,
+                    "EndFinally outside finally in b{}",
+                    self.bb.index()
+                );
             }
             Terminal::Return => {
                 debug_assert_eq!(

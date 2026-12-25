@@ -74,9 +74,7 @@ impl Diagnose for SimpleDiag {
             DiagKind::UnusedBinder => "unused binder",
             DiagKind::UnusedTypeImport => "unused type import",
             DiagKind::OverloadWithoutImpl => "checker-only def has no implementation",
-            DiagKind::RepeatedMethod => {
-                "method is already declared; declare overloads with `@def`"
-            }
+            DiagKind::RepeatedMethod => "method is already declared; declare overloads with `@def`",
             DiagKind::TypeShadowsValue => "type name shadows a value of the same name",
             DiagKind::AliasShadowsEarly => {
                 "type name refers to its block's alias, not the outer type it shadows"
@@ -687,7 +685,9 @@ impl Check<'_> {
                 };
                 match &mut *self.unbound.borrow_mut() {
                     Some(unbound) => unbound.push(span),
-                    None => self.diags.push(SimpleDiag::new(DiagKind::UnboundType, span)),
+                    None => self
+                        .diags
+                        .push(SimpleDiag::new(DiagKind::UnboundType, span)),
                 }
             }
             Some((found, import)) => {
@@ -732,7 +732,8 @@ impl Check<'_> {
         for group in unbound.chunk_by(|(left, _), (right, _)| left == right) {
             let span = group[0].0;
             if group.len() == count {
-                self.diags.push(SimpleDiag::new(DiagKind::UnboundType, span));
+                self.diags
+                    .push(SimpleDiag::new(DiagKind::UnboundType, span));
             } else {
                 let bars = group
                     .iter()
@@ -750,8 +751,10 @@ impl Check<'_> {
                 continue;
             }
             if name.import {
-                self.diags
-                    .push(SimpleDiag::new(DiagKind::UnusedTypeImport, name.report_span()));
+                self.diags.push(SimpleDiag::new(
+                    DiagKind::UnusedTypeImport,
+                    name.report_span(),
+                ));
             } else {
                 self.diags
                     .push(SimpleDiag::new(DiagKind::UnusedBinder, name.report_span()));
@@ -806,8 +809,10 @@ impl Check<'_> {
             .collect();
         for def in defs {
             if def.is_type_only() && !impls.contains(self.file.str(def.ident.span)) {
-                self.diags
-                    .push(SimpleDiag::new(DiagKind::OverloadWithoutImpl, def.ident.span));
+                self.diags.push(SimpleDiag::new(
+                    DiagKind::OverloadWithoutImpl,
+                    def.ident.span,
+                ));
             }
         }
     }

@@ -103,7 +103,10 @@ impl Collect<'_> {
 
     fn terminal(&mut self, terminal: &Terminal) {
         terminal.walk_exprs(&mut |expr| self.expr(expr));
-        if let Terminal::Next { iter: Some(var), .. } = terminal {
+        if let Terminal::Next {
+            iter: Some(var), ..
+        } = terminal
+        {
             self.read(*var);
         }
     }

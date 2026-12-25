@@ -248,7 +248,11 @@ impl Flow<'_, '_> {
             Type::Quantified { binders, .. } => binders.len(),
             _ => 0,
         };
-        let (_, rigids) = self.solvers.scope.iter().find(|(owner, _)| *owner == class)?;
+        let (_, rigids) = self
+            .solvers
+            .scope
+            .iter()
+            .find(|(owner, _)| *owner == class)?;
         let split = self.db.split(self.db.declaration(decl).ty, count);
         Some(self.db.substitute(split, rigids))
     }

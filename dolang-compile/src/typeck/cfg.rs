@@ -194,7 +194,6 @@ pub(crate) struct Signature {
     pub(crate) result: Option<VarId>,
 }
 
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Origin {
     /// Written in source, by its binding's span and name

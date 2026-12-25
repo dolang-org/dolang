@@ -5,9 +5,7 @@ use std::mem;
 use super::{Ctx, End, Job, Scope, expr, expr::is_path, jump::Finally, synthetic};
 use crate::{
     ast::{Function, PatBind, PatItem, Try, visit::Node},
-    typeck::cfg::{
-        BlockId, Collection, ExprKind, Item, Pattern, Step, Tag, Terminal, VarId,
-    },
+    typeck::cfg::{BlockId, Collection, ExprKind, Item, Pattern, Step, Tag, Terminal, VarId},
 };
 
 impl<'u> Scope<'_, '_, 'u> {

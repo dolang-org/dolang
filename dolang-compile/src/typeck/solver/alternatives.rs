@@ -594,7 +594,9 @@ impl<'db> Solver<'db> {
         }
         Ok(match possible[..] {
             [index] => (Verdict::Chosen(index), vec![], Rejections::default()),
-            [] if !self.ctx.explain_rejections => (Verdict::Failed(none), vec![], Rejections::Skipped),
+            [] if !self.ctx.explain_rejections => {
+                (Verdict::Failed(none), vec![], Rejections::Skipped)
+            }
             [] => {
                 // What a trial found is only kept to say why no alternative is
                 // possible. Its fork is gone by then, so the trial is made
@@ -628,7 +630,11 @@ impl<'db> Solver<'db> {
                         contradictions: fork.explain(&outcome),
                     });
                 }
-                (Verdict::Failed(none), vec![], Rejections::Recorded(rejections.into()))
+                (
+                    Verdict::Failed(none),
+                    vec![],
+                    Rejections::Recorded(rejections.into()),
+                )
             }
             _ => (Verdict::Ambiguous, possible, Rejections::default()),
         })

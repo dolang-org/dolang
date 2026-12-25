@@ -530,15 +530,12 @@ fn gather_diagnostics(
         for problem in gathered.problems {
             diags.push((unit, report::Diag::new(problem)));
         }
-        unresolved.extend(
-            gathered
-                .unresolved
-                .into_iter()
-                .map(|(span, residual)| elab::Unresolved {
-                    span: types::UnitSpan { unit, span },
-                    residual,
-                }),
-        );
+        unresolved.extend(gathered.unresolved.into_iter().map(|(span, residual)| {
+            elab::Unresolved {
+                span: types::UnitSpan { unit, span },
+                residual,
+            }
+        }));
     }
 }
 
@@ -573,15 +570,12 @@ fn collect_full(
             for problem in &unit_gathered.problems {
                 diags.push((unit, report::Diag::new(problem.clone())));
             }
-            unresolved.extend(
-                unit_gathered
-                    .unresolved
-                    .iter()
-                    .map(|&(span, residual)| elab::Unresolved {
-                        span: types::UnitSpan { unit, span },
-                        residual,
-                    }),
-            );
+            unresolved.extend(unit_gathered.unresolved.iter().map(|&(span, residual)| {
+                elab::Unresolved {
+                    span: types::UnitSpan { unit, span },
+                    residual,
+                }
+            }));
             (
                 unit_gathered.facts,
                 unit_gathered.problems,
