@@ -55,6 +55,21 @@ pub(crate) struct Rejection {
     pub(crate) contradictions: alias::Box<[Contradicted]>,
 }
 
+/// What trials recorded of rejected alternatives
+#[derive(Clone)]
+enum Rejections {
+    /// Trials explained rejections (empty if none failed or nothing rejected)
+    Recorded(alias::Box<[Rejection]>),
+    /// The solver was quiet and skipped explaining rejections
+    Skipped,
+}
+
+impl Default for Rejections {
+    fn default() -> Self {
+        Self::Recorded(alias::Box::default())
+    }
+}
+
 /// A judgment that needs one of its alternatives to hold
 #[derive(Clone)]
 pub(super) struct Alternatives {
@@ -70,7 +85,7 @@ pub(super) struct Alternatives {
     /// The alternatives left possible, while several are
     possible: Vec<usize>,
     /// What trials found of every alternative, once they rejected each
-    rejections: alias::Box<[Rejection]>,
+    rejections: Rejections,
 }
 
 impl<'db> Solver<'db> {
@@ -215,8 +230,15 @@ impl<'db> Solver<'db> {
     /// What trials found of each alternative of a judgment none of whose
     /// alternatives is possible
     pub(crate) fn rejections(&self, obligation: ObligationId) -> alias::Box<[Rejection]> {
-        self.alternative_record(obligation, |record| record.rejections.clone())
-            .unwrap_or_default()
+        assert!(
+            self.ctx.explain_rejections,
+            "rejections read from a quiet solver"
+        );
+        self.alternative_record(obligation, |record| match &record.rejections {
+            Rejections::Recorded(rejections) => rejections.clone(),
+            Rejections::Skipped => panic!("rejections were skipped when judging alternatives"),
+        })
+        .unwrap_or_default()
     }
 
     /// What trials found of each case of the schema family `family`, where
@@ -227,9 +249,18 @@ impl<'db> Solver<'db> {
         obligation: ObligationId,
         family: DeclId,
     ) -> alias::Box<[Rejection]> {
+        assert!(
+            self.ctx.explain_rejections,
+            "case rejections read from a quiet solver"
+        );
         let none = Issue::Contradiction(Contradiction::NoCase(family));
         self.alternative_record(obligation, |record| {
-            (record.none == none).then(|| record.rejections.clone())
+            (record.none == none).then(|| match &record.rejections {
+                Rejections::Recorded(rejections) => rejections.clone(),
+                Rejections::Skipped => {
+                    panic!("rejections were skipped when judging alternatives")
+                }
+            })
         })
         .flatten()
         .unwrap_or_default()
@@ -346,31 +377,16 @@ impl<'db> Solver<'db> {
         view: TypeView,
         members: &[UnionMember],
     ) -> Result<Issue, Issue> {
-        let residual = Residual::Unsupported("a type that may be inside a union member").into();
-        let mut state = UnionRefutation::new(self, actual)?;
-        for member in members {
-            let UnionMember::Type(ty) = *member else {
-                state.observe_projection(self, member);
-                continue;
-            };
-            let member = view.child(ty);
-            if !state.observe_type_before_probe(self, member) {
-                state.observe_rejected_type(self, member)?;
+        let verdict = UnionRefutation::check(self, obligation, actual, view, members, |_| {
+            Ok(MemberVerdict::Rejected)
+        })?;
+        Ok(match verdict {
+            UnionVerdict::Outside => Issue::Contradiction(Contradiction::Outside),
+            UnionVerdict::Open | UnionVerdict::Cycle => {
+                Residual::Unsupported("a type that may be inside a union member").into()
             }
-        }
-        if state.is_outside() {
-            return Ok(Issue::Contradiction(Contradiction::Outside));
-        }
-        // `Type[C]` holds `C`'s own object, `Meta[C]`, so it's outside where
-        // that is (when the members are closed enough to refute it)
-        if let Ok(actual_ty) = self.reify(actual)
-            && let Some(witness) = self.own_object(actual_ty)
-            && let Err(Issue::Contradiction(_)) =
-                self.closed_member(obligation, witness, view, members)
-        {
-            return Ok(Issue::Contradiction(Contradiction::Outside));
-        }
-        Ok(residual)
+            UnionVerdict::Proven => unreachable!("refuted never reports Proven"),
+        })
     }
 
     /// Judge the alternatives of each judgment whose trials haven't seen the
@@ -403,12 +419,16 @@ impl<'db> Solver<'db> {
             let (verdict, possible, rejections) = match self.judge(id) {
                 Ok(judged) => judged,
                 Err(_) if self.gas.is_exhausted() => break,
-                Err(residual) => (Verdict::Failed(residual.into()), Vec::new(), Vec::new()),
+                Err(residual) => (
+                    Verdict::Failed(residual.into()),
+                    Vec::new(),
+                    Rejections::default(),
+                ),
             };
             let mut record = self.alternative_record_mut(id);
             record.tried = Some(generation);
             record.possible = possible;
-            record.rejections = rejections.into();
+            record.rejections = rejections;
             if record.verdict != verdict {
                 record.verdict = verdict;
                 changed = true;
@@ -426,7 +446,7 @@ impl<'db> Solver<'db> {
     /// they're overloads. Returns the
     /// verdict, the alternatives left possible, and what trials found of every
     /// alternative, if they rejected each.
-    fn judge(&self, id: ObligationId) -> Result<(Verdict, Vec<usize>, Vec<Rejection>), Residual> {
+    fn judge(&self, id: ObligationId) -> Result<(Verdict, Vec<usize>, Rejections), Residual> {
         let (judgments, selections, none) = self
             .alternative_record(id, |record| {
                 (
@@ -506,7 +526,7 @@ impl<'db> Solver<'db> {
                     if let Some((actual, expected)) = closed {
                         match self.probe(actual, expected) {
                             Ok(Status::Proven) => {
-                                return Ok((Verdict::Chosen(index), vec![], vec![]));
+                                return Ok((Verdict::Chosen(index), vec![], Rejections::default()));
                             }
                             Ok(Status::Contradicted) => {
                                 if self.ctx.explain_rejections {
@@ -555,7 +575,7 @@ impl<'db> Solver<'db> {
                         // Overloads give different results, so another that also takes the
                         // call leaves it ambiguous
                         Status::Proven if free && !owned => {
-                            return Ok((Verdict::Chosen(index), vec![], vec![]));
+                            return Ok((Verdict::Chosen(index), vec![], Rejections::default()));
                         }
                         _ => possible.push(index),
                     }
@@ -573,8 +593,10 @@ impl<'db> Solver<'db> {
             possible = seeded;
         }
         Ok(match possible[..] {
-            [index] => (Verdict::Chosen(index), vec![], vec![]),
-            [] if !self.ctx.explain_rejections => (Verdict::Failed(none), vec![], vec![]),
+            [index] => (Verdict::Chosen(index), vec![], Rejections::default()),
+            [] if !self.ctx.explain_rejections => {
+                (Verdict::Failed(none), vec![], Rejections::Skipped)
+            }
             [] => {
                 // What a trial found is only kept to say why no alternative is
                 // possible. Its fork is gone by then, so the trial is made
@@ -608,9 +630,13 @@ impl<'db> Solver<'db> {
                         contradictions: fork.explain(&outcome),
                     });
                 }
-                (Verdict::Failed(none), vec![], rejections)
+                (
+                    Verdict::Failed(none),
+                    vec![],
+                    Rejections::Recorded(rejections.into()),
+                )
             }
-            _ => (Verdict::Ambiguous, possible, vec![]),
+            _ => (Verdict::Ambiguous, possible, Rejections::default()),
         })
     }
 
@@ -911,127 +937,204 @@ struct TrialOptions {
     lenient: bool,
 }
 
+/// How a caller judged a single `UnionMember::Type` member
+pub(super) enum MemberVerdict {
+    Proven,
+    Rejected,
+    Open,
+    Cycle,
+}
+
+/// Overall verdict of checking an actual type against an RHS union's members
+pub(super) enum UnionVerdict {
+    Proven,
+    Outside,
+    Cycle,
+    Open,
+}
+
+/// Whether a nominal class has finite boolean literals or infinitely many literals
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ClassLiterals {
+    None,
+    /// `Int`, `Str`, or `Sym` (finite literals never cover it)
+    Infinite,
+    /// `Bool` (its two literals may cover it together)
+    Bool,
+}
+
+/// Immutable classification of `actual` for RHS union refutation
+enum ActualKind {
+    /// Rejections are final (top, unbounded rigid, literal, fresh, function,
+    /// quantified, overloaded, or exact class object `Meta[C]`)
+    Fixed,
+    /// A protocol (only literal-only members leave other implementations outside)
+    Protocol,
+    /// A nominal class, for checking whether generic RHS members are reached
+    Class {
+        nominal: Nominal,
+        literals: ClassLiterals,
+    },
+    /// Unclassified (e.g. infer variable or residual): never known outside
+    Other,
+}
+
 /// Shared classifier for whether failing every member of an RHS union proves
-/// `actual` has a value outside the union (`Contradiction::Outside`), rather
+/// `actual` has a value outside the union (`UnionVerdict::Outside`), rather
 /// than potentially being covered by several members together
-/// (`Residual::Unsupported`).
+/// (`UnionVerdict::Open`).
 pub(super) struct UnionRefutation {
+    /// Immutable classification of `actual`
+    kind: ActualKind,
+    /// Cached `Tuple` declaration for `UnionMember::Entries`
+    tuple: Option<DeclId>,
     /// Whether `actual` is still known to have a value outside all seen members
     outside: bool,
-    /// `actual`'s rejections are final (top, unbounded rigid, literal,
-    /// function, quantified, overloaded, or exact class object `Meta[C]`)
-    fixed: bool,
-    /// `actual` is a protocol (only literal-only members leave other
-    /// implementations outside)
-    protocol: bool,
-    /// `actual` is `Int`, `Str`, or `Sym` (finite literals never cover it)
-    infinite: bool,
-    /// `actual` is `Bool` (its two literals may cover it together)
-    boolean: bool,
-    /// `actual`'s nominal class (when `!fixed && !protocol`), for checking
-    /// whether generic RHS members are reached
-    class: Option<Nominal>,
     /// How many generic RHS members `class` reaches (if >= 2, they may cover
     /// `class` together)
     reached: usize,
-    /// Cached `Tuple` declaration for `UnionMember::Entries`
-    tuple: Option<DeclId>,
+    /// Whether any member probe hit an unresolved cycle
+    cycle: bool,
 }
 
 impl UnionRefutation {
-    pub(super) fn new(solver: &Solver<'_>, actual: Term) -> Result<Self, Issue> {
-        let mut state = Self {
-            outside: false,
-            fixed: false,
-            protocol: false,
-            infinite: false,
-            boolean: false,
-            class: None,
-            reached: 0,
-            tuple: solver.db.intrinsic_decl(Intrinsic::Tuple),
+    /// Check `actual` against each member of an RHS union, calling `judge` for
+    /// each `UnionMember::Type` that is not already settled before probing.
+    pub(super) fn check(
+        solver: &Solver<'_>,
+        obligation: ObligationId,
+        actual: Term,
+        view: TypeView,
+        members: &[UnionMember],
+        mut judge: impl FnMut(Term) -> Result<MemberVerdict, Issue>,
+    ) -> Result<UnionVerdict, Issue> {
+        let mut state = Self::new(solver, actual)?;
+        for member in members {
+            let UnionMember::Type(ty) = *member else {
+                state.observe_projection(solver, member);
+                continue;
+            };
+            let member = view.child(ty);
+            if state.observe_type_before_probe(solver, member) {
+                continue;
+            }
+            match judge(member)? {
+                MemberVerdict::Proven => return Ok(UnionVerdict::Proven),
+                MemberVerdict::Rejected => state.observe_rejected_type(solver, member)?,
+                MemberVerdict::Open => state.mark_open(),
+                MemberVerdict::Cycle => {
+                    state.cycle = true;
+                    state.mark_open();
+                }
+            }
+        }
+        if state.is_outside() {
+            return Ok(UnionVerdict::Outside);
+        }
+        if state.cycle {
+            return Ok(UnionVerdict::Cycle);
+        }
+        // `Type[C]` holds `C`'s own object, `Meta[C]`, so it's outside where
+        // that is (when the members are closed enough to refute it)
+        let actual_ty = match actual {
+            Term::View(v) if v.environment == solver.empty_environment() => Ok(v.ty),
+            _ => solver.reify(actual),
         };
+        if let Ok(actual_ty) = actual_ty
+            && let Some(witness) = solver.own_object(actual_ty)
+            && let Err(Issue::Contradiction(_)) =
+                solver.closed_member(obligation, witness, view, members)
+        {
+            return Ok(UnionVerdict::Outside);
+        }
+        Ok(UnionVerdict::Open)
+    }
+
+    fn new(solver: &Solver<'_>, actual: Term) -> Result<Self, Issue> {
+        let kind = Self::classify(solver, actual)?;
+        let outside = !matches!(kind, ActualKind::Other);
+        let tuple = matches!(kind, ActualKind::Class { .. })
+            .then(|| solver.db.intrinsic_decl(Intrinsic::Tuple))
+            .flatten();
+        Ok(Self {
+            kind,
+            tuple,
+            outside,
+            reached: 0,
+            cycle: false,
+        })
+    }
+
+    fn classify(solver: &Solver<'_>, actual: Term) -> Result<ActualKind, Issue> {
         // A class object (`Meta[C]`) is one value, so its rejections are final;
         // check before `widened_head` widens it to `Type[C]`.
         match solver.head(actual) {
-            Ok(Head::Meta(_)) => {
-                state.fixed = true;
-                state.outside = true;
-                return Ok(state);
-            }
+            Ok(Head::Meta(_)) => return Ok(ActualKind::Fixed),
             Ok(Head::Nominal(nominal))
                 if solver.written_metatype(nominal.declaration) == Some(MetaForm::Meta) =>
             {
-                state.fixed = true;
-                state.outside = true;
-                return Ok(state);
+                return Ok(ActualKind::Fixed);
             }
             Err(issue @ Issue::Contradiction(_)) => return Err(issue),
             _ => {}
         }
         match solver.widened_head(actual) {
             Ok(Head::Structural(view)) => match solver.db.ty(view.ty) {
-                _ if view.ty == solver.db.top() => {
-                    state.fixed = true;
-                    state.outside = true;
-                }
+                _ if view.ty == solver.db.top() => Ok(ActualKind::Fixed),
                 // An unbounded rigid may be top
                 Type::Rigid { .. }
                     if solver.rigid(view.ty)?.is_some()
                         && solver.abstract_bounds(Abstract::Rigid(view.ty)).is_empty() =>
                 {
-                    state.fixed = true;
-                    state.outside = true;
+                    Ok(ActualKind::Fixed)
                 }
                 Type::Literal(_)
                 | Type::Fresh(_)
                 | Type::Function(_)
                 | Type::Quantified { .. }
-                | Type::Overloaded { .. } => {
-                    state.fixed = true;
-                    state.outside = true;
-                }
-                _ => {}
+                | Type::Overloaded { .. } => Ok(ActualKind::Fixed),
+                _ => Ok(ActualKind::Other),
             },
             Ok(Head::Nominal(nominal)) => {
                 match solver.db.declaration(nominal.declaration).source.kind {
                     DeclKind::Class => {
-                        state.outside = true;
-                        state.infinite = [Intrinsic::Int, Intrinsic::Str, Intrinsic::Sym]
+                        let literals = if [Intrinsic::Int, Intrinsic::Str, Intrinsic::Sym]
                             .into_iter()
-                            .any(|intrinsic| solver.is_intrinsic(nominal.declaration, intrinsic));
-                        state.boolean = solver.is_intrinsic(nominal.declaration, Intrinsic::Bool);
-                        state.class = Some(nominal);
+                            .any(|intrinsic| solver.is_intrinsic(nominal.declaration, intrinsic))
+                        {
+                            ClassLiterals::Infinite
+                        } else if solver.is_intrinsic(nominal.declaration, Intrinsic::Bool) {
+                            ClassLiterals::Bool
+                        } else {
+                            ClassLiterals::None
+                        };
+                        Ok(ActualKind::Class { nominal, literals })
                     }
-                    DeclKind::Protocol => {
-                        state.outside = true;
-                        state.protocol = true;
-                    }
-                    _ => {}
+                    DeclKind::Protocol => Ok(ActualKind::Protocol),
+                    _ => Ok(ActualKind::Other),
                 }
             }
-            Ok(_) | Err(Issue::Residual(_)) => {}
-            Err(issue) => return Err(issue),
+            Ok(_) | Err(Issue::Residual(_)) => Ok(ActualKind::Other),
+            Err(issue) => Err(issue),
         }
-        Ok(state)
     }
 
-    pub(super) fn mark_open(&mut self) {
+    fn mark_open(&mut self) {
         self.outside = false;
     }
 
-    pub(super) fn observe_projection(&mut self, solver: &Solver<'_>, member: &UnionMember) {
+    fn observe_projection(&mut self, solver: &Solver<'_>, member: &UnionMember) {
         // A schema's entries are tuples whatever its items are, so one that
         // isn't evaluated still excludes a literal, a function, top, a class
         // object, and a class that doesn't reach `Tuple`.
-        let tuples = matches!(member, UnionMember::Entries(_)) && !self.protocol;
-        let excluded = tuples
-            && (self.fixed
-                || self.tuple.is_some_and(|tuple| {
-                    self.class
-                        .as_ref()
-                        .and_then(|class| solver.reaches(class, tuple))
-                        == Some(false)
-                }));
+        let excluded = matches!(member, UnionMember::Entries(_))
+            && match &self.kind {
+                ActualKind::Fixed => true,
+                ActualKind::Class { nominal, .. } => self
+                    .tuple
+                    .is_some_and(|tuple| solver.reaches(nominal, tuple) == Some(false)),
+                ActualKind::Protocol | ActualKind::Other => false,
+            };
         if !excluded {
             self.outside = false;
         }
@@ -1041,22 +1144,31 @@ impl UnionRefutation {
     /// probing. Returns `true` if `actual` cannot be covered by this member
     /// alone and probing may be skipped (finite literal vs infinite class, or
     /// boolean literal vs `Bool`).
-    pub(super) fn observe_type_before_probe(&mut self, solver: &Solver<'_>, member: Term) -> bool {
-        if (self.infinite || self.boolean)
-            && let Ok(Head::Structural(view)) = solver.widened_head(member)
-            && let Some(literal) = solver.db.literal(view.ty)
-        {
-            if self.infinite {
-                return true;
+    fn observe_type_before_probe(&mut self, solver: &Solver<'_>, member: Term) -> bool {
+        match self.kind {
+            ActualKind::Class {
+                literals: literals @ (ClassLiterals::Infinite | ClassLiterals::Bool),
+                ..
+            } => {
+                if let Ok(Head::Structural(view)) = solver.widened_head(member)
+                    && let Some(literal) = solver.db.literal(view.ty)
+                {
+                    if literals == ClassLiterals::Infinite {
+                        return true;
+                    }
+                    if matches!(literal, Literal::Bool(_)) {
+                        self.outside = false;
+                        return true;
+                    }
+                }
             }
-            if self.boolean && matches!(literal, Literal::Bool(_)) {
-                self.outside = false;
-                return true;
+            // Only literals leave a protocol's other implementations out
+            ActualKind::Protocol => {
+                if !solver.literals_only(member) {
+                    self.outside = false;
+                }
             }
-        }
-        // Only literals leave a protocol's other implementations out
-        if self.protocol && !solver.literals_only(member) {
-            self.outside = false;
+            ActualKind::Fixed | ActualKind::Class { .. } | ActualKind::Other => {}
         }
         false
     }
@@ -1064,24 +1176,20 @@ impl UnionRefutation {
     /// Observe a rejected union member: for a non-fixed class, a generic member
     /// whose class `actual` reaches may cover `actual` together with another
     /// reached generic member.
-    pub(super) fn observe_rejected_type(
+    fn observe_rejected_type(
         &mut self,
         solver: &Solver<'_>,
         mut member: Term,
     ) -> Result<(), Issue> {
-        if self.fixed || self.protocol {
+        let ActualKind::Class { nominal: class, .. } = &self.kind else {
             return Ok(());
-        }
+        };
         for depth in 0.. {
             solver.depth(depth)?;
             match solver.widened_head(member) {
                 Ok(Head::Nominal(nominal)) => {
                     if !nominal.arguments.is_empty() {
-                        match self
-                            .class
-                            .as_ref()
-                            .and_then(|class| solver.reaches(class, nominal.declaration))
-                        {
+                        match solver.reaches(class, nominal.declaration) {
                             Some(false) => {}
                             Some(true) => self.reached += 1,
                             None => self.outside = false,
@@ -1110,7 +1218,7 @@ impl UnionRefutation {
         unreachable!()
     }
 
-    pub(super) fn is_outside(&self) -> bool {
+    fn is_outside(&self) -> bool {
         self.outside && self.reached < 2
     }
 }

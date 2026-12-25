@@ -168,9 +168,6 @@ fn lower_unit(shared: &Arc<types::Shared>, tables: &elab::Tables<'_>, unit: Unit
     );
     let db = types::Database::fork(shared);
     let ir = lower::lower(tables, &db, unit);
-    debug_assert_eq!(ir.validate(), Ok(()), "lowering builds a valid graph");
-    #[cfg(debug_assertions)]
-    ir.check_stack_depths();
     #[cfg(feature = "debug")]
     if let Err(e) = export_dot(&ir, &db, tables.info(unit)) {
         dolang_util::debug_eprintln!(topic: "dot", "Typing CFG DOT export failed: {e}");
@@ -249,7 +246,6 @@ fn settle_units(
         for region in &lowered.settled {
             ir.splice(region.index);
         }
-        debug_assert_eq!(ir.validate(), Ok(()), "splicing keeps a valid graph");
     }
     (lowered, settled)
 }
@@ -310,9 +306,7 @@ fn public(tables: &elab::Tables<'_>, region: &cfg::Region) -> bool {
             let Some(elab::DeclNode::Methods(methods)) = tables.decl(region.decl).surface() else {
                 unreachable!("a method is declared as one")
             };
-            let primary = (methods.iter())
-                .find(|method| !method.overload)
-                .unwrap_or(&methods[0]);
+            let primary = elab::primary_method(methods);
             elab::sig::exported(tables, class) && (primary.public || primary.special.is_some())
         }
     }

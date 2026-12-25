@@ -3,6 +3,7 @@
 use std::num::NonZeroU32;
 
 use dolang_util::{alias, intern};
+use serde::{Deserialize, Serialize};
 
 use super::Database;
 use crate::diag::Span;
@@ -44,7 +45,8 @@ pub(crate) type TypeId = intern::Id<TypeTag>;
 pub(crate) struct SymbolTag;
 pub(crate) type SymbolId = intern::Id<SymbolTag>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Variant order is part of the typelib wire format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub(crate) enum Kind {
     Type,
     Schema,
@@ -88,7 +90,8 @@ impl Literal {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Variant order is part of the typelib wire format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) enum Variance {
     Invariant,
     Covariant,
@@ -107,11 +110,22 @@ impl Variance {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Variant order is part of the typelib wire format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) enum Rest {
     All,
     Positional,
     Keyed,
+}
+
+impl From<crate::RestKind> for Rest {
+    fn from(kind: crate::RestKind) -> Self {
+        match kind {
+            crate::RestKind::Pos => Self::Positional,
+            crate::RestKind::Key => Self::Keyed,
+            crate::RestKind::Mixed => Self::All,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -140,7 +154,8 @@ pub(crate) enum Argument {
     Expand(TypeId),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Variant order is part of the typelib wire format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) enum Multiplicity {
     Required,
     Optional,
@@ -781,8 +796,9 @@ pub(crate) struct UnitSpan {
     pub(crate) span: Span,
 }
 
-/// Where a slot of a declaration's outer group came from
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Where a slot of a declaration's outer group came from. Variant order is part
+/// of the typelib wire format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum BinderOrigin {
     /// A binder of an enclosing declaration, which diagnostics hide
     Lifted,
@@ -815,10 +831,20 @@ pub(crate) enum Scope {
 /// is named apart from public ones, as the runtime names it by a symbol of its
 /// class's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub(crate) struct MemberKey {
-    pub(crate) name: SymbolId,
+pub(crate) struct MemberKey<N = SymbolId> {
+    pub(crate) name: N,
     pub(crate) special: bool,
     pub(crate) private: bool,
+}
+
+impl<N> MemberKey<N> {
+    pub(crate) fn map<N2>(self, f: impl FnOnce(N) -> N2) -> MemberKey<N2> {
+        MemberKey {
+            name: f(self.name),
+            special: self.special,
+            private: self.private,
+        }
+    }
 }
 
 impl MemberKey {
@@ -835,34 +861,34 @@ impl MemberKey {
 /// A class member. Methods are function declarations, lifted over all of the
 /// class's binders.
 #[derive(Clone, Debug)]
-pub(crate) enum Member {
+pub(crate) enum Member<T = TypeId, D = DeclId> {
     /// Its type is interpreted in the scope of the class's outer binder group.
     Field {
-        ty: TypeId,
+        ty: T,
         scope: Scope,
         public: bool,
     },
     Method {
-        decl: DeclId,
+        decl: D,
         scope: Scope,
         public: bool,
     },
     /// A computed field, read and written through methods
     Property {
-        getter: Option<DeclId>,
-        setter: Option<DeclId>,
+        getter: Option<D>,
+        setter: Option<D>,
         scope: Scope,
         public: bool,
     },
     /// A method its decorators replace with a value of unknown type
     Decorated {
-        decl: DeclId,
+        decl: D,
         scope: Scope,
         public: bool,
     },
 }
 
-impl Member {
+impl<T, D> Member<T, D> {
     pub(crate) fn scope(&self) -> Scope {
         match *self {
             Self::Field { scope, .. }
@@ -881,8 +907,53 @@ impl Member {
         }
     }
 
+    pub(crate) fn map<T2, D2>(
+        self,
+        map_ty: impl FnOnce(T) -> T2,
+        mut map_decl: impl FnMut(D) -> D2,
+    ) -> Member<T2, D2> {
+        match self {
+            Self::Field { ty, scope, public } => Member::Field {
+                ty: map_ty(ty),
+                scope,
+                public,
+            },
+            Self::Method {
+                decl,
+                scope,
+                public,
+            } => Member::Method {
+                decl: map_decl(decl),
+                scope,
+                public,
+            },
+            Self::Property {
+                getter,
+                setter,
+                scope,
+                public,
+            } => Member::Property {
+                getter: getter.map(&mut map_decl),
+                setter: setter.map(&mut map_decl),
+                scope,
+                public,
+            },
+            Self::Decorated {
+                decl,
+                scope,
+                public,
+            } => Member::Decorated {
+                decl: map_decl(decl),
+                scope,
+                public,
+            },
+        }
+    }
+}
+
+impl<T, D: Copy> Member<T, D> {
     /// The function declarations it holds
-    pub(crate) fn decls(&self) -> impl Iterator<Item = DeclId> {
+    pub(crate) fn decls(&self) -> impl Iterator<Item = D> {
         let (first, second) = match *self {
             Self::Field { .. } => (None, None),
             Self::Method { decl, .. } | Self::Decorated { decl, .. } => (Some(decl), None),
@@ -957,10 +1028,10 @@ pub(crate) struct DeclSource {
 
 /// A nominal declaration's supertype
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Supertype {
+pub(crate) struct Supertype<T = TypeId> {
     /// Interpreted in the scope of the declaration's outer binder group, when
     /// present.
-    pub(crate) ty: TypeId,
+    pub(crate) ty: T,
     /// Whether the runtime inherits from it. A class's `@` supertypes, and all
     /// of a protocol's, are only claims the type checker holds it to.
     pub(crate) runtime: bool,
@@ -984,16 +1055,16 @@ pub(crate) struct Declaration {
 /// family's binders are the case's own copies of them: what a schema fits is the
 /// case's result, which the family's arguments are related to.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Case {
+pub(crate) struct Case<T = TypeId> {
     /// The schema the case matches
-    pub(crate) body: TypeId,
+    pub(crate) body: T,
     /// The application of the family the case builds
-    pub(crate) result: TypeId,
+    pub(crate) result: T,
     /// The types of the body's items that tell the case from another of its
     /// family, as the body writes them, sorted: the other case's items there
     /// share no value with them. Empty until the family's cases are found
     /// disjoint (see [`Database::discriminate`]), and where they aren't.
-    pub(crate) discriminants: alias::Box<[TypeId]>,
+    pub(crate) discriminants: alias::Box<[T]>,
 }
 
 /// Transparent declaration chain, including the repeated declaration closing it.

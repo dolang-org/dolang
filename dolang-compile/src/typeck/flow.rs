@@ -232,14 +232,87 @@ struct StepState {
     trying: usize,
 }
 
+/// Configuration shared by every [`Solver`] a flow run constructs
+struct Solvers<'a> {
+    db: &'a Database,
+    /// The declarations whose rigids states may hold, which every solver assumes,
+    /// each with the rigids its group is checked under
+    scope: Vec<(DeclId, Arc<[TypeId]>)>,
+    settings: &'a Settings,
+    /// The verdicts of probes every solver for the run shares (see
+    /// [`Solver::share`])
+    verdicts: &'a Verdicts,
+    #[cfg(feature = "debug")]
+    names: &'a dyn super::types::Names,
+}
+
+impl<'a> Solvers<'a> {
+    fn build<'g>(&self, gas: &'g Gas, observing: bool) -> Solver<'g>
+    where
+        'a: 'g,
+    {
+        let mut solver = match observing {
+            true => Solver::new(self.db, gas),
+            false => Solver::quiet(self.db, gas),
+        };
+        for (decl, rigids) in &self.scope {
+            solver.assume_group(*decl, Arc::clone(rigids));
+        }
+        solver.under(self.settings);
+        // Last, since assuming more stops a solver sharing them
+        solver.share(self.verdicts);
+        #[cfg(feature = "debug")]
+        {
+            solver.named(self.names, crate::typeck::types::Style::Full);
+        }
+        solver
+    }
+
+    fn lazy<'s, 'g>(&'s self, gas: &'g Gas, observing: bool) -> LazySolver<'s, 'g>
+    where
+        'a: 'g,
+    {
+        LazySolver {
+            solvers: self,
+            gas,
+            observing,
+            solver: None,
+        }
+    }
+}
+
+/// Builds at most one [`Solver`] on first use, sharing one [`Gas`] budget
+struct LazySolver<'s, 'g> {
+    solvers: &'s Solvers<'g>,
+    gas: &'g Gas,
+    observing: bool,
+    solver: Option<Solver<'g>>,
+}
+
+impl<'g> LazySolver<'_, 'g> {
+    fn get(&mut self) -> &Solver<'g> {
+        self.solver
+            .get_or_insert_with(|| self.solvers.build(self.gas, self.observing))
+    }
+
+    fn lub(&mut self, a: TypeId, b: TypeId) -> TypeId {
+        let bottom = self.solvers.db.bottom();
+        if a == b || b == bottom {
+            a
+        } else if a == bottom {
+            b
+        } else {
+            self.get().lub(a, b)
+        }
+    }
+}
+
 struct Flow<'a, 'u> {
     ir: &'a Ir,
     layout: &'a Layout,
     run: &'a Run,
     db: &'a Database,
-    /// The verdicts of probes every solver for the run shares (see
-    /// [`Solver::share`])
-    verdicts: &'a Verdicts,
+    solvers: Solvers<'a>,
     /// What a fresh collection of a class can be to be an expected type (see
     /// [`Flow::fresh_candidates`]), which holds while the run's rigids do
     candidates: RefCell<Candidates>,
@@ -248,9 +321,6 @@ struct Flow<'a, 'u> {
     /// By function, its declared type under its rigids, if it's a function type;
     /// known only for the run's functions
     declared: Box<[Option<Function>]>,
-    /// The declarations whose rigids states may hold, which every solver assumes,
-    /// each with the rigids its group is checked under
-    scope: Vec<(DeclId, Arc<[TypeId]>)>,
     /// Whether the final pass logs facts, for an analysis
     logging: bool,
     /// Filled by the final pass, which leaves states alone
@@ -262,32 +332,6 @@ struct Flow<'a, 'u> {
     worklist: Worklist,
     interproc: Interproc,
     step: StepState,
-}
-
-fn build_solver<'g>(
-    db: &'g Database,
-    gas: &'g Gas,
-    scope: &[(DeclId, Arc<[TypeId]>)],
-    settings: &'g Settings,
-    verdicts: &'g Verdicts,
-    observing: bool,
-    #[cfg(feature = "debug")] tables: &'g Tables<'_>,
-) -> Solver<'g> {
-    let mut solver = Solver::new(db, gas);
-    for (decl, rigids) in scope {
-        solver.assume_group(*decl, Arc::clone(rigids));
-    }
-    solver.under(settings);
-    if !observing {
-        solver.quiet();
-    }
-    // Last, since assuming more stops a solver sharing them
-    solver.share(verdicts);
-    #[cfg(feature = "debug")]
-    {
-        solver.named(tables, crate::typeck::types::Style::Full);
-    }
-    solver
 }
 
 impl<'a, 'u> Flow<'a, 'u> {
@@ -330,17 +374,24 @@ impl<'a, 'u> Flow<'a, 'u> {
             .iter()
             .filter_map(|&id| Some((ir.func(id).signature.as_ref()?.result?, id)))
             .collect();
+        let unit = layout.unit;
         Self {
             ir,
             layout,
             run,
             db,
-            verdicts,
+            solvers: Solvers {
+                db,
+                scope,
+                settings: &tables.info(unit).settings,
+                verdicts,
+                #[cfg(feature = "debug")]
+                names: tables,
+            },
             candidates: RefCell::default(),
             tables,
-            unit: layout.unit,
+            unit,
             declared: declared.into(),
-            scope,
             logging: false,
             results: None,
             settling: None,
@@ -566,7 +617,7 @@ impl<'a, 'u> Flow<'a, 'u> {
 
     /// How the unit being checked is checked
     fn settings(&self) -> &'a Settings {
-        &self.tables.info(self.unit).settings
+        self.solvers.settings
     }
 
     /// Where the checker can't type a construct: the check is recorded as
@@ -585,16 +636,7 @@ impl<'a, 'u> Flow<'a, 'u> {
     where
         'a: 'g,
     {
-        build_solver(
-            self.db,
-            gas,
-            &self.scope,
-            self.settings(),
-            self.verdicts,
-            self.observing(),
-            #[cfg(feature = "debug")]
-            self.tables,
-        )
+        self.solvers.build(gas, self.observing())
     }
 
     fn lub(&self, a: TypeId, b: TypeId) -> TypeId {
@@ -609,19 +651,10 @@ impl<'a, 'u> Flow<'a, 'u> {
     }
 
     pub(super) fn lub_all(&self, types: impl IntoIterator<Item = TypeId>) -> TypeId {
-        let bottom = self.db.bottom();
-        let mut joined = bottom;
+        let mut joined = self.db.bottom();
         let gas = Gas::default();
-        let mut solver = None;
+        let mut solver = self.solvers.lazy(&gas, self.observing());
         for ty in types {
-            if ty == bottom || ty == joined {
-                continue;
-            }
-            if joined == bottom {
-                joined = ty;
-                continue;
-            }
-            let solver = solver.get_or_insert_with(|| self.solver(&gas));
             joined = solver.lub(joined, ty);
         }
         joined
@@ -978,144 +1011,53 @@ impl<'a, 'u> Flow<'a, 'u> {
             block.index()
         );
         let bottom = self.db.bottom();
-        let db = self.db;
-        let ir = self.ir;
-        let scope = &self.scope;
-        let settings = &self.tables.info(self.unit).settings;
-        let verdicts = self.verdicts;
-        let observing = self.results.is_some();
-        #[cfg(feature = "debug")]
-        let tables = self.tables;
+        let func = self.ir.block(block).func;
+        let vars = &self.layout.vars[func.index()];
         let gas = Gas::default();
-        let mut solver = None;
-        macro_rules! solver {
-            () => {
-                solver.get_or_insert_with(|| {
-                    build_solver(
-                        db,
-                        &gas,
-                        scope,
-                        settings,
-                        verdicts,
-                        observing,
-                        #[cfg(feature = "debug")]
-                        tables,
-                    )
-                })
-            };
-        }
-        let mut grew = false;
-        let func = ir.block(block).func;
-        for (slot, (old, new)) in entry.state.vars.iter_mut().zip(&state.vars).enumerate() {
-            let old_ty = old.ty;
-            if old_ty != new.ty {
-                let ty = if let Some(widening) = entry.widenings.get_mut(slot) {
-                    let var = self.layout.vars[func.index()][slot];
-                    let solver = solver!();
-                    let joined = solver.lub(old_ty, new.ty);
-                    let widened = widening.join(solver, old_ty, new.ty);
-                    if widened != joined {
-                        settle::annotation_of(ir, db, var).unwrap_or(widened)
-                    } else {
-                        widened
-                    }
-                } else if new.ty == bottom {
-                    old_ty
-                } else if old_ty == bottom {
-                    new.ty
-                } else {
-                    solver!().lub(old_ty, new.ty)
-                };
-                if ty != old_ty {
-                    old.ty = ty;
-                    grew = true;
-                }
-            }
-            let may = old.may | new.may;
-            if may != old.may {
-                old.may = may;
-                grew = true;
-            }
-            let link = Self::same_link(bottom, (old_ty, old.link), (new.ty, new.link));
-            if link != old.link {
-                old.link = link;
-                grew = true;
-            }
-        }
-        for (old, new) in entry.state.stack.iter_mut().zip(&state.stack) {
-            let old_ty = old.ty;
-            if old_ty != new.ty {
-                let ty = if new.ty == bottom {
-                    old_ty
-                } else if old_ty == bottom {
-                    new.ty
-                } else {
-                    solver!().lub(old_ty, new.ty)
-                };
-                if ty != old_ty {
-                    old.ty = ty;
-                    grew = true;
-                }
-            }
-            let link = Self::same_link(bottom, (old_ty, old.link), (new.ty, new.link));
-            if link != old.link {
-                old.link = link;
-                grew = true;
-            }
-        }
-        let dup = entry.state.dup && state.dup;
-        if dup != entry.state.dup {
-            entry.state.dup = dup;
-            grew = true;
-        }
-        // Check which groups remain linked before joining them, so unlinked
-        // groups are cleared directly
-        let mut linked = vec![false; entry.state.groups.len()];
-        for link in entry
-            .state
-            .vars
-            .iter()
-            .map(|var| var.link)
-            .chain(entry.state.stack.iter().map(|operand| operand.link))
-            .flatten()
-        {
-            linked[link.group.index()] = true;
-        }
-        for ((old, new), is_linked) in entry.state.groups.iter_mut().zip(&state.groups).zip(linked)
-        {
-            if !is_linked {
-                if !old.columns.is_empty() {
-                    old.columns.clear();
-                    grew = true;
-                }
-                continue;
-            }
-            if old == new {
-                continue;
-            }
-            for (column, other) in old.columns.iter_mut().zip(&new.columns) {
-                for (cell, &ty) in column.iter_mut().zip(other) {
-                    if *cell == ty || ty == bottom {
-                        continue;
-                    }
-                    let joined = if *cell == bottom {
-                        ty
-                    } else {
-                        solver!().lub(*cell, ty)
-                    };
-                    if joined != *cell {
-                        *cell = joined;
-                        grew = true;
-                    }
-                }
-            }
-            if new.columns.len() > old.columns.len() {
-                old.columns
-                    .extend_from_slice(&new.columns[old.columns.len()..]);
-                grew = true;
-            }
-        }
+        let mut solver = self.solvers.lazy(&gas, false);
+        let (mut grew, widened_slots) = join_vars(
+            bottom,
+            vars,
+            &mut entry.state.vars,
+            &mut entry.widenings,
+            &state.vars,
+            &mut solver,
+        );
+        grew |= join_stack(
+            bottom,
+            &mut entry.state.stack,
+            &mut entry.state.dup,
+            &state.stack,
+            state.dup,
+            &mut solver,
+        );
+        grew |= join_groups(&mut entry.state, &state.groups, &mut solver);
         drop(solver);
+        if !widened_slots.is_empty() {
+            let updates: Vec<(usize, TypeId, TypeId)> = widened_slots
+                .into_iter()
+                .map(|w| {
+                    let result = self.annotation(w.var).unwrap_or(w.widened);
+                    if result != w.joined {
+                        trace!(
+                            "widen {} at {}: {} to {}",
+                            self.var_name(w.var),
+                            self.place(block, ctx),
+                            self.trace_type(w.joined),
+                            self.trace_type(result)
+                        );
+                    }
+                    (w.slot, w.old_ty, result)
+                })
+                .collect();
+            let entry = self.worklist.states.get_mut(&key).expect("entered above");
+            for (slot, old_ty, result) in updates {
+                if result != old_ty {
+                    entry.state.vars[slot].ty = result;
+                    grew = true;
+                }
+            }
+        }
         if grew {
             trace!(
                 "grow {}: {}",
@@ -1424,7 +1366,7 @@ impl<'a, 'u> Flow<'a, 'u> {
             Step::Let { pattern, value } => {
                 let link = self.source_link(at, state, value);
                 let source = self.source_var(at, value);
-                let mut operands = Self::operands(state, holes(value));
+                let mut operands = Self::operands(state, value.operands());
                 let expected = match *pattern {
                     Pattern::Bind(var) => self.annotation(var),
                     Pattern::Unpack { .. } => None,
@@ -1449,13 +1391,10 @@ impl<'a, 'u> Flow<'a, 'u> {
             }
             Step::Assign(target) => {
                 let value = target.value();
-                let count = match target {
-                    Target::Var { .. } | Target::Import { .. } => 0,
-                    Target::Field { object, .. } => holes(object),
-                    Target::Index { object, args, .. } => holes(object) + holes(args[0].pos()),
-                };
+                let mut count = 0;
+                target.walk_exprs(&mut |expr| count += expr.operands());
                 let link = self.source_link(at, state, value);
-                let mut operands = Self::operands(state, count + holes(value));
+                let mut operands = Self::operands(state, count);
                 match *target {
                     Target::Var { var, .. } => {
                         let expected = match self.annotation(var) {
@@ -1518,7 +1457,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                 if presence == Some(Presence::Present) {
                     return true;
                 }
-                let mut operands = Self::operands(state, holes(value));
+                let mut operands = Self::operands(state, value.operands());
                 let annotation = self.annotation(*var);
                 // Without an annotation, what the default leaves open may be
                 // what the item has where it's present
@@ -1557,12 +1496,12 @@ impl<'a, 'u> Flow<'a, 'u> {
                 }
             }
             Step::Eval(value) => {
-                let mut operands = Self::operands(state, holes(value));
+                let mut operands = Self::operands(state, value.operands());
                 self.eval(at, state, &mut operands, value);
             }
             Step::Push(value) => {
                 let link = self.source_link(at, state, value);
-                let mut operands = Self::operands(state, holes(value));
+                let mut operands = Self::operands(state, value.operands());
                 let ty = self.eval(at, state, &mut operands, value);
                 state.stack.push(Operand { ty, link });
             }
@@ -2023,12 +1962,12 @@ impl<'a, 'u> Flow<'a, 'u> {
         match &data.terminal {
             &Terminal::Branch { target, .. } => self.flow(at.ctx, target, state),
             Terminal::If { cond, then, else_ } => {
-                if has_rule(cond) {
+                if cond.has_rule() {
                     self.raise(at.ctx, data.handler, &state);
                 }
                 let dup = state.dup && matches!(cond.kind, ExprKind::Operand);
                 state.dup = false;
-                let mut operands = Self::operands(&mut state, holes(cond));
+                let mut operands = Self::operands(&mut state, cond.operands());
                 self.eval(at, &mut state, &mut operands, cond);
                 if self.step.diverged.is_some() {
                     return;
@@ -2056,7 +1995,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                 else_,
             } => {
                 let source = self.source_var(at, value);
-                let mut operands = Self::operands(&mut state, holes(value));
+                let mut operands = Self::operands(&mut state, value.operands());
                 self.raise(at.ctx, data.handler, &state);
                 let ty = self.eval(at, &mut state, &mut operands, value);
                 if self.step.diverged.is_some() {
@@ -2069,9 +2008,9 @@ impl<'a, 'u> Flow<'a, 'u> {
                 self.flow(at.ctx, *else_, state);
             }
             Terminal::Catch { clauses, otherwise } => {
-                let count = clauses.iter().map(|(class, _)| holes(class)).sum();
+                let count = clauses.iter().map(|(class, _)| class.operands()).sum();
                 let mut operands = Self::operands(&mut state, count);
-                if clauses.iter().any(|(class, _)| has_rule(class)) {
+                if clauses.iter().any(|(class, _)| class.has_rule()) {
                     self.raise(at.ctx, data.handler, &state);
                 }
                 let gas = Gas::default();
@@ -2138,10 +2077,10 @@ impl<'a, 'u> Flow<'a, 'u> {
                 }
             }
             Terminal::Throw(value) => {
-                if has_rule(value) {
+                if value.has_rule() {
                     self.raise(at.ctx, data.handler, &state);
                 }
-                let mut operands = Self::operands(&mut state, holes(value));
+                let mut operands = Self::operands(&mut state, value.operands());
                 self.eval(at, &mut state, &mut operands, value);
                 if self.step.diverged.is_some() {
                     return;
@@ -2172,12 +2111,12 @@ impl<'a, 'u> Flow<'a, 'u> {
                 self.flow(at.ctx, *next, state);
             }
             Terminal::ReturnFrom { func, value } => {
-                if has_rule(value) {
+                if value.has_rule() {
                     self.raise(at.ctx, data.handler, &state);
                 }
                 let result = self.ir.func(*func).result;
                 let expected = self.result_expectation(result, at);
-                let mut operands = Self::operands(&mut state, holes(value));
+                let mut operands = Self::operands(&mut state, value.operands());
                 let ty = self.expect(at, &mut state, &mut operands, value, expected);
                 if self.step.diverged.is_some() {
                     return;
@@ -2252,19 +2191,6 @@ fn declared_function(db: &Database, tables: &Tables<'_>, decl: DeclId) -> Option
     tables.declared_signature(db, decl, tables.primary_sig(decl))
 }
 
-/// How many operand holes an expression has
-fn holes(expr: &Expr) -> usize {
-    let mut count = 0;
-    expr.walk(&mut |expr| count += usize::from(matches!(expr.kind, ExprKind::Operand)));
-    count
-}
-
-fn has_rule(expr: &Expr) -> bool {
-    let mut found = false;
-    expr.walk(&mut |expr| found |= expr.is_rule());
-    found
-}
-
 /// The span of the source a step evaluates, or `INVALID_SPAN` if it evaluates
 /// none
 fn step_span(step: &Step) -> Span {
@@ -2287,17 +2213,17 @@ fn step_span(step: &Step) -> Span {
 /// Whether a step can throw: it has a rule, which may call or fail, or it unpacks
 fn throws(step: &Step) -> bool {
     match step {
-        Step::Let { pattern, value } => {
-            matches!(pattern, Pattern::Unpack { .. }) || has_rule(value)
+        Step::Let {
+            pattern: Pattern::Unpack { .. },
+            ..
+        } => true,
+        Step::Assign(target) if !matches!(target, Target::Var { .. }) => true,
+        Step::Assume(_) => false,
+        _ => {
+            let mut found = false;
+            step.walk_exprs(&mut |expr| found |= expr.has_rule());
+            found
         }
-        Step::Assign(target) => !matches!(target, Target::Var { .. }) || has_rule(target.value()),
-        Step::Default { value, .. } | Step::Eval(value) | Step::Push(value) => has_rule(value),
-        Step::Dup
-        | Step::Pop
-        | Step::Assume(_)
-        | Step::Capture(_)
-        | Step::Cache(_)
-        | Step::Escape { .. } => false,
     }
 }
 
@@ -2338,4 +2264,146 @@ fn shares<'i>(params: &[PatternItem], items: &'i [SchemaItem]) -> Option<Vec<&'i
         start += len;
     }
     (start == items.len()).then_some(shares)
+}
+
+/// A variable slot whose widening diverged from a plain join in [`join_vars`]
+struct WidenedSlot {
+    slot: usize,
+    var: VarId,
+    old_ty: TypeId,
+    joined: TypeId,
+    widened: TypeId,
+}
+
+/// Join variable states in place, returning whether any slot grew and any slots
+/// whose widening diverged from a plain join
+fn join_vars(
+    bottom: TypeId,
+    vars: &[VarId],
+    old_vars: &mut [VarState],
+    widenings: &mut [Widening],
+    new_vars: &[VarState],
+    solver: &mut LazySolver<'_, '_>,
+) -> (bool, Vec<WidenedSlot>) {
+    let mut grew = false;
+    let mut widened_slots = Vec::new();
+    for (slot, (old, new)) in old_vars.iter_mut().zip(new_vars).enumerate() {
+        let old_ty = old.ty;
+        if old_ty != new.ty {
+            if let Some(widening) = widenings.get_mut(slot) {
+                let solver = solver.get();
+                let joined = solver.lub(old_ty, new.ty);
+                let widened = widening.join(solver, old_ty, new.ty);
+                if widened != joined {
+                    widened_slots.push(WidenedSlot {
+                        slot,
+                        var: vars[slot],
+                        old_ty,
+                        joined,
+                        widened,
+                    });
+                } else if widened != old_ty {
+                    old.ty = widened;
+                    grew = true;
+                }
+            } else {
+                let ty = solver.lub(old_ty, new.ty);
+                if ty != old_ty {
+                    old.ty = ty;
+                    grew = true;
+                }
+            }
+        }
+        let may = old.may | new.may;
+        if may != old.may {
+            old.may = may;
+            grew = true;
+        }
+        let link = Flow::same_link(bottom, (old_ty, old.link), (new.ty, new.link));
+        if link != old.link {
+            old.link = link;
+            grew = true;
+        }
+    }
+    (grew, widened_slots)
+}
+
+/// Join operand stacks and `dup` flags in place, returning whether either grew
+fn join_stack(
+    bottom: TypeId,
+    old_stack: &mut [Operand],
+    old_dup: &mut bool,
+    new_stack: &[Operand],
+    new_dup: bool,
+    solver: &mut LazySolver<'_, '_>,
+) -> bool {
+    let mut grew = false;
+    for (old, new) in old_stack.iter_mut().zip(new_stack) {
+        let old_ty = old.ty;
+        if old_ty != new.ty {
+            let ty = solver.lub(old_ty, new.ty);
+            if ty != old_ty {
+                old.ty = ty;
+                grew = true;
+            }
+        }
+        let link = Flow::same_link(bottom, (old_ty, old.link), (new.ty, new.link));
+        if link != old.link {
+            old.link = link;
+            grew = true;
+        }
+    }
+    let dup = *old_dup && new_dup;
+    if dup != *old_dup {
+        *old_dup = dup;
+        grew = true;
+    }
+    grew
+}
+
+/// Join linked unpack groups in place and clear unlinked ones, returning
+/// whether any group changed
+fn join_groups(
+    old_state: &mut State,
+    new_groups: &[Group],
+    solver: &mut LazySolver<'_, '_>,
+) -> bool {
+    let mut linked = vec![false; old_state.groups.len()];
+    for link in old_state
+        .vars
+        .iter()
+        .map(|var| var.link)
+        .chain(old_state.stack.iter().map(|operand| operand.link))
+        .flatten()
+    {
+        linked[link.group.index()] = true;
+    }
+    let mut grew = false;
+    for ((old, new), is_linked) in old_state.groups.iter_mut().zip(new_groups).zip(linked) {
+        if !is_linked {
+            if !old.columns.is_empty() {
+                old.columns.clear();
+                grew = true;
+            }
+            continue;
+        }
+        if old == new {
+            continue;
+        }
+        for (column, other) in old.columns.iter_mut().zip(&new.columns) {
+            for (cell, &ty) in column.iter_mut().zip(other) {
+                let joined = solver.lub(*cell, ty);
+                if joined != *cell {
+                    *cell = joined;
+                    grew = true;
+                }
+            }
+        }
+        if new.columns.len() > old.columns.len() {
+            old.columns
+                .extend_from_slice(&new.columns[old.columns.len()..]);
+            grew = true;
+        }
+    }
+    grew
 }

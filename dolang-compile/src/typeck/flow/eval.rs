@@ -261,7 +261,7 @@ impl Eval<'_, '_, '_> {
         let mut operands = self
             .operands
             .iter()
-            .take(super::holes(value))
+            .take(value.operands())
             .copied()
             .collect();
         let (found, probed) = self.flow.probe_results(false, |flow| {

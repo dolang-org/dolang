@@ -39,7 +39,8 @@ use super::{
     },
     settings::Settings,
     types::{
-        BinderOrigin, Database, DeclId, DeclKind, Heirs, Kind, Scope, Settled as Members, UnitId,
+        BinderOrigin, Case, Database, DeclId, DeclKind, Heirs, Kind, Member, MemberKey,
+        Settled as Members, Supertype, UnitId,
     },
 };
 use crate::diag::Span;
@@ -196,6 +197,9 @@ pub(crate) struct Declared {
     pub(crate) settled: Vec<(u32, Form, u32)>,
 }
 
+/// A decoded member entry in a class [`Record`]
+pub(crate) type MemberEntry = (MemberKey<StrId>, Member<u32, u32>);
+
 /// A declaration signature as the database holds it, its types nodes of the
 /// typelib's table and its declarations indices among the typelib's
 #[derive(Debug)]
@@ -215,45 +219,10 @@ pub(crate) struct Record {
     /// has a default
     pub(crate) binders: Box<[(StrId, BinderOrigin, bool)]>,
     /// Each supertype, and whether the runtime inherits from it
-    pub(crate) supertypes: Box<[(u32, bool)]>,
-    /// Each member, by its name, whether it is special, and whether it is private
-    pub(crate) members: Box<[(StrId, bool, bool, MemberRecord)]>,
-    pub(crate) cases: Box<[CaseRecord]>,
-}
-
-/// A case of a family [`Record`]
-#[derive(Debug)]
-pub(crate) struct CaseRecord {
-    pub(crate) body: u32,
-    pub(crate) result: u32,
-    /// What tells the case from the family's others
-    pub(crate) discriminants: Box<[u32]>,
-}
-
-/// A member of a class [`Record`]
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum MemberRecord {
-    Field {
-        ty: u32,
-        scope: Scope,
-        public: bool,
-    },
-    Method {
-        decl: u32,
-        scope: Scope,
-        public: bool,
-    },
-    Property {
-        getter: Option<u32>,
-        setter: Option<u32>,
-        scope: Scope,
-        public: bool,
-    },
-    Decorated {
-        decl: u32,
-        scope: Scope,
-        public: bool,
-    },
+    pub(crate) supertypes: Box<[Supertype<u32>]>,
+    /// Each member, by its key
+    pub(crate) members: Box<[MemberEntry]>,
+    pub(crate) cases: Box<[Case<u32>]>,
 }
 
 /// What a module's typelib is written from: its unit of a check, the database

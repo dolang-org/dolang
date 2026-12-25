@@ -15,15 +15,12 @@
 //! receiver, which its overloads' receivers are bounded by (see
 //! `specialize.rs`). Such an annotation is warned of.
 
-use super::{
-    DeclNode, Diag, InertAnnotation, OverlappingOverloads, Tables, UnitDiag, UnitId,
-    sig::method_scope,
-};
+use super::{DeclNode, Diag, Tables, UnitDiag};
 use crate::{
     diag::Span,
     typeck::{
-        solver::{Gas, Hint, Solver},
-        types::{Database, Kind, Literal, Scope, TypeId},
+        solver::{Gas, Hint},
+        types::{Database, Kind, Literal, Scope, TypeId, UnitId},
     },
 };
 
@@ -51,7 +48,7 @@ pub(crate) fn overloads(db: &Database, tables: &Tables<'_>, diags: &mut Vec<Unit
             continue;
         }
         let gas = Gas::default();
-        let mut solver = Solver::new(db, &gas);
+        let mut solver = super::solver(db, tables, &gas);
         let mut assumed = Vec::new();
         // An overload whose parameters aren't known is apart from none
         let unknown = db.unknown_of(Kind::Schema);
@@ -96,7 +93,7 @@ fn inert(tables: &Tables<'_>, node: &DeclNode, unit: UnitId, diags: &mut Vec<Uni
         return;
     };
     let receiver = match node {
-        DeclNode::Methods(methods) => method_scope(&methods[sig]) != Scope::Static,
+        DeclNode::Methods(methods) => methods[sig].scope != Scope::Static,
         _ => false,
     };
     let func = node.signature(sig);
@@ -108,5 +105,103 @@ fn inert(tables: &Tables<'_>, node: &DeclNode, unit: UnitId, diags: &mut Vec<Uni
     for site in params.chain(ambient) {
         let span = tables.site_ty(site).span();
         diags.push((unit, Diag::new(InertAnnotation { span })));
+    }
+}
+
+use crate::{
+    diag::{AnnotationKind, NoteKind, Severity},
+    typeck::report::{Annotation, Report},
+};
+use std::fmt::{self, Write};
+
+/// Two overloads of a function that a call may both fit
+struct OverlappingOverloads {
+    /// The later overload's name
+    span: Span,
+    name: String,
+    /// The earlier overload's name
+    first: Span,
+    /// A key that one overload requires and the other may lack, and whether the
+    /// earlier is the one that requires it
+    hint: Option<(String, bool)>,
+}
+
+impl Report for OverlappingOverloads {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "this overload of `{}` accepts calls an earlier overload accepts",
+            self.name
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+
+    fn annotations(&self) -> Vec<Annotation> {
+        vec![Annotation {
+            kind: AnnotationKind::Context,
+            unit: None,
+            span: self.first,
+            message: "the earlier overload".to_owned(),
+        }]
+    }
+
+    fn notes(&self) -> Vec<(NoteKind, String)> {
+        let mut notes = Vec::new();
+        if let Some((key, earlier)) = &self.hint {
+            let (requires, allows) = match earlier {
+                true => ("the earlier overload", "this one"),
+                false => ("this overload", "the earlier one"),
+            };
+            notes.push((
+                NoteKind::Info,
+                format!(
+                    "{requires} requires `{key}`, which {allows} may take, so a call that \
+                     passes it can fit both"
+                ),
+            ));
+        }
+        let help = "overloads differ by a key one requires and the other can't take, a count of \
+                    positional arguments, or a parameter whose types share no value";
+        notes.push((NoteKind::Help, help.to_owned()));
+        notes
+    }
+}
+
+/// An annotation of an overloaded function's implementation, which its overloads
+/// make inert
+struct InertAnnotation {
+    span: Span,
+}
+
+impl Report for InertAnnotation {
+    fn severity(&self) -> Severity {
+        Severity::Warning
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "an overloaded function's implementation ignores this annotation"
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+
+    fn notes(&self) -> Vec<(NoteKind, String)> {
+        vec![(
+            NoteKind::Help,
+            "its overloads are its type, and its body is checked under each of them; remove the \
+             annotation"
+                .to_owned(),
+        )]
     }
 }

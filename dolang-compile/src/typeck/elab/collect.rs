@@ -11,12 +11,8 @@ use dolang_util::sort::SortDyn;
 use rustc_hash::FxHashMap;
 
 use super::{
-    Bases, BinderRef, Decl, DeclAst, DeclNode, Diag, Header, ImportCycle, Linked, MissingExport,
-    MissingModule, Nominations, PLACEHOLDERS, Referent, Role, Shard, Site, Tables, Target,
-    UnitDiag, UnitFacts, UnitInfo, Written,
-    ids::Rebase,
-    interface::PrivateInInterface,
-    local,
+    BinderRef, Decl, DeclAst, DeclNode, Header, Referent, Role, Shard, Site, Target, UnitInfo,
+    Written, local, site_group,
     surface::{
         self, ConstLit, Interned, LinkId, ModuleId, Name, Quantifier, Ref, SiteId, StrId, Symbol,
         TypeExpr,
@@ -33,7 +29,7 @@ use crate::{
     diag,
     resolvety::names_type_in,
     source::{File, Span},
-    typeck::types::{Database, DeclId, DeclKind, UnitId, UnitSpan},
+    typeck::types::{DeclId, DeclKind, Scope, UnitId, UnitSpan},
 };
 
 /// Something a unit's names refer to, as far as the unit can tell, shared by every
@@ -172,137 +168,6 @@ pub(crate) fn collect<'u>(unit: &'u Unit<'u>) -> Shard<'u> {
         values,
         nominations: None,
     }
-}
-
-/// Link the units' shards and facts, by [`UnitId`], into the tables, allocating
-/// every declaration in `db`, and resolve the type names that go through imports.
-/// The units are linked in `order`, which fixes the order of declarations and
-/// diagnostics. `nominations` nominates the types `strand`'s nominated placeholders
-/// stand for.
-pub(crate) fn link<'u>(
-    db: &mut Database,
-    units: Vec<(Shard<'u>, Option<&'u crate::typeck::typelib::Library<'u>>)>,
-    order: &[UnitId],
-    nominations: Nominations<&'u str>,
-) -> (Tables<'u>, Vec<UnitDiag>) {
-    let count = units.len();
-    let mut units: Vec<_> = units.into_iter().map(Some).collect();
-    let mut shards: Vec<Option<Shard<'u>>> = (0..count).map(|_| None).collect();
-    let mut facts: Vec<UnitFacts<'u>> =
-        (0..count).map(|_| UnitFacts::Own(Box::default())).collect();
-    let mut linked: Vec<Linked> = (0..count).map(|_| Linked::default()).collect();
-    let mut bases = Vec::with_capacity(count);
-    let mut next = Bases::local();
-    let mut leaks = Vec::new();
-    for &id in order {
-        let (mut shard, library) = units[id.index()].take().expect("each unit is linked once");
-        // A typelib leaves out private declarations, so only a unit with source can
-        // name one in its interface
-        if shard.info.source.is_some() {
-            let (kept, found) = shard.interface();
-            leaks.extend(found.iter().map(|leak| {
-                let report = PrivateInInterface::new(&shard, leak);
-                (id, Diag::new(report))
-            }));
-            linked[id.index()].kept = found.is_empty().then_some(kept);
-        }
-        Rebase {
-            unit: id,
-            decls: next.decls,
-            sites: next.sites,
-            links: next.links,
-        }
-        .shard(&mut shard);
-        bases.push(Bases { unit: id, ..next });
-        for _ in 0..shard.decls.len() {
-            db.allocate();
-        }
-        // The database declarations of a function's signatures other than the one
-        // its own ID holds follow the unit's declarations
-        let Linked {
-            sig_decls,
-            sig_owners,
-            ..
-        } = &mut linked[id.index()];
-        for (index, decl) in shard.decls.iter().enumerate() {
-            let decl_id = DeclId::from_index(next.decls + index);
-            let primary = decl.primary_sig().unwrap_or(0);
-            for sig in 0..decl.sig_count() {
-                let declaration = if sig == primary {
-                    decl_id
-                } else {
-                    sig_owners.push((decl_id, sig));
-                    db.allocate()
-                };
-                sig_decls.insert((decl_id, sig), declaration);
-            }
-        }
-        next.decls += shard.decls.len() + sig_owners.len();
-        next.sites += shard.sites.len();
-        next.links += shard.links.len();
-        shards[id.index()] = Some(shard);
-        if let Some(library) = library {
-            facts[id.index()] = UnitFacts::Lent(library);
-        }
-    }
-    let shards: Vec<Shard<'u>> = shards
-        .into_iter()
-        .map(|shard| shard.expect("every unit is linked"))
-        .collect();
-
-    let provided: FxHashMap<&str, UnitId> = shards
-        .iter()
-        .enumerate()
-        .filter_map(|(index, shard)| Some((shard.info.module?, UnitId::from_index(index))))
-        .collect();
-    let mut diags = Vec::new();
-    // A module a unit imports is reported at its import, whether or not anything
-    // names it
-    for (index, shard) in shards.iter().enumerate() {
-        let unit = UnitId::from_index(index);
-        let modules = &shard.modules;
-        let mut order: Vec<_> = (0..modules.len()).collect();
-        order.sort_by_key_dyn(&mut |&id| (modules[id].span, id));
-        let mut providers = vec![None; modules.len()];
-        for id in order {
-            let Module { name, span } = modules[id];
-            let name = &*shard.strings[name.index()];
-            providers[id] = provided.get(name).copied();
-            // A module only a typelib's types name, not imported, leaves them
-            // unknown, which the check's missing modules list
-            if providers[id].is_none() && span != diag::INVALID_SPAN {
-                let module = name.into();
-                diags.push((unit, Diag::new(MissingModule { span, module })));
-            }
-        }
-        linked[index].providers = providers;
-    }
-    let mut tables = Tables::new(shards, facts, linked, bases);
-    let mut fixup = Fixup {
-        tables: &tables,
-        memo: FxHashMap::default(),
-        stack: Vec::new(),
-        diags,
-    };
-    // Each unit's links are resolved in the order the units were linked
-    let referents: Vec<Vec<Referent>> = {
-        let mut referents = vec![Vec::new(); count];
-        for &id in order {
-            referents[id.index()] = (tables.shard(id).links.iter())
-                .map(|link| fixup.link(link))
-                .collect();
-        }
-        referents
-    };
-    let nominees = fixup.nominees(&provided, nominations);
-    let mut diags = fixup.diags;
-    diags.extend(leaks);
-    tables.nominees = nominees;
-    for (linked, referents) in tables.linked.iter_mut().zip(referents) {
-        linked.referents = referents;
-    }
-
-    (tables, diags)
 }
 
 /// A name a lexical scope binds
@@ -586,7 +451,9 @@ impl<'u> Walk<'_, 'u> {
             }
             ast::TypeExpr::Const { expr } => TypeExpr::Const {
                 span,
-                value: expr.fold(self.file).and_then(|value| self.const_lit(value)),
+                value: expr
+                    .fold(self.file)
+                    .and_then(|value| self.const_lit(&value)),
             },
             ast::TypeExpr::App { base, args, .. } => TypeExpr::App {
                 span,
@@ -690,13 +557,13 @@ impl<'u> Walk<'_, 'u> {
     }
 
     /// The literal a constant stands for as a type, if it can
-    fn const_lit(&mut self, value: Const) -> Option<ConstLit> {
+    fn const_lit(&mut self, value: &Const) -> Option<ConstLit> {
         Some(match value {
-            Const::Str(value) => ConstLit::Str(self.intern(value)),
-            Const::Int(value) => ConstLit::Int(value),
-            Const::Bool(value) => ConstLit::Bool(value),
+            Const::Str(value) => ConstLit::Str(self.intern(value.clone())),
+            Const::Int(value) => ConstLit::Int(*value),
+            Const::Bool(value) => ConstLit::Bool(*value),
             Const::Nil => ConstLit::Nil,
-            Const::Sym(span) => ConstLit::Sym(self.symbol(span)),
+            Const::Sym(span) => ConstLit::Sym(self.symbol(*span)),
             Const::Bin(_) | Const::F64(_) | Const::Error => return None,
         })
     }
@@ -1000,11 +867,7 @@ impl<'u> Walk<'_, 'u> {
     /// Record a site, resolving the names in its type.
     fn ty(&mut self, frame: &Frame<'_, 'u>, ty: &'u ast::TypeExpr, role: Role) -> SiteId {
         // The names are linked before the surface reads their links
-        let group = match role {
-            Role::Bound(binder) | Role::Default(binder) => Some((binder.decl, binder.sig)),
-            Role::Alias(decl) | Role::CaseBody(decl) | Role::CaseResult(decl) => Some((decl, 0)),
-            Role::Type | Role::Cast | Role::Rest | Role::Pattern => self.owner,
-        };
+        let group = site_group(role, self.owner);
         let outer = std::mem::replace(&mut self.group, group);
         self.names(frame, ty);
         self.group = outer;
@@ -1288,14 +1151,7 @@ impl<'u> Walk<'_, 'u> {
                 if let Some(default) = default {
                     self.default(frame, &default.expr);
                 }
-                let key = match key_const {
-                    Const::Str(value) => Some(ConstLit::Str(self.intern(value.as_str()))),
-                    Const::Int(value) => Some(ConstLit::Int(*value)),
-                    Const::Bool(value) => Some(ConstLit::Bool(*value)),
-                    Const::Nil => Some(ConstLit::Nil),
-                    Const::Sym(span) => Some(ConstLit::Sym(self.symbol(*span))),
-                    Const::Bin(_) | Const::F64(_) | Const::Error => None,
-                };
+                let key = self.const_lit(key_const);
                 surface::Param {
                     kind: ParamKind::ConstKey { key },
                     name: self.bind(frame, bind),
@@ -1652,7 +1508,7 @@ impl<'u> Walk<'_, 'u> {
                 ClassMember::Method(method) => {
                     let (id, sig) = sigs[&method.name_span];
                     let mut decorators = Vec::new();
-                    let mut scope = surface::MemberScope::Instance;
+                    let mut scope = Scope::Instance;
                     for decorator in &method.decorators {
                         self.expr(&group, &decorator.expr);
                         // `class` and `static` say the method's namespace, by syntax
@@ -1720,9 +1576,9 @@ impl<'u> Walk<'_, 'u> {
                         annot,
                         public: field.pub_span.is_some(),
                         scope: match field.scope {
-                            ast::MemberScope::Instance => surface::MemberScope::Instance,
-                            ast::MemberScope::Class => surface::MemberScope::Class,
-                            ast::MemberScope::Static => surface::MemberScope::Static,
+                            ast::MemberScope::Instance => Scope::Instance,
+                            ast::MemberScope::Class => Scope::Class,
+                            ast::MemberScope::Static => Scope::Static,
                         },
                     }));
                 }
@@ -2104,163 +1960,6 @@ fn pattern_names(pattern: &Pattern, f: &mut impl FnMut(&Ident, Option<&Annot>)) 
     }
 }
 
-/// Resolution of names that go through an import, once every unit is collected
-struct Fixup<'a, 'u> {
-    /// The tables, whose links are not yet resolved
-    tables: &'a Tables<'u>,
-    memo: FxHashMap<(UnitId, &'a str), Referent>,
-    /// The exports being resolved, outermost first
-    stack: Vec<(UnitId, &'a str)>,
-    diags: Vec<UnitDiag>,
-}
-
-impl<'a, 'u> Fixup<'a, 'u> {
-    /// Resolve each nominee as if its placeholder imported it. A placeholder that
-    /// isn't an opaque alias is diagnosed when designated, and one with no nominee
-    /// stays dynamic.
-    fn nominees(
-        &mut self,
-        provided: &FxHashMap<&str, UnitId>,
-        nominations: Nominations<&'a str>,
-    ) -> FxHashMap<&'static str, Referent> {
-        let mut nominees = FxHashMap::default();
-        let Some(&strand) = provided.get("strand") else {
-            return nominees;
-        };
-        let recorded = (self.tables.shards.iter()).any(|shard| shard.nominations.is_some());
-        let nominated = PLACEHOLDERS.into_iter().zip(nominations);
-        for (placeholder, (module, item)) in
-            nominated.filter_map(|(placeholder, nominee)| Some((placeholder, nominee?)))
-        {
-            if let Some(&Export {
-                span,
-                target: Target::Local(Referent::Decl(decl)),
-                ..
-            }) = self.tables.export(strand, placeholder)
-                && self.tables.decl(decl).kind == DeclKind::OpaqueAlias
-            {
-                match provided.get(module) {
-                    Some(&unit) => {
-                        let site = UnitSpan { unit: strand, span };
-                        let nominee = self.export(unit, item, site);
-                        nominees.insert(placeholder, nominee);
-                    }
-                    // A nominee whose module isn't checked leaves its placeholder
-                    // dynamic; no unit imports it. A typelib's facts assume it.
-                    None if recorded => {
-                        let module = module.into();
-                        let missing = MissingModule { span, module };
-                        self.diags.push((strand, Diag::new(missing)));
-                    }
-                    None => {}
-                }
-            }
-        }
-        nominees
-    }
-
-    fn diag(&mut self, unit: UnitId, info: impl super::Report + Send + 'static) {
-        self.diags.push((unit, Diag::new(info)));
-    }
-
-    fn module_name(&self, unit: UnitId) -> &'u str {
-        self.tables.info(unit).module.expect("only modules export")
-    }
-
-    fn str(&self, unit: UnitId, id: StrId) -> &'a str {
-        self.tables.str(unit, id)
-    }
-
-    fn link(&mut self, link: &Link) -> Referent {
-        let base = self.target(link.unit, link.base, link.span);
-        let Some(item) = link.item else {
-            return base;
-        };
-        match base {
-            Referent::Module(unit) => {
-                let site = self.site(link.unit, link.base, link.span);
-                self.export(unit, self.str(link.unit, item), site)
-            }
-            // Only a module has items, which resolving the name has warned about,
-            // and a missing module is reported with its unit's module table
-            _ => Referent::Error,
-        }
-    }
-
-    /// Where a target of `unit`, named at `span`, is reported as unresolved: at
-    /// `span`, or in a unit without source, which keeps no reference's span, at the
-    /// import of the module the target goes through.
-    fn site(&self, unit: UnitId, target: Target, span: diag::Span) -> UnitSpan {
-        let span = match target {
-            Target::Import { module, .. } | Target::Module(module)
-                if self.tables.info(unit).source.is_none() =>
-            {
-                self.tables.shard(unit).modules[module.index()].span
-            }
-            _ => span,
-        };
-        UnitSpan { unit, span }
-    }
-
-    /// Resolve a target of `unit`, named at `span`. A module no unit provides is
-    /// reported with the unit's module table.
-    fn target(&mut self, unit: UnitId, target: Target, span: diag::Span) -> Referent {
-        match target {
-            Target::Local(referent) => referent,
-            Target::Module(module) => match self.tables.provider(unit, module) {
-                Some(found) => Referent::Module(found),
-                None => Referent::Error,
-            },
-            Target::Import { module, item } => match self.tables.provider(unit, module) {
-                Some(found) => {
-                    let site = self.site(unit, target, span);
-                    self.export(found, self.str(unit, item), site)
-                }
-                None => Referent::Error,
-            },
-        }
-    }
-
-    /// Resolve the export `item` of `unit`, imported at `site`.
-    fn export(&mut self, unit: UnitId, item: &'a str, site: UnitSpan) -> Referent {
-        if let Some(&referent) = self.memo.get(&(unit, item)) {
-            return referent;
-        }
-        if let Some(start) = self.stack.iter().position(|&key| key == (unit, item)) {
-            let chain = self.stack[start..]
-                .iter()
-                .map(|&(unit, item)| format!("`{}.{item}`", self.module_name(unit)))
-                .collect::<Vec<_>>()
-                .join(", ");
-            self.diag(
-                site.unit,
-                ImportCycle {
-                    span: site.span,
-                    chain,
-                },
-            );
-            return Referent::Error;
-        }
-        let Some(&Export { span, target, .. }) = self.tables.export(unit, item) else {
-            let module = self.module_name(unit).into();
-            self.diag(
-                site.unit,
-                MissingExport {
-                    span: site.span,
-                    module,
-                    item: item.into(),
-                },
-            );
-            return Referent::Error;
-        };
-        self.stack.push((unit, item));
-        let referent = self.target(unit, target, span);
-        self.stack.pop();
-        self.memo.insert((unit, item), referent);
-        referent
-    }
-}
-
 /// The body of a construct that opens a scope, whether statements or the elements of
 /// a literal
 trait Body {
@@ -2368,24 +2067,21 @@ fn path(mut expr: &Expr) -> Option<(&Ident, Vec<Span>)> {
 }
 
 /// The namespace a method's `class` or `static` decorator gives, by syntax
-fn decorator_namespace(
-    file: &File<'_>,
-    decorator: &ast::Decorator,
-) -> Option<surface::MemberScope> {
+fn decorator_namespace(file: &File<'_>, decorator: &ast::Decorator) -> Option<Scope> {
     let Expr::Ident(ident) = &decorator.expr else {
         return None;
     };
     match file.str(ident.span) {
-        "class" => Some(surface::MemberScope::Class),
-        "static" => Some(surface::MemberScope::Static),
+        "class" => Some(Scope::Class),
+        "static" => Some(Scope::Static),
         _ => None,
     }
 }
 
 /// The namespace a method's decorators give it, by syntax
-fn namespace(file: &File<'_>, method: &Method) -> surface::MemberScope {
+fn namespace(file: &File<'_>, method: &Method) -> Scope {
     (method.decorators.iter())
         .rev()
         .find_map(|decorator| decorator_namespace(file, decorator))
-        .unwrap_or(surface::MemberScope::Instance)
+        .unwrap_or(Scope::Instance)
 }

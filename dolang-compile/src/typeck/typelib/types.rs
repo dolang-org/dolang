@@ -9,8 +9,8 @@
 //! that doesn't resolve, resolves to a declaration of another kind, or is applied
 //! to arguments it no longer takes, reads as unknown.
 //!
-//! A table holds its own strings, by its own IDs. Writing it into a typelib, and
-//! reading it from one, renumbers them to and from the typelib's string table.
+//! Encoding writes type strings directly into the typelib's string table. A
+//! table read from a typelib keeps only the strings it names, by its own IDs.
 
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -47,6 +47,29 @@ impl Form {
     }
 }
 
+/// Strings, numbered as first met
+#[derive(Default)]
+pub(super) struct Strings {
+    ids: FxHashMap<String, u32>,
+    strings: Vec<String>,
+}
+
+impl Strings {
+    pub(super) fn text(&mut self, text: &str) -> u32 {
+        if let Some(&id) = self.ids.get(text) {
+            return id;
+        }
+        let id = u32::try_from(self.strings.len()).expect("a typelib's IDs fit in a u32");
+        self.strings.push(text.to_owned());
+        self.ids.insert(text.to_owned(), id);
+        id
+    }
+
+    pub(super) fn finish(self) -> Vec<String> {
+        self.strings
+    }
+}
+
 /// Type nodes, each after its children, and the strings they name. A table read
 /// from a typelib also holds what [`Table::read`] concluded of each node.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -54,14 +77,14 @@ pub(crate) struct Table {
     pub(super) types: Vec<Ty>,
     pub(super) strings: Vec<Box<str>>,
     /// Each node's kind
-    kinds: Vec<WireKind>,
+    kinds: Vec<Kind>,
     /// The binder references each node leaves free
     free: Vec<Box<[Free]>>,
 }
 
 /// A binder reference a node leaves free: its depth, counted from the node, its
 /// slot, and its kind
-type Free = (u16, u16, WireKind);
+type Free = (u16, u16, Kind);
 
 /// How [`Table::intern`] finds what the table names
 pub(crate) trait Resolve {
@@ -91,7 +114,7 @@ pub(crate) struct Stale<'t> {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(super) enum Ty {
     Top,
-    Unknown(WireKind),
+    Unknown(Kind),
     Literal(Lit),
     Fresh(Lit),
     Decl(DeclRef),
@@ -99,12 +122,12 @@ pub(super) enum Ty {
     Bound {
         depth: u16,
         slot: u16,
-        kind: WireKind,
+        kind: Kind,
     },
     Apply {
         base: u32,
         args: Vec<Arg>,
-        kind: WireKind,
+        kind: Kind,
     },
     Union(Vec<Member>),
     Function {
@@ -132,7 +155,7 @@ pub(super) enum Ty {
         function: Option<DeclRef>,
     },
     /// An erased argument, last so earlier nodes keep their tags
-    Star(WireKind),
+    Star(Kind),
     Repeat {
         item: u32,
         count: u32,
@@ -155,13 +178,7 @@ pub(super) struct Named {
     pub(super) module: u32,
     pub(super) item: u32,
     pub(super) kind: WireDeclKind,
-    pub(super) result: WireKind,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-pub(super) enum WireKind {
-    Type,
-    Schema,
+    pub(super) result: Kind,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -205,15 +222,8 @@ pub(super) enum Member {
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(super) struct Item {
-    multiplicity: WireMultiplicity,
+    multiplicity: Multiplicity,
     element: Elem,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(super) enum WireMultiplicity {
-    Required,
-    Optional,
-    Repeated,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -233,42 +243,24 @@ pub(super) enum Elem {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(super) struct WireBinder {
-    pub(super) kind: WireKind,
+    pub(super) kind: Kind,
     pub(super) binding: WireBinding,
     pub(super) bound: Option<u32>,
     pub(super) default: Option<u32>,
-    pub(super) variance: WireVariance,
+    pub(super) variance: Variance,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(super) enum WireBinding {
     Pos,
     Key(u32),
-    Rest(WireRest),
+    Rest(Rest),
     Implicit,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(super) enum WireRest {
-    All,
-    Pos,
-    Key,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub(super) enum WireVariance {
-    Invariant,
-    Covariant,
-    Contravariant,
-}
-
 impl Ty {
-    /// The same node, each string mapped by `f`
-    pub(super) fn map_strings<E>(
-        &self,
-        mut f: impl FnMut(u32) -> Result<u32, E>,
-    ) -> Result<Self, E> {
-        let mut node = self.clone();
+    /// Remap each string ID in place with `f`
+    fn remap_strings<E>(&mut self, mut f: impl FnMut(u32) -> Result<u32, E>) -> Result<(), E> {
         let named = |decl: &mut DeclRef, f: &mut dyn FnMut(u32) -> Result<u32, E>| {
             if let DeclRef::Named(named) = decl {
                 named.module = f(named.module)?;
@@ -276,7 +268,7 @@ impl Ty {
             }
             Ok(())
         };
-        match &mut node {
+        match self {
             Ty::Literal(Lit::Str(text) | Lit::Sym(text))
             | Ty::Fresh(Lit::Str(text) | Lit::Sym(text)) => *text = f(*text)?,
             Ty::Decl(decl) | Ty::Meta(decl) | Ty::Impl(decl) => named(decl, &mut f)?,
@@ -300,7 +292,7 @@ impl Ty {
             }
             _ => {}
         }
-        Ok(node)
+        Ok(())
     }
 
     /// Visit each child node
@@ -404,20 +396,20 @@ impl Table {
     pub(super) fn read<S: AsRef<str>>(
         types: Vec<Ty>,
         strings: &[S],
-        locals: &[(WireDeclKind, WireKind)],
+        locals: &[(WireDeclKind, Kind)],
     ) -> Result<Self, &'static str> {
         let mut table = Table::default();
         let mut ids: FxHashMap<u32, u32> = FxHashMap::default();
-        for (index, ty) in types.iter().enumerate() {
+        for (index, mut ty) in types.into_iter().enumerate() {
             let mut ordered = true;
             ty.children(|child| ordered &= (child as usize) < index);
             if !ordered {
                 return Err("a type node is before its children");
             }
-            let (kind, free) = table.check(ty, locals)?;
+            let (kind, free) = table.check(&ty, locals)?;
             table.kinds.push(kind);
             table.free.push(free);
-            let node = ty.map_strings(|id| {
+            ty.remap_strings(|id| {
                 let text = strings
                     .get(id as usize)
                     .ok_or("a string ID is out of range")?;
@@ -428,7 +420,7 @@ impl Table {
                 }
                 Ok(local)
             })?;
-            table.types.push(node);
+            table.types.push(ty);
         }
         Ok(table)
     }
@@ -440,7 +432,7 @@ impl Table {
 
     /// The kind of a node of a table read from a typelib
     pub(super) fn kind(&self, node: u32) -> Kind {
-        unkind(self.kinds[node as usize])
+        self.kinds[node as usize]
     }
 
     /// The binders of a node, if it is a quantified type: the group its body is
@@ -455,9 +447,9 @@ impl Table {
     /// Whether a node of a table read from a typelib refers to no binder but those
     /// of `group`, the group it is interpreted in, each of its kind
     pub(super) fn closed_under(&self, node: u32, group: &[Kind]) -> bool {
-        self.free[node as usize].iter().all(|&(depth, slot, of)| {
-            depth == 0 && group.get(usize::from(slot)) == Some(&unkind(of))
-        })
+        self.free[node as usize]
+            .iter()
+            .all(|&(depth, slot, of)| depth == 0 && group.get(usize::from(slot)) == Some(&of))
     }
 
     /// A node's kind and the binder references it leaves free, given its
@@ -466,8 +458,8 @@ impl Table {
     fn check(
         &self,
         ty: &Ty,
-        locals: &[(WireDeclKind, WireKind)],
-    ) -> Result<(WireKind, Box<[Free]>), &'static str> {
+        locals: &[(WireDeclKind, Kind)],
+    ) -> Result<(Kind, Box<[Free]>), &'static str> {
         let of = |decl: &DeclRef| match *decl {
             DeclRef::Local(index) => locals
                 .get(index as usize)
@@ -479,13 +471,13 @@ impl Table {
         let take = |free: &mut Vec<Free>, child: u32| {
             free.extend_from_slice(&self.free[child as usize]);
         };
-        let expect = |child: u32, kind: WireKind| match self.kinds[child as usize] == kind {
+        let expect = |child: u32, kind: Kind| match self.kinds[child as usize] == kind {
             true => Ok(()),
             false => Err("a type node is of the wrong kind"),
         };
         // Discharge the references to the innermost group of `inner` against its
         // binders' kinds, and count the rest from outside it
-        let bind = |free: &mut Vec<Free>, inner: Vec<Free>, group: &[WireKind]| {
+        let bind = |free: &mut Vec<Free>, inner: Vec<Free>, group: &[Kind]| {
             for (depth, slot, kind) in inner {
                 match depth.checked_sub(1) {
                     Some(depth) => free.push((depth, slot, kind)),
@@ -496,11 +488,11 @@ impl Table {
             Ok(())
         };
         let kind = match ty {
-            Ty::Top | Ty::Literal(_) | Ty::Fresh(_) => WireKind::Type,
+            Ty::Top | Ty::Literal(_) | Ty::Fresh(_) => Kind::Type,
             &Ty::Unknown(kind) | &Ty::Star(kind) => kind,
             Ty::Decl(decl) => of(decl)?.1,
             Ty::Meta(decl) | Ty::Impl(decl) => match of(decl)?.0 {
-                WireDeclKind::Class | WireDeclKind::Protocol => WireKind::Type,
+                WireDeclKind::Class | WireDeclKind::Protocol => Kind::Type,
                 _ => return Err("a class object is of what is not a class"),
             },
             &Ty::Bound { depth, slot, kind } => {
@@ -519,7 +511,7 @@ impl Table {
                 for arg in args {
                     let (Arg::Pos(ty) | Arg::Key(_, ty) | Arg::Expand(ty)) = *arg;
                     if let Arg::Expand(_) = arg {
-                        expect(ty, WireKind::Schema)?;
+                        expect(ty, Kind::Schema)?;
                     }
                     take(&mut free, ty);
                 }
@@ -528,23 +520,23 @@ impl Table {
             Ty::Union(members) => {
                 for member in members {
                     match *member {
-                        Member::Type(ty) => expect(ty, WireKind::Type)?,
+                        Member::Type(ty) => expect(ty, Kind::Type)?,
                         Member::Expand(ty)
                         | Member::Keys(ty)
                         | Member::IndexKeys(ty)
                         | Member::Values(ty)
                         | Member::Entries(ty)
-                        | Member::PushItem(ty) => expect(ty, WireKind::Schema)?,
+                        | Member::PushItem(ty) => expect(ty, Kind::Schema)?,
                         Member::IndexItem(ty, key)
                         | Member::AssignItem(ty, key)
                         | Member::InsertItem(ty, key) => {
-                            expect(ty, WireKind::Schema)?;
-                            expect(key, WireKind::Type)?;
+                            expect(ty, Kind::Schema)?;
+                            expect(key, Kind::Type)?;
                         }
                     }
                 }
                 ty.children(|child| take(&mut free, child));
-                WireKind::Type
+                Kind::Type
             }
             Ty::Function {
                 params,
@@ -552,27 +544,27 @@ impl Table {
                 input,
                 output,
             } => {
-                expect(*params, WireKind::Schema)?;
+                expect(*params, Kind::Schema)?;
                 for ty in [Some(*result), *input, *output].into_iter().flatten() {
-                    expect(ty, WireKind::Type)?;
+                    expect(ty, Kind::Type)?;
                 }
                 ty.children(|child| take(&mut free, child));
-                WireKind::Type
+                Kind::Type
             }
             Ty::Schema(items) => {
                 for item in items {
                     match &item.element {
                         &Elem::Pos(ty) => {
-                            expect(ty, WireKind::Type)?;
+                            expect(ty, Kind::Type)?;
                             take(&mut free, ty);
                         }
                         &Elem::Include(ty) => {
-                            expect(ty, WireKind::Schema)?;
+                            expect(ty, Kind::Schema)?;
                             take(&mut free, ty);
                         }
                         &Elem::Keyed { key, value } => {
-                            expect(key, WireKind::Type)?;
-                            expect(value, WireKind::Type)?;
+                            expect(key, Kind::Type)?;
+                            expect(value, Kind::Type)?;
                             take(&mut free, key);
                             take(&mut free, value);
                         }
@@ -583,24 +575,24 @@ impl Table {
                             if packs.len() > usize::from(u16::MAX) + 1 {
                                 return Err("a mapping is over too many packs");
                             }
-                            if item.multiplicity != WireMultiplicity::Required {
+                            if item.multiplicity != Multiplicity::Required {
                                 return Err("a mapping is not required");
                             }
                             for &pack in packs {
-                                expect(pack, WireKind::Schema)?;
+                                expect(pack, Kind::Schema)?;
                                 take(&mut free, pack);
                             }
                             // The key and value are under a group of the packs' items
                             let mut inner = Vec::new();
                             for &ty in key.iter().chain([value]) {
-                                expect(ty, WireKind::Type)?;
+                                expect(ty, Kind::Type)?;
                                 take(&mut inner, ty);
                             }
-                            bind(&mut free, inner, &vec![WireKind::Type; packs.len()])?;
+                            bind(&mut free, inner, &vec![Kind::Type; packs.len()])?;
                         }
                     }
                 }
-                WireKind::Schema
+                Kind::Schema
             }
             Ty::Quantified { binders, body } => {
                 if binders.len() > usize::from(u16::MAX) + 1 {
@@ -609,7 +601,7 @@ impl Table {
                 let mut inner = Vec::new();
                 for binder in binders {
                     if let WireBinding::Rest(_) = binder.binding
-                        && binder.kind != WireKind::Schema
+                        && binder.kind != Kind::Schema
                     {
                         return Err("a rest binder is not a schema");
                     }
@@ -630,23 +622,23 @@ impl Table {
                 self.kinds[*body as usize]
             }
             Ty::Restricted { schema, deletable } => {
-                expect(*schema, WireKind::Schema)?;
+                expect(*schema, Kind::Schema)?;
                 if let Some(key) = deletable {
-                    expect(*key, WireKind::Type)?;
+                    expect(*key, Kind::Type)?;
                 }
                 ty.children(|child| take(&mut free, child));
-                WireKind::Schema
+                Kind::Schema
             }
             Ty::Fields { target, .. } => {
-                expect(*target, WireKind::Type)?;
+                expect(*target, Kind::Type)?;
                 take(&mut free, *target);
-                WireKind::Schema
+                Kind::Schema
             }
             Ty::Repeat { item, count } => {
-                expect(*item, WireKind::Type)?;
-                expect(*count, WireKind::Type)?;
+                expect(*item, Kind::Type)?;
+                expect(*count, Kind::Type)?;
                 ty.children(|child| take(&mut free, child));
-                WireKind::Schema
+                Kind::Schema
             }
             Ty::Overloaded {
                 overloads,
@@ -661,10 +653,10 @@ impl Table {
                     return Err("an overload set is of what is not a function");
                 }
                 for &ty in overloads {
-                    expect(ty, WireKind::Type)?;
+                    expect(ty, Kind::Type)?;
                 }
                 ty.children(|child| take(&mut free, child));
-                WireKind::Type
+                Kind::Type
             }
         };
         free.sort_unstable();
@@ -693,7 +685,7 @@ impl Table {
                 let decl = resolve.decl(module, item);
                 let fits = decl.filter(|&decl| {
                     let (decl_of, result) = resolve.source(decl);
-                    decl_kind(decl_of) == Some(named.kind) && kind(result) == named.result
+                    decl_kind(decl_of) == Some(named.kind) && result == named.result
                 });
                 if fits.is_none() {
                     stale.push(Stale {
@@ -743,8 +735,8 @@ impl Table {
             let mut decl_id = None;
             let ty = match node {
                 Ty::Top => Type::Top,
-                Ty::Unknown(of) => Type::Unknown(unkind(*of)),
-                Ty::Star(of) => Type::Star(unkind(*of)),
+                Ty::Unknown(of) => Type::Unknown(*of),
+                Ty::Star(of) => Type::Star(*of),
                 Ty::Literal(lit) => Type::Literal(unliteral(db, lit, text)),
                 Ty::Fresh(lit) => Type::Fresh(unliteral(db, lit, text)),
                 Ty::Decl(decl) => {
@@ -770,10 +762,10 @@ impl Table {
                 }
                 &Ty::Bound { depth, slot, kind } => Type::Bound {
                     reference: BoundRef { depth, slot },
-                    kind: unkind(kind),
+                    kind,
                 },
                 Ty::Apply { base, args, kind } if !fits(*base, args, &resolved, &mut stale) => {
-                    Type::Unknown(unkind(*kind))
+                    Type::Unknown(*kind)
                 }
                 Ty::Apply { base, args, kind } => Type::Apply {
                     base: at(*base),
@@ -786,7 +778,7 @@ impl Table {
                             Arg::Expand(ty) => Argument::Expand(at(ty)),
                         })
                         .collect(),
-                    kind: unkind(*kind),
+                    kind: *kind,
                 },
                 Ty::Union(members) => Type::Union(
                     (members.iter())
@@ -818,7 +810,7 @@ impl Table {
                 Ty::Schema(items) => Type::Schema(
                     (items.iter())
                         .map(|item| SchemaItem {
-                            multiplicity: unmultiplicity(item.multiplicity),
+                            multiplicity: item.multiplicity,
                             element: match item.element {
                                 Elem::Pos(ty) => Element::Positional(at(ty)),
                                 Elem::Keyed { key, value } => Element::Keyed {
@@ -842,26 +834,18 @@ impl Table {
                 Ty::Quantified { binders, body } => Type::Quantified {
                     binders: (binders.iter())
                         .map(|binder| Binder {
-                            kind: unkind(binder.kind),
+                            kind: binder.kind,
                             binding: match binder.binding {
                                 WireBinding::Pos => Binding::Positional,
                                 WireBinding::Key(name) => {
                                     Binding::Keyword(db.intern_symbol(text(name)))
                                 }
-                                WireBinding::Rest(rest) => Binding::Rest(match rest {
-                                    WireRest::All => Rest::All,
-                                    WireRest::Pos => Rest::Positional,
-                                    WireRest::Key => Rest::Keyed,
-                                }),
+                                WireBinding::Rest(rest) => Binding::Rest(rest),
                                 WireBinding::Implicit => Binding::Implicit,
                             },
                             bound: binder.bound.map(at),
                             default: binder.default.map(at),
-                            variance: match binder.variance {
-                                WireVariance::Invariant => Variance::Invariant,
-                                WireVariance::Covariant => Variance::Covariant,
-                                WireVariance::Contravariant => Variance::Contravariant,
-                            },
+                            variance: binder.variance,
                         })
                         .collect(),
                     body: at(*body),
@@ -904,17 +888,18 @@ impl Table {
     }
 }
 
-/// Writes types of a database into a table. A declaration is named by its index if
-/// `locals` gives it one, as one of the typelib's own, and otherwise as `names`
-/// gives it, by its module and the name the module exports it by.
+/// Writes types of a database into a typelib's string table and a list of
+/// nodes. A declaration is named by its index if `locals` gives it one, as one
+/// of the typelib's own, and otherwise as `names` gives it, by its module and
+/// the name the module exports it by.
 pub(super) struct Encode<'a> {
     db: &'a Database,
     names: &'a FxHashMap<DeclId, (&'a str, &'a str)>,
     locals: &'a FxHashMap<DeclId, u32>,
-    table: Table,
+    strings: &'a mut Strings,
+    types: Vec<Ty>,
     memo: FxHashMap<TypeId, u32>,
     nodes: FxHashMap<Ty, u32>,
-    texts: FxHashMap<Box<str>, u32>,
 }
 
 impl<'a> Encode<'a> {
@@ -922,20 +907,32 @@ impl<'a> Encode<'a> {
         db: &'a Database,
         names: &'a FxHashMap<DeclId, (&'a str, &'a str)>,
         locals: &'a FxHashMap<DeclId, u32>,
+        strings: &'a mut Strings,
     ) -> Self {
         Self {
             db,
             names,
             locals,
-            table: Table::default(),
+            strings,
+            types: Vec::new(),
             memo: FxHashMap::default(),
             nodes: FxHashMap::default(),
-            texts: FxHashMap::default(),
         }
     }
 
-    pub(super) fn finish(self) -> Table {
-        self.table
+    pub(super) fn finish(self) -> Vec<Ty> {
+        self.types
+    }
+
+    pub(super) fn text(&mut self, text: &str) -> u32 {
+        self.strings.text(text)
+    }
+
+    fn opt_ty(&mut self, ty: Option<TypeId>) -> Option<Option<u32>> {
+        match ty {
+            Some(ty) => Some(Some(self.ty(ty)?)),
+            None => Some(None),
+        }
     }
 
     /// The node of a type, if it is one a typelib can write: it has no rigid or
@@ -948,8 +945,8 @@ impl<'a> Encode<'a> {
         let db = self.db;
         let node = match db.ty(ty) {
             Type::Top => Ty::Top,
-            Type::Unknown(of) => Ty::Unknown(kind(*of)),
-            Type::Star(of) => Ty::Star(kind(*of)),
+            Type::Unknown(of) => Ty::Unknown(*of),
+            Type::Star(of) => Ty::Star(*of),
             Type::Rigid { .. } => return None,
             Type::Literal(lit) => Ty::Literal(self.literal(lit)),
             Type::Fresh(lit) => Ty::Fresh(self.literal(lit)),
@@ -979,7 +976,7 @@ impl<'a> Encode<'a> {
             } => Ty::Bound {
                 depth: reference.depth,
                 slot: reference.slot,
-                kind: kind(of),
+                kind: of,
             },
             Type::Apply {
                 base,
@@ -998,7 +995,7 @@ impl<'a> Encode<'a> {
                         })
                     })
                     .collect::<Option<_>>()?,
-                kind: kind(*of),
+                kind: *of,
             },
             Type::Union(members) => Ty::Union(
                 (members.iter())
@@ -1027,22 +1024,14 @@ impl<'a> Encode<'a> {
             Type::Function(func) => Ty::Function {
                 params: self.ty(func.params)?,
                 result: self.ty(func.result)?,
-                input: func
-                    .input
-                    .map(|ty| self.ty(ty).ok_or(()))
-                    .transpose()
-                    .ok()?,
-                output: func
-                    .output
-                    .map(|ty| self.ty(ty).ok_or(()))
-                    .transpose()
-                    .ok()?,
+                input: self.opt_ty(func.input)?,
+                output: self.opt_ty(func.output)?,
             },
             Type::Schema(items) => Ty::Schema(
                 (items.iter())
                     .map(|item| {
                         Some(Item {
-                            multiplicity: multiplicity(item.multiplicity),
+                            multiplicity: item.multiplicity,
                             element: match item.element {
                                 Element::Positional(ty) => Elem::Pos(self.ty(ty)?),
                                 Element::Keyed { key, value } => Elem::Keyed {
@@ -1054,11 +1043,7 @@ impl<'a> Encode<'a> {
                                     packs: (mapping.packs.iter())
                                         .map(|&ty| self.ty(ty))
                                         .collect::<Option<_>>()?,
-                                    key: mapping
-                                        .key
-                                        .map(|ty| self.ty(ty).ok_or(()))
-                                        .transpose()
-                                        .ok()?,
+                                    key: self.opt_ty(mapping.key)?,
                                     value: self.ty(mapping.value)?,
                                 },
                             },
@@ -1070,34 +1055,18 @@ impl<'a> Encode<'a> {
                 binders: (binders.iter())
                     .map(|binder| {
                         Some(WireBinder {
-                            kind: kind(binder.kind),
+                            kind: binder.kind,
                             binding: match binder.binding {
                                 Binding::Positional => WireBinding::Pos,
                                 Binding::Keyword(name) => {
                                     WireBinding::Key(self.text(db.symbol(name)))
                                 }
-                                Binding::Rest(rest) => WireBinding::Rest(match rest {
-                                    Rest::All => WireRest::All,
-                                    Rest::Positional => WireRest::Pos,
-                                    Rest::Keyed => WireRest::Key,
-                                }),
+                                Binding::Rest(rest) => WireBinding::Rest(rest),
                                 Binding::Implicit => WireBinding::Implicit,
                             },
-                            bound: binder
-                                .bound
-                                .map(|ty| self.ty(ty).ok_or(()))
-                                .transpose()
-                                .ok()?,
-                            default: binder
-                                .default
-                                .map(|ty| self.ty(ty).ok_or(()))
-                                .transpose()
-                                .ok()?,
-                            variance: match binder.variance {
-                                Variance::Invariant => WireVariance::Invariant,
-                                Variance::Covariant => WireVariance::Covariant,
-                                Variance::Contravariant => WireVariance::Contravariant,
-                            },
+                            bound: self.opt_ty(binder.bound)?,
+                            default: self.opt_ty(binder.default)?,
+                            variance: binder.variance,
                         })
                     })
                     .collect::<Option<_>>()?,
@@ -1108,11 +1077,7 @@ impl<'a> Encode<'a> {
                 restriction,
             } => Ty::Restricted {
                 schema: self.ty(*schema)?,
-                deletable: restriction
-                    .key()
-                    .map(|key| self.ty(key).ok_or(()))
-                    .transpose()
-                    .ok()?,
+                deletable: self.opt_ty(restriction.key())?,
             },
             Type::Fields { target, access } => Ty::Fields {
                 target: self.ty(*target)?,
@@ -1132,10 +1097,10 @@ impl<'a> Encode<'a> {
                 function: function.and_then(|function| self.decl(function)),
             },
         };
-        let next = self.table.types.len() as u32;
+        let next = self.types.len() as u32;
         let id = *self.nodes.entry(node.clone()).or_insert(next);
         if id == next {
-            self.table.types.push(node);
+            self.types.push(node);
         }
         self.memo.insert(ty, id);
         Some(id)
@@ -1152,7 +1117,7 @@ impl<'a> Encode<'a> {
             module: self.text(module),
             item: self.text(item),
             kind: decl_kind(source.kind)?,
-            result: kind(source.result_kind),
+            result: source.result_kind,
         }))
     }
 
@@ -1164,30 +1129,6 @@ impl<'a> Encode<'a> {
             Literal::Str(text) => Lit::Str(self.text(text)),
             Literal::Sym(name) => Lit::Sym(self.text(self.db.symbol(*name))),
         }
-    }
-
-    fn text(&mut self, text: &str) -> u32 {
-        if let Some(&id) = self.texts.get(text) {
-            return id;
-        }
-        let id = self.table.strings.len() as u32;
-        self.table.strings.push(text.into());
-        self.texts.insert(text.into(), id);
-        id
-    }
-}
-
-pub(super) fn kind(kind: Kind) -> WireKind {
-    match kind {
-        Kind::Type => WireKind::Type,
-        Kind::Schema => WireKind::Schema,
-    }
-}
-
-pub(super) fn unkind(kind: WireKind) -> Kind {
-    match kind {
-        WireKind::Type => Kind::Type,
-        WireKind::Schema => Kind::Schema,
     }
 }
 
@@ -1203,30 +1144,15 @@ pub(super) fn decl_kind(kind: DeclKind) -> Option<WireDeclKind> {
     })
 }
 
-/// The declaration kind a written one is
-pub(super) fn undecl_kind(kind: WireDeclKind) -> DeclKind {
-    match kind {
-        WireDeclKind::Class => DeclKind::Class,
-        WireDeclKind::Protocol => DeclKind::Protocol,
-        WireDeclKind::OpaqueAlias => DeclKind::OpaqueAlias,
-        WireDeclKind::Alias => DeclKind::Alias,
-        WireDeclKind::Function => DeclKind::Function,
-    }
-}
-
-fn multiplicity(multiplicity: Multiplicity) -> WireMultiplicity {
-    match multiplicity {
-        Multiplicity::Required => WireMultiplicity::Required,
-        Multiplicity::Optional => WireMultiplicity::Optional,
-        Multiplicity::Repeated => WireMultiplicity::Repeated,
-    }
-}
-
-fn unmultiplicity(multiplicity: WireMultiplicity) -> Multiplicity {
-    match multiplicity {
-        WireMultiplicity::Required => Multiplicity::Required,
-        WireMultiplicity::Optional => Multiplicity::Optional,
-        WireMultiplicity::Repeated => Multiplicity::Repeated,
+impl From<WireDeclKind> for DeclKind {
+    fn from(kind: WireDeclKind) -> Self {
+        match kind {
+            WireDeclKind::Class => DeclKind::Class,
+            WireDeclKind::Protocol => DeclKind::Protocol,
+            WireDeclKind::OpaqueAlias => DeclKind::OpaqueAlias,
+            WireDeclKind::Alias => DeclKind::Alias,
+            WireDeclKind::Function => DeclKind::Function,
+        }
     }
 }
 
@@ -1270,29 +1196,29 @@ mod tests {
         Table::read::<&str>(types, &[], &[])
     }
 
-    fn binder(kind: WireKind, binding: WireBinding) -> WireBinder {
+    fn binder(kind: Kind, binding: WireBinding) -> WireBinder {
         WireBinder {
             kind,
             binding,
             bound: None,
             default: None,
-            variance: WireVariance::Invariant,
+            variance: Variance::Invariant,
         }
     }
 
-    fn bound(depth: u16, slot: u16, kind: WireKind) -> Ty {
+    fn bound(depth: u16, slot: u16, kind: Kind) -> Ty {
         Ty::Bound { depth, slot, kind }
     }
 
-    fn item(multiplicity: WireMultiplicity, element: Elem) -> Item {
+    fn item(multiplicity: Multiplicity, element: Elem) -> Item {
         Item {
             multiplicity,
             element,
         }
     }
 
-    const T: WireKind = WireKind::Type;
-    const S: WireKind = WireKind::Schema;
+    const T: Kind = Kind::Type;
+    const S: Kind = Kind::Schema;
 
     #[test]
     fn kinds_are_checked() {
@@ -1309,9 +1235,9 @@ mod tests {
         let union = Ty::Union(vec![Member::Type(0)]);
         assert_eq!(read(vec![Ty::Schema(Vec::new()), union]).map(drop), wrong);
         // A positional item is a type, and an inclusion a schema
-        let pos = Ty::Schema(vec![item(WireMultiplicity::Required, Elem::Pos(0))]);
+        let pos = Ty::Schema(vec![item(Multiplicity::Required, Elem::Pos(0))]);
         assert_eq!(read(vec![Ty::Schema(Vec::new()), pos]).map(drop), wrong);
-        let include = Ty::Schema(vec![item(WireMultiplicity::Required, Elem::Include(0))]);
+        let include = Ty::Schema(vec![item(Multiplicity::Required, Elem::Include(0))]);
         assert_eq!(read(vec![Ty::Top, include]).map(drop), wrong);
         // A binder's default is of its kind
         let mut default = binder(S, WireBinding::Pos);
@@ -1369,19 +1295,12 @@ mod tests {
             )])
         };
         assert_eq!(
-            read(vec![Ty::Top, map(Vec::new(), WireMultiplicity::Required)]).map(drop),
+            read(vec![Ty::Top, map(Vec::new(), Multiplicity::Required)]).map(drop),
             Err("a mapping is over no packs")
         );
         let packs = vec![Ty::Top, Ty::Schema(Vec::new())];
         assert_eq!(
-            read(
-                [
-                    packs.clone(),
-                    vec![map(vec![1], WireMultiplicity::Optional)]
-                ]
-                .concat()
-            )
-            .map(drop),
+            read([packs.clone(), vec![map(vec![1], Multiplicity::Optional)]].concat()).map(drop),
             Err("a mapping is not required")
         );
         assert_eq!(
@@ -1390,7 +1309,7 @@ mod tests {
                     packs,
                     vec![map(
                         vec![1; usize::from(u16::MAX) + 2],
-                        WireMultiplicity::Required
+                        Multiplicity::Required
                     )]
                 ]
                 .concat()
@@ -1399,7 +1318,7 @@ mod tests {
             Err("a mapping is over too many packs")
         );
         let rest = Ty::Quantified {
-            binders: vec![binder(T, WireBinding::Rest(WireRest::All))],
+            binders: vec![binder(T, WireBinding::Rest(Rest::All))],
             body: 0,
         };
         assert_eq!(
@@ -1446,7 +1365,7 @@ mod tests {
         // A mapping's key and value are under a group of its packs' items
         let map = |value| {
             Ty::Schema(vec![item(
-                WireMultiplicity::Required,
+                Multiplicity::Required,
                 Elem::Map {
                     packs: vec![0],
                     key: None,

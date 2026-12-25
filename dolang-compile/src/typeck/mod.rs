@@ -139,6 +139,9 @@ pub struct Check<'u> {
     threads: Option<NonZeroUsize>,
     /// Whether to give the check an [`Analysis`]
     analysis: bool,
+    /// Whether to keep test inspection data (`types`, `cfgs`, `layers`, `flows`)
+    #[cfg(test)]
+    inspect: bool,
     /// Whether the check keeps what it writes its modules' typelibs from
     typelibs: bool,
 }
@@ -162,8 +165,19 @@ impl<'u> Check<'u> {
             ],
             threads: None,
             analysis: false,
+            #[cfg(test)]
+            inspect: true,
             typelibs: false,
         }
+    }
+
+    /// Whether to keep test inspection data (`types`, `cfgs`, `layers`, `flows`).
+    /// Defaults to `true` in tests; setting `false` exercises the CLI
+    /// diagnostics-only path.
+    #[cfg(test)]
+    pub(crate) fn inspect(&mut self, enabled: bool) -> &mut Self {
+        self.inspect = enabled;
+        self
     }
 
     /// Check units on a pool of `threads` threads of their own. Defaults to rayon's
@@ -411,45 +425,43 @@ impl<'u> Check<'u> {
             unresolved.append(&mut output.overrides.1);
         }
         let mut subjects = Vec::new();
-        #[cfg(not(test))]
-        let analysis = if !self.analysis {
-            gather_diagnostics(outputs, &mut diags, &mut unresolved, &mut subjects);
-            None
-        } else {
-            let (_, _, _, _, analysis) = collect_full(
+        let full = {
+            #[cfg(test)]
+            {
+                self.analysis || self.inspect
+            }
+            #[cfg(not(test))]
+            {
+                self.analysis
+            }
+        };
+        let collected = if full {
+            collect_full(
                 &shared,
                 &tables,
                 outputs,
-                true,
+                self.analysis,
                 &mut diags,
                 &mut unresolved,
                 &mut subjects,
-            );
-            analysis
+            )
+        } else {
+            gather_diagnostics(outputs, &mut diags, &mut unresolved, &mut subjects);
+            Collected::default()
         };
-        #[cfg(test)]
-        let (types, cfgs, layers, flows, analysis) = collect_full(
-            &shared,
-            &tables,
-            outputs,
-            self.analysis,
-            &mut diags,
-            &mut unresolved,
-            &mut subjects,
-        );
         #[cfg(feature = "debug")]
-        if let Some(analysis) = &analysis {
+        if let Some(analysis) = &collected.analysis {
             trace::elab(analysis, &tables);
         }
         undecided::report(&tables, &unresolved, &subjects, &mut diags);
         report::merge_alternatives(&mut diags);
         let check = Checked {
             #[cfg(test)]
-            cfgs,
+            cfgs: collected.cfgs,
             #[cfg(test)]
-            layers,
+            layers: collected.layers,
             #[cfg(test)]
-            flows,
+            flows: collected.flows,
             diagnostics: diags
                 .iter()
                 .map(|(unit, diag)| diag.resolve(*unit))
@@ -465,17 +477,38 @@ impl<'u> Check<'u> {
             site_kinds: tables.site_kinds().collect(),
             shared,
             #[cfg(test)]
-            types,
-            analysis,
+            types: collected.types,
+            analysis: collected.analysis,
             typelibs,
         };
         (check, tables)
     }
 }
 
+/// Outputs collected from flow analysis for [`Checked`]
+#[derive(Default)]
+struct Collected {
+    analysis: Option<Analysis>,
+    #[cfg(test)]
+    types: Option<Arc<analysis::Types>>,
+    #[cfg(test)]
+    cfgs: Vec<Option<cfg::Ir>>,
+    #[cfg(test)]
+    layers: Vec<Option<Arc<types::Shared>>>,
+    #[cfg(test)]
+    flows: Vec<Option<flow::Results>>,
+}
+
+/// What a unit's flow runs produced, in source order
+struct Gathered {
+    facts: Vec<((diag::Span, flow::Role), flow::Seen)>,
+    problems: Vec<flow::Problem>,
+    unresolved: Vec<(diag::Span, solver::Residual)>,
+    subjects: Vec<(diag::Span, flow::Subject)>,
+}
+
 /// Collect only problems, undecided checks, and subjects when neither an
 /// analysis nor test inspection is requested
-#[cfg(not(test))]
 fn gather_diagnostics(
     outputs: Vec<settle::UnitOutput>,
     diags: &mut Vec<elab::UnitDiag>,
@@ -487,35 +520,27 @@ fn gather_diagnostics(
         if output.cfg.is_none() {
             continue;
         }
-        let mut problems = Vec::new();
-        let mut undecided = Vec::new();
-        for (_, mut run) in output.runs {
-            problems.append(&mut run.problems);
-            undecided.append(&mut run.unresolved);
-            subjects.extend(
-                run.subjects
-                    .into_iter()
-                    .map(|(span, subject)| (types::UnitSpan { unit, span }, subject)),
-            );
-        }
-        flow::sort(&mut problems, &mut undecided);
-        for problem in problems {
+        let gathered = gather(output.runs, None);
+        subjects.extend(
+            gathered
+                .subjects
+                .into_iter()
+                .map(|(span, subject)| (types::UnitSpan { unit, span }, subject)),
+        );
+        for problem in gathered.problems {
             diags.push((unit, report::Diag::new(problem)));
         }
-        unresolved.extend(
-            undecided
-                .into_iter()
-                .map(|(span, residual)| elab::Unresolved {
-                    span: types::UnitSpan { unit, span },
-                    residual,
-                }),
-        );
+        unresolved.extend(gathered.unresolved.into_iter().map(|(span, residual)| {
+            elab::Unresolved {
+                span: types::UnitSpan { unit, span },
+                residual,
+            }
+        }));
     }
 }
 
 /// Copy every flow run's facts into a database of the check's own, build
 /// declaration labels, merge facts, and construct `Analysis` if requested
-#[expect(clippy::type_complexity, reason = "internal check collection tuple")]
 fn collect_full(
     shared: &Arc<types::Shared>,
     tables: &elab::Tables<'_>,
@@ -524,13 +549,7 @@ fn collect_full(
     diags: &mut Vec<elab::UnitDiag>,
     unresolved: &mut Vec<elab::Unresolved>,
     subjects: &mut Vec<(types::UnitSpan, flow::Subject)>,
-) -> (
-    Arc<analysis::Types>,
-    Vec<Option<cfg::Ir>>,
-    Vec<Option<Arc<types::Shared>>>,
-    Vec<Option<flow::Results>>,
-    Option<Analysis>,
-) {
+) -> Collected {
     // Each run's logged facts are copied into a database of the check's own,
     // which copies what the check's base holds once
     let mut results = types::Database::new();
@@ -541,21 +560,27 @@ fn collect_full(
     for (index, output) in outputs.into_iter().enumerate() {
         let unit = UnitId::from_index(index);
         let flow = output.cfg.is_some().then(|| {
-            let (facts, problems, undecided, turned) =
-                gather(output.runs, &mut results, &mut copies);
+            let unit_gathered = gather(output.runs, Some((&mut results, &mut copies)));
             subjects.extend(
-                turned
+                unit_gathered
+                    .subjects
                     .into_iter()
                     .map(|(span, subject)| (types::UnitSpan { unit, span }, subject)),
             );
-            for problem in &problems {
+            for problem in &unit_gathered.problems {
                 diags.push((unit, report::Diag::new(problem.clone())));
             }
-            unresolved.extend(undecided.iter().map(|&(span, residual)| elab::Unresolved {
-                span: types::UnitSpan { unit, span },
-                residual,
+            unresolved.extend(unit_gathered.unresolved.iter().map(|&(span, residual)| {
+                elab::Unresolved {
+                    span: types::UnitSpan { unit, span },
+                    residual,
+                }
             }));
-            (facts, problems, undecided)
+            (
+                unit_gathered.facts,
+                unit_gathered.problems,
+                unit_gathered.unresolved,
+            )
         });
         cfgs.push(output.cfg);
         layers.push(output.layer);
@@ -634,28 +659,33 @@ fn collect_full(
             .collect();
         Analysis::new(Arc::clone(&types), units, places)
     });
-    (types, cfgs, layers, flows, analysis)
+    Collected {
+        analysis,
+        #[cfg(test)]
+        types: Some(types),
+        #[cfg(test)]
+        cfgs,
+        #[cfg(test)]
+        layers,
+        #[cfg(test)]
+        flows,
+    }
 }
 
-/// A unit's flow runs' facts, copied into `results` through `copies`, then their
-/// problems and undecided checks, each run's in turn, in source order
-#[expect(clippy::type_complexity, reason = "taken apart by the caller")]
+/// Gather a unit's flow runs' problems, undecided checks, subjects, and—when
+/// `into` is given—facts copied into the check's database, in source order
 fn gather(
     runs: Vec<(types::Database, flow::Results)>,
-    results: &mut types::Database,
-    copies: &mut types::Copies,
-) -> (
-    Vec<((diag::Span, flow::Role), flow::Seen)>,
-    Vec<flow::Problem>,
-    Vec<(diag::Span, solver::Residual)>,
-    Vec<(diag::Span, flow::Subject)>,
-) {
+    mut into: Option<(&mut types::Database, &mut types::Copies)>,
+) -> Gathered {
     let mut facts = Vec::new();
     let mut problems = Vec::new();
     let mut unresolved = Vec::new();
     let mut subjects = Vec::new();
     for (db, mut run) in runs {
-        if !run.facts.is_empty() {
+        if let Some((results, copies)) = &mut into
+            && !run.facts.is_empty()
+        {
             let mut copier = results.copier(&db, copies);
             facts.extend(run.facts.into_iter().map(|(key, mut seen)| {
                 seen.fact.ty = copier.ty(seen.fact.ty);
@@ -672,7 +702,12 @@ fn gather(
         subjects.append(&mut run.subjects);
     }
     flow::sort(&mut problems, &mut unresolved);
-    (facts, problems, unresolved, subjects)
+    Gathered {
+        facts,
+        problems,
+        unresolved,
+        subjects,
+    }
 }
 
 /// Facts by span and role, joined where runs logged facts at one
@@ -724,7 +759,7 @@ pub struct Checked {
     /// A database of the check's own, which flow's facts are copied into, and the
     /// names of its declarations
     #[cfg(test)]
-    types: Arc<analysis::Types>,
+    types: Option<Arc<analysis::Types>>,
     /// What the check concluded about its units' spans, if the check asked
     analysis: Option<Analysis>,
     /// Each unit's typelib, or why it has none, by [`UnitId`],
@@ -838,6 +873,9 @@ impl Checked {
     /// A fact's type, interned in the results
     #[cfg(test)]
     fn render_fact(&self, ty: types::TypeId) -> String {
-        self.types.render(ty, &[], Style::Full)
+        self.types
+            .as_ref()
+            .expect("check collected inspection data")
+            .render(ty, &[], Style::Full)
     }
 }

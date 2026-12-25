@@ -73,15 +73,13 @@ mod dump;
 mod escape;
 mod expr;
 mod split;
-#[cfg(test)]
-mod tests;
-mod validate;
 
 use crate::diag::INVALID_SPAN;
 use std::cell::{Ref, RefCell, RefMut};
 
 use bitvec::boxed::BitBox;
 use dolang_util::{alias, mono::MonoVec};
+use rustc_hash::FxHashMap;
 
 pub(crate) use expr::{Collection, Expr, ExprKind, FmtSpec, Item, Member, Target};
 pub(crate) use split::Run;
@@ -194,20 +192,6 @@ pub(crate) struct Signature {
     pub(crate) input: Option<VarId>,
     pub(crate) output: Option<VarId>,
     pub(crate) result: Option<VarId>,
-}
-
-impl Signature {
-    /// Its variables
-    pub(crate) fn vars(&self) -> impl Iterator<Item = VarId> {
-        let vars: Vec<VarId> = self
-            .params
-            .iter()
-            .copied()
-            .chain([self.input, self.output, self.result])
-            .flatten()
-            .collect();
-        vars.into_iter()
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -543,6 +527,12 @@ impl Graph {
         let exit = self.alloc_block(id, None, 0);
         self.block_mut(exit).terminal = Terminal::Return;
         let result = VarId::from_index(self.vars.len());
+        self.vars.push(RefCell::new(Var {
+            owner: id,
+            origin: Origin::Result,
+            annotation: None,
+            flags: VarFlags::empty(),
+        }));
         self.funcs.push(RefCell::new(Func {
             kind,
             parent,
@@ -554,7 +544,7 @@ impl Graph {
                 group: GroupId::PARAMS,
             },
             signature: None,
-            vars: Vec::new(),
+            vars: vec![result],
             captures: Vec::new(),
             escapes: Vec::new(),
             uses: Vec::new(),
@@ -564,8 +554,6 @@ impl Graph {
             groups: 1,
             stub: false,
         }));
-        let allocated = self.alloc_var(id, Origin::Result, None);
-        debug_assert_eq!(allocated, result);
         id
     }
 
@@ -621,13 +609,26 @@ impl Graph {
         self.funcs[id.index()].borrow_mut()
     }
 
-    /// The functions allocated so far
-    pub(crate) fn func_ids(&self) -> impl Iterator<Item = FuncId> + use<> {
-        (0..self.funcs.len()).map(FuncId::from_index)
+    #[cfg(debug_assertions)]
+    pub(crate) fn block(&self, id: BlockId) -> Ref<'_, Block> {
+        self.blocks[id.index()].borrow()
     }
 
     pub(crate) fn block_mut(&self, id: BlockId) -> RefMut<'_, Block> {
         self.blocks[id.index()].borrow_mut()
+    }
+
+    /// Whether `ancestor` strictly encloses `func`
+    #[cfg(debug_assertions)]
+    pub(crate) fn encloses(&self, ancestor: FuncId, func: FuncId) -> bool {
+        let mut current = self.func(func).parent;
+        while let Some(parent) = current {
+            if parent == ancestor {
+                return true;
+            }
+            current = self.func(parent).parent;
+        }
+        false
     }
 
     pub(crate) fn var(&self, id: VarId) -> Ref<'_, Var> {
@@ -721,6 +722,21 @@ impl Ir {
             result,
             ..
         } = self.regions[index];
+        debug_assert_eq!(
+            self.blocks[entry.index()].func,
+            self.blocks[exit.index()].func,
+            "spliced region entry and exit belong to the same function"
+        );
+        debug_assert_eq!(
+            self.blocks[entry.index()].depth,
+            self.blocks[exit.index()].depth,
+            "spliced region entry and exit have the same finally depth"
+        );
+        debug_assert_eq!(
+            self.vars[result.index()].owner,
+            self.blocks[entry.index()].func,
+            "spliced region result is owned by its function"
+        );
         let block = &mut self.blocks[entry.index()];
         block.steps.clear();
         if let Owner::Export { span } = owner {
@@ -739,6 +755,22 @@ impl Ir {
         };
     }
 
+    /// Where each function's `finally` bodies continue when they end, by depth
+    pub(crate) fn finally_ends(&self) -> FxHashMap<(FuncId, u32), Vec<BlockId>> {
+        let mut ends: FxHashMap<(FuncId, u32), Vec<BlockId>> = FxHashMap::default();
+        for (_, data) in self.blocks() {
+            if let &Terminal::Leave {
+                entry,
+                tag: Tag::Goto(target),
+            } = &data.terminal
+            {
+                let depth = self.block(entry).depth;
+                ends.entry((data.func, depth)).or_default().push(target);
+            }
+        }
+        ends
+    }
+
     pub(crate) fn blocks(&self) -> impl Iterator<Item = (BlockId, &Block)> {
         self.blocks
             .iter()
@@ -747,26 +779,58 @@ impl Ir {
     }
 }
 
+impl Step {
+    /// Visit each top-level expression evaluated by this step, in evaluation order
+    pub(crate) fn walk_exprs<'a>(&'a self, visit: &mut dyn FnMut(&'a Expr)) {
+        match self {
+            Step::Let { value, .. }
+            | Step::Default { value, .. }
+            | Step::Eval(value)
+            | Step::Push(value) => visit(value),
+            Step::Assign(target) => target.walk_exprs(visit),
+            Step::Assume(assume) => match &assume.against {
+                Against::Class(expr) | Against::Value(expr) => visit(expr),
+                Against::Decl(_) | Against::Shape(_) => {}
+            },
+            Step::Dup | Step::Pop | Step::Capture(_) | Step::Cache(_) | Step::Escape { .. } => {}
+        }
+    }
+}
+
 impl Terminal {
     /// The blocks of its function it continues to directly. A `Leave`'s tag is
     /// reached through the `EndFinally` that pops it, and a `ReturnFrom` continues
     /// in another function.
     pub(crate) fn successors(&self) -> impl Iterator<Item = BlockId> {
-        let mut blocks = Vec::new();
+        let mut first = None;
+        let mut second = None;
+        let mut clauses: &[(Expr, BlockId)] = &[];
+        let mut targets: &[BlockId] = &[];
         match self {
-            Terminal::Branch { target, .. } => blocks.push(*target),
+            Terminal::Branch { target, .. } | Terminal::Leave { entry: target, .. } => {
+                first = Some(*target);
+            }
             Terminal::If { then, else_, .. } | Terminal::Unpack { then, else_, .. } => {
-                blocks.extend([*then, *else_]);
+                first = Some(*then);
+                second = Some(*else_);
             }
-            Terminal::Catch { clauses, otherwise } => {
-                blocks.extend(clauses.iter().map(|&(_, block)| block));
-                blocks.push(*otherwise);
+            Terminal::Next { body, exit, .. } => {
+                first = Some(*body);
+                second = Some(*exit);
             }
-            Terminal::Next { body, exit, .. } => blocks.extend([*body, *exit]),
-            Terminal::Leave { entry, .. } => blocks.push(*entry),
-            Terminal::Guard { next, targets } => {
-                blocks.push(*next);
-                blocks.extend(targets);
+            Terminal::Catch {
+                clauses: list,
+                otherwise,
+            } => {
+                clauses = list;
+                second = Some(*otherwise);
+            }
+            Terminal::Guard {
+                next,
+                targets: list,
+            } => {
+                first = Some(*next);
+                targets = list;
             }
             Terminal::Return
             | Terminal::Throw(_)
@@ -776,7 +840,44 @@ impl Terminal {
             | Terminal::ReturnFrom { .. }
             | Terminal::Unreachable => {}
         }
-        blocks.into_iter()
+        first
+            .into_iter()
+            .chain(clauses.iter().map(|&(_, block)| block))
+            .chain(targets.iter().copied())
+            .chain(second)
+    }
+
+    /// Visit each top-level expression evaluated by this terminal, in evaluation order
+    pub(crate) fn walk_exprs<'a>(&'a self, visit: &mut dyn FnMut(&'a Expr)) {
+        match self {
+            Terminal::If { cond: value, .. }
+            | Terminal::Unpack { value, .. }
+            | Terminal::Throw(value)
+            | Terminal::ReturnFrom { value, .. } => visit(value),
+            Terminal::Catch { clauses, .. } => {
+                for (class, _) in clauses {
+                    visit(class);
+                }
+            }
+            Terminal::Next { .. }
+            | Terminal::Branch { .. }
+            | Terminal::Return
+            | Terminal::ElseFallthrough { .. }
+            | Terminal::Leave { .. }
+            | Terminal::EndFinally
+            | Terminal::Guard { .. }
+            | Terminal::Escape(_)
+            | Terminal::Unreachable => {}
+        }
+    }
+
+    /// The pattern bound on the edge to `target`, if this terminal binds one there
+    pub(crate) fn edge_pattern(&self, target: BlockId) -> Option<&Pattern> {
+        match self {
+            Terminal::Unpack { pattern, then, .. } if *then == target => Some(pattern),
+            Terminal::Next { pattern, body, .. } if *body == target => Some(pattern),
+            _ => None,
+        }
     }
 
     /// The span of the source construct it lowers, or `INVALID_SPAN` for a

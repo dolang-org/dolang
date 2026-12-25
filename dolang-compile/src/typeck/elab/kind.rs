@@ -12,9 +12,7 @@ use std::mem;
 use rustc_hash::FxHashMap;
 
 use super::{
-    BinderRef, CaseBinder, CaseResult, Designated, Head, KindMismatch, KindOf, NestedPattern,
-    NotAType, NotGeneric, PatternWithoutPack, Referent, Role, SchemaUse, ShorthandItem, Site,
-    Tables, TooManyTypeArgs, UnfilledSchema, UnknownTypeKeyword,
+    BinderRef, Designated, Head, KindOf, Referent, Role, Site, Tables,
     surface::{BinderKind, Case, Ref, Super, Symbol, TypeExpr, TypeKey, TypeParam, TypeQuant},
 };
 use crate::{
@@ -226,46 +224,63 @@ impl Infer {
     }
 
     fn synth(&self, tables: &Tables<'_>, ty: &TypeExpr) -> Term {
-        match ty {
-            TypeExpr::Group { ty, .. } => self.synth(tables, ty),
-            TypeExpr::Name(head) => match tables.linked(head.link) {
-                Some(Referent::Decl(decl)) => match tables.decl(*decl).kind {
-                    DeclKind::Class | DeclKind::Protocol => Term::Known(Kind::Type),
-                    DeclKind::Alias | DeclKind::OpaqueAlias => {
-                        Term::Var(self.vars[&Var::Alias(*decl)])
-                    }
-                    DeclKind::Function | DeclKind::Closure | DeclKind::Quantifier => Term::Flexible,
-                },
-                Some(Referent::Binder(binder)) => Term::Var(self.vars[&Var::Binder(*binder)]),
-                Some(Referent::Module(_) | Referent::Value(_) | Referent::Error) | None => {
-                    Term::Flexible
-                }
-            },
-            // An application of an alias has its kind. Applying anything else
-            // that isn't a class is an error, reported where it is checked.
-            TypeExpr::App { base, .. } => match base.ungrouped() {
-                TypeExpr::Name(head)
-                    if matches!(
-                        tables.linked(head.link),
-                        Some(Referent::Decl(decl)) if matches!(
-                            tables.decl(*decl).kind,
-                            DeclKind::Alias | DeclKind::OpaqueAlias
-                        )
-                    ) =>
-                {
-                    self.synth(tables, base)
-                }
-                _ => Term::Known(Kind::Type),
-            },
-            TypeExpr::Tuple { .. }
-            | TypeExpr::Pack { .. }
-            | TypeExpr::Union { .. }
-            | TypeExpr::Func { .. }
-            | TypeExpr::Quantified { .. }
-            | TypeExpr::Const { .. } => Term::Known(Kind::Type),
-            TypeExpr::Schema { .. } => Term::Known(Kind::Schema),
-            TypeExpr::Error { .. } => Term::Flexible,
+        kind_of_expr(
+            tables,
+            ty,
+            &|decl| Term::Var(self.vars[&Var::Alias(decl)]),
+            &|binder| Term::Var(self.vars[&Var::Binder(binder)]),
+            Term::Known,
+            Term::Flexible,
+        )
+    }
+}
+
+/// Structural kind synthesis shared by [`Infer::synth`] and [`Tables::kind_of`].
+fn kind_of_expr<T>(
+    tables: &Tables<'_>,
+    ty: &TypeExpr,
+    on_alias: &impl Fn(DeclId) -> T,
+    on_binder: &impl Fn(BinderRef) -> T,
+    on_known: impl Fn(Kind) -> T,
+    on_unknown: T,
+) -> T {
+    match ty {
+        TypeExpr::Group { ty, .. } => {
+            kind_of_expr(tables, ty, on_alias, on_binder, on_known, on_unknown)
         }
+        TypeExpr::Name(head) => match tables.linked(head.link) {
+            Some(Referent::Decl(decl)) => match tables.decl(*decl).kind {
+                DeclKind::Class | DeclKind::Protocol => on_known(Kind::Type),
+                DeclKind::Alias | DeclKind::OpaqueAlias => on_alias(*decl),
+                DeclKind::Function | DeclKind::Closure | DeclKind::Quantifier => on_unknown,
+            },
+            Some(Referent::Binder(binder)) => on_binder(*binder),
+            Some(Referent::Module(_) | Referent::Value(_) | Referent::Error) | None => on_unknown,
+        },
+        // An application of an alias has its kind. Applying anything else
+        // that isn't a class is an error, reported where it is checked.
+        TypeExpr::App { base, .. } => match base.ungrouped() {
+            TypeExpr::Name(head)
+                if matches!(
+                    tables.linked(head.link),
+                    Some(Referent::Decl(decl)) if matches!(
+                        tables.decl(*decl).kind,
+                        DeclKind::Alias | DeclKind::OpaqueAlias
+                    )
+                ) =>
+            {
+                kind_of_expr(tables, base, on_alias, on_binder, on_known, on_unknown)
+            }
+            _ => on_known(Kind::Type),
+        },
+        TypeExpr::Tuple { .. }
+        | TypeExpr::Pack { .. }
+        | TypeExpr::Union { .. }
+        | TypeExpr::Func { .. }
+        | TypeExpr::Quantified { .. }
+        | TypeExpr::Const { .. } => on_known(Kind::Type),
+        TypeExpr::Schema { .. } => on_known(Kind::Schema),
+        TypeExpr::Error { .. } => on_unknown,
     }
 }
 
@@ -401,17 +416,8 @@ impl<'t> Check<'_, 't, '_> {
             Referent::Decl(decl) => {
                 let owner = tables.decl(*decl);
                 let name = owner.name_span().expect("a type declaration is named");
-                let kind = match owner.kind {
-                    DeclKind::Class | DeclKind::Protocol => KindOf {
-                        kind: Kind::Type,
-                        flexible: false,
-                    },
-                    DeclKind::Alias | DeclKind::OpaqueAlias => {
-                        tables.alias_kind(*decl).expect("every alias has a kind")
-                    }
-                    DeclKind::Function | DeclKind::Closure | DeclKind::Quantifier => {
-                        return Named::NotAType;
-                    }
+                let Some(kind) = tables.type_kind(*decl) else {
+                    return Named::NotAType;
                 };
                 Named::Generic(kind, owner.unit, name, *decl, tables.binder_count(*decl, 0))
             }
@@ -1005,45 +1011,320 @@ impl Tables<'_> {
     /// The kind of a type expression of `unit`, once kinds are inferred. `None` when
     /// no declaration determines it, as for an external name.
     pub(crate) fn kind_of(&self, ty: &TypeExpr) -> Option<Kind> {
-        let known = |kind: &KindOf| (!kind.flexible).then_some(kind.kind);
-        match ty {
-            TypeExpr::Group { ty, .. } => self.kind_of(ty),
-            TypeExpr::Name(head) => match self.linked(head.link)? {
-                Referent::Decl(decl) => match self.decl(*decl).kind {
-                    DeclKind::Class | DeclKind::Protocol => Some(Kind::Type),
-                    DeclKind::Alias | DeclKind::OpaqueAlias => {
-                        known(&self.alias_kind(*decl).expect("every alias has a kind"))
-                    }
-                    DeclKind::Function | DeclKind::Closure | DeclKind::Quantifier => None,
-                },
-                Referent::Binder(binder) => {
-                    known(&self.binder_kind(*binder).expect("every binder has a kind"))
-                }
-                _ => None,
-            },
-            // An application of an alias has its kind
-            TypeExpr::App { base, .. } => match base.ungrouped() {
-                name @ TypeExpr::Name(head)
-                    if matches!(
-                        self.linked(head.link),
-                        Some(Referent::Decl(decl)) if matches!(
-                            self.decl(*decl).kind,
-                            DeclKind::Alias | DeclKind::OpaqueAlias
-                        )
-                    ) =>
-                {
-                    self.kind_of(name)
-                }
-                _ => Some(Kind::Type),
-            },
-            TypeExpr::Tuple { .. }
-            | TypeExpr::Pack { .. }
-            | TypeExpr::Union { .. }
-            | TypeExpr::Func { .. }
-            | TypeExpr::Quantified { .. }
-            | TypeExpr::Const { .. } => Some(Kind::Type),
-            TypeExpr::Schema { .. } => Some(Kind::Schema),
-            TypeExpr::Error { .. } => None,
+        let known = |kind: KindOf| (!kind.flexible).then_some(kind.kind);
+        kind_of_expr(
+            self,
+            ty,
+            &|decl| known(self.alias_kind(decl).expect("every alias has a kind")),
+            &|binder| known(self.binder_kind(binder).expect("every binder has a kind")),
+            Some,
+            None,
+        )
+    }
+}
+
+use super::declared_here;
+use crate::{
+    diag::{NoteKind, Severity},
+    typeck::report::Annotation,
+};
+use std::fmt::{self, Write};
+
+/// A case's result that doesn't apply the case's own family
+struct CaseResult {
+    span: Span,
+    family: String,
+}
+
+impl Report for CaseResult {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "a case's result must apply its family, `{}`",
+            self.family
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A binder of a family that a case's schema names and its result doesn't, so
+/// that nothing relates it to the family's argument
+struct CaseBinder {
+    span: Span,
+    binder: String,
+}
+
+impl Report for CaseBinder {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "the case uses `{}`, which its result doesn't pass on",
+            self.binder
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+fn kind_name(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Type => "a type",
+        Kind::Schema => "a schema",
+    }
+}
+
+/// A type name that names something other than a type
+struct NotAType {
+    span: Span,
+    name: String,
+}
+
+impl Report for NotAType {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "`{}` is not a type", self.name)
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A type or schema where the other is expected
+#[derive(Clone)]
+struct KindMismatch {
+    span: Span,
+    expected: Kind,
+    /// Where the kind was declared, when in the same unit
+    declared: Option<Span>,
+    /// What to write in place of the kind found
+    schema: Option<SchemaUse>,
+}
+
+/// What a kind mismatch suggests for a schema written where a type is expected, or
+/// a type where a schema is
+#[derive(Clone)]
+enum SchemaUse {
+    /// A dict with the schema, as written or named
+    Dict(String),
+    /// A class applied to the vertical schema
+    Vertical,
+    /// The schema, as written or named, expanded into a class's items
+    Expand(String),
+    /// The type, as written, repeated rather than included
+    Repeat(String),
+}
+
+impl Report for KindMismatch {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        let found = match self.expected {
+            Kind::Type => Kind::Schema,
+            Kind::Schema => Kind::Type,
+        };
+        write!(
+            w,
+            "expected {}, found {}",
+            kind_name(self.expected),
+            kind_name(found)
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+
+    fn annotations(&self) -> Vec<Annotation> {
+        declared_here(self.declared)
+    }
+
+    fn notes(&self) -> Vec<(NoteKind, String)> {
+        let help = match &self.schema {
+            Some(SchemaUse::Dict(schema)) => {
+                format!("for a dict with this schema, write `Dict[{schema}]`")
+            }
+            Some(SchemaUse::Vertical) => {
+                "apply a class to it, as in `Dict $` or `Tuple ...$`".to_owned()
+            }
+            Some(SchemaUse::Expand(schema)) => {
+                format!("to give the schema's items, expand it: `...{schema}`")
+            }
+            Some(SchemaUse::Repeat(ty)) => {
+                format!("for any number of the type, write `*{ty}`")
+            }
+            None => return Vec::new(),
+        };
+        vec![(NoteKind::Help, help)]
+    }
+}
+
+/// Type arguments applied to what takes none
+struct NotGeneric {
+    span: Span,
+    /// Whether the base is a schema rather than a non-generic type
+    schema: bool,
+}
+
+impl Report for NotGeneric {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        if self.schema {
+            write!(w, "a schema takes no type arguments")
+        } else {
+            write!(w, "type takes no type arguments")
         }
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+struct TooManyTypeArgs(Span);
+
+impl Report for TooManyTypeArgs {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "too many type arguments")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
+/// A schema item given as a type argument for a schema binder, which takes a schema
+/// or its shorthand types
+struct ShorthandItem {
+    span: Span,
+    /// The declaration applied
+    name: String,
+}
+
+impl Report for ShorthandItem {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "`{}` takes a schema, a type, or a key and a value type",
+            self.name
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// An inclusion among the type arguments of a declaration with a required schema
+/// binder, which an inclusion's items can't fill
+struct UnfilledSchema {
+    span: Span,
+    /// The declaration applied
+    name: String,
+    /// The schema binder
+    binder: String,
+}
+
+impl Report for UnfilledSchema {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "an inclusion's items can't fill `{}`'s schema binder `{}`",
+            self.name, self.binder
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+struct UnknownTypeKeyword {
+    span: Span,
+    name: String,
+}
+
+impl Report for UnknownTypeKeyword {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "no binder takes the keyword type argument `{}`",
+            self.name
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A rest binding's `@...` pattern that names no pack
+struct PatternWithoutPack(Span);
+
+impl Report for PatternWithoutPack {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "`...` pattern names no pack to expand over")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
+/// A `...` pattern mapped inside another, which isn't supported
+struct NestedPattern(Span);
+
+impl Report for NestedPattern {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "a `...` pattern can't be mapped inside another")
+    }
+
+    fn span(&self) -> Span {
+        self.0
     }
 }

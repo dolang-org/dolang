@@ -20,11 +20,8 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    CaseRecord, Declared, Library, LibraryDecl, MemberRecord, Record, Source, spans,
-    types::{
-        self, DeclRef, Form, Ty, WireBinding, WireDeclKind, WireKind, WireRest, WireVariance,
-        decl_kind, kind, undecl_kind, unkind,
-    },
+    Declared, Library, LibraryDecl, MemberEntry, Record, Source, spans,
+    types::{self, DeclRef, Form, Strings, Ty, WireBinder, WireBinding, WireDeclKind, decl_kind},
 };
 use crate::{
     RestKind,
@@ -32,10 +29,13 @@ use crate::{
     typeck::{
         elab::{
             self, BinderRef, DeclNode, Facts, Header, KindOf, Located, LocatedBinder, LocatedParam,
-            Nominations, Referent, SigHeader, Target, WrittenBinder, local,
+            Nominations, Referent, Shard, SigHeader, Tables, Target, WrittenBinder, local,
             surface::{BinderKind, ModuleId, Name, ParamKind, StrId},
         },
-        types::{BinderOrigin, DeclId, DeclKind, Heirs, Kind, Member, Scope, Variance},
+        types::{
+            BinderOrigin, Case, DeclId, DeclKind, Declaration, Heirs, Kind, Member, MemberKey,
+            Rest, Scope, Supertype, UnitId,
+        },
     },
 };
 
@@ -94,12 +94,12 @@ pub(super) struct WireRecord {
     #[serde(skip, default = "invalid")]
     span: Span,
     pub(super) kind: WireDeclKind,
-    pub(super) result: WireKind,
+    pub(super) result: Kind,
     pub(super) flags: u8,
     /// The other modules that may inherit from a class, unless all may
     pub(super) heirs: Vec<u32>,
     pub(super) ty: u32,
-    pub(super) binders: Vec<(u32, WireOrigin)>,
+    pub(super) binders: Vec<(u32, BinderOrigin)>,
     pub(super) supertypes: Vec<(u32, bool)>,
     pub(super) members: Vec<WireMember>,
     pub(super) cases: Vec<WireCase>,
@@ -153,21 +153,30 @@ pub(super) enum WireParamKind {
     },
     /// Passed by a constant key, which isn't kept
     ConstKey,
-    Rest(WireRest),
+    Rest(Rest),
 }
 
-const FINAL: u8 = 1;
-const MIXABLE: u8 = 2;
-const DECORATED: u8 = 4;
-const ABSTRACT: u8 = 8;
-const UNSEALED: u8 = 16;
-const EXHAUSTIVE: u8 = 32;
+bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct DeclFlags: u8 {
+        const FINAL = 1 << 0;
+        const MIXABLE = 1 << 1;
+        const DECORATED = 1 << 2;
+        const ABSTRACT = 1 << 3;
+        const UNSEALED = 1 << 4;
+        const EXHAUSTIVE = 1 << 5;
+    }
+}
 
-#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) enum WireOrigin {
-    Lifted,
-    Written,
-    Implicit,
+bitflags::bitflags! {
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    struct MemberFlags: u8 {
+        const SPECIAL = 1 << 0;
+        const PRIVATE = 1 << 1;
+        const PUBLIC = 1 << 2;
+        const CLASS = 1 << 3;
+        const STATIC = 1 << 4;
+    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -177,12 +186,6 @@ pub(super) struct WireMember {
     pub(super) flags: u8,
     pub(super) body: WireMemberBody,
 }
-
-const SPECIAL: u8 = 1;
-const PRIVATE: u8 = 2;
-const PUBLIC: u8 = 4;
-const CLASS: u8 = 8;
-const STATIC: u8 = 16;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) enum WireMemberBody {
@@ -247,9 +250,20 @@ pub(super) struct Module {
     span: Span,
 }
 
-/// `flag` if `set`
-fn flag(set: bool, flag: u8) -> u8 {
-    if set { flag } else { 0 }
+fn rest_from_kind(kind: RestKind) -> Rest {
+    match kind {
+        RestKind::Mixed => Rest::All,
+        RestKind::Pos => Rest::Positional,
+        RestKind::Key => Rest::Keyed,
+    }
+}
+
+fn rest_to_kind(rest: Rest) -> RestKind {
+    match rest {
+        Rest::All => RestKind::Mixed,
+        Rest::Positional => RestKind::Pos,
+        Rest::Keyed => RestKind::Key,
+    }
 }
 
 fn invalid() -> Span {
@@ -260,51 +274,11 @@ fn index(id: usize) -> u32 {
     u32::try_from(id).expect("a typelib's IDs fit in a u32")
 }
 
-/// Strings, numbered as first met
-#[derive(Default)]
-struct Strings {
-    ids: FxHashMap<String, u32>,
-    strings: Vec<String>,
-}
-
-impl Strings {
-    fn text(&mut self, text: &str) -> u32 {
-        if let Some(&id) = self.ids.get(text) {
-            return id;
-        }
-        let id = index(self.strings.len());
-        self.strings.push(text.to_owned());
-        self.ids.insert(text.to_owned(), id);
-        id
-    }
-}
-
 /// Encode a module's typelib, or `None` if its declarations name what a typelib
 /// can't
 pub(super) fn encode(source: &Source<'_, '_>) -> Option<Content<String>> {
-    let Source {
-        tables,
-        db,
-        unit,
-        kept,
-        names,
-        members,
-        public,
-        nominations,
-    } = *source;
-    let shard = tables.shard(unit);
-    let base = tables.base(unit).decls;
-    // A quantified type's binders are in the type, so a quantifier is written
-    // only as part of it
-    let mut locals = FxHashMap::default();
-    let mut written = Vec::new();
-    for (offset, decl) in shard.decls.iter().enumerate() {
-        if kept[offset] && !matches!(decl.kind, DeclKind::Quantifier | DeclKind::Closure) {
-            let id = DeclId::from_index(base + offset);
-            locals.insert(id, index(written.len()));
-            written.push(id);
-        }
-    }
+    let shard = source.tables.shard(source.unit);
+    let (locals, written) = collect_locals(source.tables, source.unit, source.kept);
     let mut strings = Strings::default();
     let module = strings.text(
         shard
@@ -313,184 +287,288 @@ pub(super) fn encode(source: &Source<'_, '_>) -> Option<Content<String>> {
             .expect("only a module's typelib is written"),
     );
     let path = strings.text(&shard.info.path.to_string_lossy());
-    let mut encode = types::Encode::new(db, names, &locals);
-    let symbol = |strings: &mut Strings, symbol| strings.text(db.symbol(symbol));
+    let mut encode = types::Encode::new(source.db, source.names, &locals, &mut strings);
 
     let mut decls = Vec::with_capacity(written.len());
-    for &id in &written {
-        let decl = tables.decl(id);
-        let name = decl.name.expect("a written declaration is named");
-        let mut sigs = Vec::new();
-        let mut located = Vec::new();
-        if let Some(DeclNode::Defs(_) | DeclNode::Methods(_)) = decl.surface() {
-            let span = |span: Option<Span>| span.unwrap_or(INVALID_SPAN);
-            for sig in &decl.header.sigs {
-                let binders = (sig.located.binders.iter())
-                    .map(|binder| WireLocatedBinder {
-                        name: binder.name,
-                        bound: span(binder.bound),
-                    })
-                    .collect();
-                let params = (sig.located.params.iter())
-                    .map(|param| WireParam {
-                        kind: match &param.kind {
-                            ParamKind::Pos => WireParamKind::Pos,
-                            ParamKind::Key { key } => WireParamKind::Key {
-                                key: strings.text(tables.name(unit, *key)),
-                                span: key.span,
-                            },
-                            ParamKind::ConstKey { .. } => WireParamKind::ConstKey,
-                            ParamKind::Rest { kind, .. } => WireParamKind::Rest(match kind {
-                                RestKind::Mixed => WireRest::All,
-                                RestKind::Pos => WireRest::Pos,
-                                RestKind::Key => WireRest::Key,
-                            }),
-                        },
-                        name: (param.name).map(|name| strings.text(tables.name(unit, name))),
-                        name_span: param.name.map_or(INVALID_SPAN, |name| name.span),
-                        annot: span(param.annot),
-                    })
-                    .collect();
-                located.push(WireLocated {
-                    binders,
-                    params,
-                    input: span(sig.located.input),
-                    output: span(sig.located.output),
-                    ret: span(sig.located.ret),
-                });
-            }
+    for id in written {
+        decls.push(encode_decl(source, &locals, &mut encode, id)?);
+    }
+    let settled = encode_settled(source, &locals, &mut encode);
+    let values = encode_values(shard, source.tables, &mut encode);
+    let exports = encode_exports(shard, source.tables, source.unit, &locals, &mut encode)?;
+
+    let types = encode.finish();
+    let modules = collect_modules(
+        shard,
+        source.tables,
+        source.unit,
+        module,
+        &types,
+        &mut strings,
+    );
+    let nominations = source.nominations.map(|nominations| {
+        nominations.map(|nominee| nominee.map(|(m, i)| (strings.text(m), strings.text(i))))
+    });
+    let mut content = Content {
+        module,
+        path,
+        strings: strings.finish(),
+        spans: Vec::new(),
+        types,
+        decls,
+        settled,
+        exports,
+        values,
+        modules,
+        nominations,
+    };
+    write_spans(&mut content);
+    Some(content)
+}
+
+/// Collect the local declarations a typelib keeps, assigning each a dense index.
+/// A quantified type's binders are in the type, so a quantifier is written only
+/// as part of it.
+fn collect_locals(
+    tables: &Tables<'_>,
+    unit: UnitId,
+    kept: &bitvec::slice::BitSlice,
+) -> (FxHashMap<DeclId, u32>, Vec<DeclId>) {
+    let base = tables.base(unit).decls;
+    let mut locals = FxHashMap::default();
+    let mut written = Vec::new();
+    for (offset, decl) in tables.shard(unit).decls.iter().enumerate() {
+        if kept[offset] && !matches!(decl.kind, DeclKind::Quantifier | DeclKind::Closure) {
+            let id = DeclId::from_index(base + offset);
+            locals.insert(id, index(written.len()));
+            written.push(id);
         }
-        for sig in 0..decl.sig_count() {
-            let declaration = db.declaration(tables.sig_decl((id, sig)).unwrap_or(id));
-            let source = &declaration.source;
-            let flags = flag(source.is_final, FINAL)
-                | flag(source.is_mixable, MIXABLE)
-                | flag(source.decorated, DECORATED)
-                | flag(source.is_abstract, ABSTRACT)
-                | flag(source.heirs == Heirs::All, UNSEALED)
-                | flag(db.subclasses(id).is_some(), EXHAUSTIVE);
-            let heirs = match &source.heirs {
-                Heirs::All => Vec::new(),
-                Heirs::Modules(modules) => {
-                    modules.iter().map(|module| strings.text(module)).collect()
-                }
-            };
-            let binders = (declaration.binders.iter())
-                .map(|binder| {
-                    let origin = match binder.origin {
-                        BinderOrigin::Lifted => WireOrigin::Lifted,
-                        BinderOrigin::Written => WireOrigin::Written,
-                        BinderOrigin::Implicit => WireOrigin::Implicit,
-                    };
-                    (symbol(&mut strings, binder.name), origin)
+    }
+    (locals, written)
+}
+
+fn encode_decl(
+    source: &Source<'_, '_>,
+    locals: &FxHashMap<DeclId, u32>,
+    encode: &mut types::Encode<'_>,
+    id: DeclId,
+) -> Option<Decl> {
+    let decl = source.tables.decl(id);
+    let name = decl.name.expect("a written declaration is named");
+    let located = encode_located(source.tables, source.unit, decl, encode);
+    let mut sigs = Vec::with_capacity(decl.sig_count());
+    for sig in 0..decl.sig_count() {
+        sigs.push(encode_record(source, locals, encode, id, sig)?);
+    }
+    Some(Decl {
+        name: encode.text(source.tables.name(source.unit, name)),
+        span: name.span,
+        kind: decl_kind(decl.kind)?,
+        outer: match decl.outer {
+            Some((outer, _)) => Some(*locals.get(&outer)?),
+            None => None,
+        },
+        primary: decl.primary_sig().map(index),
+        sigs,
+        located,
+    })
+}
+
+fn encode_located(
+    tables: &Tables<'_>,
+    unit: UnitId,
+    decl: &elab::Decl,
+    encode: &mut types::Encode<'_>,
+) -> Vec<WireLocated> {
+    if !matches!(
+        decl.surface(),
+        Some(DeclNode::Defs(_) | DeclNode::Methods(_))
+    ) {
+        return Vec::new();
+    }
+    let span = |span: Option<Span>| span.unwrap_or(INVALID_SPAN);
+    (decl.header.sigs.iter())
+        .map(|sig| {
+            let binders = (sig.located.binders.iter())
+                .map(|binder| WireLocatedBinder {
+                    name: binder.name,
+                    bound: span(binder.bound),
                 })
                 .collect();
-            let supertypes = (declaration.supertypes.iter())
-                .map(|supertype| Some((encode.ty(supertype.ty)?, supertype.runtime)))
-                .collect::<Option<_>>()?;
-            // A typelib keeps a class's members as an importer sees them
-            let mut kept_members = Vec::new();
-            for (key, member) in declaration.members.iter() {
-                // A method is kept with its declaration, which the interface keeps
-                // where an importer can name it, as a special method
-                let kept = match member {
-                    Member::Field { public, .. } => *public && !key.private,
-                    _ => member.decls().all(|decl| locals.contains_key(&decl)),
-                };
-                if !kept {
-                    continue;
-                }
-                let scope = match member.scope() {
-                    Scope::Instance => 0,
-                    Scope::Class => CLASS,
-                    Scope::Static => STATIC,
-                };
-                let flags = flag(key.special, SPECIAL)
-                    | flag(key.private, PRIVATE)
-                    | flag(member.public(), PUBLIC)
-                    | scope;
-                let local = |decl: DeclId| locals[&decl];
-                let body = match *member {
-                    Member::Field { ty, .. } => WireMemberBody::Field(encode.ty(ty)?),
-                    Member::Method { decl, .. } => WireMemberBody::Method(local(decl)),
-                    Member::Property { getter, setter, .. } => WireMemberBody::Property {
-                        getter: getter.map(local),
-                        setter: setter.map(local),
+            let params = (sig.located.params.iter())
+                .map(|param| WireParam {
+                    kind: match &param.kind {
+                        ParamKind::Pos => WireParamKind::Pos,
+                        ParamKind::Key { key } => WireParamKind::Key {
+                            key: encode.text(tables.name(unit, *key)),
+                            span: key.span,
+                        },
+                        ParamKind::ConstKey { .. } => WireParamKind::ConstKey,
+                        ParamKind::Rest { kind, .. } => WireParamKind::Rest(rest_from_kind(*kind)),
                     },
-                    Member::Decorated { decl, .. } => WireMemberBody::Decorated(local(decl)),
-                };
-                kept_members.push(WireMember {
-                    name: symbol(&mut strings, key.name),
-                    flags,
-                    body,
-                });
-            }
-            let cases = (declaration.cases.iter())
-                .map(|case| {
-                    Some(WireCase {
-                        body: encode.ty(case.body)?,
-                        result: encode.ty(case.result)?,
-                        discriminants: (case.discriminants.iter())
-                            .map(|&ty| encode.ty(ty))
-                            .collect::<Option<_>>()?,
-                    })
+                    name: param.name.map(|name| encode.text(tables.name(unit, name))),
+                    name_span: param.name.map_or(INVALID_SPAN, |name| name.span),
+                    annot: span(param.annot),
                 })
-                .collect::<Option<_>>()?;
-            sigs.push(WireRecord {
-                span: source.span.span,
-                kind: decl_kind(source.kind)?,
-                result: kind(source.result_kind),
-                flags,
-                heirs,
-                ty: encode.ty(declaration.ty)?,
+                .collect();
+            WireLocated {
                 binders,
-                supertypes,
-                members: kept_members,
-                cases,
-            });
+                params,
+                input: span(sig.located.input),
+                output: span(sig.located.output),
+                ret: span(sig.located.ret),
+            }
+        })
+        .collect()
+}
+
+fn encode_record(
+    source: &Source<'_, '_>,
+    locals: &FxHashMap<DeclId, u32>,
+    encode: &mut types::Encode<'_>,
+    id: DeclId,
+    sig: usize,
+) -> Option<WireRecord> {
+    let db = source.db;
+    let declaration = db.declaration(source.tables.sig_decl((id, sig)).unwrap_or(id));
+    let decl_source = &declaration.source;
+    let mut flags = DeclFlags::empty();
+    flags.set(DeclFlags::FINAL, decl_source.is_final);
+    flags.set(DeclFlags::MIXABLE, decl_source.is_mixable);
+    flags.set(DeclFlags::DECORATED, decl_source.decorated);
+    flags.set(DeclFlags::ABSTRACT, decl_source.is_abstract);
+    flags.set(DeclFlags::UNSEALED, decl_source.heirs == Heirs::All);
+    flags.set(DeclFlags::EXHAUSTIVE, db.subclasses(id).is_some());
+    let heirs = match &decl_source.heirs {
+        Heirs::All => Vec::new(),
+        Heirs::Modules(modules) => modules.iter().map(|module| encode.text(module)).collect(),
+    };
+    let binders = (declaration.binders.iter())
+        .map(|binder| (encode.text(db.symbol(binder.name)), binder.origin))
+        .collect();
+    let supertypes = (declaration.supertypes.iter())
+        .map(|supertype| Some((encode.ty(supertype.ty)?, supertype.runtime)))
+        .collect::<Option<_>>()?;
+    let members = encode_members(db, declaration, locals, encode)?;
+    let cases = (declaration.cases.iter())
+        .map(|case| {
+            Some(WireCase {
+                body: encode.ty(case.body)?,
+                result: encode.ty(case.result)?,
+                discriminants: (case.discriminants.iter())
+                    .map(|&ty| encode.ty(ty))
+                    .collect::<Option<_>>()?,
+            })
+        })
+        .collect::<Option<_>>()?;
+    Some(WireRecord {
+        span: decl_source.span.span,
+        kind: decl_kind(decl_source.kind)?,
+        result: decl_source.result_kind,
+        flags: flags.bits(),
+        heirs,
+        ty: encode.ty(declaration.ty)?,
+        binders,
+        supertypes,
+        members,
+        cases,
+    })
+}
+
+/// Encode the class members an importer sees. A method is kept with its
+/// declaration, which the interface keeps where an importer can name it, as a
+/// special method.
+fn encode_members(
+    db: &crate::typeck::types::Database,
+    declaration: &Declaration,
+    locals: &FxHashMap<DeclId, u32>,
+    encode: &mut types::Encode<'_>,
+) -> Option<Vec<WireMember>> {
+    let mut kept_members = Vec::new();
+    for (key, member) in declaration.members.iter() {
+        let kept = match member {
+            Member::Field { public, .. } => *public && !key.private,
+            _ => member.decls().all(|decl| locals.contains_key(&decl)),
+        };
+        if !kept {
+            continue;
         }
-        decls.push(Decl {
-            name: strings.text(tables.name(unit, name)),
-            span: name.span,
-            kind: decl_kind(decl.kind)?,
-            outer: match decl.outer {
-                Some((outer, _)) => Some(*locals.get(&outer)?),
-                None => None,
+        let mut flags = MemberFlags::empty();
+        flags.set(MemberFlags::SPECIAL, key.special);
+        flags.set(MemberFlags::PRIVATE, key.private);
+        flags.set(MemberFlags::PUBLIC, member.public());
+        match member.scope() {
+            Scope::Instance => {}
+            Scope::Class => flags.insert(MemberFlags::CLASS),
+            Scope::Static => flags.insert(MemberFlags::STATIC),
+        }
+        let local = |decl: DeclId| locals[&decl];
+        let body = match *member {
+            Member::Field { ty, .. } => WireMemberBody::Field(encode.ty(ty)?),
+            Member::Method { decl, .. } => WireMemberBody::Method(local(decl)),
+            Member::Property { getter, setter, .. } => WireMemberBody::Property {
+                getter: getter.map(local),
+                setter: setter.map(local),
             },
-            primary: decl.primary_sig().map(index),
-            sigs,
-            located,
+            Member::Decorated { decl, .. } => WireMemberBody::Decorated(local(decl)),
+        };
+        kept_members.push(WireMember {
+            name: encode.text(db.symbol(key.name)),
+            flags: flags.bits(),
+            body,
         });
     }
+    Some(kept_members)
+}
 
-    // What a public decorated declaration settled to is written if a typelib can
-    // write it, and is otherwise unknown
-    let mut settled_decls: Vec<_> = (public.iter())
+/// What a public decorated declaration settled to is written if a typelib can
+/// write it, and is otherwise unknown
+fn encode_settled(
+    source: &Source<'_, '_>,
+    locals: &FxHashMap<DeclId, u32>,
+    encode: &mut types::Encode<'_>,
+) -> Vec<WireSettled> {
+    let mut settled_decls: Vec<_> = (source.public.iter())
         .filter_map(|decl| Some((*locals.get(decl)?, *decl)))
         .collect();
     settled_decls.sort_unstable_dyn();
-    let settled = settled_decls
+    settled_decls
         .into_iter()
         .filter_map(|(local, decl)| {
-            let (form, ty) = Form::of(*members.get(&decl)?);
+            let (form, ty) = Form::of(*source.members.get(&decl)?);
             Some(WireSettled {
                 decl: local,
                 form,
                 ty: encode.ty(ty)?,
             })
         })
-        .collect();
+        .collect()
+}
 
-    // An exported variable whose annotation a typelib can't write is unknown
-    let values = (shard.values.iter())
+/// An exported variable whose annotation a typelib can't write is unknown
+fn encode_values(
+    shard: &Shard<'_>,
+    tables: &Tables<'_>,
+    encode: &mut types::Encode<'_>,
+) -> Vec<Value> {
+    (shard.values.iter())
         .map(|value| Value {
             span: value.span,
             ty: (value.annot)
                 .and_then(|site| tables.site(site).interned.get())
                 .and_then(|ty| encode.ty(ty)),
         })
-        .collect();
-    let exports = (shard.exports.iter())
+        .collect()
+}
+
+fn encode_exports(
+    shard: &Shard<'_>,
+    tables: &Tables<'_>,
+    unit: UnitId,
+    locals: &FxHashMap<DeclId, u32>,
+    encode: &mut types::Encode<'_>,
+) -> Option<Vec<Export>> {
+    (shard.exports.iter())
         .map(|export| {
             let target = match export.target {
                 Target::Local(Referent::Decl(decl)) => WireTarget::Decl(*locals.get(&decl)?),
@@ -499,35 +577,36 @@ pub(super) fn encode(source: &Source<'_, '_>) -> Option<Content<String>> {
                 Target::Local(Referent::Binder(_) | Referent::Module(_)) => return None,
                 Target::Import { module, item } => WireTarget::Import {
                     module: index(module.index()),
-                    item: strings.text(tables.str(unit, item)),
+                    item: encode.text(tables.str(unit, item)),
                 },
                 Target::Module(module) => WireTarget::Module(index(module.index())),
             };
             Some(Export {
-                name: strings.text(tables.str(unit, export.name)),
+                name: encode.text(tables.str(unit, export.name)),
                 span: export.span,
                 target,
             })
         })
-        .collect::<Option<_>>()?;
+        .collect()
+}
 
-    let table = encode.finish();
-    // The types' strings are the typelib's
-    let types: Vec<Ty> = (table.types.iter())
-        .map(|ty| {
-            ty.map_strings(|id| Ok::<_, Infallible>(strings.text(&table.strings[id as usize])))
-                .unwrap_or_else(|never| match never {})
-        })
-        .collect();
+/// Collect the modules imported by the unit, plus any module a type names
+/// through specialization or a default even when not directly imported
+fn collect_modules(
+    shard: &Shard<'_>,
+    tables: &Tables<'_>,
+    unit: UnitId,
+    module: u32,
+    types: &[Ty],
+    strings: &mut Strings,
+) -> Vec<Module> {
     let mut modules: Vec<Module> = (shard.modules.iter())
         .map(|module| Module {
             name: strings.text(tables.str(unit, module.name)),
             span: module.span,
         })
         .collect();
-    // A module a type names, through specialization or a default, is one the
-    // typelib depends on too, though its source doesn't import it
-    for ty in &types {
+    for ty in types {
         let mut named = |decl: &DeclRef| {
             if let DeclRef::Named(named) = decl
                 && named.module != module
@@ -548,24 +627,7 @@ pub(super) fn encode(source: &Source<'_, '_>) -> Option<Content<String>> {
             _ => {}
         }
     }
-    let nominations = nominations.map(|nominations| {
-        nominations.map(|nominee| nominee.map(|(m, i)| (strings.text(m), strings.text(i))))
-    });
-    let mut content = Content {
-        module,
-        path,
-        strings: mem::take(&mut strings.strings),
-        spans: Vec::new(),
-        types,
-        decls,
-        settled,
-        exports,
-        values,
-        modules,
-        nominations,
-    };
-    write_spans(&mut content);
-    Some(content)
+    modules
 }
 
 /// Write the spans `content` holds to its stream
@@ -619,7 +681,7 @@ fn visit_spans<S: AsRef<str>, E>(
             // The names of the signature's written binders
             let names: Vec<u32> = (decl.sigs.get(sig).iter())
                 .flat_map(|record| &record.binders)
-                .filter(|(_, origin)| *origin == WireOrigin::Written)
+                .filter(|(_, origin)| *origin == BinderOrigin::Written)
                 .map(|&(name, _)| name)
                 .collect();
             for (slot, binder) in located.binders.iter_mut().enumerate() {
@@ -655,6 +717,83 @@ fn visit_spans<S: AsRef<str>, E>(
     Ok(())
 }
 
+/// Shared immutable validation context used while decoding a typelib's sections
+struct Decoder<'s, S> {
+    strings: &'s [S],
+    table: &'s types::Table,
+    decls: &'s [Decl],
+}
+
+impl<S: AsRef<str>> Decoder<'_, S> {
+    fn str_id(&self, id: u32) -> Result<StrId, &'static str> {
+        if (id as usize) < self.strings.len() {
+            Ok(StrId::from_index(id as usize))
+        } else {
+            Err("a string is out of range")
+        }
+    }
+
+    fn str_text(&self, id: u32) -> Result<&str, &'static str> {
+        self.strings
+            .get(id as usize)
+            .map(AsRef::as_ref)
+            .ok_or("a string is out of range")
+    }
+
+    fn has_type(&self, node: u32) -> Result<(), &'static str> {
+        if self.table.has(node) {
+            Ok(())
+        } else {
+            Err("a type is out of range")
+        }
+    }
+
+    fn closed(&self, node: u32, group: &[Kind]) -> Result<(), &'static str> {
+        if self.table.closed_under(node, group) {
+            Ok(())
+        } else {
+            Err("a type refers to a binder it isn't under")
+        }
+    }
+
+    fn expect_type(
+        &self,
+        node: u32,
+        kind: Kind,
+        group: &[Kind],
+        kind_err: &'static str,
+    ) -> Result<(), &'static str> {
+        self.has_type(node)?;
+        if self.table.kind(node) != kind {
+            return Err(kind_err);
+        }
+        self.closed(node, group)
+    }
+
+    fn group(&self, node: u32) -> Vec<Kind> {
+        (self.table.binders(node).iter())
+            .map(|binder| binder.kind)
+            .collect()
+    }
+}
+
+fn primary(decl: &Decl) -> Result<usize, &'static str> {
+    match decl.primary {
+        Some(primary) if primary as usize >= decl.sigs.len() => Err("a signature is out of range"),
+        primary => Ok(primary.unwrap_or(0) as usize),
+    }
+}
+
+/// Context for decoding a single signature record of a declaration
+struct SigContext<'a> {
+    id: DeclId,
+    decl_index: usize,
+    decl_kind: DeclKind,
+    class: Option<u32>,
+    lifted: &'a [Kind],
+    sig: usize,
+}
+
 /// Decode content into what a typelib holds, checking that the database can hold
 /// what it declares
 pub(super) fn decode<'a, S>(mut content: Content<S>) -> Result<Library<'a>, &'static str>
@@ -675,18 +814,9 @@ where
         modules,
         nominations,
     } = content;
-    let str_id = |id: u32| match (id as usize) < strings.len() {
-        true => Ok(StrId::from_index(id as usize)),
-        false => Err("a string is out of range"),
-    };
-    let (module, path) = (str_id(module)?, str_id(path)?);
 
     // What a type naming one of the typelib's own declarations names: its own ID's
     // record
-    let primary = |decl: &Decl| match decl.primary {
-        Some(primary) if primary as usize >= decl.sigs.len() => Err("a signature is out of range"),
-        primary => Ok(primary.unwrap_or(0) as usize),
-    };
     let locals = (decls.iter())
         .map(|decl| {
             let own = decl
@@ -697,526 +827,30 @@ where
         })
         .collect::<Result<Vec<_>, &'static str>>()?;
     let table = types::Table::read(types, &strings, &locals)?;
-    let group = |node: u32| -> Vec<Kind> {
-        (table.binders(node).iter())
-            .map(|binder| unkind(binder.kind))
-            .collect()
+    let decoder = Decoder {
+        strings: &strings,
+        table: &table,
+        decls: &decls,
     };
-    let has = |node: u32| match table.has(node) {
-        true => Ok(()),
-        false => Err("a type is out of range"),
-    };
-    let closed = |node: u32, group: &[Kind]| match table.closed_under(node, group) {
-        true => Ok(()),
-        false => Err("a type refers to a binder it isn't under"),
-    };
+    let (module, path) = (decoder.str_id(module)?, decoder.str_id(path)?);
 
     let mut facts = Facts::default();
     let mut shard_decls = Vec::with_capacity(decls.len());
     let mut records = Vec::with_capacity(decls.len());
     // The binder group of each declaration's own record
     let mut groups: Vec<Vec<Kind>> = Vec::with_capacity(decls.len());
-    for (index, decl) in decls.iter().enumerate() {
-        let id = DeclId::from_index(index);
-        let kind = undecl_kind(decl.kind);
-        if decl.sigs.len() > 1 && kind != DeclKind::Function {
-            return Err("a declaration that isn't a function has signatures");
-        }
-        // A method is of a class declared before it, at the top level
-        let class = match decl.outer {
-            None => None,
-            Some(outer) => {
-                let class = (decls.get(outer as usize))
-                    .filter(|_| (outer as usize) < index)
-                    .ok_or("a declaration's class is out of range")?;
-                if kind != DeclKind::Function
-                    || !matches!(class.kind, WireDeclKind::Class | WireDeclKind::Protocol)
-                    || class.outer.is_some()
-                {
-                    return Err("a declaration is nested where it can't be");
-                }
-                Some(outer)
-            }
-        };
-        // Only a function locates its signatures, all of them
-        if !decl.located.is_empty()
-            && (kind != DeclKind::Function || decl.located.len() != decl.sigs.len())
-        {
-            return Err("a declaration's signatures aren't located");
-        }
-        let lifted = class.map_or(&[][..], |class| &groups[class as usize]);
-        let mut decl_records = Vec::with_capacity(decl.sigs.len());
-        let mut foreign = Vec::with_capacity(decl.sigs.len());
-        for (sig, record) in decl.sigs.iter().enumerate() {
-            let db_kind = undecl_kind(record.kind);
-            // A pipe placeholder, an opaque alias, stands for its nominee
-            if db_kind != kind && (kind, db_kind) != (DeclKind::OpaqueAlias, DeclKind::Alias) {
-                return Err("a signature is of another kind than its declaration");
-            }
-            let result = unkind(record.result);
-            has(record.ty)?;
-            if table.kind(record.ty) != result {
-                return Err("a declaration's type is of another kind");
-            }
-            closed(record.ty, &[])?;
-            let quantified = table.binders(record.ty);
-            // An alias without binders may be of a quantified type
-            if record.binders.len() != quantified.len()
-                && !(record.binders.is_empty() && db_kind == DeclKind::Alias)
-            {
-                return Err("a declaration's binders aren't its type's");
-            }
-            // Its group is the binders it's lifted over, its written binders, then
-            // its implicit binders
-            let count = |origins: &mut std::iter::Peekable<_>, of| {
-                let mut count = 0;
-                while origins.next_if(|&origin| origin == of).is_some() {
-                    count += 1;
-                }
-                count
-            };
-            let mut origins = record.binders.iter().map(|&(_, origin)| origin).peekable();
-            let lifts = count(&mut origins, WireOrigin::Lifted);
-            let writes = count(&mut origins, WireOrigin::Written);
-            let implicit = count(&mut origins, WireOrigin::Implicit);
-            if origins.next().is_some() {
-                return Err("a declaration's binders are out of order");
-            }
-            if !record.binders.is_empty() {
-                // A method is lifted over all of its class's binders, of their kinds
-                let lifted_kinds = (quantified[..lifts].iter()).map(|binder| unkind(binder.kind));
-                if lifts != lifted.len() || !lifted_kinds.eq(lifted.iter().copied()) {
-                    return Err("a method isn't lifted over its class's binders");
-                }
-                let implicit_binding =
-                    |binder: &types::WireBinder| matches!(binder.binding, WireBinding::Implicit);
-                if quantified[lifts..lifts + writes]
-                    .iter()
-                    .any(implicit_binding)
-                    || !quantified[lifts + writes..].iter().all(implicit_binding)
-                {
-                    return Err("a declaration's implicit binders aren't");
-                }
-            } else if !lifted.is_empty() {
-                return Err("a method isn't lifted over its class's binders");
-            }
-            let own_group = match record.binders.is_empty() {
-                true => Vec::new(),
-                false => group(record.ty),
-            };
-            if record.flags & !(FINAL | MIXABLE | DECORATED | ABSTRACT | UNSEALED | EXHAUSTIVE) != 0
-            {
-                return Err("a declaration has unknown flags");
-            }
-            if !record.supertypes.is_empty() && !db_kind.nominal() {
-                return Err("a declaration that isn't nominal has supertypes");
-            }
-            for &(supertype, _) in &record.supertypes {
-                has(supertype)?;
-                if table.kind(supertype) != Kind::Type {
-                    return Err("a supertype isn't a type");
-                }
-                closed(supertype, &own_group)?;
-            }
-            if !record.members.is_empty()
-                && !matches!(db_kind, DeclKind::Class | DeclKind::Protocol)
-            {
-                return Err("a declaration that isn't a class has members");
-            }
-            let method = |member: u32| {
-                let found = decls.get(member as usize);
-                match found.is_some_and(|found| {
-                    found.kind == WireDeclKind::Function && found.outer == Some(self::index(index))
-                }) {
-                    true => Ok(member),
-                    false => Err("a member isn't a method of its class"),
-                }
-            };
-            let mut members = Vec::with_capacity(record.members.len());
-            for member in &record.members {
-                let flags = member.flags;
-                if flags & !(SPECIAL | PRIVATE | PUBLIC | CLASS | STATIC) != 0
-                    || flags & (CLASS | STATIC) == CLASS | STATIC
-                {
-                    return Err("a member has unknown flags");
-                }
-                let scope = match flags & (CLASS | STATIC) {
-                    CLASS => Scope::Class,
-                    STATIC => Scope::Static,
-                    _ => Scope::Instance,
-                };
-                let public = flags & PUBLIC != 0;
-                let body = match member.body {
-                    WireMemberBody::Field(ty) => {
-                        has(ty)?;
-                        if table.kind(ty) != Kind::Type {
-                            return Err("a field isn't of a type");
-                        }
-                        closed(ty, &own_group)?;
-                        MemberRecord::Field { ty, scope, public }
-                    }
-                    WireMemberBody::Method(decl) => MemberRecord::Method {
-                        decl: method(decl)?,
-                        scope,
-                        public,
-                    },
-                    WireMemberBody::Property { getter, setter } => MemberRecord::Property {
-                        getter: getter.map(method).transpose()?,
-                        setter: setter.map(method).transpose()?,
-                        scope,
-                        public,
-                    },
-                    WireMemberBody::Decorated(decl) => MemberRecord::Decorated {
-                        decl: method(decl)?,
-                        scope,
-                        public,
-                    },
-                };
-                members.push((
-                    str_id(member.name)?,
-                    flags & SPECIAL != 0,
-                    flags & PRIVATE != 0,
-                    body,
-                ));
-            }
-            if !record.cases.is_empty()
-                && (db_kind != DeclKind::OpaqueAlias || result != Kind::Schema)
-            {
-                return Err("a declaration that isn't a family has cases");
-            }
-            let mut cases = Vec::with_capacity(record.cases.len());
-            for case in &record.cases {
-                has(case.body)?;
-                has(case.result)?;
-                if table.kind(case.body) != Kind::Schema || table.kind(case.result) != result {
-                    return Err("a case is of another kind");
-                }
-                closed(case.body, &[])?;
-                closed(case.result, &[])?;
-                // A case's discriminants are under its binders, as its body's items
-                let case_group = group(case.body);
-                for &discriminant in &case.discriminants {
-                    has(discriminant)?;
-                    if table.kind(discriminant) != Kind::Type {
-                        return Err("a discriminant isn't a type");
-                    }
-                    closed(discriminant, &case_group)?;
-                }
-                cases.push(CaseRecord {
-                    body: case.body,
-                    result: case.result,
-                    discriminants: case.discriminants.clone().into(),
-                });
-            }
-
-            // What other units' declarations see of the signature's binders
-            let mut written = Vec::with_capacity(writes);
-            let mut binders = Vec::with_capacity(record.binders.len());
-            for (slot, (&(name, origin), binder)) in
-                record.binders.iter().zip(quantified).enumerate()
-            {
-                let name = str_id(name)?;
-                let binder_kind = match binder.binding {
-                    WireBinding::Pos | WireBinding::Implicit => BinderKind::Pos,
-                    WireBinding::Key(_) => BinderKind::Key,
-                    WireBinding::Rest(WireRest::All) => BinderKind::Rest(RestKind::Mixed),
-                    WireBinding::Rest(WireRest::Pos) => BinderKind::Rest(RestKind::Pos),
-                    WireBinding::Rest(WireRest::Key) => BinderKind::Rest(RestKind::Key),
-                };
-                let variance = match binder.variance {
-                    WireVariance::Invariant => Variance::Invariant,
-                    WireVariance::Covariant => Variance::Covariant,
-                    WireVariance::Contravariant => Variance::Contravariant,
-                };
-                let origin = match origin {
-                    WireOrigin::Lifted => {
-                        // What a method captures of its class's binder
-                        if sig == 0
-                            && let Some(class) = class
-                        {
-                            let captured = BinderRef {
-                                decl: DeclId::from_index(class as usize),
-                                sig: 0,
-                                slot,
-                            };
-                            facts.captured.insert((id, captured), variance);
-                        }
-                        BinderOrigin::Lifted
-                    }
-                    WireOrigin::Written | WireOrigin::Implicit => {
-                        // Written binders, then implicit ones, by slot after those
-                        // lifted
-                        let binder_ref = BinderRef {
-                            decl: id,
-                            sig,
-                            slot: slot - lifts,
-                        };
-                        let of = KindOf {
-                            kind: unkind(binder.kind),
-                            flexible: false,
-                        };
-                        facts.binder_kinds.insert(binder_ref, of);
-                        facts.variance.insert(binder_ref, variance);
-                        match origin {
-                            WireOrigin::Written => {
-                                written.push(WrittenBinder {
-                                    kind: binder_kind,
-                                    name,
-                                    bound: binder.bound.is_some(),
-                                    default: binder.default.is_some(),
-                                });
-                                BinderOrigin::Written
-                            }
-                            _ => BinderOrigin::Implicit,
-                        }
-                    }
-                };
-                binders.push((name, origin, binder.default.is_some()));
-            }
-            let lifted_refs: Vec<_> = (0..lifts)
-                .map(|slot| BinderRef {
-                    decl: DeclId::from_index(class.map_or(0, |class| class as usize)),
-                    sig: 0,
-                    slot,
-                })
-                .collect();
-            let own_refs = (0..writes + implicit).map(|slot| BinderRef {
-                decl: id,
-                sig,
-                slot,
-            });
-            facts.groups.insert(
-                (id, sig),
-                lifted_refs.iter().copied().chain(own_refs).collect(),
-            );
-            if sig == 0 {
-                facts.lifted.insert(id, lifted_refs);
-            }
-            let located = match decl.located.get(sig) {
-                None => Located::default(),
-                Some(located) => {
-                    if located.binders.len() != written.len() {
-                        return Err("a signature's binders aren't located");
-                    }
-                    let some = |span: Span| (span != INVALID_SPAN).then_some(span);
-                    let params = (located.params.iter())
-                        .map(|param| {
-                            let kind = match param.kind {
-                                WireParamKind::Pos => ParamKind::Pos,
-                                WireParamKind::Key { key, span } => ParamKind::Key {
-                                    key: Name {
-                                        span,
-                                        text: str_id(key)?,
-                                    },
-                                },
-                                WireParamKind::ConstKey => ParamKind::ConstKey { key: None },
-                                WireParamKind::Rest(rest) => ParamKind::Rest {
-                                    kind: match rest {
-                                        WireRest::All => RestKind::Mixed,
-                                        WireRest::Pos => RestKind::Pos,
-                                        WireRest::Key => RestKind::Key,
-                                    },
-                                    pattern: false,
-                                },
-                            };
-                            let name = match param.name {
-                                Some(name) => Some(Name {
-                                    span: param.name_span,
-                                    text: str_id(name)?,
-                                }),
-                                None => None,
-                            };
-                            Ok(LocatedParam {
-                                kind,
-                                name,
-                                annot: some(param.annot),
-                            })
-                        })
-                        .collect::<Result<_, &'static str>>()?;
-                    Located {
-                        binders: (located.binders.iter())
-                            .map(|binder| LocatedBinder {
-                                name: binder.name,
-                                bound: some(binder.bound),
-                            })
-                            .collect(),
-                        params,
-                        input: some(located.input),
-                        output: some(located.output),
-                        ret: some(located.ret),
-                    }
-                }
-            };
-            foreign.push(SigHeader {
-                binders: written.into_boxed_slice(),
-                located,
-            });
-            decl_records.push(Record {
-                kind: db_kind,
-                result,
-                is_abstract: record.flags & ABSTRACT != 0,
-                is_exhaustive: record.flags & EXHAUSTIVE != 0,
-                is_final: record.flags & FINAL != 0,
-                is_mixable: record.flags & MIXABLE != 0,
-                heirs: match record.flags & UNSEALED != 0 {
-                    true => Heirs::All,
-                    false => Heirs::Modules(
-                        (record.heirs.iter())
-                            .map(|&module| {
-                                let module = strings.get(module as usize);
-                                let module = module.ok_or("a string is out of range")?;
-                                Ok(module.as_ref().into())
-                            })
-                            .collect::<Result<_, &'static str>>()?,
-                    ),
-                },
-                decorated: record.flags & DECORATED != 0,
-                span: record.span,
-                ty: record.ty,
-                binders: binders.into(),
-                supertypes: record.supertypes.clone().into(),
-                members: members.into(),
-                cases: cases.into(),
-            });
-        }
-        let own = &decl_records[primary(decl)?];
-        if matches!(kind, DeclKind::Alias | DeclKind::OpaqueAlias) {
-            let of = KindOf {
-                kind: own.result,
-                flexible: false,
-            };
-            facts.alias_kinds.insert(id, of);
-        }
-        groups.push(match own.binders.is_empty() {
-            true => Vec::new(),
-            false => group(own.ty),
-        });
-        shard_decls.push(LibraryDecl {
-            kind,
-            name: Name {
-                span: decl.span,
-                text: str_id(decl.name)?,
-            },
-            class: class.map(|class| DeclId::from_index(class as usize)),
-            header: Header {
-                sigs: foreign,
-                primary: decl.primary.map(|primary| primary as usize),
-            },
-        });
-        records.push(decl_records.into_boxed_slice());
+    for (decl_index, decl) in decls.iter().enumerate() {
+        let decoded = decode_decl(&decoder, decl_index, decl, &groups, &mut facts)?;
+        shard_decls.push(decoded.decl);
+        records.push(decoded.records);
+        groups.push(decoded.group);
     }
 
-    let settled = (settled.into_iter())
-        .map(|entry| {
-            let decl =
-                (decls.get(entry.decl as usize)).ok_or("a settled declaration is out of range")?;
-            let own = &records[entry.decl as usize][primary(decl)?];
-            let kind = undecl_kind(decl.kind);
-            // A def settles to a method only if it is overloaded, as population
-            // declares its overloads, so that they take what it settles to as their
-            // implementation
-            let fits = match (entry.form, decl.outer) {
-                (Form::Declared, None) => matches!(kind, DeclKind::Function | DeclKind::Class),
-                (Form::Value, _) => kind == DeclKind::Function,
-                (Form::Method, Some(_)) => true,
-                (Form::Method, None) => kind == DeclKind::Function && decl.sigs.len() > 1,
-                (Form::Declared, Some(_)) => false,
-            };
-            if !fits || !own.decorated {
-                return Err("a declaration settled to what it can't");
-            }
-            has(entry.ty)?;
-            if table.kind(entry.ty) != Kind::Type {
-                return Err("a settled type is not a type");
-            }
-            // A method's settled type is interpreted where its class's binders are
-            let class = decl.outer.filter(|_| entry.form != Form::Declared);
-            closed(
-                entry.ty,
-                class.map_or(&[][..], |class| &groups[class as usize]),
-            )?;
-            Ok((entry.decl, entry.form, entry.ty))
-        })
-        .collect::<Result<_, &'static str>>()?;
-
-    let mut shard_values: Vec<Span> = Vec::with_capacity(values.len());
-    let mut value_types = Vec::with_capacity(values.len());
-    for value in values {
-        if shard_values.last().is_some_and(|&last| last >= value.span) {
-            return Err("the exported variables are out of order");
-        }
-        if let Some(ty) = value.ty {
-            has(ty)?;
-            if table.kind(ty) != Kind::Type {
-                return Err("a variable's type is not a type");
-            }
-            closed(ty, &[])?;
-        }
-        shard_values.push(value.span);
-        value_types.push(value.ty);
-    }
-    let shard_modules = (modules.iter())
-        .map(|module| {
-            Ok(elab::Module {
-                name: str_id(module.name)?,
-                span: module.span,
-            })
-        })
-        .collect::<Result<Vec<_>, &'static str>>()?;
-    let module_id = |module: u32| match (module as usize) < shard_modules.len() {
-        true => Ok(ModuleId::from_index(module as usize)),
-        false => Err("a module is out of range"),
-    };
-    let mut shard_exports = (exports.into_iter())
-        .map(|export| {
-            let target = match export.target {
-                // Only what a module declares at its top level is exported
-                WireTarget::Decl(decl) => match decls.get(decl as usize) {
-                    Some(found) if found.outer.is_none() => {
-                        Target::Local(Referent::Decl(DeclId::from_index(decl as usize)))
-                    }
-                    _ => return Err("an export is out of range"),
-                },
-                WireTarget::Value { span } => {
-                    Target::Local(Referent::Value(crate::typeck::types::UnitSpan {
-                        unit: local(),
-                        span,
-                    }))
-                }
-                WireTarget::Error => Target::Local(Referent::Error),
-                WireTarget::Import { module, item } => Target::Import {
-                    module: module_id(module)?,
-                    item: str_id(item)?,
-                },
-                WireTarget::Module(module) => Target::Module(module_id(module)?),
-            };
-            Ok(elab::Export {
-                name: str_id(export.name)?,
-                span: export.span,
-                target,
-            })
-        })
-        .collect::<Result<Vec<_>, &'static str>>()?;
-    // By name, to be found by name
-    let name = |export: &elab::Export| strings[export.name.index()].as_ref();
-    shard_exports.sort_by_dyn(&mut |a, b| name(a).cmp(name(b)));
-    let repeated = (shard_exports.windows(2)).any(|pair| name(&pair[0]) == name(&pair[1]));
-    if repeated {
-        return Err("an export is repeated");
-    }
-    let nominations = match nominations {
-        Some(nominations) => {
-            let mut found = [None; 4];
-            for (slot, nominee) in found.iter_mut().zip(nominations) {
-                *slot = match nominee {
-                    Some((module, item)) => Some((str_id(module)?, str_id(item)?)),
-                    None => None,
-                };
-            }
-            Some(found)
-        }
-        None => None,
-    };
+    let settled = decode_settled(&decoder, settled, &records, &groups)?;
+    let (shard_values, value_types) = decode_values(&decoder, values)?;
+    let shard_modules = decode_modules(&decoder, &modules)?;
+    let shard_exports = decode_exports(&decoder, exports, shard_modules.len())?;
+    let nominations = decode_nominations(&decoder, nominations)?;
 
     let declared = Declared {
         table,
@@ -1236,4 +870,595 @@ where
         facts,
         declared,
     })
+}
+
+struct DecodedDecl {
+    decl: LibraryDecl,
+    records: Box<[Record]>,
+    group: Vec<Kind>,
+}
+
+struct DecodedBinders {
+    binders: Box<[(StrId, BinderOrigin, bool)]>,
+    written: Box<[WrittenBinder]>,
+}
+
+fn decode_decl<S: AsRef<str>>(
+    decoder: &Decoder<'_, S>,
+    decl_index: usize,
+    decl: &Decl,
+    groups: &[Vec<Kind>],
+    facts: &mut Facts,
+) -> Result<DecodedDecl, &'static str> {
+    let id = DeclId::from_index(decl_index);
+    let kind = DeclKind::from(decl.kind);
+    if decl.sigs.len() > 1 && kind != DeclKind::Function {
+        return Err("a declaration that isn't a function has signatures");
+    }
+    // A method is of a class declared before it, at the top level
+    let class = match decl.outer {
+        None => None,
+        Some(outer) => {
+            let class = (decoder.decls.get(outer as usize))
+                .filter(|_| (outer as usize) < decl_index)
+                .ok_or("a declaration's class is out of range")?;
+            if kind != DeclKind::Function
+                || !matches!(class.kind, WireDeclKind::Class | WireDeclKind::Protocol)
+                || class.outer.is_some()
+            {
+                return Err("a declaration is nested where it can't be");
+            }
+            Some(outer)
+        }
+    };
+    // Only a function locates its signatures, all of them
+    if !decl.located.is_empty()
+        && (kind != DeclKind::Function || decl.located.len() != decl.sigs.len())
+    {
+        return Err("a declaration's signatures aren't located");
+    }
+    let lifted = class.map_or(&[][..], |class| &groups[class as usize]);
+    let mut decl_records = Vec::with_capacity(decl.sigs.len());
+    let mut sig_headers = Vec::with_capacity(decl.sigs.len());
+    for (sig, record) in decl.sigs.iter().enumerate() {
+        let ctx = SigContext {
+            id,
+            decl_index,
+            decl_kind: kind,
+            class,
+            lifted,
+            sig,
+        };
+        let (decoded, header) = decode_record(decoder, &ctx, record, decl.located.get(sig), facts)?;
+        decl_records.push(decoded);
+        sig_headers.push(header);
+    }
+    let own = &decl_records[primary(decl)?];
+    if matches!(kind, DeclKind::Alias | DeclKind::OpaqueAlias) {
+        facts.alias_kinds.insert(
+            id,
+            KindOf {
+                kind: own.result,
+                flexible: false,
+            },
+        );
+    }
+    let own_group = if own.binders.is_empty() {
+        Vec::new()
+    } else {
+        decoder.group(own.ty)
+    };
+    let library_decl = LibraryDecl {
+        kind,
+        name: Name {
+            span: decl.span,
+            text: decoder.str_id(decl.name)?,
+        },
+        class: class.map(|class| DeclId::from_index(class as usize)),
+        header: Header {
+            sigs: sig_headers,
+            primary: decl.primary.map(|primary| primary as usize),
+        },
+    };
+    Ok(DecodedDecl {
+        decl: library_decl,
+        records: decl_records.into_boxed_slice(),
+        group: own_group,
+    })
+}
+
+fn decode_record<S: AsRef<str>>(
+    decoder: &Decoder<'_, S>,
+    ctx: &SigContext<'_>,
+    record: &WireRecord,
+    located: Option<&WireLocated>,
+    facts: &mut Facts,
+) -> Result<(Record, SigHeader), &'static str> {
+    let db_kind = DeclKind::from(record.kind);
+    // A pipe placeholder, an opaque alias, stands for its nominee
+    if db_kind != ctx.decl_kind
+        && (ctx.decl_kind, db_kind) != (DeclKind::OpaqueAlias, DeclKind::Alias)
+    {
+        return Err("a signature is of another kind than its declaration");
+    }
+    let result = record.result;
+    decoder.expect_type(
+        record.ty,
+        result,
+        &[],
+        "a declaration's type is of another kind",
+    )?;
+    let quantified = decoder.table.binders(record.ty);
+    let DecodedBinders { binders, written } =
+        decode_binders(decoder, ctx, db_kind, record, quantified, facts)?;
+    let own_group = if record.binders.is_empty() {
+        Vec::new()
+    } else {
+        decoder.group(record.ty)
+    };
+    let flags = DeclFlags::from_bits(record.flags).ok_or("a declaration has unknown flags")?;
+    if !record.supertypes.is_empty() && !db_kind.nominal() {
+        return Err("a declaration that isn't nominal has supertypes");
+    }
+    let supertypes = (record.supertypes.iter())
+        .map(|&(ty, runtime)| {
+            decoder.expect_type(ty, Kind::Type, &own_group, "a supertype isn't a type")?;
+            Ok(Supertype { ty, runtime })
+        })
+        .collect::<Result<_, &'static str>>()?;
+    let members = decode_members(
+        decoder,
+        ctx.decl_index,
+        db_kind,
+        &own_group,
+        &record.members,
+    )?;
+    let cases = decode_cases(decoder, db_kind, result, &record.cases)?;
+    let located = decode_located(decoder, located, written.len())?;
+    let header = SigHeader {
+        binders: written,
+        located,
+    };
+    let decoded = Record {
+        kind: db_kind,
+        result,
+        is_abstract: flags.contains(DeclFlags::ABSTRACT),
+        is_exhaustive: flags.contains(DeclFlags::EXHAUSTIVE),
+        is_final: flags.contains(DeclFlags::FINAL),
+        is_mixable: flags.contains(DeclFlags::MIXABLE),
+        heirs: match flags.contains(DeclFlags::UNSEALED) {
+            true => Heirs::All,
+            false => Heirs::Modules(
+                (record.heirs.iter())
+                    .map(|&module| decoder.str_text(module).map(Into::into))
+                    .collect::<Result<_, &'static str>>()?,
+            ),
+        },
+        decorated: flags.contains(DeclFlags::DECORATED),
+        span: record.span,
+        ty: record.ty,
+        binders,
+        supertypes,
+        members,
+        cases,
+    };
+    Ok((decoded, header))
+}
+
+fn decode_binders<S: AsRef<str>>(
+    decoder: &Decoder<'_, S>,
+    ctx: &SigContext<'_>,
+    db_kind: DeclKind,
+    record: &WireRecord,
+    quantified: &[WireBinder],
+    facts: &mut Facts,
+) -> Result<DecodedBinders, &'static str> {
+    // An alias without binders may be of a quantified type
+    if record.binders.len() != quantified.len()
+        && !(record.binders.is_empty() && db_kind == DeclKind::Alias)
+    {
+        return Err("a declaration's binders aren't its type's");
+    }
+    // Its group is the binders it's lifted over, its written binders, then
+    // its implicit binders
+    let count = |origins: &mut std::iter::Peekable<_>, of| {
+        let mut count = 0;
+        while origins.next_if(|&origin| origin == of).is_some() {
+            count += 1;
+        }
+        count
+    };
+    let mut origins = record.binders.iter().map(|&(_, origin)| origin).peekable();
+    let lifts = count(&mut origins, BinderOrigin::Lifted);
+    let writes = count(&mut origins, BinderOrigin::Written);
+    let implicit = count(&mut origins, BinderOrigin::Implicit);
+    if origins.next().is_some() {
+        return Err("a declaration's binders are out of order");
+    }
+    if !record.binders.is_empty() {
+        // A method is lifted over all of its class's binders, of their kinds
+        let lifted_kinds = (quantified[..lifts].iter()).map(|binder| binder.kind);
+        if lifts != ctx.lifted.len() || !lifted_kinds.eq(ctx.lifted.iter().copied()) {
+            return Err("a method isn't lifted over its class's binders");
+        }
+        let implicit_binding =
+            |binder: &WireBinder| matches!(binder.binding, WireBinding::Implicit);
+        if quantified[lifts..lifts + writes]
+            .iter()
+            .any(implicit_binding)
+            || !quantified[lifts + writes..].iter().all(implicit_binding)
+        {
+            return Err("a declaration's implicit binders aren't");
+        }
+    } else if !ctx.lifted.is_empty() {
+        return Err("a method isn't lifted over its class's binders");
+    }
+
+    // What other units' declarations see of the signature's binders
+    let mut written = Vec::with_capacity(writes);
+    let mut binders = Vec::with_capacity(record.binders.len());
+    for (slot, (&(name, origin), binder)) in record.binders.iter().zip(quantified).enumerate() {
+        let name = decoder.str_id(name)?;
+        let binder_kind = match binder.binding {
+            WireBinding::Pos | WireBinding::Implicit => BinderKind::Pos,
+            WireBinding::Key(_) => BinderKind::Key,
+            WireBinding::Rest(rest) => BinderKind::Rest(rest_to_kind(rest)),
+        };
+        let origin = match origin {
+            BinderOrigin::Lifted => {
+                // What a method captures of its class's binder
+                if ctx.sig == 0
+                    && let Some(class) = ctx.class
+                {
+                    let captured = BinderRef {
+                        decl: DeclId::from_index(class as usize),
+                        sig: 0,
+                        slot,
+                    };
+                    facts.captured.insert((ctx.id, captured), binder.variance);
+                }
+                BinderOrigin::Lifted
+            }
+            BinderOrigin::Written | BinderOrigin::Implicit => {
+                // Written binders, then implicit ones, by slot after those lifted
+                let binder_ref = BinderRef {
+                    decl: ctx.id,
+                    sig: ctx.sig,
+                    slot: slot - lifts,
+                };
+                facts.binder_kinds.insert(
+                    binder_ref,
+                    KindOf {
+                        kind: binder.kind,
+                        flexible: false,
+                    },
+                );
+                facts.variance.insert(binder_ref, binder.variance);
+                if origin == BinderOrigin::Written {
+                    written.push(WrittenBinder {
+                        kind: binder_kind,
+                        name,
+                        bound: binder.bound.is_some(),
+                        default: binder.default.is_some(),
+                    });
+                }
+                origin
+            }
+        };
+        binders.push((name, origin, binder.default.is_some()));
+    }
+    let lifted_refs: Vec<_> = (0..lifts)
+        .map(|slot| BinderRef {
+            decl: DeclId::from_index(ctx.class.map_or(0, |class| class as usize)),
+            sig: 0,
+            slot,
+        })
+        .collect();
+    let own_refs = (0..writes + implicit).map(|slot| BinderRef {
+        decl: ctx.id,
+        sig: ctx.sig,
+        slot,
+    });
+    facts.groups.insert(
+        (ctx.id, ctx.sig),
+        lifted_refs.iter().copied().chain(own_refs).collect(),
+    );
+    if ctx.sig == 0 {
+        facts.lifted.insert(ctx.id, lifted_refs);
+    }
+    Ok(DecodedBinders {
+        binders: binders.into(),
+        written: written.into_boxed_slice(),
+    })
+}
+
+fn decode_members<S: AsRef<str>>(
+    decoder: &Decoder<'_, S>,
+    class_index: usize,
+    db_kind: DeclKind,
+    own_group: &[Kind],
+    raw_members: &[WireMember],
+) -> Result<Box<[MemberEntry]>, &'static str> {
+    if !raw_members.is_empty() && !matches!(db_kind, DeclKind::Class | DeclKind::Protocol) {
+        return Err("a declaration that isn't a class has members");
+    }
+    let method = |member: u32| {
+        let found = decoder.decls.get(member as usize);
+        if found.is_some_and(|found| {
+            found.kind == WireDeclKind::Function && found.outer == Some(index(class_index))
+        }) {
+            Ok(member)
+        } else {
+            Err("a member isn't a method of its class")
+        }
+    };
+    let mut members = Vec::with_capacity(raw_members.len());
+    for member in raw_members {
+        let flags = MemberFlags::from_bits(member.flags).ok_or("a member has unknown flags")?;
+        let scope = match (
+            flags.contains(MemberFlags::CLASS),
+            flags.contains(MemberFlags::STATIC),
+        ) {
+            (false, false) => Scope::Instance,
+            (true, false) => Scope::Class,
+            (false, true) => Scope::Static,
+            (true, true) => return Err("a member has unknown flags"),
+        };
+        let public = flags.contains(MemberFlags::PUBLIC);
+        let body = match member.body {
+            WireMemberBody::Field(ty) => {
+                decoder.expect_type(ty, Kind::Type, own_group, "a field isn't of a type")?;
+                Member::Field { ty, scope, public }
+            }
+            WireMemberBody::Method(decl) => Member::Method {
+                decl: method(decl)?,
+                scope,
+                public,
+            },
+            WireMemberBody::Property { getter, setter } => Member::Property {
+                getter: getter.map(method).transpose()?,
+                setter: setter.map(method).transpose()?,
+                scope,
+                public,
+            },
+            WireMemberBody::Decorated(decl) => Member::Decorated {
+                decl: method(decl)?,
+                scope,
+                public,
+            },
+        };
+        let key = MemberKey {
+            name: decoder.str_id(member.name)?,
+            special: flags.contains(MemberFlags::SPECIAL),
+            private: flags.contains(MemberFlags::PRIVATE),
+        };
+        members.push((key, body));
+    }
+    Ok(members.into())
+}
+
+fn decode_cases<S: AsRef<str>>(
+    decoder: &Decoder<'_, S>,
+    db_kind: DeclKind,
+    result: Kind,
+    raw_cases: &[WireCase],
+) -> Result<Box<[Case<u32>]>, &'static str> {
+    if !raw_cases.is_empty() && (db_kind != DeclKind::OpaqueAlias || result != Kind::Schema) {
+        return Err("a declaration that isn't a family has cases");
+    }
+    let mut cases = Vec::with_capacity(raw_cases.len());
+    for case in raw_cases {
+        decoder.expect_type(case.body, Kind::Schema, &[], "a case is of another kind")?;
+        decoder.expect_type(case.result, result, &[], "a case is of another kind")?;
+        // A case's discriminants are under its binders, as its body's items
+        let case_group = decoder.group(case.body);
+        for &discriminant in &case.discriminants {
+            decoder.expect_type(
+                discriminant,
+                Kind::Type,
+                &case_group,
+                "a discriminant isn't a type",
+            )?;
+        }
+        cases.push(Case {
+            body: case.body,
+            result: case.result,
+            discriminants: case.discriminants.clone().into(),
+        });
+    }
+    Ok(cases.into())
+}
+
+fn decode_located<S: AsRef<str>>(
+    decoder: &Decoder<'_, S>,
+    located: Option<&WireLocated>,
+    written_count: usize,
+) -> Result<Located, &'static str> {
+    let Some(located) = located else {
+        return Ok(Located::default());
+    };
+    if located.binders.len() != written_count {
+        return Err("a signature's binders aren't located");
+    }
+    let some = |span: Span| (span != INVALID_SPAN).then_some(span);
+    let params = (located.params.iter())
+        .map(|param| {
+            let kind = match param.kind {
+                WireParamKind::Pos => ParamKind::Pos,
+                WireParamKind::Key { key, span } => ParamKind::Key {
+                    key: Name {
+                        span,
+                        text: decoder.str_id(key)?,
+                    },
+                },
+                WireParamKind::ConstKey => ParamKind::ConstKey { key: None },
+                WireParamKind::Rest(rest) => ParamKind::Rest {
+                    kind: rest_to_kind(rest),
+                    pattern: false,
+                },
+            };
+            let name = match param.name {
+                Some(name) => Some(Name {
+                    span: param.name_span,
+                    text: decoder.str_id(name)?,
+                }),
+                None => None,
+            };
+            Ok(LocatedParam {
+                kind,
+                name,
+                annot: some(param.annot),
+            })
+        })
+        .collect::<Result<_, &'static str>>()?;
+    Ok(Located {
+        binders: (located.binders.iter())
+            .map(|binder| LocatedBinder {
+                name: binder.name,
+                bound: some(binder.bound),
+            })
+            .collect(),
+        params,
+        input: some(located.input),
+        output: some(located.output),
+        ret: some(located.ret),
+    })
+}
+
+fn decode_settled<S: AsRef<str>>(
+    decoder: &Decoder<'_, S>,
+    settled: Vec<WireSettled>,
+    records: &[Box<[Record]>],
+    groups: &[Vec<Kind>],
+) -> Result<Vec<(u32, Form, u32)>, &'static str> {
+    settled
+        .into_iter()
+        .map(|entry| {
+            let decl = (decoder.decls.get(entry.decl as usize))
+                .ok_or("a settled declaration is out of range")?;
+            let own = &records[entry.decl as usize][primary(decl)?];
+            let kind = DeclKind::from(decl.kind);
+            // A def settles to a method only if it is overloaded, as population
+            // declares its overloads, so that they take what it settles to as their
+            // implementation
+            let fits = match (entry.form, decl.outer) {
+                (Form::Declared, None) => matches!(kind, DeclKind::Function | DeclKind::Class),
+                (Form::Value, _) => kind == DeclKind::Function,
+                (Form::Method, Some(_)) => true,
+                (Form::Method, None) => kind == DeclKind::Function && decl.sigs.len() > 1,
+                (Form::Declared, Some(_)) => false,
+            };
+            if !fits || !own.decorated {
+                return Err("a declaration settled to what it can't");
+            }
+            // A method's settled type is interpreted where its class's binders are
+            let class = decl.outer.filter(|_| entry.form != Form::Declared);
+            let group = class.map_or(&[][..], |class| &groups[class as usize]);
+            decoder.expect_type(entry.ty, Kind::Type, group, "a settled type is not a type")?;
+            Ok((entry.decl, entry.form, entry.ty))
+        })
+        .collect()
+}
+
+fn decode_values<S: AsRef<str>>(
+    decoder: &Decoder<'_, S>,
+    values: Vec<Value>,
+) -> Result<(Vec<Span>, Vec<Option<u32>>), &'static str> {
+    let mut shard_values: Vec<Span> = Vec::with_capacity(values.len());
+    let mut value_types = Vec::with_capacity(values.len());
+    for value in values {
+        if shard_values.last().is_some_and(|&last| last >= value.span) {
+            return Err("the exported variables are out of order");
+        }
+        if let Some(ty) = value.ty {
+            decoder.expect_type(ty, Kind::Type, &[], "a variable's type is not a type")?;
+        }
+        shard_values.push(value.span);
+        value_types.push(value.ty);
+    }
+    Ok((shard_values, value_types))
+}
+
+fn decode_modules<S: AsRef<str>>(
+    decoder: &Decoder<'_, S>,
+    modules: &[Module],
+) -> Result<Vec<elab::Module>, &'static str> {
+    modules
+        .iter()
+        .map(|module| {
+            Ok(elab::Module {
+                name: decoder.str_id(module.name)?,
+                span: module.span,
+            })
+        })
+        .collect()
+}
+
+fn decode_exports<S: AsRef<str>>(
+    decoder: &Decoder<'_, S>,
+    exports: Vec<Export>,
+    module_count: usize,
+) -> Result<Vec<elab::Export>, &'static str> {
+    let module_id = |module: u32| {
+        if (module as usize) < module_count {
+            Ok(ModuleId::from_index(module as usize))
+        } else {
+            Err("a module is out of range")
+        }
+    };
+    let mut shard_exports = exports
+        .into_iter()
+        .map(|export| {
+            let target = match export.target {
+                // Only what a module declares at its top level is exported
+                WireTarget::Decl(decl) => match decoder.decls.get(decl as usize) {
+                    Some(found) if found.outer.is_none() => {
+                        Target::Local(Referent::Decl(DeclId::from_index(decl as usize)))
+                    }
+                    _ => return Err("an export is out of range"),
+                },
+                WireTarget::Value { span } => {
+                    Target::Local(Referent::Value(crate::typeck::types::UnitSpan {
+                        unit: local(),
+                        span,
+                    }))
+                }
+                WireTarget::Error => Target::Local(Referent::Error),
+                WireTarget::Import { module, item } => Target::Import {
+                    module: module_id(module)?,
+                    item: decoder.str_id(item)?,
+                },
+                WireTarget::Module(module) => Target::Module(module_id(module)?),
+            };
+            Ok(elab::Export {
+                name: decoder.str_id(export.name)?,
+                span: export.span,
+                target,
+            })
+        })
+        .collect::<Result<Vec<_>, &'static str>>()?;
+    // By name, to be found by name
+    let name = |export: &elab::Export| decoder.strings[export.name.index()].as_ref();
+    shard_exports.sort_by_dyn(&mut |a, b| name(a).cmp(name(b)));
+    if (shard_exports.windows(2)).any(|pair| name(&pair[0]) == name(&pair[1])) {
+        return Err("an export is repeated");
+    }
+    Ok(shard_exports)
+}
+
+fn decode_nominations<S: AsRef<str>>(
+    decoder: &Decoder<'_, S>,
+    nominations: Option<Nominations<u32>>,
+) -> Result<Option<Nominations<StrId>>, &'static str> {
+    let Some(nominations) = nominations else {
+        return Ok(None);
+    };
+    let mut found = [None; 4];
+    for (slot, nominee) in found.iter_mut().zip(nominations) {
+        *slot = match nominee {
+            Some((module, item)) => Some((decoder.str_id(module)?, decoder.str_id(item)?)),
+            None => None,
+        };
+    }
+    Ok(Some(found))
 }

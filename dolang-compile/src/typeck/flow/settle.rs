@@ -113,9 +113,9 @@ pub(crate) fn settle(
     };
     if let Some(class) = class
         && !rigids.is_empty()
-        && !flow.scope.iter().any(|(decl, _)| *decl == class)
+        && !flow.solvers.scope.iter().any(|(decl, _)| *decl == class)
     {
-        flow.scope.push((class, rigids.clone().into()));
+        flow.solvers.scope.push((class, rigids.clone().into()));
     }
     let (results, ty, callable) = match flow.settle_region() {
         Ok(Some(settled)) => settled,
@@ -248,7 +248,11 @@ impl Flow<'_, '_> {
             Type::Quantified { binders, .. } => binders.len(),
             _ => 0,
         };
-        let (_, rigids) = self.scope.iter().find(|(owner, _)| *owner == class)?;
+        let (_, rigids) = self
+            .solvers
+            .scope
+            .iter()
+            .find(|(owner, _)| *owner == class)?;
         let split = self.db.split(self.db.declaration(decl).ty, count);
         Some(self.db.substitute(split, rigids))
     }
@@ -268,32 +272,25 @@ impl Flow<'_, '_> {
     /// have: what they gave, or for an overloaded def, its overloads, which
     /// describe what they gave
     pub(super) fn settled_decl(&self, decl: DeclId) -> Option<TypeId> {
-        settled_decl_of(self.db, decl)
+        Some(match self.db.settled(decl)? {
+            SettledMember::Declared(ty) => ty,
+            SettledMember::Method(_) => self.db.intern(Type::Overloaded {
+                overloads: (self.db.overloads(decl).iter())
+                    .map(|&overload| self.db.declaration(overload).ty)
+                    .collect(),
+                function: Some(decl),
+            }),
+            SettledMember::Value(_) => self.db.unknown(),
+        })
     }
 
     /// The type a variable reads as wherever it's read from: its annotation, or
     /// for an export's variable that its region binds, what its decorators
     /// settled to, once they have
     pub(super) fn annotation(&self, var: VarId) -> Option<TypeId> {
-        annotation_of(self.ir, self.db, var)
+        self.ir
+            .var(var)
+            .annotation
+            .or_else(|| self.settled_decl(self.ir.settled_var(var)?))
     }
-}
-
-pub(super) fn settled_decl_of(db: &Database, decl: DeclId) -> Option<TypeId> {
-    Some(match db.settled(decl)? {
-        SettledMember::Declared(ty) => ty,
-        SettledMember::Method(_) => db.intern(Type::Overloaded {
-            overloads: (db.overloads(decl).iter())
-                .map(|&overload| db.declaration(overload).ty)
-                .collect(),
-            function: Some(decl),
-        }),
-        SettledMember::Value(_) => db.unknown(),
-    })
-}
-
-pub(super) fn annotation_of(ir: &Ir, db: &Database, var: VarId) -> Option<TypeId> {
-    ir.var(var)
-        .annotation
-        .or_else(|| settled_decl_of(db, ir.settled_var(var)?))
 }

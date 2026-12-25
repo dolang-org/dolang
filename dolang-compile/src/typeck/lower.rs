@@ -11,12 +11,17 @@
 //! value goes in a synthetic variable first, before anything else of the statement
 //! is lowered.
 
+mod comp;
+mod cond;
+mod decl;
 mod expr;
 mod jump;
+mod pattern;
 mod scope;
 mod stmt;
 #[cfg(test)]
 mod tests;
+mod try_;
 
 use std::{cell::RefCell, rc::Rc};
 
@@ -213,11 +218,6 @@ impl<'t, 'u> Lower<'t, 'u> {
                 },
             );
         }
-        for id in self.graph.func_ids() {
-            let mut func = self.graph.func_mut(id);
-            func.escapes
-                .retain(|&var| self.graph.var(var).origin != Origin::Signature);
-        }
         for (guard, targets) in self.guards.take() {
             let mut seen = FxHashSet::default();
             let targets = targets.into_iter().filter(|&t| seen.insert(t)).collect();
@@ -386,11 +386,193 @@ impl<'u> Scope<'_, '_, 'u> {
     }
 
     fn emit(&self, step: Step) {
+        #[cfg(debug_assertions)]
+        self.check_step(&step);
         self.graph().block_mut(self.bb).steps.push(step);
     }
 
     fn end(&self, terminal: Terminal) {
+        #[cfg(debug_assertions)]
+        self.check_terminal(&terminal);
         self.graph().block_mut(self.bb).terminal = terminal;
+    }
+
+    /// End the current block with a synthetic branch to `target`
+    fn goto(&self, target: BlockId) {
+        self.end(Terminal::Branch {
+            target,
+            span: diag::INVALID_SPAN,
+        });
+    }
+
+    /// Put `value` in a variable: its own when it already reads one, or a fresh
+    /// synthetic otherwise
+    fn materialize(&self, value: Expr) -> VarId {
+        match value.kind {
+            ExprKind::Var(var) | ExprKind::Copy(var) => {
+                self.emit(Step::Eval(value));
+                var
+            }
+            _ => self.temporary(value),
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    fn check_var(&self, var: VarId) {
+        let graph = self.graph();
+        let owner = graph.var(var).owner;
+        let ok = owner == self.ctx.func
+            || (graph.encloses(owner, self.ctx.func)
+                && graph.func(self.ctx.func).captures.contains(&var));
+        debug_assert!(
+            ok,
+            "f{} uses v{} owned by f{} without capturing it",
+            self.ctx.func.index(),
+            var.index(),
+            owner.index()
+        );
+    }
+
+    #[cfg(debug_assertions)]
+    fn check_step(&self, step: &Step) {
+        match step {
+            Step::Let { pattern, .. } => {
+                for var in pattern.vars() {
+                    self.check_var(var);
+                }
+            }
+            Step::Assign(super::cfg::Target::Var { var, .. }) | Step::Default { var, .. } => {
+                self.check_var(*var)
+            }
+            Step::Assume(assume) => self.check_var(assume.var),
+            Step::Cache(vars) => {
+                for &var in vars {
+                    self.check_var(var);
+                }
+            }
+            Step::Escape {
+                except: Some(var), ..
+            } => self.check_var(*var),
+            _ => {}
+        }
+        step.walk_exprs(&mut |expr| {
+            expr.walk(&mut |nested| {
+                if let ExprKind::Var(var) | ExprKind::Copy(var) = nested.kind {
+                    self.check_var(var);
+                }
+            });
+        });
+    }
+
+    #[cfg(debug_assertions)]
+    fn check_terminal(&self, terminal: &Terminal) {
+        use super::cfg::Tag;
+
+        let graph = self.graph();
+        let (func, depth) = {
+            let block = graph.block(self.bb);
+            (block.func, block.depth)
+        };
+        for to in terminal.successors() {
+            let target = graph.block(to);
+            debug_assert_eq!(
+                target.func,
+                func,
+                "foreign edge from b{} to b{}",
+                self.bb.index(),
+                to.index()
+            );
+            match terminal {
+                Terminal::Leave { .. } => debug_assert_eq!(
+                    target.depth,
+                    depth + 1,
+                    "Leave from b{} enters b{} at depth {} (expected {})",
+                    self.bb.index(),
+                    to.index(),
+                    target.depth,
+                    depth + 1
+                ),
+                _ => debug_assert!(
+                    target.depth <= depth,
+                    "edge from b{} (depth {depth}) enters deeper b{} (depth {})",
+                    self.bb.index(),
+                    to.index(),
+                    target.depth
+                ),
+            }
+        }
+        match terminal {
+            Terminal::Leave {
+                tag: Tag::Goto(to), ..
+            } => {
+                let target = graph.block(*to);
+                debug_assert_eq!(
+                    target.func,
+                    func,
+                    "foreign Leave tag from b{} to b{}",
+                    self.bb.index(),
+                    to.index()
+                );
+                debug_assert!(
+                    target.depth <= depth,
+                    "Leave tag from b{} (depth {depth}) enters deeper b{} (depth {})",
+                    self.bb.index(),
+                    to.index(),
+                    target.depth
+                );
+            }
+            Terminal::EndFinally => {
+                debug_assert!(
+                    depth > 0,
+                    "EndFinally outside finally in b{}",
+                    self.bb.index()
+                );
+            }
+            Terminal::Return => {
+                debug_assert_eq!(
+                    graph.func(func).exit,
+                    self.bb,
+                    "Return outside exit block in b{}",
+                    self.bb.index()
+                );
+            }
+            Terminal::Escape(_) => {
+                debug_assert!(
+                    graph.func(func).parent.is_some(),
+                    "Escape outside closure in b{}",
+                    self.bb.index()
+                );
+            }
+            Terminal::ReturnFrom { func: target, .. } => {
+                debug_assert!(
+                    graph.encloses(*target, func),
+                    "ReturnFrom to non-enclosing f{} in b{}",
+                    target.index(),
+                    self.bb.index()
+                );
+            }
+            Terminal::Unpack { pattern, .. } => {
+                for var in pattern.vars() {
+                    self.check_var(var);
+                }
+            }
+            Terminal::Next { iter, pattern, .. } => {
+                if let Some(var) = iter {
+                    self.check_var(*var);
+                }
+                for var in pattern.vars() {
+                    self.check_var(var);
+                }
+            }
+            _ => {}
+        }
+        terminal.walk_exprs(&mut |expr| {
+            expr.walk(&mut |nested| {
+                if let ExprKind::Var(var) | ExprKind::Copy(var) = nested.kind {
+                    self.check_var(var);
+                }
+            });
+        });
     }
 
     fn queue(&self, bb: BlockId, ctx: Ctx<'u>, job: Job<'u>) {
@@ -423,10 +605,7 @@ impl<'u> Scope<'_, '_, 'u> {
         match end {
             End::Goto { target, finally } => {
                 let target = self.route(target, finally.as_ref());
-                self.end(Terminal::Branch {
-                    target,
-                    span: diag::INVALID_SPAN,
-                });
+                self.goto(target);
             }
             End::EndFinally => self.end(Terminal::EndFinally),
         }

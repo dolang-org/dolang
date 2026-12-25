@@ -684,3 +684,50 @@ fn folded_const_key_uses_key_const_without_operands() {
         .collect();
     assert!(diags.is_empty(), "unexpected diagnostics: {diags:?}");
 }
+
+/// Running a check with `inspect(false)` takes the CLI diagnostics-only path
+/// (`gather_diagnostics`) and produces the same diagnostics as `inspect(true)`.
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn diagnostics_only_path_matches_full_collection() {
+    let mut config = Config::new();
+    config
+        .typecheck(true)
+        .mode(crate::Mode::Module { name: "std".into() });
+    let std = config.unit(
+        Path::new("std.dol"),
+        include_str!("../../../../dolang-shell-modules/stub/std.dol"),
+    );
+    config.mode(crate::Mode::Script);
+    let unit = config.unit(
+        Path::new("test.dol"),
+        "@check strict\nlet x @ Int = \"oops\"\n",
+    );
+    assert!(!unit.failed);
+
+    let mut full = Check::new();
+    full.unit(&std).unwrap();
+    let full_id = full.unit(&unit).unwrap();
+    let full_checked = full.run();
+
+    let mut diag_only = Check::new();
+    diag_only.inspect(false);
+    diag_only.unit(&std).unwrap();
+    let diag_id = diag_only.unit(&unit).unwrap();
+    let diag_checked = diag_only.run();
+
+    assert!(diag_checked.analysis().is_none());
+    assert!(diag_checked.types.is_none());
+    assert!(diag_checked.flows.is_empty());
+
+    let msgs = |checked: &Checked, id: UnitId| -> Vec<String> {
+        checked
+            .diagnostics()
+            .filter(|d| d.span().unit() == Some(id))
+            .map(|d| d.message().to_string())
+            .collect()
+    };
+    let expected = msgs(&full_checked, full_id);
+    assert!(!expected.is_empty());
+    assert_eq!(msgs(&diag_checked, diag_id), expected);
+}

@@ -89,7 +89,9 @@ impl Scope<'_, '_, '_> {
             if let Some(target) = &ctx.loop_ {
                 let block = if next { target.next } else { target.exit };
                 let target = route(self, ctx.finally.as_ref(), block, target.finally.as_ref());
-                self.phantom(&ctx, target);
+                if let Some(guard) = ctx.guard {
+                    self.phantom(guard, target);
+                }
                 break;
             }
             outer = origin(&ctx).cloned();
@@ -107,8 +109,10 @@ impl Scope<'_, '_, '_> {
         let mut outer = origin(&self.ctx).cloned();
         while let Some(ctx) = outer {
             if !ctx.lambda {
-                let target = self.phantom_return(&ctx);
-                self.phantom(&ctx, target);
+                if let Some(guard) = ctx.guard {
+                    let target = self.phantom_return(&ctx, guard);
+                    self.phantom(guard, target);
+                }
                 self.end(Terminal::ReturnFrom {
                     func: ctx.func,
                     value,
@@ -142,51 +146,41 @@ impl Scope<'_, '_, '_> {
         }
     }
 
-    /// Give the guard point `ctx` is in a phantom edge to `target`
-    fn phantom(&self, ctx: &Ctx<'_>, target: BlockId) {
-        if let Some(guard) = ctx.guard {
-            self.lower
-                .guards
-                .borrow_mut()
-                .entry(guard)
-                .or_default()
-                .push(target);
-        }
+    /// Give `guard` a phantom edge to `target`
+    fn phantom(&self, guard: BlockId, target: BlockId) {
+        self.lower
+            .guards
+            .borrow_mut()
+            .entry(guard)
+            .or_default()
+            .push(target);
     }
 
-    /// The block a phantom return from `ctx`'s guard point continues at, which
-    /// assigns the result `Never` and leaves for the exit
-    fn phantom_return(&self, ctx: &Ctx<'_>) -> BlockId {
-        let make = || {
-            let graph = self.graph();
-            let block = graph.alloc_block(ctx.func, ctx.handler, ctx.depth);
-            let (result, exit) = {
-                let func = graph.func(ctx.func);
-                (func.result, func.exit)
-            };
-            let target = route(self, ctx.finally.as_ref(), exit, None);
-            let mut block_mut = graph.block_mut(block);
-            block_mut.steps.push(Step::Assign(Target::Var {
-                var: result,
-                value: expr(ExprKind::Never, diag::INVALID_SPAN),
-            }));
-            block_mut.terminal = Terminal::Branch {
-                target,
-                span: diag::INVALID_SPAN,
-            };
-            block
-        };
-        match ctx.guard {
-            Some(guard) => {
-                if let Some(&block) = self.lower.returns.borrow().get(&guard) {
-                    return block;
-                }
-                let block = make();
-                self.lower.returns.borrow_mut().insert(guard, block);
-                block
-            }
-            None => make(),
+    /// The block a phantom return from `guard` continues at, which assigns the
+    /// result `Never` and leaves for the exit
+    fn phantom_return(&self, ctx: &Ctx<'_>, guard: BlockId) -> BlockId {
+        if let Some(&block) = self.lower.returns.borrow().get(&guard) {
+            return block;
         }
+        let graph = self.graph();
+        let block = graph.alloc_block(ctx.func, ctx.handler, ctx.depth);
+        let (result, exit) = {
+            let func = graph.func(ctx.func);
+            (func.result, func.exit)
+        };
+        let target = route(self, ctx.finally.as_ref(), exit, None);
+        let mut block_mut = graph.block_mut(block);
+        block_mut.steps.push(Step::Assign(Target::Var {
+            var: result,
+            value: expr(ExprKind::Never, diag::INVALID_SPAN),
+        }));
+        block_mut.terminal = Terminal::Branch {
+            target,
+            span: diag::INVALID_SPAN,
+        };
+        drop(block_mut);
+        self.lower.returns.borrow_mut().insert(guard, block);
+        block
     }
 }
 

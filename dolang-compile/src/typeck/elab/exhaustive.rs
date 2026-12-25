@@ -12,7 +12,7 @@
 
 use rustc_hash::FxHashMap;
 
-use super::{Diag, ExhaustiveUnsealed, PrivateCase, Tables, UnitDiag, sig::exported};
+use super::{Diag, Tables, UnitDiag, sig::exported};
 use crate::typeck::types::{Database, DeclId, DeclKind, Heirs};
 
 pub(crate) fn exhaustive(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec<UnitDiag>) {
@@ -78,5 +78,56 @@ pub(crate) fn exhaustive(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec
         if diags.len() == reported && !cyclic {
             db.set_subclasses(id, cases);
         }
+    }
+}
+
+use crate::{
+    diag::{Severity, Span},
+    typeck::report::Report,
+};
+use std::fmt::{self, Write};
+
+/// A class marked both `#[exhaustive]` and `#[unsealed]`
+struct ExhaustiveUnsealed {
+    span: Span,
+    class: String,
+}
+
+impl Report for ExhaustiveUnsealed {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "`{}` is both exhaustive and unsealed", self.class)
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A subclass of a public exhaustive class that other modules can't name
+struct PrivateCase {
+    span: Span,
+    class: String,
+    case: String,
+}
+
+impl Report for PrivateCase {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "`{}` inherits from public exhaustive class `{}` but isn't public",
+            self.case, self.class
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
     }
 }

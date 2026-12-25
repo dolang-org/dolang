@@ -332,9 +332,11 @@ impl<'u> Scope<'_, '_, 'u> {
                 parent => outer = parent,
             }
         }
-        let mut func = graph.func_mut(outer);
-        if !func.escapes.contains(&var) {
-            func.escapes.push(var);
+        if graph.var(var).origin != Origin::Signature {
+            let mut func = graph.func_mut(outer);
+            if !func.escapes.contains(&var) {
+                func.escapes.push(var);
+            }
         }
     }
 

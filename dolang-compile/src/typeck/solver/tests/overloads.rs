@@ -159,3 +159,43 @@ fn elsewhere_an_overloaded_function_is_a_func() {
     assert_eq!(status(2), Status::Contradicted);
     assert_eq!(status(3), Status::Proven);
 }
+
+/// A quiet solver still reports `NoOverload` when every overload is rejected,
+/// and panics if a caller reads its skipped rejections
+#[test]
+#[should_panic(expected = "rejections read from a quiet solver")]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn quiet_solver_panics_on_rejections() {
+    let mut db = Database::new();
+    let a = nominal(&mut db, "A", vec![], vec![]);
+    let b = nominal(&mut db, "B", vec![], vec![]);
+    let c = nominal(&mut db, "C", vec![], vec![]);
+    let overloads = [function(&db, &[a], a), function(&db, &[b], b)];
+    let set = overloaded(&db, &overloads);
+    let call = function(&db, &[c], reference(&db, 0, 0));
+    db.seal();
+    let gas = Gas::default();
+    let mut s = Solver::quiet(&db, &gas);
+    let r = s.infer();
+    let e = s.environment(s.empty_environment(), vec![r]);
+    s.constrain(s.closed(set), s.view(call, e), Provenance::default());
+    let outcome = s.solve().remove(0);
+    assert!(contradiction(&outcome, Contradiction::NoOverload));
+    let root = outcome.diagnostics[0].path[0];
+    let _ = s.rejections(root);
+}
+
+/// A quiet solver also panics if `case_rejections` is read
+#[test]
+#[should_panic(expected = "case rejections read from a quiet solver")]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn quiet_solver_panics_on_case_rejections() {
+    let mut db = Database::new();
+    let a = nominal(&mut db, "A", vec![], vec![]);
+    db.seal();
+    let family = db.declarations().next().unwrap().0;
+    let gas = Gas::default();
+    let mut s = Solver::quiet(&db, &gas);
+    let c = s.constrain(s.closed(a), s.closed(a), Provenance::default());
+    let _ = s.case_rejections(s.obligation(c), family);
+}

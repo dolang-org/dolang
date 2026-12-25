@@ -96,6 +96,9 @@ pub(crate) fn analyze(
     Tree::new(ir, layout, runs, layer, tables, false, logging).finish()
 }
 
+/// One flow run's forked database and results, set by the task that analyzed it
+type OutputSlot = Mutex<Option<(Database, Results)>>;
+
 /// Analyzes a unit's runs, each as a rayon task spawned once the run it's
 /// detached from is forked, if early, or finished, if late
 pub(super) struct Tree<'a, 'u> {
@@ -109,8 +112,7 @@ pub(super) struct Tree<'a, 'u> {
     /// Whether each run's final pass logs facts
     logging: bool,
     /// Each run's fork and results, by run ID, set by the task that analyzed it
-    #[expect(clippy::type_complexity, reason = "one slot per run")]
-    outputs: Box<[Mutex<Option<(Database, Results)>>]>,
+    outputs: Box<[OutputSlot]>,
     /// What each run concluded under an overload, by run and the overload's
     /// name, which [`Tree::finish`] folds into the run's results
     variants: Mutex<Vec<(RunId, Span, Results)>>,
