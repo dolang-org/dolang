@@ -78,7 +78,7 @@ The destination VFS is stopped when the block returns or throws.
 ## Running a Script Across WSL
 
 The bundled `wsl` entrypoint loads a local script, bytecode, or
-[bundle](./index.md#script-bundles) and runs it on the other side of the WSL
+[bundle](index.md#script-bundles) and runs it on the other side of the WSL
 boundary. From a Windows target it enters Linux, as `with_linux` does; from
 Linux it enters Windows, as `with_windows` does:
 
@@ -91,7 +91,7 @@ another one, such as `ssh`, that entered a Windows host. The script is always
 read where the interpreter started.
 
 Trailing arguments, `-m`, REPL fallback, and `--cd`/`--env`/`--unset-env`
-follow the standard [VFS entrypoint conventions](./vfs.md#vfs-entrypoints).
+follow the standard [VFS entrypoint conventions](vfs.md#vfs-entrypoints).
 
 `--distro` and `--user` apply only when entering Linux, and `--command`
 replaces the destination VFS launcher with a shell-quoted command.

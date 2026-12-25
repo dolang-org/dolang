@@ -1,9 +1,9 @@
 # VFS
 
 Do can perform operations indirectly through the `dolang-vfs` companion program.
-VFS[^vfs] contexts power [containers](./containers.md),
-[SSH remoting](./ssh.md), [libvirt guests](../vm/index.md),
-[WSL transitions](./wsl.md), and [privilege elevation](./admin.md).
+VFS[^vfs] contexts power [containers](containers.md),
+[SSH remoting](ssh.md), [libvirt guests](../vm/index.md),
+[WSL transitions](wsl.md), and [privilege elevation](admin.md).
 
 [^vfs]: Versatile Familiar Spirit
 
@@ -175,13 +175,13 @@ they clean up their VFS sessions when the block returns or throws.
 
 ## VFS Entrypoints
 
-The bundled [`ssh`](./ssh.md#running-a-script-over-ssh),
-[`docker`](./containers.md#running-a-script-in-a-container),
-[`podman`](./containers.md#running-a-script-in-a-container),
-[`wsl`](./wsl.md#running-a-script-across-wsl),
-[`admin`](./admin.md#running-a-script-elevated), and
+The bundled [`ssh`](ssh.md#running-a-script-over-ssh),
+[`docker`](containers.md#running-a-script-in-a-container),
+[`podman`](containers.md#running-a-script-in-a-container),
+[`wsl`](wsl.md#running-a-script-across-wsl),
+[`admin`](admin.md#running-a-script-elevated), and
 [`libvirt`](../vm/provisioning.md#running-a-script-in-a-guest) entrypoints all
-load a local script, bytecode, or [bundle](./index.md#script-bundles) and run it
+load a local script, bytecode, or [bundle](index.md#script-bundles) and run it
 through a target VFS context. They share the same command-line conventions:
 
 - Every argument after the script path is passed through unchanged, including
@@ -201,7 +201,7 @@ through a target VFS context. They share the same command-line conventions:
 Target system errors cross the transport without being converted to the
 interpreter host's error model. A Windows target returns Windows native error
 codes even when the interpreter runs on Linux; see
-[System Errors](./system-errors.md).
+[System Errors](system-errors.md).
 
 ## Version Compatibility
 
@@ -212,8 +212,9 @@ stable release.
 
 ## Trust Boundary
 
-`dolang-vfs` executes arbitrary operations with its target identity. Always
-restrict access to its client endpoint. Do not run the client endpoint on a
-system you do not trust, as a local administrator could possibly take control
-of it. The protocol is not encrypted, so always tunnel it over a secure channel
-such as SSH if traversing a network.
+!!! warning
+    `dolang-vfs` executes arbitrary operations with its target identity. Always
+    restrict access to its client endpoint. Do not run the client endpoint on a
+    system you do not trust, as a local administrator could possibly take
+    control of it. The protocol is not encrypted, so always tunnel it over a
+    secure channel such as SSH if traversing a network.

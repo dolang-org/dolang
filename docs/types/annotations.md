@@ -19,12 +19,12 @@ def connect :host@Str = "localhost" :port@Int = 8080
 ```
 
 A class's fields are annotated the same way; see
-[Fields](./classes.md#fields).
+[Fields](classes.md#fields).
 
 ### Rest Bindings
 
 The annotation on a rest parameter gives the type of each item it collects. A
-[schema](./schemas.md) instead describes all the items together:
+[schema](schemas.md) instead describes all the items together:
 
 ```
 def log level@Sym ...parts@Str
@@ -37,27 +37,14 @@ def configure ...options@{name: Str, ?port: Int}
   apply ...options
 ```
 
-A leading `...` after a rest binding's `@` maps a type over a
-[schema binder](./generics.md#schema-binders), giving each collected argument
-its own type. Here each block returns the corresponding item of `Rs`:
-
-```
-def fork[*Rs] *blocks @ ...(() -> Rs) -> Tuple[...Rs]
-  ...
-```
-
-A schema item maps a type the same way; see
-[Inclusions](./schemas.md#inclusions).
-
 A `*` rest collects only positional arguments and a `**` rest only key
-arguments, so any schema annotating one (or any schema binder mapped into it)
-must be bounded accordingly: `{*Value}` for `*`, and `{*(Sym): Value}` for
-`**`. Only a `...` rest accepts both positional and keyed items:
+arguments, so any schema annotating one must match: `{*Value}` for `*`, and
+`{*(Sym): Value}` for `**`. Only a `...` rest accepts both positional and keyed
+items.
 
-```
-def options[S @ {*(Sym): Value}] **specs @ ...Option[S] -> Parsed[S]
-  ...
-```
+To map a type over a [schema binder](generics.md#schema-binders) so each
+collected argument gets its own type, prefix the type with `...` after `@`; see
+[Schema Binders](generics.md#schema-binders).
 
 ## Return Types
 
@@ -88,7 +75,7 @@ let halve = (do |x @ Int| -> Int x // 2)
 
 A function whose return type is [`Never`](std.Never) doesn't return. The checker
 treats a call to it as it does `throw`: nothing after the call runs, so it ends
-the path for [initialization](./classes.md#object-initialization) and
+the path for [initialization](classes.md#object-initialization) and
 narrowing. The checker warns about code after such a call, including a statement
 that would use its result, as in `let x = fail "no"`. A
 [`loop`](../language/flow-control.md#loop) with no `break` doesn't finish

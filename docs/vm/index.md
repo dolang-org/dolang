@@ -7,16 +7,19 @@ forward by default.
 
 A guest is provisioned one of three ways, and exactly one of them is given:
 
-- `image:` provisions a cloud-init image
+- `image:` provisions a cloud-init image (see [Cloud-Init](cloud-init.md))
 - `installer:` boots install media onto a blank disk and provisions it with an
-  unattended answer file (see [Windows Guests](./windows.md))
+  unattended answer file (see [Windows Guests](windows.md))
 - `bundle:` restores a guest that was already provisioned once (see [Gold
-  Images](./gold-images.md)).
+  Images](gold-images.md)).
+
+See [Provisioning and Lifecycle](provisioning.md) for creating, attaching,
+configuring, and running scripts inside guests.
 
 The host needs `virsh`, `qemu-img`, `passt`, `cloud-localds`, `ssh`, and
 `ssh-keygen`. `image:` may be a local path or an HTTP(S) URL; externally
 compressed images (`.gz`, `.xz`, etc.) are decompressed into the durable image
-store — see [Caching Between Runs](./caching.md) for what that means for CI.
+store — see [Caching Between Runs](caching.md) for what that means for CI.
 
 The domain disk defaults to `20G`, or `64G` for a Windows guest. Set
 `disk_size:` to another `qemu-img` size when needed. Cloud images with a

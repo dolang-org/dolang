@@ -105,7 +105,7 @@ open build.log w do |log|
   log.write "done\n"
 ```
 
-See [Terminal Output](./terminal-output.md) for the distinction between
+See [Terminal Output](terminal-output.md) for the distinction between
 the output stream and the console.
 
 ## Capturing Output

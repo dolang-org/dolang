@@ -404,6 +404,22 @@ pub class OsRelease: @Index[Str, Str] @MixedRest[Str, Str] Iterable[Tuple[Str, S
     self.#values.get "CONFEXT_LEVEL" default: nil
 
 # Returns parsed OS-identification data from an `os-release` file.
+#
+# ## Example
+#
+# ```
+# import systemd
+#
+# let os = systemd.os_release()
+# echo "$(os.pretty_name) ($(os.id))"
+# ```
+#
+# ## Errors
+#
+# | Error                                | Condition                                   |
+# | ------------------------------------ | ------------------------------------------- |
+# | [`NotFoundError`](sys.NotFoundError) | The `os-release` file does not exist        |
+# | [`Error`](sys.Error)                 | The file could not be opened or read        |
 pub def os_release
   # File to read. Defaults to
   # `/etc/os-release`, falling back to `/usr/lib/os-release` as required by

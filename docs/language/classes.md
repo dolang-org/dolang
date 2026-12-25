@@ -88,12 +88,12 @@ assert_eq $account.balance() 150
 own name. It can't reach the private members of another instance, even one of
 the same class.
 
-`pub class` exports a class from a [module](./modules.md).
+`pub class` exports a class from a [module](modules.md).
 
 ## Getters and Setters
 
 The [`getter`](std.getter) and [`setter`](std.setter)
-[decorators](./decorators.md) make a method compute a field, which is read and
+[decorators](decorators.md) make a method compute a field, which is read and
 written with ordinary field syntax:
 
 ```playground
@@ -857,7 +857,7 @@ echo $p   # usr/local/bin
 
 ### `(fmt)`: Formatted Conversion
 
-Runs for a [formatted interpolation](./strings.md#formatted-interpolation),
+Runs for a [formatted interpolation](strings.md#formatted-interpolation),
 with a [`FmtSpec`](std.FmtSpec). The spec's `kind` field says which conversion
 was asked for, and [`FmtSpec.pad`](std.FmtSpec.pad) applies its fill,
 alignment, width and precision to a string:

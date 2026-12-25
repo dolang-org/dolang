@@ -2,7 +2,7 @@
 
 The `admin` module queries and acquires administrator privileges in a
 cross-platform manner. The elevated block runs in a modified [VFS
-context](./vfs.md), so filesystem operations and external programs both use
+context](vfs.md), so filesystem operations and external programs both use
 the elevated identity.
 
 Use `admin.with` for code that requires administrator privileges, such as
@@ -40,7 +40,7 @@ another context.
 ## Running a Script Elevated
 
 The bundled `admin` entrypoint loads a local script, bytecode, or
-[bundle](./index.md#script-bundles) and runs it in an elevated context, as
+[bundle](index.md#script-bundles) and runs it in an elevated context, as
 `admin.with` would:
 
 ```bash
@@ -53,7 +53,7 @@ directories, whereas `sudo dolang install.dol` would create them as root. On
 Windows, it elevates a single run from an ordinary console.
 
 Trailing arguments, `-m`, REPL fallback, and `--cd`/`--env`/`--unset-env`
-follow the standard [VFS entrypoint conventions](./vfs.md#vfs-entrypoints).
+follow the standard [VFS entrypoint conventions](vfs.md#vfs-entrypoints).
 
 ## Unix `sudo`
 

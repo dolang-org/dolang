@@ -19,7 +19,7 @@ features in any LSP-compatible editor.
   as `a.f`, and of the member a use such as `x.size` reaches. A call of an
   overloaded function or method jumps to the `@def` it chose, and a member of a
   union lists the declaration in each class.
-- **Document symbols**: The outline of a file -- classes, functions, methods,
+- **Document symbols**: The outline of a file — classes, functions, methods,
   fields, bindings and imports, nested under whatever declares them
 - **Highlight**: Every use in the file of the name under the cursor,
   highlighted as the cursor moves
@@ -50,22 +50,22 @@ cargo build --release --bin dolang --bin dolang-lsp --bin dolang-vfs
 Configure your editor to use `dolang-lsp` as the language server for `.dol`
 files.
 
-The [VS Code extension](./vscode.md) starts `dolang-lsp` automatically.
+The [VS Code extension](vscode.md) starts `dolang-lsp` automatically.
 
 ## Projects
 
-The server finds each file's [project](./index.md#finding-the-root) by
-convention. With no [configuration](./lsp-config.md), a project has:
+The server finds each file's [project](index.md#finding-the-root) by
+convention. With no [configuration](lsp-config.md), a project has:
 
 - `lib/` and then `stub/` under the root as its module path, followed by the
   bundled modules;
 - the default prelude.
 
-A file under `lib/` or `stub/` is checked as its [module](./index.md#layout);
+A file under `lib/` or `stub/` is checked as its [module](index.md#layout);
 other files are scripts.
 
 The VS Code extension runs scripts and starts the interactive shell with the
-same module path, less `stub/`, whose [stub modules](./index.md#layout) are
+same module path, less `stub/`, whose [stub modules](index.md#layout) are
 never loaded, passing each directory to `dolang` as `--module-path`. Other
 editors can ask for it with the `dolang/modulePath` request. Its parameter is
 `{uri}`, a file or a directory. Its result has the project's `root` and its
@@ -74,7 +74,7 @@ editors can ask for it with the `dolang/modulePath` request. Its parameter is
 ## Installed Programs
 
 A file outside a project with a `doze.toml` can import the
-[exports](./index.md#exports) of the programs installed into the default
+[exports](index.md#exports) of the programs installed into the default
 install root, such as a plugin under `~/.config` that its host program loads.
 A file whose root has only a `.git`, or none, sees them. Inside a project with
 a `doze.toml`, they aren't in scope.
@@ -84,7 +84,7 @@ among the installed exports. The server reads each export's typelib from the
 installed bundle, or checks its source when the bundle has no typelib that
 this version reads. A reinstall takes effect at the next check, and so does an
 edit to the exports of a program installed with
-[`doze install --editable`](./doze.md#installing). Programs
+[`doze install --editable`](doze.md#installing). Programs
 installed with `doze install --prefix` aren't seen.
 [`dolang --check`](../shell/index.md#checking-scripts) resolves the same
 exports.

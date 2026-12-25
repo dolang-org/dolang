@@ -77,7 +77,7 @@ import http.server: {files, serve}
 serve port: 8080 (files "site")
 ```
 
-The `http.server` [entrypoint](./index.md#bundled-entrypoints) does the same
+The `http.server` [entrypoint](index.md#bundled-entrypoints) does the same
 from the command line and logs each request to stderr:
 
 ```bash

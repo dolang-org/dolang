@@ -68,7 +68,7 @@ methods ([`Str`](std.Str), [`Bin`](std.Bin)).
 ## Nil (`nil`)
 
 A generic "absent" marker and the result of functions, expressions, and
-statements with nothing interesting to return.
+statements with nothing interesting to return. Its type object is `Nil`.
 
 ## Symbols (`Sym`)
 
@@ -89,8 +89,8 @@ let s = sym "my_symbol"
 
 ## Data Structures
 
-See [Data Structures](./data-structures.md) for arrays, dictionaries, `Pack`,
-sets, and tuples.
+See [Data Structures](data-structures.md) for arrays, dictionaries, records,
+structs, `Pack`, sets, and tuples.
 
 ## Type Inspection
 
@@ -128,7 +128,7 @@ assert_eq (type f) $Foo
 assert (type f Foo)
 ```
 
-See [Classes](./classes.md) for defining your own types.
+See [Classes](classes.md) for defining your own types.
 
 ## Type Conversions
 

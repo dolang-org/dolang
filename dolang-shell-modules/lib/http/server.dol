@@ -59,6 +59,23 @@ def raise err @ RuntimeError
 # [`RuntimeError`](std.RuntimeError) is passed to `on_error`, and the server
 # carries on if that returns. By default it throws the error again, which
 # ends `dispatch`, as any other error from the handler does.
+#
+# ## Example
+#
+# ```
+# import http.server
+#
+# server.listen port: 0 do |listener|
+#   echo "listening on $(listener.addr)"
+#   server.dispatch $listener do |req|
+#     req.respond "ok\n"
+# ```
+#
+# ## Errors
+#
+# | Error                              | Condition                                                  |
+# | ---------------------------------- | ---------------------------------------------------------- |
+# | [`RuntimeError`](std.RuntimeError) | Thrown by `handler` and rethrown by `on_error`             |
 pub def dispatch
   # Listener to serve.
   listener @ Listener
@@ -86,6 +103,22 @@ do
 
 # Binds a listening socket and serves it with `handler` until the calling
 # strand is canceled.
+#
+# ## Example
+#
+# ```
+# import http.server
+#
+# server.serve port: 8080 do |req|
+#   req.respond "hello\n"
+# ```
+#
+# ## Errors
+#
+# | Error                              | Condition                                                  |
+# | ---------------------------------- | ---------------------------------------------------------- |
+# | [`Error`](sys.Error)               | Binding the listening socket failed                        |
+# | [`RuntimeError`](std.RuntimeError) | Thrown by `handler` and rethrown by `on_error`             |
 pub def serve
   # Called with each request.
   handler @ (Request -> nil)
@@ -194,9 +227,18 @@ def ignore _req@Request _status@Int => nil
 # symbolic link), gets a 404, and one the server may not read gets a 403. The
 # `content-type` header follows the file's extension.
 #
+# ## Example
+#
 # ```
 # serve port: 8080 (files "site")
 # ```
+#
+# ## Errors
+#
+# | Error                                | Condition                                   |
+# | ------------------------------------ | ------------------------------------------- |
+# | [`NotFoundError`](sys.NotFoundError) | `root` does not exist                       |
+# | [`Error`](sys.Error)                 | `root` could not be canonicalized           |
 pub def files
   # Directory to serve.
   root @ (Str | Path)

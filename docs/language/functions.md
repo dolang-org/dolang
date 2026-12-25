@@ -32,7 +32,7 @@ hello()
 assert_eq (double 4) 8
 ```
 
-`pub def` exports a function from a [module](./modules.md).
+`pub def` exports a function from a [module](modules.md).
 
 ## Return Values
 
@@ -48,7 +48,7 @@ def area w h
 assert_eq (area 3 4) 12
 ```
 
-[`return`](./flow-control.md#return) leaves a function early.
+[`return`](flow-control.md#return) leaves a function early.
 
 ## Parameters
 
@@ -123,7 +123,7 @@ let opts = {name: "Alice", age: 30}
 func ...opts # func name: "Alice" age: 30
 ```
 
-See [Spreading](./data-structures.md#spreading) for what each kind of value
+See [Spreading](data-structures.md#spreading) for what each kind of value
 contributes.
 
 ### Vertical Parameters
@@ -214,4 +214,4 @@ def fib n
     (fib(n - 1) + fib(n - 2))
 ```
 
-See [Decorators](./decorators.md) for syntax, ordering, and examples.
+See [Decorators](decorators.md) for syntax, ordering, and examples.

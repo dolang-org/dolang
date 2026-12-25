@@ -151,7 +151,7 @@ waits for every strand the handle started.
 Once the block has returned and only streams are running, the scope closes their
 channels, so a stream still waiting for input doesn't keep it from returning.
 
-### Shared input and output
+### Shared Input and Output
 
 A strand started with `fork`, `spawn` or `pipeline` inherits its parent's
 strand-local input and output, so several strands can call one iterator's
@@ -382,7 +382,7 @@ When a strand is canceled (either by propagation from a parent strand or
 explicitly), current and subsequent suspending operations fail with a
 `CanceledError`, and so does its next periodic yield, so a loop that never
 suspends is canceled too. This effect is masked during `finally` blocks in
-[`try`/`catch`/`finally`](./error-handling.md) statements to permit
+[`try`/`catch`/`finally`](error-handling.md) statements to permit
 possibly-suspending calls (e.g. to clean up temporary files).
 
 A strand that doesn't respond to cancellation, such as one whose `finally` block

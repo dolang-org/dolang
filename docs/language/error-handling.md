@@ -173,7 +173,7 @@ catch NoDomainError: err
 
 Inherit from the type that describes the failure — `DataError` for a malformed
 document, `RuntimeError` when nothing more specific fits. `RuntimeError` and the
-`std` error types below it are [unsealed](./classes.md#sealed-classes), except
+`std` error types below it are [unsealed](classes.md#sealed-classes), except
 for `ShapeError`, `MissingItemError`, and `UnexpectedItemError`; subclass one of
 their concrete subtypes instead. To let other modules inherit from an error
 class of your own, mark it `#[unsealed]`.

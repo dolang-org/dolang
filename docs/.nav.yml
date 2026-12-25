@@ -75,3 +75,4 @@ nav:
   - Specifications:
     - spec/syntax-design.md
     - spec/bundles.md
+    - spec/test-protocol.md

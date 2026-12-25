@@ -1,4 +1,9 @@
-# The `std` module provides core language facilities.
+# Core types, collections, errors, and built-in functions.
+#
+# Everything exported by `std` is available in the prelude without an explicit
+# `import`, including primitive types (`Int`, `Float`, `Bool`, `Str`, `Bin`,
+# `Sym`), collections (`Array`, `Dict`, `Record`, `Set`, `Tuple`, `Pack`),
+# iteration and type protocols, standard error classes, and core helpers.
 
 @check strict
 

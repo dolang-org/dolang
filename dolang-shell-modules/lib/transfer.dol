@@ -15,7 +15,7 @@
 # cache. `get` takes several sources, downloads up to `--jobs` of them at once,
 # and prints their local paths, or copies the files with `--output`:
 #
-# ```
+# ```bash
 # dolang -m transfer get -o downloads/ https://example.com/a.tar.gz https://example.com/b.zip
 # dolang -m transfer unpack --strip root tool.tar.gz tool
 # ```
@@ -614,6 +614,14 @@ def put_url source@Path destination@Url headers@(BaseDict[Str | Sym, Str] | nil)
 # Uploads a local file to an HTTP(S) URL with a `PUT` request.
 #
 # To copy between local paths, use [`Path.copy`](fs.Path.copy).
+#
+# ## Errors
+#
+# | Error                                | Condition                                                     |
+# | ------------------------------------ | ------------------------------------------------------------- |
+# | [`ValueError`](std.ValueError)       | `source` is not a local path or `destination` is not HTTP(S)  |
+# | [`NotFoundError`](sys.NotFoundError) | `source` does not exist                                       |
+# | [`Error`](http.Error)                | The HTTP upload failed                                        |
 pub def put
   # Local file to upload.
   source @ (Str | Path)
@@ -898,6 +906,14 @@ pub @let PackOptions = $
 # Packs a file or directory into TAR, compressed TAR, or ZIP.
 #
 # Directory contents are relative to the source root.
+#
+# ## Errors
+#
+# | Error                                | Condition                                                                         |
+# | ------------------------------------ | --------------------------------------------------------------------------------- |
+# | [`ValueError`](std.ValueError)       | `source` is not local, `format` is invalid or cannot be inferred, `headers` is set for a local destination, or a path or symlink is unsafe |
+# | [`NotFoundError`](sys.NotFoundError) | `source` does not exist                                                           |
+# | [`Error`](http.Error)                | Uploading to an HTTP(S) destination failed                                        |
 pub def pack
   # Local file or directory to pack.
   source @ (Str | Path)
@@ -1285,6 +1301,14 @@ do -> nil
 #
 # Extraction validates the whole manifest before writing anything, rejecting
 # unsafe or conflicting paths.
+#
+# ## Errors
+#
+# | Error                                    | Condition                                                                    |
+# | ---------------------------------------- | ---------------------------------------------------------------------------- |
+# | [`ValueError`](std.ValueError)           | `destination` is a URL or already exists, `strip` is invalid, or an archive entry is unsafe or conflicting |
+# | [`ArchiveError`](transfer.ArchiveError)  | Decompressing a raw compressed stream failed                                 |
+# | [`NotFoundError`](sys.NotFoundError)     | A local `source` does not exist                                              |
 pub def unpack
   # Archive or compressed file to extract: a local path, or an HTTP(S) URL
   # resolved through [`get`](transfer.get).

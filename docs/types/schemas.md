@@ -16,8 +16,8 @@ A schema may appear:
   arguments](#type-arguments), as in `Record[Int, ...Colors]`
 - As a binder's bound, as in `S @ {...}`
 - As the body of a type alias, as in `@let Colors = {?fg: Color, ?bg: Color}`
-- As the annotation of a [rest binding](./annotations.md#rest-bindings), or the
-  parameter list of a [function type](./functions.md)
+- As the annotation of a [rest binding](annotations.md#rest-bindings), or the
+  parameter list of a [function type](functions.md)
 
 Each item is an element, optionally preceded by a quantifier saying how many of
 that element the schema admits:
@@ -59,12 +59,11 @@ let style @ Dict[{?width: Int, ...Colors}] = {}
 ```
 
 `...` before a type that references one or more
-[schema binders](./generics.md#schema-binders) maps that type element-by-element
-over their items, just like a
-[rest binding's annotation](./annotations.md#rest-bindings). Each binder stands
-for one item at a time, preserving its key and quantifier; when multiple schema
-binders appear together, they are zipped item-for-item. Here the result holds a
-`Box` for each argument:
+[schema binders](generics.md#schema-binders) maps that type element-by-element
+over their items, just like a mapped rest binding. Each binder stands for one
+item at a time, preserving its key and quantifier; when multiple schema binders
+appear together, they are zipped item-for-item. Here the result holds a `Box`
+for each argument:
 
 ```
 def boxes[*Ts] *values @ ...Ts -> Tuple[...Box[Ts]]
@@ -89,7 +88,7 @@ iterating `specs` yields each key as a `Sym` and each value as a `Spec[Value]`.
 A binder that appears only in contravariant (input) positions, such as a
 function parameter, reads as `Never`. If a binder appears in an invariant
 position, such as `Array[V]`, the checker cannot determine the item's type —
-use a [cast](./annotations.md#casts) there.
+use a [cast](annotations.md#casts) there.
 
 ## Quantifiers
 
@@ -138,8 +137,8 @@ let positional @ Tuple[...{Str, *}] = ("a", 1)
 
 The delimiter a list is written in decides the keys of `**V`, `**`, and `...`.
 In a schema's braces they admit any key. In parentheses, the parameters of a
-[function type](./functions.md) or a [tuple or `Pack`
-type](./syntax.md#tuples-and-packs), and in the brackets of [type
+[function type](functions.md) or a [tuple or `Pack`
+type](syntax.md#tuples-and-packs), and in the brackets of [type
 arguments](#type-arguments), they admit only symbols. Write `*(Sym): V` in a
 schema for symbol keys alone:
 
@@ -155,7 +154,7 @@ error, because its keys need not be symbols.
 
 ## Type Arguments
 
-[Type arguments](./syntax.md#type-arguments) are the items of a schema, so they
+[Type arguments](syntax.md#type-arguments) are the items of a schema, so they
 take quantifiers, and `...S` includes the schema `S`. A type alone fills the
 next positional binder, and `key: T` the key binder of its name. Any other item,
 such as `*Str` or `?port: Int`, goes to the variadic binder:
@@ -194,7 +193,7 @@ class Table[S @ {...}]
 
 ## Computing Types from Schemas
 
-[Projections](./standard.md#projections) such as [`Keys`](std.Keys),
+[Projections](standard.md#projections) such as [`Keys`](std.Keys),
 [`Values`](std.Values), and [`IndexItem`](std.IndexItem) compute types from a
 schema:
 
@@ -216,7 +215,7 @@ Here `PersonKey` is `(:name: | :age:)`, `PersonValue` is `(Str | Int)`, and
 ## Vertical Layout
 
 `$` followed by an indented body writes a schema in vertical layout, as in an
-[alias](./aliases.md). Positional items may be bin-packed on an undashed line. A
+[alias](aliases.md). Positional items may be bin-packed on an undashed line. A
 dash introduces one positional item, and a keyed line introduces one keyed item.
 Quantifiers and inclusions have the same meaning as in `{}`.
 
@@ -269,4 +268,4 @@ An indented value under a key defines a union without another `$`. Its first
 The first token after `-` or `|` establishes an implicit indentation level,
 as it does in vertical arguments or data literals.
 
-The cases of a [schema family](./families.md) are written in the same layout.
+The cases of a [schema family](families.md) are written in the same layout.

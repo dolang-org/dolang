@@ -4,7 +4,7 @@
 
 `@let` declares a reusable name for a type or schema. An alias has no runtime
 binding, and is visible in types throughout its block, so it may refer to itself
-or to an alias declared later. It may declare [binders](./generics.md) and may
+or to an alias declared later. It may declare [binders](generics.md) and may
 be exported.
 
 ```
@@ -15,8 +15,8 @@ pub @let Pair[T] = Tuple[T, T]
 ```
 
 A long alias body can be written in
-[vertical layout](./schemas.md#vertical-layout). A
-[schema family](./families.md) names a schema chosen from several cases.
+[vertical layout](schemas.md#vertical-layout). A
+[schema family](families.md) names a schema chosen from several cases.
 
 ## Recursive Aliases
 
@@ -31,7 +31,7 @@ is known as "regularity".
 
 Recursive aliases are considered compatible according to their structure.
 A class is compared with a
-[protocol that refers to itself](./classes.md#protocols) the same way.
+[protocol that refers to itself](classes.md#protocols) the same way.
 
 ## Checker-Only Imports
 

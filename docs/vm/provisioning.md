@@ -52,17 +52,10 @@ other as written. These actions are also available in `libvirt.build` and
 
 ### Adding Files
 
-`add:` writes one file into the guest, named by `target:`, whose content comes
-from exactly one of `content:` or `source:` — the latter an [artifact
-spec](#artifact-specs), so it may be a path, a URL, or a `Dict` pinning a
-digest.
-
-| Key        | Type                               | Description                            |
-| ---------- | ---------------------------------- | -------------------------------------- |
-| `target`   | [`Str`](std.Str)                   | Guest path to write                    |
-| `source`?  | Artifact                           | Host file to copy; excludes `content:` |
-| `content`? | [`Str`](std.Str)\|[`Bin`](std.Bin) | Literal content; excludes `source:`    |
-| `chmod`?   | [`Int`](std.Int)                   | File mode, e.g. `0o644`                |
+`add:` writes one file into the guest, taking a
+[`libvirt.AddSpec`](libvirt.AddSpec) with `target:`, optional `chmod:`, and
+either `content:` or `source:` — the latter an [artifact spec](#artifact-specs),
+so it may be a path, a URL, or a `Dict` pinning a digest.
 
 ```
 libvirt.create
@@ -136,7 +129,7 @@ libvirt.create
 | `digest`? | [`Str`](std.Str)                                      | `algorithm:hex` digest to verify against |
 
 `installer:` takes two more metadata keys, `edition:` and `index:` — see
-[Windows Guests](./windows.md).
+[Windows Guests](windows.md).
 
 A local path is verified in place. A URL is downloaded, verified, and cached,
 and a digest-pinned entry that has already been verified is reused without

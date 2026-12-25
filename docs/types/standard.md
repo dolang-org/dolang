@@ -21,13 +21,13 @@ Some standard types have meanings that no declaration could give them:
 `Value` is a class, and the supertype of every other class. The members it
 declares, such as `(hash)`, `(eq)`, and `(str)`, are ones every value has.
 `Never` is the empty union, `Union[]`. See
-[Class Objects](./classes.md#class-objects) for how `Type[C]` relates to a
+[Class Objects](classes.md#class-objects) for how `Type[C]` relates to a
 class's own name.
 
 Every function type fits `Func`. A class that declares `(call)` names `Func`
 among its supertypes to be passed as a function with its `(call)`'s signature.
 
-A [constant type](./syntax.md#constants) fits the class of its value: `:A:` is a
+A [constant type](syntax.md#constants) fits the class of its value: `:A:` is a
 [`Sym`](std.Sym), `"a"` a [`Str`](std.Str), `1` an [`Int`](std.Int), `true` a
 [`Bool`](std.Bool), and `nil` a [`Nil`](std.Nil).
 
@@ -55,7 +55,7 @@ Projections are aliases that compute a type or schema from their arguments:
 The standard collection protocols use them in their signatures: `Index[S]`
 reads a key `K` as `IndexItem[S, K]`, and `MutMixed[S]`'s `delete` requires
 `Deletable[S, K]`. See [Computing Types from
-Schemas](./schemas.md#computing-types-from-schemas) for an example.
+Schemas](schemas.md#computing-types-from-schemas) for an example.
 
 ## Protocols
 
@@ -75,7 +75,7 @@ the method produces or accepts:
 | [`Spread[S]`](std.Spread)             | `(spread)`     | `...value`                    |
 | [`Unpack[S]`](std.Unpack)             | `(unpack)`     | Destructuring patterns        |
 
-`Index`, `Assign`, `Spread`, and `Unpack` take a [schema](./schemas.md) of the
+`Index`, `Assign`, `Spread`, and `Unpack` take a [schema](schemas.md) of the
 available items, so `Index[{name: Str, ?port: Int}]` reads `name` as a
 `Str`.
 

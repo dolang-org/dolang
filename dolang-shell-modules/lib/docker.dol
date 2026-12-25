@@ -40,6 +40,21 @@ pub import _container.dockman:
 let docker = dockman.Runtime :DOCKER:
 
 # Runs a command in a temporary Docker container.
+#
+# ## Example
+#
+# ```
+# docker.run alpine:3.20 echo "hello from docker"
+# ```
+#
+# ## Errors
+#
+# | Error                                                              | Condition                                                  |
+# | ------------------------------------------------------------------ | ---------------------------------------------------------- |
+# | [`NoImageError`](docker.NoImageError)                              | The image does not exist locally or in the registry        |
+# | [`InvalidImageReferenceError`](docker.InvalidImageReferenceError)  | `image` is not a valid image reference                     |
+# | [`RegistryAuthError`](docker.RegistryAuthError)                    | Pulling the image failed due to registry authentication    |
+# | [`Error`](proc.Error)                                              | The container command exited with a non-zero status        |
 pub def run
   # Image name or ID.
   image @ Str
@@ -83,6 +98,15 @@ do
       :entrypoint
 
 # Creates a stopped Docker container, in the `:CREATED:` state.
+#
+# ## Errors
+#
+# | Error                                                              | Condition                                                  |
+# | ------------------------------------------------------------------ | ---------------------------------------------------------- |
+# | [`NoImageError`](docker.NoImageError)                              | The image does not exist locally or in the registry        |
+# | [`InvalidImageReferenceError`](docker.InvalidImageReferenceError)  | `image` is not a valid image reference                     |
+# | [`RegistryAuthError`](docker.RegistryAuthError)                    | Pulling the image failed due to registry authentication    |
+# | [`ValueError`](std.ValueError)                                     | An option such as `env`, `mounts`, `ports`, or `restart` is invalid |
 pub def create
   # Image name or ID.
   image @ Str
@@ -131,6 +155,23 @@ do -> Container
 #
 # Program execution and filesystem access are redirected for the duration of
 # the block.
+#
+# ## Example
+#
+# ```
+# docker.with alpine:3.20 do
+#   echo (fs.read_str "/etc/os-release")
+#   run uname -a
+# ```
+#
+# ## Errors
+#
+# | Error                                                              | Condition                                                  |
+# | ------------------------------------------------------------------ | ---------------------------------------------------------- |
+# | [`NoImageError`](docker.NoImageError)                              | The image does not exist locally or in the registry        |
+# | [`InvalidImageReferenceError`](docker.InvalidImageReferenceError)  | `image` is not a valid image reference                     |
+# | [`RegistryAuthError`](docker.RegistryAuthError)                    | Pulling the image failed due to registry authentication    |
+# | [`RuntimeError`](std.RuntimeError)                                 | The container VFS agent exited without connecting          |
 pub def with[R]
   # Image name or ID.
   image @ Str
@@ -160,6 +201,15 @@ do -> R
 #   tag: my-image
 # assert_eq $img.tags()[0].tag my-image
 # ```
+#
+# ## Errors
+#
+# | Error                                                              | Condition                                                  |
+# | ------------------------------------------------------------------ | ---------------------------------------------------------- |
+# | [`NoImageError`](docker.NoImageError)                              | The base image does not exist locally or in the registry   |
+# | [`InvalidImageReferenceError`](docker.InvalidImageReferenceError)  | `from` is not a valid image reference                      |
+# | [`RegistryAuthError`](docker.RegistryAuthError)                    | Pulling the base image failed due to registry authentication |
+# | [`ValueError`](std.ValueError)                                     | A mount or build step specification is invalid             |
 pub def build[I, O]
   # Image pull policy for the base image.
   :pull @ PullPolicy = :MISSING:
@@ -192,6 +242,13 @@ do -> Iterable[Image]
       :filter
 
 # Gets an image by reference.
+#
+# ## Errors
+#
+# | Error                                                              | Condition                                               |
+# | ------------------------------------------------------------------ | ------------------------------------------------------- |
+# | [`NoImageError`](docker.NoImageError)                              | No local image matches `ref`                            |
+# | [`InvalidImageReferenceError`](docker.InvalidImageReferenceError)  | `ref` is not a valid image reference                    |
 pub def image
   # Image reference, such as `"myapp:latest"` or `"sha256:abc..."`.
   ref @ Str
@@ -210,6 +267,12 @@ do -> Iterable[Container]
       :filter
 
 # Gets a container by ID or name.
+#
+# ## Errors
+#
+# | Error                                          | Condition                        |
+# | ---------------------------------------------- | -------------------------------- |
+# | [`NoContainerError`](docker.NoContainerError)  | No container matches `ref`       |
 pub def container
   # Container ID or name.
   ref @ Str
@@ -217,6 +280,16 @@ do -> Container
   docker.container $ref
 
 # Saves one or more images to an archive, returning `target`.
+#
+# ## Errors
+#
+# | Error                                                              | Condition                                                  |
+# | ------------------------------------------------------------------ | ---------------------------------------------------------- |
+# | [`ValueError`](std.ValueError)                                     | No images were given, or `format` is invalid               |
+# | [`UnsupportedError`](std.UnsupportedError)                         | `format` is anything other than `:DOCKER_ARCHIVE:`         |
+# | [`NoImageError`](docker.NoImageError)                              | One of the named images does not exist locally             |
+# | [`InvalidImageReferenceError`](docker.InvalidImageReferenceError)  | An image reference is invalid                              |
+# | [`ArchiveError`](docker.ArchiveError)                              | Writing the archive failed                                 |
 pub def save
   # Archive path to write.
   target @ (Str | Path)
@@ -232,6 +305,13 @@ do -> (Str | Path)
       :platform
 
 # Loads images from an archive.
+#
+# ## Errors
+#
+# | Error                                                              | Condition                                                  |
+# | ------------------------------------------------------------------ | ---------------------------------------------------------- |
+# | [`ArchiveError`](docker.ArchiveError)                              | The archive could not be read or contained no images       |
+# | [`InvalidImageReferenceError`](docker.InvalidImageReferenceError)  | The archive contains an invalid image reference            |
 pub def load
   # Archive to load.
   source @ (Str | Path)
@@ -243,6 +323,14 @@ do -> Array[Image]
       :platform
 
 # Pulls an image from a registry.
+#
+# ## Errors
+#
+# | Error                                                              | Condition                                                  |
+# | ------------------------------------------------------------------ | ---------------------------------------------------------- |
+# | [`NoImageError`](docker.NoImageError)                              | The image does not exist in the registry                   |
+# | [`InvalidImageReferenceError`](docker.InvalidImageReferenceError)  | `ref` is not a valid image reference                       |
+# | [`RegistryAuthError`](docker.RegistryAuthError)                    | Registry authentication failed                             |
 pub def pull
   # Image reference.
   ref @ Str
@@ -254,6 +342,14 @@ do -> Image
       :platform
 
 # Pushes an image to a registry.
+#
+# ## Errors
+#
+# | Error                                                              | Condition                                                  |
+# | ------------------------------------------------------------------ | ---------------------------------------------------------- |
+# | [`NoImageError`](docker.NoImageError)                              | The image does not exist locally                           |
+# | [`InvalidImageReferenceError`](docker.InvalidImageReferenceError)  | `ref` is not a valid image reference                       |
+# | [`RegistryAuthError`](docker.RegistryAuthError)                    | Registry authentication failed                             |
 pub def push
   # Image reference.
   ref @ Str

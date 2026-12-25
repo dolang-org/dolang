@@ -65,7 +65,7 @@ at all is treated as an intentional marker protocol and does not generate a
 warning; a class must explicitly claim it to conform to it.
 
 The standard protocols are summarized under [Standard
-Types](./standard.md#protocols).
+Types](standard.md#protocols).
 
 ## Protocol Claims
 
@@ -151,7 +151,7 @@ class Tile: Square Image   # error: unrelated disjoint classes `Square` and `Ima
 
 Diamond inheritance is allowed when every class in its middle is mixable.
 Classes whose nearest disjoint superclasses are unrelated have no instances in
-common, so a [type test](./checking.md#narrowing) for one can narrow the other
+common, so a [type test](checking.md#narrowing) for one can narrow the other
 out of a union.
 
 A [final](../language/classes.md#final-classes) class has no subclasses, so the
@@ -374,14 +374,17 @@ measure $Shape
 measure $Circle
 ```
 
-A `Type[Shape]` may hold a subclass's object, so it neither constructs through
-`(init)` nor reaches static members, which subclasses don't inherit. Only a
-`Meta[Shape]`, such as the name `Shape`, does both, including when it's passed
-where a function is expected. A `Type[Shape]` can be called only through a
-`#[class]` `(call)` method. A class method's unannotated first parameter is
-`Type` of its class. The argument of `Meta` must be a class. A generic class's
-object fits each of its applications, so `Array` is a `Meta[Array[Int]]`, which
-constructs an `Array[Int]`.
+Because a `Type[Shape]` may hold a subclass's object, it cannot construct
+instances through `(init)` (subclasses may have different signatures) and cannot
+reach static members (which subclasses do not inherit). A `Type[Shape]` can only
+be called if `Shape` defines a `#[class]` `(call)` method. A class method's
+unannotated first parameter has type `Type` of its class.
+
+By contrast, `Meta[Shape]` is the exact class object `Shape`: it exposes static
+members and supports construction — including when passed where a function is
+expected. The argument to `Meta` must be a class. A generic class's object fits
+each of its applications, so `Array` fits `Meta[Array[Int]]` and constructs an
+`Array[Int]`.
 
 A class object conforms to a protocol by the members it's accessed with: its
 class's class-level members, its static members if it's a `Meta`, and then

@@ -1,7 +1,7 @@
 # SSH Remoting
 
 The `ssh` module runs a block on another host through a remote
-[VFS context](./vfs.md). Filesystem access, external programs,
+[VFS context](vfs.md). Filesystem access, external programs,
 environment, working directory, system information, and security queries use
 the remote host for the duration of the block.
 
@@ -68,26 +68,15 @@ once. Both also take `network:`, which selects the
 ## Connection Options
 
 `ssh.with` and `ssh.session` accept the common options needed for unattended
-automation, listed in [`ssh.Options`](ssh.Options):
-
-- `user:` and `port:` select the SSH account and server port.
-- `identity:` may be repeated; `identities_only:` restricts authentication to
-  the configured identities.
-- `jump:` may be repeated to form a proxy-jump chain.
-- `forward_agent:` enables authentication-agent forwarding. It is disabled by
-  default.
-- `connect_timeout:`, `keepalive_interval:`, and `keepalive_count:` control
-  connection failure detection.
-- `batch:` disables interactive SSH prompts.
-- `host_key:` accepts `:DEFAULT:`, `:STRICT:`, or `:ACCEPT_NEW:`.
-- `known_hosts:` selects a known-hosts file instead of the user's default.
-- `command:` replaces the remote VFS command when it is installed elsewhere.
-- `login_env:` controls the [login environment](#login-environment) import.
+automation — including `user:`, `port:`, `identity:`, `identities_only:`,
+`jump:`, `forward_agent:`, `connect_timeout:`, `keepalive_interval:`,
+`keepalive_count:`, `batch:`, `host_key:`, `known_hosts:`, `command:`, and
+`login_env:`. See [`ssh.Options`](ssh.Options) for the complete reference.
 
 SSH configuration continues to supply settings not represented by these
-options. Use `:STRICT:` for hosts whose keys have already been provisioned;
-`:ACCEPT_NEW:` trusts a host on first use but still rejects a changed key.
-The default policy is the user's normal SSH host-key policy.
+options. Use `host_key: :STRICT:` for hosts whose keys have already been
+provisioned; `:ACCEPT_NEW:` trusts a host on first use but still rejects a
+changed key. The default policy is the user's normal SSH host-key policy.
 
 Authentication is delegated to the user's `ssh` executable, configuration,
 agent, and credential providers. Do does not replace or weaken that setup.
@@ -167,7 +156,7 @@ operations available to that identity.
 ## Running a Script over SSH
 
 The bundled `ssh` entrypoint loads a local script, bytecode, or
-[bundle](./index.md#script-bundles) and runs it with an SSH VFS context:
+[bundle](index.md#script-bundles) and runs it with an SSH VFS context:
 
 ```bash
 dolang -m ssh --batch --user builder build.example.com build.dol release
@@ -175,7 +164,7 @@ dolang -m ssh --batch --user builder build.example.com build.dol release
 
 The destination and script follow the SSH options. Trailing arguments, `-m`,
 REPL fallback, entrypoint chaining, and `--cd`/`--env`/`--unset-env` follow the
-standard [VFS entrypoint conventions](./vfs.md#vfs-entrypoints):
+standard [VFS entrypoint conventions](vfs.md#vfs-entrypoints):
 
 ```bash
 dolang -m ssh --batch build.example.com -m test tests/

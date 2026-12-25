@@ -128,16 +128,12 @@ echo $registry
 This is useful for registries, metadata attachment, or replacing the class with
 an adapted version.
 
-The prelude's `abstract` and `final` decorators return the class after
-forbidding instances or subclasses of it, `unsealed` returns it after letting
-other modules inherit from it, and `exhaustive` returns it after marking its
-direct subclasses as its only kinds. See
-[Abstract Classes](./classes.md#abstract-classes),
-[Sealed Classes](./classes.md#sealed-classes),
-[Final Classes](./classes.md#final-classes) and
-[Exhaustive Classes](./classes.md#exhaustive-classes). Use them only to decorate
-a class declaration: once the class is defined, they throw a
-[`StateError`](std.StateError).
+The prelude provides built-in class decorators — [`abstract`](std.abstract),
+[`final`](std.final), [`unsealed`](std.unsealed), and
+[`exhaustive`](std.exhaustive) — to control instantiation, inheritance, and
+exhaustiveness checking; see [Classes](classes.md#abstract-classes). Use them
+only directly on a class declaration: calling them after a class is defined
+throws a [`StateError`](std.StateError).
 
 ## Method Decorators
 
@@ -171,21 +167,21 @@ assert_eq $config.port 9090
 
 The prelude's `abstract` decorator makes a method abstract: calling it throws an
 error until a subclass overrides it. See
-[Abstract Classes](./classes.md#abstract-classes).
+[Abstract Classes](classes.md#abstract-classes).
 
 ## Type Checking
 
-The checker types a public `def`, `class`, or method of a public class as what
-its decorators give, found from the decorators' own types without running them.
-An importer may read the module from its typelib, so the type must be one a
-typelib can write:
+The checker determines the type of a decorated public `def`, `class`, or method
+from the decorators' own types without running them. Because an importer may
+read the module's compiled type metadata (its *typelib*) rather than its source,
+the resulting type must be representable in a typelib:
 
-- It names only types its module or another exports.
-- A generic or overloaded function, or a class object, is the whole value, not
-  part of another type.
+- It names only types exported by its module or another module.
+- Any generic function, overloaded function, or class object is the whole
+  value, not nested inside another type.
 
-Otherwise the checker warns, and the declaration's value is `Unknown`. An
-overloaded function's decorators must give a function, which its overloads
+Otherwise the checker warns and types the declaration as `Unknown`. An
+overloaded function's decorators must return a function, which its overloads
 describe.
 
 ## Member Scope Decorators
@@ -212,4 +208,4 @@ assert_eq $Registry.entries.len 1
 On a `field` these are pure scope annotations resolved at compile time, so they
 must name the prelude bindings — a shadowed `class` or `static` is rejected
 rather than silently ignored. See
-[Class and Static Members](./classes.md#class-and-static-members).
+[Class and Static Members](classes.md#class-and-static-members).

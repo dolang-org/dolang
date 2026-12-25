@@ -1,7 +1,7 @@
 # VS Code
 
 The `dolang-code` extension adds Do support to VS Code, using the
-[language server](./lsp.md) for most of its editing features.
+[language server](lsp.md) for most of its editing features.
 
 ## Features
 
@@ -11,8 +11,8 @@ The `dolang-code` extension adds Do support to VS Code, using the
   highlighting, and inlay hints with checked binding types
 - Recognition of extensionless scripts by a `dolang` shebang line
 - Running scripts, with or without arguments, and an interactive Do shell
-- A [project](./index.md)'s tests in the Test Explorer
-- Building and checking projects with [`doze`](./doze.md)
+- A [project](index.md)'s tests in the Test Explorer
+- Building and checking projects with [`doze`](doze.md)
 
 ## Installation
 
@@ -59,7 +59,7 @@ Shell" runs the selection or current line in it.
 ## Projects
 
 The Test Explorer shows the tests of each project in the workspace and runs
-them with [`doze test`](./doze.md#testing). **Do: Build Project** runs
+them with [`doze test`](doze.md#testing). **Do: Build Project** runs
 `doze bundle` and **Do: Check Project** runs `doze check`, with the check's
 results in the Problems panel. All three need the language server, which finds
 each project's root.

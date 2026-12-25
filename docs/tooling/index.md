@@ -1,8 +1,8 @@
 # Projects
 
 A project is a directory holding a program, its modules and its tests.
-[`doze`](./doze.md) runs, checks, tests, bundles and installs one, and the
-[language server](./lsp.md) and [VS Code extension](./vscode.md) find the
+[`doze`](doze.md) runs, checks, tests, bundles and installs one, and the
+[language server](lsp.md) and [VS Code extension](vscode.md) find the
 project of each file they open.
 
 ## Layout
@@ -92,7 +92,7 @@ so that plugins can be checked against them. Each is a module under `lib/` or
 `stub/`, named in full; exporting a module doesn't export its submodules. An
 exported module keeps its name. A project exports nothing unless it lists
 modules, and an export that names no module of the project is an error.
-[`doze bundle`](./doze.md#bundling) records the exports in the bundle's
+[`doze bundle`](doze.md#bundling) records the exports in the bundle's
 [manifest](../spec/bundles.md#manifest).
 
 An export can import bundled modules and the project's other exports, but no
@@ -100,6 +100,6 @@ other module of the project, which a plugin couldn't be checked against. To
 keep a module's internals out of the exports, export a stub module that
 declares the interface instead.
 
-Once the program is [installed](./doze.md#installing), the
-[language server](./lsp.md#installed-programs) checks plugin files outside a
+Once the program is [installed](doze.md#installing), the
+[language server](lsp.md#installed-programs) checks plugin files outside a
 project against its exports.

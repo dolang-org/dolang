@@ -13,7 +13,7 @@ let curried @ (Int -> Int -> Int) = do |a| do |b| (a + b)
 let thunk @ (() -> Str) = do "hello"
 ```
 
-A parameter list is a [schema](./schemas.md), so its items take the same
+A parameter list is a [schema](schemas.md), so its items take the same
 elements and quantifiers, and a repeating one may appear anywhere and more than
 once. A parameter's key must be a name, so a key given as a type is not allowed;
 write `**V` for a list that takes any key.
@@ -24,8 +24,8 @@ let log @ ((Sym, *Str, **Str) -> nil) = do |level *parts **opts|
 let shout @ ((...) -> nil) = do |...args| nil
 ```
 
-A `def`'s own signature is written with [annotations](./annotations.md) on its
-parameters and a [return type](./annotations.md#return-types).
+A `def`'s own signature is written with [annotations](annotations.md) on its
+parameters and a [return type](annotations.md#return-types).
 
 ## Implicit Parameters
 
@@ -44,7 +44,7 @@ let runner @ ((Int, <Iter[Int], >Sink[Str]) -> Int) = (do |n| n)
 A `def` or method that omits `<` or `>` is implicitly generic over that
 parameter, so it may be called with any input or output respectively. The body
 can't assume anything about an unspecified input or output: in a
-[strict](./strict.md) file it is effectively `Value`; in a gradual file its use
+[strict](strict.md) file it is effectively `Value`; in a gradual file its use
 is unchecked.
 
 When a function type inside a `def`'s parameter list omits `<` or `>`, it
@@ -114,7 +114,7 @@ which aren't a script's.
 ## Generic Function Types
 
 `@[]` before a function type declares binders for it, written as a `def`'s
-[binders](./generics.md) are. A value of the type is a generic function: each
+[binders](generics.md) are. A value of the type is a generic function: each
 call chooses its binders, as a call of a generic `def` does.
 
 ```
@@ -211,7 +211,7 @@ The annotation may use the method's own binders, which each call solves from
 its receiver. The check needs only some choice of them that every instance
 fits. A method that returns a new array of the items can take their type this
 way, so that its result doesn't make the class's binder invariant (see
-[Generic Variance](./checking.md#generic-variance)):
+[Generic Variance](checking.md#generic-variance)):
 
 ```
 @class Readable[T]
@@ -285,7 +285,7 @@ checked under each overload too.
 
 Under an overload, a branch that narrowing shows no call of it reaches isn't
 checked. Only a type test narrows away a class (see
-[Truthiness and Equality](./checking.md#truthiness-and-equality)), so test for
+[Truthiness and Equality](checking.md#truthiness-and-equality)), so test for
 an absent parameter's `nil` default with `type(x, std.Nil)`, not `x == nil`:
 
 ```

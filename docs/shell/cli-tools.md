@@ -1,5 +1,10 @@
 # Building CLI Tools
 
+Do's standard library includes [`args`](args) for declarative argument parsing,
+[`progress`](progress) for live terminal progress bars, and
+[`strand.pool`](strand.pool) for structured concurrency. Together they cover
+most of what a standalone command-line script needs.
+
 ## Example
 
 [`example/download.dol`](https://github.com/dolang-org/dolang/blob/master/example/download.dol)
@@ -58,10 +63,14 @@ its spec: `args.limit` is an `Int` and `args.urls` an `Array[url.Url]`.
 
 ### Progress Indicators
 
-[`progress.with`](progress.with) activates progress
-rendering for the passed block scope.
-[`progress.show`](progress.show) creates a child
-indicator.
+[`progress.with`](progress.with) activates progress rendering for the duration
+of its block, and [`progress.show`](progress.show) creates a child indicator
+with a label (`message:`), an optional `total:`, and display `units:`. When
+`total:` is `nil` (for example, when `content-length` is absent), the indicator
+renders as a spinner instead of a progress bar.
+
+Calling `w.track(resp.io())` wraps the response [`Io`](io.Io) stream so that
+every byte read by `io.copy` advances the indicator automatically.
 
 ### Structured Concurrency
 

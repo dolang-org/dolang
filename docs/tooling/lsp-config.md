@@ -1,7 +1,7 @@
 # LSP Configuration
 
-A `.dolang-lsp.toml` file overrides how the [language server](./lsp.md) makes
-sense of the files under it. A [project](./index.md) laid out by convention
+A `.dolang-lsp.toml` file overrides how the [language server](lsp.md) makes
+sense of the files under it. A [project](index.md) laid out by convention
 needs none. The file is for code that isn't one, such as Do embedded in a Rust
 application with its own native functions: it tells the server which names the
 embedding provides, so diagnostics don't report them as unbound.

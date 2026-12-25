@@ -1,4 +1,9 @@
-# Byte streams.
+# Byte streams and stream adapters.
+#
+# Defines the [`Io`](io.Io) base class implemented by files, pipes, sockets,
+# and other byte streams, along with adapters ([`Buffered`](io.Buffered),
+# [`Cursor`](io.Cursor), [`Tee`](io.Tee), [`Window`](io.Window)) and helpers
+# such as [`copy`](io.copy).
 
 @check strict
 

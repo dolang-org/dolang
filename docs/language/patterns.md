@@ -342,7 +342,7 @@ while let a b = pairs.get(i)
 ```
 
 Both also work where `if` appears in
-[vertical layout](./vertical-layout.md), building arrays, dictionaries, or
+[vertical layout](vertical-layout.md), building arrays, dictionaries, or
 argument lists:
 
 ```
@@ -359,7 +359,7 @@ let parts = $
 A pattern fails to match, taking the `else` branch, when:
 
 - the value has no items to unpack, such as an `Int` or an instance of a class
-  without [`(unpack)`](./classes.md#unpack-pattern-unpacking),
+  without [`(unpack)`](classes.md#unpack-pattern-unpacking),
 - an unpack finds too few or too many positional items,
 - a key is missing or unexpected, or
 - a type test or constant comparison fails.
@@ -736,5 +736,5 @@ Like `if`, `match` can be the right-hand side of `let` or an assignment. Its
 result is that of the body that ran, or `nil` when no arm matches.
 
 `match` can also be used in [vertical
-layout](./vertical-layout.md#match-in-vertical-layout) of arguments or data
+layout](vertical-layout.md#match-in-vertical-layout) of arguments or data
 structures to introduce conditional items.

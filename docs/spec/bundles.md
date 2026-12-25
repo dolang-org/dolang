@@ -7,16 +7,16 @@ optionally preceded by a `#!` line, which `dolang` runs as it runs a script.
 
 The archive holds:
 
-- `manifest.json` -- the [manifest](#manifest), which a bundle may lack
-- `main.dol` -- the program, unless the manifest names another
-- `lib/` -- modules, unless the manifest names other directories; `foo.bar` is
+- `manifest.json` — the [manifest](#manifest), which a bundle may lack
+- `main.dol` — the program, unless the manifest names another
+- `lib/` — modules, unless the manifest names other directories; `foo.bar` is
   `lib/foo/bar.dol` or `lib/foo/bar/_.dol`
-- `stub/` -- [stub modules](../tooling/index.md#layout), named the same way,
+- `stub/` — [stub modules](../tooling/index.md#layout), named the same way,
     unless the manifest names other directories; they are for checking and are
     never loaded
-- `.dolc` files -- precompiled bytecode, used in place of a `.dol` source of
+- `.dolc` files — precompiled bytecode, used in place of a `.dol` source of
   the same name
-- `.dolt` files -- typelibs of exported modules, beside their sources; they are
+- `.dolt` files — typelibs of exported modules, beside their sources; they are
   a cache for checking against the exports, which the sources can always
   replace
 

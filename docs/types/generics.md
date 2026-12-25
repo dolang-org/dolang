@@ -2,7 +2,7 @@
 
 `[]` directly after the name of a `def`, `class`, or `@let` declares binders:
 names that stand for types within the declaration. `@[]` declares them for a
-[generic function type](./functions.md#generic-function-types) or a `do` block.
+[generic function type](functions.md#generic-function-types) or a `do` block.
 
 ```
 def first[T] items @ Array[T] -> T
@@ -15,11 +15,11 @@ class Table[K, V]
 ```
 
 A use of the declaration supplies the binders' types. A class or alias takes
-them as [type arguments](./syntax.md#type-arguments), as in `Table[Str, Int]`. A
+them as [type arguments](syntax.md#type-arguments), as in `Table[Str, Int]`. A
 call of a generic function infers them from its arguments; see
-[Inference](./checking.md#inference-rules). How a class's binders affect which
+[Inference](checking.md#inference-rules). How a class's binders affect which
 of its types fit each other is described under
-[Generic Variance](./checking.md#generic-variance).
+[Generic Variance](checking.md#generic-variance).
 
 ## Binder Forms
 
@@ -54,13 +54,30 @@ def lookup[K @ (Str | Sym), V = nil] key@K -> V
 ## Schema Binders
 
 A binder other than a variadic one takes a single argument: a type, unless a
-schema bound such as `S @ {...}` makes it take a [schema](./schemas.md). A
+schema bound such as `S @ {...}` makes it take a [schema](schemas.md). A
 variadic binder instead collects the remaining arguments into a schema. The two
 differ only in the arguments they accept; within the declaration, either binder
 is a schema. Like any schema, it becomes type arguments only through
-[inclusion](./schemas.md#type-arguments), so `class Tuple[*Ts]` is passed on as
-`Tuple[...Ts]`. See [Kinds](./checking.md#kinds) for how the checker
+[inclusion](schemas.md#type-arguments), so `class Tuple[*Ts]` is passed on as
+`Tuple[...Ts]`. See [Kinds](checking.md#kinds) for how the checker
 determines which binders are schemas.
 
-A rest binding can [map a type](./annotations.md#rest-bindings) over a schema
-binder, giving each argument it collects its own type.
+A leading `...` after a [rest binding](annotations.md#rest-bindings)'s `@`
+maps a type over a schema binder, giving each argument it collects its own type.
+Here each block returns the corresponding item of `Rs`:
+
+```
+def fork[*Rs] *blocks @ ...(() -> Rs) -> Tuple[...Rs]
+  ...
+```
+
+When mapped into a `*` or `**` rest, the schema binder must be bounded to match
+what the rest collects (`{*Value}` for `*`, `{*(Sym): Value}` for `**`):
+
+```
+def options[S @ {*(Sym): Value}] **specs @ ...Option[S] -> Parsed[S]
+  ...
+```
+
+A schema item maps a type the same way; see
+[Inclusions](schemas.md#inclusions).

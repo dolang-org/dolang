@@ -31,7 +31,7 @@ domain.undefine()
 ```
 
 The resulting bundle is tied to the used `app:` and its associated persistent
-state, such as ssh keys. See [Caching](./caching.md) for what to preserve
+state, such as ssh keys. See [Caching](caching.md) for what to preserve
 along with any bundles.
 
 Because the bundle already answers them, `os:`, `arch:`, `user:`, `dolang:`,
@@ -39,10 +39,10 @@ and `init:` are not accepted alongside `bundle:`. `memory:`, `vcpus:`, and
 `disk_size:` default to what the exported domain used, and may be overridden.
 
 A bundle may be a local path or an HTTP(S) URL — it is fetched and cached like
-any other download, and the [artifact spec](./provisioning.md#artifact-specs)'s
+any other download, and the [artifact spec](provisioning.md#artifact-specs)'s
 `digest:` pins it.
 
-## Preparing For Export
+## Preparing for Export
 
 Prior to exporting the guest, it's best to remove anything
 unneeded from within the guest and then trim unused disk blocks.

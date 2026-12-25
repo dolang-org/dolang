@@ -1,6 +1,6 @@
 # doze
 
-`doze` runs, checks, tests, bundles and installs a [project](./index.md). Run
+`doze` runs, checks, tests, bundles and installs a [project](index.md). Run
 it as `dolang -m doze`, or through a `doze` symlink to `dolang`, which an
 installation provides on Unix.
 
@@ -47,7 +47,7 @@ doze test --list --format json
 skips the check.
 
 The bundle is written to `build/<name>.dolz` in the project, named after the
-project: its configured [`name`](./index.md#configuration), else its directory
+project: its configured [`name`](index.md#configuration), else its directory
 name. `-o` writes the bundle elsewhere, and `--shebang` starts it with a `#!`
 line and makes it executable where the platform allows:
 

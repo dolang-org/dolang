@@ -61,7 +61,7 @@ class ServiceError: sys.Error
 throw ServiceError "service failed" $sys.linux.Errno[:EIO:]
 ```
 
-Errors reflect the current [VFS](./vfs.md) target, not the shell host. A Linux
+Errors reflect the current [VFS](vfs.md) target, not the shell host. A Linux
 host operating through a Windows VFS receives `sys.windows.WinError` codes; a
 Windows interpreter operating on Linux receives `Errno`.
 

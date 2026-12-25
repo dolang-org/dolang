@@ -25,25 +25,25 @@ dolang --fail warning script.dol
 
 Other options:
 
-- `-m`, `--main` -- run a bundled entrypoint or installed program instead of a
+- `-m`, `--main` — run a bundled entrypoint or installed program instead of a
   script
-- `--check` -- check a script and the modules it imports without executing
-- `--module-path PATH` -- add a module search path (repeatable)
-- `--import MODULE[=NAME]` -- add a module to the prelude (repeatable)
-- `--import-item MODULE.ITEM[=NAME]` -- add a module item to the prelude
+- `--check` — check a script and the modules it imports without executing
+- `--module-path PATH` — add a module search path (repeatable)
+- `--import MODULE[=NAME]` — add a module to the prelude (repeatable)
+- `--import-item MODULE.ITEM[=NAME]` — add a module item to the prelude
     (repeatable)
-- `--no-cache` -- disable reading and writing the bytecode cache
-- `--site-dir DIR` -- find installed programs in the site directory `DIR`
+- `--no-cache` — disable reading and writing the bytecode cache
+- `--site-dir DIR` — find installed programs in the site directory `DIR`
     before the default install root's (repeatable)
-- `--no-history` -- disable loading and saving REPL history
-- `--diagnose LEVEL` -- show diagnostics at or above `LEVEL`: `lint`,
+- `--no-history` — disable loading and saving REPL history
+- `--diagnose LEVEL` — show diagnostics at or above `LEVEL`: `lint`,
     `warning` (default), or `error`
-- `--fail LEVEL` -- fail on diagnostics at or above `LEVEL`: `lint`,
+- `--fail LEVEL` — fail on diagnostics at or above `LEVEL`: `lint`,
     `warning`, or `error` (default)
-- `-h`, `--help` -- show command-line help
+- `-h`, `--help` — show command-line help
 
 Explicit module paths are searched in command-line order before bundled
-modules. See [Modules and Caching](./modules.md).
+modules. See [Modules and Caching](modules.md).
 
 Prelude options supplement [the default](#shell-prelude). An alias after `=`
 changes the name bound in the script:
@@ -170,9 +170,9 @@ history files untouched.
 
 A complete installation contains three main executables:
 
-- `dolang` -- script executor, bundled entrypoints, and REPL
-- `dolang-lsp` -- language server
-- `dolang-vfs` -- VFS server
+- `dolang` — script executor, bundled entrypoints, and REPL
+- `dolang-lsp` — language server
+- `dolang-vfs` — VFS server
 
 ## Shell Prelude
 
