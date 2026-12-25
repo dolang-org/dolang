@@ -17,7 +17,7 @@ mod support;
 use std::sync::Arc;
 
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
-use dolang_rpc::{Builder, Protocol, client::Client, server::CallContext};
+use dolang_rpc::{Builder, Caller, Never, Protocol, client::Client, server::CallContext};
 use futures::io::{AsyncReadExt, AsyncWriteExt};
 use serde::{Deserialize, Serialize};
 use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
@@ -32,6 +32,8 @@ struct BenchProtocol;
 impl Protocol for BenchProtocol {
     type Request = Request;
     type Response = Response;
+    type CallbackRequest = dolang_rpc::Never;
+    type CallbackResponse = dolang_rpc::Never;
 }
 
 #[derive(Serialize, Deserialize)]
@@ -64,7 +66,7 @@ async fn build_client(
             .unwrap()
             .bind::<BenchProtocol>()
             .serve(
-                move |context: CallContext<BenchProtocol>, request: Request| {
+                move |context: CallContext<Response, Caller<Never, Never>>, request: Request| {
                     let trailer = Arc::clone(&trailer);
                     async move {
                         let mut send = context.respond_with_trailer(Response { id: request.id });

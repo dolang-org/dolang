@@ -38,9 +38,17 @@ use uuid::Uuid;
 
 pub(crate) struct VfsProtocol;
 
+pub(crate) type VfsResponse = Result<ResponseKind, Error>;
+pub(crate) type VfsCallContext = dolang_rpc::server::CallContext<
+    VfsResponse,
+    dolang_rpc::Caller<dolang_rpc::Never, dolang_rpc::Never>,
+>;
+
 impl Protocol for VfsProtocol {
     type Request = Request;
-    type Response = Result<ResponseKind, Error>;
+    type Response = VfsResponse;
+    type CallbackRequest = dolang_rpc::Never;
+    type CallbackResponse = dolang_rpc::Never;
 }
 
 /// Application-protocol name/version advertised during the RPC handshake.

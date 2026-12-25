@@ -26,11 +26,71 @@ use crate::{
     window::{ControlSink, PayloadBudget, PayloadCharge, SessionWindow},
 };
 
+/// Which endpoint initiated a call, encoded in the least significant bit of
+/// the message id.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub(crate) enum Lane {
+    Client = 0,
+    Server = 1,
+}
+
+impl Lane {
+    pub(crate) const fn from_id(id: u64) -> Self {
+        if id & 1 == 0 {
+            Self::Client
+        } else {
+            Self::Server
+        }
+    }
+
+    pub(crate) const fn as_id(self) -> u64 {
+        self as u64
+    }
+
+    pub(crate) const fn index(self) -> usize {
+        self as usize
+    }
+}
+
+/// Reason code carried in a [`Kind::Error`] fragment's 1-byte payload.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub(crate) enum ErrorCode {
+    /// The handler was cancelled or dropped without responding.
+    Cancelled = 0,
+    /// The peer is draining or shutting down and refused a new call.
+    ShuttingDown = 1,
+}
+
+impl TryFrom<u8> for ErrorCode {
+    type Error = Error;
+
+    fn try_from(value: u8) -> Result<Self, Error> {
+        match value {
+            0 => Ok(Self::Cancelled),
+            1 => Ok(Self::ShuttingDown),
+            _ => Err(Error::Protocol(format!("unknown Error code {value}"))),
+        }
+    }
+}
+
+impl From<ErrorCode> for Error {
+    fn from(code: ErrorCode) -> Self {
+        match code {
+            ErrorCode::Cancelled => Error::Cancelled,
+            ErrorCode::ShuttingDown => Error::ConnectionClosed,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub(crate) enum Kind {
-    Request = 0,
-    Response = 1,
+    /// A request or response payload (with optional trailer). Whether a
+    /// `Message` is a request or a response is determined by the LSB of its
+    /// `id` ([`Lane::from_id`]) relative to the receiving endpoint's role.
+    Message = 0,
     Error = 2,
     Cancel = 3,
     /// Advisory: the sender no longer wants any more `TRAILER` fragments for
@@ -81,18 +141,20 @@ pub(crate) enum Kind {
     /// finished or aborted the trailer already, and the two race by
     /// construction.
     Credit = 8,
-    /// Returns postcard payload quota. Session-scoped in a way `Kind::Credit`
-    /// is not: the `id` field is unused and must be zero, and the 4-byte
-    /// payload carries the total bytes released since the last one.
+    /// Returns postcard payload quota. Lane-scoped in a way `Kind::Credit` is
+    /// not: the `id` field carries the [`Lane`] (`0` for client-initiated, `1`
+    /// for server-initiated), and the 4-byte payload carries the total bytes
+    /// released since the last one on that lane.
     ///
-    /// Dropping the id is the point. Payload quota is charged per message but
-    /// released per *call*, and any number of calls may retire between two
-    /// turns of the writer; naming each one would put an otherwise pointless
-    /// fragment on the wire per retirement. A bare count coalesces them all.
-    /// Nothing needs the attribution, either: unlike a trailer sender, which
-    /// keeps its pool debt keyed by id so a `Discard` can refund a whole
-    /// remainder implicitly, a payload sender knows exactly what it charged
-    /// each send and settles a cancelled one from its own records.
+    /// Dropping the message id is the point. Payload quota is charged per
+    /// message but released per *call*, and any number of calls may retire
+    /// between two turns of the writer; naming each one would put an otherwise
+    /// pointless fragment on the wire per retirement. A bare count per lane
+    /// coalesces them all. Nothing needs per-message attribution, either:
+    /// unlike a trailer sender, which keeps its pool debt keyed by id so a
+    /// `Discard` can refund a whole remainder implicitly, a payload sender
+    /// knows exactly what it charged each send and settles a cancelled one
+    /// from its own records.
     PayloadCredit = 9,
 }
 
@@ -101,8 +163,7 @@ impl TryFrom<u8> for Kind {
 
     fn try_from(value: u8) -> Result<Self, Error> {
         match value {
-            0 => Ok(Self::Request),
-            1 => Ok(Self::Response),
+            0 => Ok(Self::Message),
             2 => Ok(Self::Error),
             3 => Ok(Self::Cancel),
             4 => Ok(Self::Discard),
@@ -308,6 +369,9 @@ struct HandshakeV1 {
     max_concurrent_calls: u32,
     trailer_session_window: u32,
     max_outstanding_payload: u32,
+    reverse_max_concurrent_calls: u32,
+    reverse_trailer_session_window: u32,
+    reverse_max_outstanding_payload: u32,
 }
 
 impl fmt::Debug for HandshakeV1 {
@@ -321,6 +385,18 @@ impl fmt::Debug for HandshakeV1 {
             .field("max_concurrent_calls", &self.max_concurrent_calls)
             .field("trailer_session_window", &self.trailer_session_window)
             .field("max_outstanding_payload", &self.max_outstanding_payload)
+            .field(
+                "reverse_max_concurrent_calls",
+                &self.reverse_max_concurrent_calls,
+            )
+            .field(
+                "reverse_trailer_session_window",
+                &self.reverse_trailer_session_window,
+            )
+            .field(
+                "reverse_max_outstanding_payload",
+                &self.reverse_max_outstanding_payload,
+            )
             .finish()
     }
 }
@@ -340,9 +416,12 @@ impl HandshakeV1 {
             max_handles_per_fragment: clamp(max_handles_per_fragment),
             max_handles_per_message: clamp(limits.max_handles_per_message),
             key: auth.map(|auth| auth.advertise()),
-            max_concurrent_calls: clamp(limits.max_concurrent_calls),
-            trailer_session_window: clamp(limits.trailer_session_window),
-            max_outstanding_payload: clamp(limits.max_outstanding_payload),
+            max_concurrent_calls: clamp(limits.forward.max_concurrent_calls),
+            trailer_session_window: clamp(limits.forward.trailer_session_window),
+            max_outstanding_payload: clamp(limits.forward.max_outstanding_payload),
+            reverse_max_concurrent_calls: clamp(limits.reverse.max_concurrent_calls),
+            reverse_trailer_session_window: clamp(limits.reverse.trailer_session_window),
+            reverse_max_outstanding_payload: clamp(limits.reverse.max_outstanding_payload),
         }
     }
 
@@ -386,17 +465,35 @@ impl HandshakeV1 {
         limits.max_handles_per_message = limits
             .max_handles_per_message
             .min(self.max_handles_per_message as usize);
-        limits.max_concurrent_calls = limits
+        limits.forward.max_concurrent_calls = limits
+            .forward
             .max_concurrent_calls
             .min(self.max_concurrent_calls as usize);
-        limits.trailer_session_window = limits
+        limits.forward.trailer_session_window = limits
+            .forward
             .trailer_session_window
             .min(self.trailer_session_window as usize)
             .max(1);
-        limits.max_outstanding_payload = limits
+        limits.forward.max_outstanding_payload = limits
+            .forward
             .max_outstanding_payload
             .min(self.max_outstanding_payload as usize);
-        limits.max_payload_size = limits.max_payload_size.min(limits.max_outstanding_payload);
+        limits.max_payload_size = limits
+            .max_payload_size
+            .min(limits.forward.max_outstanding_payload);
+        limits.reverse.max_concurrent_calls = limits
+            .reverse
+            .max_concurrent_calls
+            .min(self.reverse_max_concurrent_calls as usize);
+        limits.reverse.trailer_session_window = limits
+            .reverse
+            .trailer_session_window
+            .min(self.reverse_trailer_session_window as usize)
+            .max(1);
+        limits.reverse.max_outstanding_payload = limits
+            .reverse
+            .max_outstanding_payload
+            .min(self.reverse_max_outstanding_payload as usize);
     }
 }
 
@@ -488,7 +585,10 @@ pub(crate) async fn negotiate(
     // rather than refuse the configuration. `clamp_limits` handles the
     // mirror case, where the *peer's* quota is what breaks the relationship.
     let mut limits = *limits;
-    limits.max_outstanding_payload = limits.max_outstanding_payload.max(limits.max_payload_size);
+    limits.forward.max_outstanding_payload = limits
+        .forward
+        .max_outstanding_payload
+        .max(limits.max_payload_size);
     let limits = &limits;
     let local_blob =
         postcard::to_stdvec(&HandshakeV1::from_limits(limits, auth)).map_err(postcard_err)?;
@@ -711,6 +811,11 @@ pub(crate) struct Message {
     pub(crate) payload: Bytes,
     pub(crate) handles: ReceivedHandles,
     pub(crate) trailer: Option<Arc<std::sync::Mutex<RecvShared>>>,
+    /// Whether the final payload fragment carried `Flags::WANT_ACK`. Endpoints
+    /// emit `Kind::Ack` *after* decoding the payload so that any handle
+    /// duplication performed during decode completes before the peer releases
+    /// its escrow.
+    pub(crate) want_ack: bool,
     /// This message's share of the receive-side payload quota. Travels with
     /// the message so that whatever ends up owning the call also owns the
     /// release, and no path can answer the call without dropping it.
@@ -733,11 +838,15 @@ pub(crate) enum Event {
         dispatched: bool,
     },
     Message(Message),
-    /// The final non-trailer fragment requested an acknowledgment. `message`
-    /// is present when that fragment also completed a trailerless message.
+    /// A non-terminal fragment requested an acknowledgment (terminal and
+    /// trailer-boundary acknowledgments travel on [`Message::want_ack`]).
     Ack {
         id: u64,
-        message: Option<Message>,
+    },
+    /// A per-call error frame carrying a 1-byte [`ErrorCode`].
+    Error {
+        id: u64,
+        code: ErrorCode,
     },
     /// A trailer-data fragment. The message it belongs to was handed to the
     /// application earlier, at its payload boundary, so this never carries
@@ -746,9 +855,10 @@ pub(crate) enum Event {
         shared: Arc<std::sync::Mutex<RecvShared>>,
         len: usize,
     },
-    /// The peer released `count` bytes of payload quota, for no particular
-    /// message. See [`Kind::PayloadCredit`].
+    /// The peer released `count` bytes of payload quota on `lane`. See
+    /// [`Kind::PayloadCredit`].
     PayloadCredit {
+        lane: Lane,
         count: u32,
     },
     /// The peer dropped `count` references to the opaque named by `id`.
@@ -788,8 +898,8 @@ pub(crate) struct Reassembler {
     limits: Limits,
     incomplete: HashMap<u64, Incomplete>,
     /// Number of `incomplete` entries still assembling their postcard
-    /// payload, i.e. not yet in their trailer phase. Read by endpoints
-    /// through [`Reassembler::payload_incomplete`].
+    /// payload per lane, i.e. not yet in their trailer phase. Read by
+    /// endpoints through [`Reassembler::payload_incomplete`].
     ///
     /// This, not `incomplete.len()`, is the counter `max_concurrent_calls` is
     /// enforced against here: a trailer-phase entry holds no payload buffer
@@ -797,25 +907,25 @@ pub(crate) struct Reassembler {
     /// at the call limit.
     ///
     /// It is not the only enforcement of that limit. This check is skipped for
-    /// a message that arrives whole in one fragment, which the server bounds
+    /// a message that arrives whole in one fragment, which the endpoint bounds
     /// instead in `check_call_admission` — that one counts live calls, from
-    /// dispatch to response head. The client applies the same number to its
+    /// dispatch to response head. The caller applies the same number to its
     /// own outgoing calls (`active_calls`), as flow control rather than as a
     /// protocol error.
-    payload_phase: usize,
-    /// Unretired trailer bytes across every open trailer, bounded by
-    /// `Limits::trailer_session_window`. Shared with each trailer's
+    payload_phase: [usize; 2],
+    /// Unretired trailer bytes across every open trailer per lane, bounded by
+    /// `Limits::lane(lane).trailer_session_window`. Shared with each trailer's
     /// `RecvShared` so credit emission and this check see one number.
-    session_credit: Arc<SessionWindow>,
-    /// Charged postcard bytes across every call this end has not released,
-    /// bounded by `Limits::max_outstanding_payload`. Shared with the
-    /// `PayloadCharge` handed out with each completed message, since a
-    /// payload's charge outlives the reassembler entry that took it.
+    session_credit: [Arc<SessionWindow>; 2],
+    /// Charged postcard bytes across every call this end has not released per
+    /// lane, bounded by `Limits::lane(lane).max_outstanding_payload`. Shared
+    /// with the `PayloadCharge` handed out with each completed message, since
+    /// a payload's charge outlives the reassembler entry that took it.
     ///
     /// A separate pool from `session_credit` on purpose: a handler that must
     /// consume a trailer before it can release its payload would deadlock
     /// against a shared one. See [`crate::window`].
-    payload_credit: Arc<SessionWindow>,
+    payload_credit: [Arc<SessionWindow>; 2],
     /// The route back to the peer handed to every trailer this reassembler
     /// opens and every charge it hands out, so either can credit or discard
     /// itself. Connection-scoped like the pools above, and erased to a trait
@@ -825,34 +935,47 @@ pub(crate) struct Reassembler {
 }
 
 impl Reassembler {
-    /// Messages whose postcard payload is still arriving.
+    /// Messages whose postcard payload is still arriving on `lane`.
     ///
     /// Half of the concurrency an endpoint is responsible for bounding: a
     /// call is counted here until its payload completes and by the endpoint
     /// itself from then until its response. The check below bounds this
     /// count alone, which is all a reassembler can do on its own; an endpoint
     /// that knows the other half enforces the sum.
-    pub(crate) fn payload_incomplete(&self) -> usize {
-        self.payload_phase
+    pub(crate) fn payload_incomplete(&self, lane: Lane) -> usize {
+        self.payload_phase[lane.index()]
     }
 
-    /// A handle on message `id`'s share of the payload quota, releasing it
-    /// when dropped.
+    /// A handle on message `id`'s share of its lane's payload quota, releasing
+    /// it when dropped.
     ///
     /// Cheap and idempotent, because the debt lives in the pool keyed by id
     /// rather than in the handle: two of these for one id release the same
     /// bytes once, not twice.
     fn charge(&self, id: u64) -> PayloadCharge {
-        PayloadCharge::new(self.payload_credit.clone(), self.sink.clone(), id)
+        let lane = Lane::from_id(id);
+        PayloadCharge::new(
+            self.payload_credit[lane.index()].clone(),
+            self.sink.clone(),
+            id,
+        )
     }
 
     pub(crate) fn new(limits: Limits, sink: Arc<dyn ControlSink>) -> Self {
+        let client = limits.lane(Lane::Client);
+        let server = limits.lane(Lane::Server);
         Self {
             limits,
             incomplete: HashMap::new(),
-            payload_phase: 0,
-            session_credit: Arc::new(SessionWindow::new(limits.trailer_session_window)),
-            payload_credit: Arc::new(SessionWindow::new(limits.max_outstanding_payload)),
+            payload_phase: [0, 0],
+            session_credit: [
+                Arc::new(SessionWindow::new(client.trailer_session_window)),
+                Arc::new(SessionWindow::new(server.trailer_session_window)),
+            ],
+            payload_credit: [
+                Arc::new(SessionWindow::new(client.max_outstanding_payload)),
+                Arc::new(SessionWindow::new(server.max_outstanding_payload)),
+            ],
             sink,
         }
     }
@@ -930,20 +1053,31 @@ impl Reassembler {
             return Ok(Event::Credit { id, count });
         }
 
+        if kind == Kind::Error {
+            #[cfg(unix)]
+            let has_handles = !fragment_handles.is_empty();
+            #[cfg(not(unix))]
+            let has_handles = false;
+            if !first || !last || abort || trailer || want_ack || payload_len != 1 || has_handles {
+                return Err(Error::Protocol("invalid Error fragment".into()));
+            }
+            let mut payload = BytesMut::with_capacity(1);
+            read_payload(frame, &mut payload, 1).await?;
+            let code = ErrorCode::try_from(payload.get_u8())?;
+            return Ok(Event::Error { id, code });
+        }
+
         if kind == Kind::PayloadCredit {
             #[cfg(unix)]
             let has_handles = !fragment_handles.is_empty();
             #[cfg(not(unix))]
             let has_handles = false;
-            // `id` is not merely unused but reserved: rejecting a nonzero one
-            // keeps the field free for a future revision to give it meaning
-            // without ambiguity about what an old peer put there.
             if !first || !last || abort || trailer || want_ack || payload_len != 4 || has_handles {
                 return Err(Error::Protocol("invalid PayloadCredit fragment".into()));
             }
-            if id != 0 {
+            if id > 1 {
                 return Err(Error::Protocol(
-                    "PayloadCredit fragment must not name a message".into(),
+                    "PayloadCredit fragment must carry a lane id (0 or 1)".into(),
                 ));
             }
             let mut payload = BytesMut::with_capacity(4);
@@ -954,12 +1088,23 @@ impl Reassembler {
                     "PayloadCredit fragment must release at least one byte".into(),
                 ));
             }
-            return Ok(Event::PayloadCredit { count });
+            return Ok(Event::PayloadCredit {
+                lane: Lane::from_id(id),
+                count,
+            });
         }
 
-        if want_ack && (abort || !matches!(kind, Kind::Request | Kind::Response)) {
+        if want_ack && (abort || kind != Kind::Message) {
             return Err(Error::Protocol("invalid WANT_ACK fragment".into()));
         }
+
+        let lane = Lane::from_id(id);
+        let lane_idx = lane.index();
+        let lane_limits = self.limits.lane(lane);
+        let max_payload_size = self
+            .limits
+            .max_payload_size
+            .min(lane_limits.max_outstanding_payload);
 
         if abort {
             if kind == Kind::Negotiate {
@@ -993,7 +1138,7 @@ impl Reassembler {
                 Error::Protocol(format!("ABORT for message {id} with no active fragments"))
             })?;
             if !entry.trailer_phase {
-                self.payload_phase -= 1;
+                self.payload_phase[lane_idx] -= 1;
             }
             if let Some(shared) = entry.trailer {
                 RecvShared::fail(
@@ -1045,11 +1190,11 @@ impl Reassembler {
                     "duplicate FIRST fragment for message {id}"
                 )));
             }
-            // Counts only payload-phase entries: a message in its trailer
-            // phase has finished the postcard reassembly this bounds, and
-            // may legitimately stay resident for the life of a long-lived
+            // Counts only payload-phase entries on this lane: a message in its
+            // trailer phase has finished the postcard reassembly this bounds,
+            // and may legitimately stay resident for the life of a long-lived
             // trailer. See `Reassembler::payload_phase`.
-            if !last && self.payload_phase >= self.limits.max_concurrent_calls {
+            if !last && self.payload_phase[lane_idx] >= lane_limits.max_concurrent_calls {
                 return Err(Error::Protocol("too many incomplete messages".into()));
             }
         } else {
@@ -1098,7 +1243,7 @@ impl Reassembler {
         }
 
         let fragment_limit = if first && last {
-            self.limits.max_payload_size
+            max_payload_size
         } else {
             self.limits.max_fragment_size
         };
@@ -1113,7 +1258,7 @@ impl Reassembler {
             // does hold a deserialized payload for as long as the call runs,
             // which is what the quota actually bounds. Charged before the
             // bytes are read, exactly as the multi-fragment path below does.
-            if !self.payload_credit.accept_bytes(id, payload_len) {
+            if !self.payload_credit[lane_idx].accept_bytes(id, payload_len) {
                 return Err(Error::Protocol(format!(
                     "message {id} exceeded the session payload quota"
                 )));
@@ -1135,7 +1280,7 @@ impl Reassembler {
                 )));
             }
             #[cfg(unix)]
-            if !matches!(kind, Kind::Request | Kind::Response) && !fragment_handles.is_empty() {
+            if kind != Kind::Message && !fragment_handles.is_empty() {
                 return Err(Error::Protocol(format!(
                     "{kind:?} fragment contains file descriptor attachments"
                 )));
@@ -1150,16 +1295,10 @@ impl Reassembler {
                 payload: payload.freeze(),
                 handles,
                 trailer: None,
+                want_ack,
                 charge: self.charge(id),
             };
-            return Ok(if want_ack {
-                Event::Ack {
-                    id,
-                    message: Some(message),
-                }
-            } else {
-                Event::Message(message)
-            });
+            return Ok(Event::Message(message));
         }
 
         if first {
@@ -1175,7 +1314,7 @@ impl Reassembler {
                     want_ack_boundary: false,
                 },
             );
-            self.payload_phase += 1;
+            self.payload_phase[lane_idx] += 1;
         }
         let entry = self.incomplete.get_mut(&id).unwrap();
 
@@ -1199,7 +1338,7 @@ impl Reassembler {
             });
         }
 
-        if entry.postcard.len() + payload_len > self.limits.max_payload_size {
+        if entry.postcard.len() + payload_len > max_payload_size {
             return Err(Error::Protocol(format!(
                 "message {id} exceeds the maximum payload size"
             )));
@@ -1211,7 +1350,7 @@ impl Reassembler {
         // flow control to fall back on, and the healthy path never reaches
         // it. Charged here rather than at completion because the buffer is
         // occupied from this fragment onward, not from the last one.
-        if !self.payload_credit.accept_bytes(id, payload_len) {
+        if !self.payload_credit[lane_idx].accept_bytes(id, payload_len) {
             return Err(Error::Protocol(format!(
                 "message {id} exceeded the session payload quota"
             )));
@@ -1231,7 +1370,7 @@ impl Reassembler {
                     "message {id} exceeds the maximum native-handle count"
                 )));
             }
-            if !matches!(kind, Kind::Request | Kind::Response) && !fragment_handles.is_empty() {
+            if kind != Kind::Message && !fragment_handles.is_empty() {
                 return Err(Error::Protocol(format!(
                     "{kind:?} fragment contains file descriptor attachments"
                 )));
@@ -1253,7 +1392,7 @@ impl Reassembler {
                 self.limits.trailer_recv_copy_threshold,
                 self.limits.trailer_recv_demand_copy_threshold,
                 self.limits.trailer_credit_interval,
-                self.session_credit.clone(),
+                self.session_credit[lane_idx].clone(),
                 id,
                 self.sink.clone(),
             );
@@ -1262,47 +1401,35 @@ impl Reassembler {
             entry.dispatched = true;
             // Leaving payload phase: from here the entry is bounded by the
             // credit windows, not by `max_concurrent_calls`.
-            self.payload_phase -= 1;
+            self.payload_phase[lane_idx] -= 1;
             let message = Message {
                 kind,
                 id,
                 payload: mem::take(&mut entry.postcard).freeze(),
                 handles: mem::take(&mut entry.handles),
                 trailer: Some(shared),
+                want_ack,
                 charge: self.charge(id),
             };
-            return Ok(if want_ack {
-                Event::Ack {
-                    id,
-                    message: Some(message),
-                }
-            } else {
-                Event::Message(message)
-            });
+            return Ok(Event::Message(message));
         }
 
         if last {
             let entry = self.incomplete.remove(&id).unwrap();
-            self.payload_phase -= 1;
+            self.payload_phase[lane_idx] -= 1;
             let message = Message {
                 kind,
                 id,
                 payload: entry.postcard.freeze(),
                 handles: entry.handles,
                 trailer: None,
+                want_ack,
                 charge: self.charge(id),
             };
-            return Ok(if want_ack {
-                Event::Ack {
-                    id,
-                    message: Some(message),
-                }
-            } else {
-                Event::Message(message)
-            });
+            return Ok(Event::Message(message));
         }
         if want_ack {
-            return Ok(Event::Ack { id, message: None });
+            return Ok(Event::Ack { id });
         }
         // A payload that will span more fragments. Only its first fragment
         // announces this: a later one adds to a buffer the endpoint already
@@ -1341,7 +1468,6 @@ struct ActiveSend {
     kind: Kind,
     payload: Bytes,
     offset: usize,
-    #[cfg(unix)]
     handles: OutgoingHandles,
     #[cfg(unix)]
     handle_offset: usize,
@@ -1372,15 +1498,16 @@ struct ActiveSend {
     charged: usize,
 }
 
-/// A control-priority item: a zero-payload `Cancel`/`Error`/`Ack`, an `ABORT`
-/// for a message whose FIRST fragment already went out, a `Release`, or
-/// either flavour of credit.
+/// A control-priority item: a zero-payload `Cancel`/`Discard`/`Ack`, a
+/// 1-byte `Error`, an `ABORT` for a message whose FIRST fragment already went
+/// out, a `Release`, or either flavour of credit.
 enum ControlSend {
     Empty { kind: Kind, id: u64 },
+    Error { id: u64, code: ErrorCode },
     Abort { kind: Kind, id: u64 },
     Release { id: u64, count: u32 },
     Credit { id: u64, count: u32 },
-    PayloadCredit { count: u32 },
+    PayloadCredit { lane: Lane, count: u32 },
 }
 
 /// Outcome of attempting to cancel an in-flight outbound send.
@@ -1417,23 +1544,23 @@ pub(crate) enum AdvanceOutcome {
 /// it asked for.
 pub(crate) struct Scheduler {
     active: VecDeque<ActiveSend>,
-    /// Sends admitted but not yet started, because no concurrency slot or no
-    /// payload quota was free at admission time. Nothing here has reached the
-    /// wire or charged anything, so a send can be cancelled out of it with no
-    /// trace and no settlement.
+    /// Per-lane sends admitted but not yet started, because no concurrency
+    /// slot or no payload quota on that lane was free at admission time.
+    /// Kept separate per lane so a parked forward send never head-of-line
+    /// blocks a reverse response (or vice versa).
     ///
-    /// Drained strictly in order (see [`Scheduler::promote_waiting`]), which
-    /// is starvation-free on its own and is the whole scheduling policy under
-    /// quota constraint. Anything smarter is a separate concern.
-    waiting: VecDeque<ActiveSend>,
+    /// Drained strictly in order per lane (see [`Scheduler::promote_waiting`]),
+    /// which is starvation-free on its own and is the whole scheduling policy
+    /// under quota constraint.
+    waiting: [VecDeque<ActiveSend>; 2],
     control: VecDeque<ControlSend>,
-    /// This end's remaining share of the peer's payload quota. A message is
+    /// Per-lane remaining share of the peer's payload quota. A message is
     /// charged its whole payload before its first fragment goes out and holds
     /// it until the peer's application releases, so what is left here is what
-    /// may still be started.
-    payload_budget: Arc<PayloadBudget>,
-    active_fragmented: usize,
-    max_active_fragmented: usize,
+    /// may still be started on that lane.
+    payload_budget: [Arc<PayloadBudget>; 2],
+    active_fragmented: [usize; 2],
+    max_active_fragmented: [usize; 2],
     /// Payload budget per fragment write, already reduced from
     /// `limits.max_fragment_size` by `RawFragmentHeader::LEN` so that
     /// `limits.max_fragment_size` bounds the whole wire fragment (header +
@@ -1444,14 +1571,17 @@ pub(crate) struct Scheduler {
 }
 
 impl Scheduler {
-    pub(crate) fn new(limits: &Limits, payload_budget: Arc<PayloadBudget>) -> Self {
+    pub(crate) fn new(limits: &Limits, payload_budget: [Arc<PayloadBudget>; 2]) -> Self {
         Self {
             active: VecDeque::new(),
-            waiting: VecDeque::new(),
+            waiting: [VecDeque::new(), VecDeque::new()],
             control: VecDeque::new(),
             payload_budget,
-            active_fragmented: 0,
-            max_active_fragmented: limits.max_concurrent_calls.max(1),
+            active_fragmented: [0, 0],
+            max_active_fragmented: [
+                limits.lane(Lane::Client).max_concurrent_calls.max(1),
+                limits.lane(Lane::Server).max_concurrent_calls.max(1),
+            ],
             max_fragment_size: limits
                 .max_fragment_size
                 .saturating_sub(RawFragmentHeader::LEN)
@@ -1493,8 +1623,6 @@ impl Scheduler {
         let handles_fit = handles.fds.len() <= self.max_handles_per_fragment;
         #[cfg(not(unix))]
         let handles_fit = true;
-        #[cfg(not(unix))]
-        let _ = handles;
         let multi_fragment =
             !(trailer.is_none() && payload.len() <= self.max_fragment_size && handles_fit);
         let send = ActiveSend {
@@ -1502,7 +1630,6 @@ impl Scheduler {
             kind,
             payload,
             offset: 0,
-            #[cfg(unix)]
             handles,
             #[cfg(unix)]
             handle_offset: 0,
@@ -1512,37 +1639,42 @@ impl Scheduler {
             ledger: Some(ledger),
             charged: 0,
         };
-        // A message may only jump the queue if nothing is already waiting.
-        // Admission out of `waiting` is FIFO, and letting a small message
-        // past a large one that is only short of quota would starve the
-        // large one for as long as small ones keep arriving.
-        if self.waiting.is_empty() && self.try_charge(&send) {
+        // A message may only jump its lane's queue if nothing on that lane is
+        // already waiting. Admission out of `waiting` is FIFO per lane, and
+        // letting a small message past a large one that is only short of quota
+        // would starve the large one for as long as small ones keep arriving.
+        let lane_idx = Lane::from_id(id).index();
+        if self.waiting[lane_idx].is_empty() && self.try_charge(&send) {
             self.start(send);
         } else {
-            self.waiting.push_back(send);
+            self.waiting[lane_idx].push_back(send);
         }
     }
 
     /// Takes what `send` needs to start — a concurrency slot if it needs one,
-    /// and quota for its whole payload — reporting whether both were
-    /// available.
+    /// and quota for its whole payload on its lane — reporting whether both
+    /// were available.
     ///
     /// The quota debit happens here rather than in `start` because it is the
     /// half that can fail. It is all-or-nothing, so a `false` return has
     /// charged nothing; the slot is claimed in `start`, once both are known
     /// to be in hand.
     fn try_charge(&self, send: &ActiveSend) -> bool {
-        if send.multi_fragment && self.active_fragmented >= self.max_active_fragmented {
+        let lane_idx = Lane::from_id(send.id).index();
+        if send.multi_fragment
+            && self.active_fragmented[lane_idx] >= self.max_active_fragmented[lane_idx]
+        {
             return false;
         }
-        self.payload_budget.try_debit(send.payload.len())
+        self.payload_budget[lane_idx].try_debit(send.payload.len())
     }
 
     /// Moves a send `try_charge` has already paid for into `active`.
     fn start(&mut self, mut send: ActiveSend) {
+        let lane_idx = Lane::from_id(send.id).index();
         send.charged = send.payload.len();
         if send.multi_fragment {
-            self.active_fragmented += 1;
+            self.active_fragmented[lane_idx] += 1;
         }
         // Only now may its trailer producer start spending trailer credit.
         // Until a message is being driven, a trailer fragment it staged could
@@ -1555,26 +1687,36 @@ impl Scheduler {
         self.active.push_back(send);
     }
 
-    /// Starts as many head-of-queue waiting sends as now fit.
+    /// Starts as many head-of-queue waiting sends as now fit, independently on
+    /// each lane.
     ///
-    /// Stops at the first one that does not, rather than looking past it for
-    /// something smaller: skipping ahead is what would let a large message
-    /// wait forever. Called whenever either constraint loosens — a send
-    /// completing or being cancelled, or the peer returning quota.
+    /// Stops at the first one on a lane that does not, rather than looking
+    /// past it for something smaller: skipping ahead is what would let a large
+    /// message wait forever. Called whenever either constraint loosens — a
+    /// send completing or being cancelled, or the peer returning quota.
     pub(crate) fn promote_waiting(&mut self) {
-        while let Some(send) = self.waiting.front() {
-            if !self.try_charge(send) {
-                break;
+        for lane_idx in 0..2 {
+            while let Some(send) = self.waiting[lane_idx].front() {
+                if !self.try_charge(send) {
+                    break;
+                }
+                let send = self.waiting[lane_idx]
+                    .pop_front()
+                    .expect("front was just observed");
+                self.start(send);
             }
-            let send = self.waiting.pop_front().expect("front was just observed");
-            self.start(send);
         }
     }
 
-    /// Admits a zero-payload control message (`Cancel`/`Error`/`Ack`), always
+    /// Admits a zero-payload control message (`Cancel`/`Discard`/`Ack`), always
     /// sent as a single `FIRST|LAST` fragment ahead of ordinary sends.
     pub(crate) fn admit_empty(&mut self, kind: Kind, id: u64) {
         self.control.push_back(ControlSend::Empty { kind, id });
+    }
+
+    /// Admits a 1-byte `Error` control message, ahead of ordinary sends.
+    pub(crate) fn admit_error(&mut self, id: u64, code: ErrorCode) {
+        self.control.push_back(ControlSend::Error { id, code });
     }
 
     /// Admits an `ABORT` fragment for a message whose FIRST fragment was
@@ -1625,17 +1767,24 @@ impl Scheduler {
     /// not yet drained. A threshold would buy little and would reintroduce
     /// the class of deadlock the trailer side has to spend three force-flush
     /// clauses avoiding.
-    pub(crate) fn admit_payload_credit(&mut self, count: u32) {
+    pub(crate) fn admit_payload_credit(&mut self, lane: Lane, count: u32) {
         debug_assert!(count > 0, "a credit must release at least one byte");
-        if let Some(ControlSend::PayloadCredit { count: pending }) = self
-            .control
-            .iter_mut()
-            .find(|item| matches!(item, ControlSend::PayloadCredit { .. }))
+        if let Some(ControlSend::PayloadCredit { count: pending, .. }) =
+            self.control.iter_mut().find(|item| {
+                matches!(
+                    item,
+                    ControlSend::PayloadCredit {
+                        lane: pending_lane,
+                        ..
+                    } if *pending_lane == lane
+                )
+            })
         {
             *pending = pending.saturating_add(count);
             return;
         }
-        self.control.push_back(ControlSend::PayloadCredit { count });
+        self.control
+            .push_back(ControlSend::PayloadCredit { lane, count });
     }
 
     /// Attempts to cancel an in-flight or not-yet-started outbound send.
@@ -1646,8 +1795,11 @@ impl Scheduler {
     /// never come again (the `ActiveSend` itself, and its clone of the
     /// `Arc`, are gone after this call).
     pub(crate) fn try_cancel_active(&mut self, id: u64) -> AbortOutcome {
-        if let Some(pos) = self.waiting.iter().position(|s| s.id == id) {
-            let mut send = self.waiting.remove(pos).expect("position was just found");
+        let lane_idx = Lane::from_id(id).index();
+        if let Some(pos) = self.waiting[lane_idx].iter().position(|s| s.id == id) {
+            let mut send = self.waiting[lane_idx]
+                .remove(pos)
+                .expect("position was just found");
             if let Trailer::Stream(shared) = &send.trailer {
                 SendShared::discard(shared);
             }
@@ -1683,9 +1835,9 @@ impl Scheduler {
             // it credits that part back when it retires the aborted message.
             // Together they are exactly `charged`, with no byte counted twice
             // and none stranded.
-            self.payload_budget.credit(send.charged - send.offset);
+            self.payload_budget[lane_idx].credit(send.charged - send.offset);
             if send.multi_fragment {
-                self.active_fragmented -= 1;
+                self.active_fragmented[lane_idx] -= 1;
             }
             self.promote_waiting();
             return AbortOutcome::Discarded {
@@ -1726,9 +1878,22 @@ impl Scheduler {
     /// payload is on the wire and about to be buffered by the peer, which is
     /// precisely the memory the pool is bounding; it comes back as a
     /// `PayloadCredit` once the peer's application is done with the call.
-    fn free_fragmented_slot(&mut self) {
-        self.active_fragmented -= 1;
+    fn free_fragmented_slot(&mut self, lane: Lane) {
+        self.active_fragmented[lane.index()] -= 1;
         self.promote_waiting();
+    }
+
+    /// Drops all unstarted sends waiting for payload quota on `lane`,
+    /// rescinding their opaque ledgers and discarding any stream trailers.
+    pub(crate) fn discard_waiting(&mut self, lane: Lane) {
+        for mut send in self.waiting[lane.index()].drain(..) {
+            if let Trailer::Stream(shared) = &send.trailer {
+                SendShared::discard(shared);
+            }
+            if let Some(ledger) = send.ledger.take() {
+                ledger.rescind();
+            }
+        }
     }
 
     /// Whether the scheduler holds work it has already committed to the
@@ -1754,7 +1919,7 @@ impl Scheduler {
     /// half is still running and the credit that releases a waiting send can
     /// still arrive.
     pub(crate) fn has_pending(&self) -> bool {
-        self.has_work() || !self.waiting.is_empty()
+        self.has_work() || self.waiting.iter().any(|w| !w.is_empty())
     }
 
     /// Waits until advancing the scheduler would not block on a trailer
@@ -1766,13 +1931,15 @@ impl Scheduler {
             if !self.control.is_empty() {
                 return Poll::Ready(());
             }
-            // Register on the pool *before* trying to spend it. Quota
+            // Register on every lane's pool *before* trying to spend it. Quota
             // returned by the peer lands there from the reader, and a credit
             // arriving between a failed debit and a later park would be lost:
             // the wake it triggered would find no one registered, and the
             // writer would park on credit it had already been given.
-            if !self.waiting.is_empty() {
-                self.payload_budget.park(cx.waker());
+            for lane_idx in 0..2 {
+                if !self.waiting[lane_idx].is_empty() {
+                    self.payload_budget[lane_idx].park(cx.waker());
+                }
             }
             // The reader can only wake this poll, not reshuffle the queues,
             // so the promotion has to happen here for a wake-up to become
@@ -1886,6 +2053,10 @@ impl Scheduler {
             if postcard_done && handles_done && send.handles.escrow_tracking() {
                 flags = flags | Flags::WANT_ACK;
             }
+            #[cfg(windows)]
+            if postcard_done && handles_done && send.handles.needs_ack() {
+                flags = flags | Flags::WANT_ACK;
+            }
             let header = FragmentHeader {
                 flags,
                 kind: send.kind,
@@ -1919,7 +2090,7 @@ impl Scheduler {
             let id = send.id;
             if postcard_done && handles_done && send.trailer.is_none() {
                 if send.multi_fragment {
-                    self.free_fragmented_slot();
+                    self.free_fragmented_slot(Lane::from_id(send.id));
                 }
             } else {
                 self.active.push_back(send);
@@ -1944,7 +2115,7 @@ impl Scheduler {
                         id: send.id,
                     });
                     if send.multi_fragment {
-                        self.free_fragmented_slot();
+                        self.free_fragmented_slot(Lane::from_id(send.id));
                     }
                     return Ok(AdvanceOutcome::Aborted(send.id));
                 }
@@ -1969,7 +2140,7 @@ impl Scheduler {
                                 id: send.id,
                             });
                             if send.multi_fragment {
-                                self.free_fragmented_slot();
+                                self.free_fragmented_slot(Lane::from_id(send.id));
                             }
                             return Ok(AdvanceOutcome::Aborted(send.id));
                         }
@@ -1992,7 +2163,7 @@ impl Scheduler {
         let mut buffer = header.encode();
         transport.send().finish(&mut buffer).await?;
         if send.multi_fragment {
-            self.free_fragmented_slot();
+            self.free_fragmented_slot(Lane::from_id(send.id));
         }
         Ok(AdvanceOutcome::None)
     }
@@ -2002,58 +2173,64 @@ impl Scheduler {
         transport: &mut AnySender,
         control: ControlSend,
     ) -> Result<(), Error> {
-        let (header, count) = match control {
-            ControlSend::Empty { kind, id } => (
-                FragmentHeader {
+        let mut buffer = match control {
+            ControlSend::Empty { kind, id } => FragmentHeader {
+                flags: Flags::FIRST | Flags::LAST,
+                kind,
+                id,
+                payload_len: 0,
+            }
+            .encode(),
+            ControlSend::Error { id, code } => {
+                let header = FragmentHeader {
                     flags: Flags::FIRST | Flags::LAST,
-                    kind,
+                    kind: Kind::Error,
                     id,
-                    payload_len: 0,
-                },
-                None,
-            ),
-            ControlSend::Abort { kind, id } => (
-                FragmentHeader {
-                    flags: Flags::ABORT,
-                    kind,
-                    id,
-                    payload_len: 0,
-                },
-                None,
-            ),
-            ControlSend::Release { id, count } => (
-                FragmentHeader {
+                    payload_len: 1,
+                };
+                let mut buffer = BytesMut::with_capacity(RawFragmentHeader::LEN + 1);
+                header.encode_into(&mut buffer);
+                buffer.put_u8(code as u8);
+                buffer.freeze()
+            }
+            ControlSend::Abort { kind, id } => FragmentHeader {
+                flags: Flags::ABORT,
+                kind,
+                id,
+                payload_len: 0,
+            }
+            .encode(),
+            ControlSend::Release { id, count } => {
+                let header = FragmentHeader {
                     flags: Flags::FIRST | Flags::LAST,
                     kind: Kind::Release,
                     id,
                     payload_len: 4,
-                },
-                Some(count),
-            ),
-            ControlSend::Credit { id, count } => (
-                FragmentHeader {
+                };
+                let mut buffer = BytesMut::with_capacity(RawFragmentHeader::LEN + 4);
+                header.encode_into(&mut buffer);
+                buffer.put_u32_le(count);
+                buffer.freeze()
+            }
+            ControlSend::Credit { id, count } => {
+                let header = FragmentHeader {
                     flags: Flags::FIRST | Flags::LAST,
                     kind: Kind::Credit,
                     id,
                     payload_len: 4,
-                },
-                Some(count),
-            ),
-            ControlSend::PayloadCredit { count } => (
-                FragmentHeader {
+                };
+                let mut buffer = BytesMut::with_capacity(RawFragmentHeader::LEN + 4);
+                header.encode_into(&mut buffer);
+                buffer.put_u32_le(count);
+                buffer.freeze()
+            }
+            ControlSend::PayloadCredit { lane, count } => {
+                let header = FragmentHeader {
                     flags: Flags::FIRST | Flags::LAST,
                     kind: Kind::PayloadCredit,
-                    // Reserved, and validated as zero on receipt: payload
-                    // quota is released per call but returned per session.
-                    id: 0,
+                    id: lane.as_id(),
                     payload_len: 4,
-                },
-                Some(count),
-            ),
-        };
-        let mut buffer = match count {
-            None => header.encode(),
-            Some(count) => {
+                };
                 let mut buffer = BytesMut::with_capacity(RawFragmentHeader::LEN + 4);
                 header.encode_into(&mut buffer);
                 buffer.put_u32_le(count);
@@ -2078,7 +2255,7 @@ mod tests {
     struct NullSink;
     impl ControlSink for NullSink {
         fn credit(&self, _id: u64, _count: u32) {}
-        fn payload_credit(&self, _count: u32) {}
+        fn payload_credit(&self, _lane: Lane, _count: u32) {}
         fn discard(&self, _id: u64) {}
     }
 
@@ -2087,7 +2264,10 @@ mod tests {
     fn new_scheduler(limits: &Limits) -> Scheduler {
         Scheduler::new(
             limits,
-            Arc::new(PayloadBudget::new(limits.max_outstanding_payload)),
+            [
+                Arc::new(PayloadBudget::new(limits.forward.max_outstanding_payload)),
+                Arc::new(PayloadBudget::new(limits.reverse.max_outstanding_payload)),
+            ],
         )
     }
     use std::io;
@@ -2183,8 +2363,8 @@ mod tests {
         // A count rather than a memory bound: what stops a peer turning this
         // into gigabytes of reassembly is `max_outstanding_payload`, which is
         // why the count can afford to be generous.
-        assert_eq!(limits.max_concurrent_calls, 1024);
-        assert_eq!(limits.max_outstanding_payload, 16 * 1024 * 1024);
+        assert_eq!(limits.forward.max_concurrent_calls, 1024);
+        assert_eq!(limits.forward.max_outstanding_payload, 16 * 1024 * 1024);
         assert_eq!(limits.max_handles_per_fragment, 8);
         assert_eq!(limits.max_handles_per_message, 8);
     }
@@ -2198,7 +2378,7 @@ mod tests {
     fn raw_fragment_header_round_trips_with_reserved_bytes_ignored() {
         let header = FragmentHeader {
             flags: Flags::FIRST | Flags::LAST,
-            kind: Kind::Request,
+            kind: Kind::Message,
             id: 0x0102_0304_0506_0708,
             payload_len: 42,
         };
@@ -2269,23 +2449,20 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn last_want_ack_emits_ack_and_completed_message() {
+    async fn last_want_ack_emits_completed_message_with_want_ack() {
         let mut frame = FakeRecvFrame::new(fragment_bytes(
             Flags::FIRST | Flags::LAST | Flags::WANT_ACK,
             7,
-            Kind::Response,
+            Kind::Message,
             b"done",
         ));
         let mut reassembler = new_reassembler(Limits::default());
         let header = read_fragment_header(&mut frame).await.unwrap();
-        let Event::Ack {
-            id,
-            message: Some(message),
-        } = reassembler.accept(header, &mut frame).await.unwrap()
-        else {
-            panic!("WANT_ACK and LAST must emit both results");
+        let Event::Message(message) = reassembler.accept(header, &mut frame).await.unwrap() else {
+            panic!("WANT_ACK and LAST must emit a message");
         };
-        assert_eq!(id, 7);
+        assert_eq!(message.id, 7);
+        assert!(message.want_ack);
         assert_eq!(&message.payload[..], b"done");
     }
 
@@ -2293,26 +2470,24 @@ mod tests {
     async fn want_ack_and_trailer_share_the_payload_boundary() {
         // Both flags mark "the payload is complete", so a message that has
         // attachments to escrow *and* a trailer carries them on the same
-        // fragment. That fragment acknowledges and dispatches at once.
+        // fragment. That fragment marks `want_ack` and dispatches at once.
         let mut frame = FakeRecvFrame::new(fragment_bytes(
             Flags::FIRST | Flags::TRAILER | Flags::WANT_ACK,
             7,
-            Kind::Response,
+            Kind::Message,
             b"done",
         ));
         let mut reassembler = new_reassembler(Limits::default());
         let header = read_fragment_header(&mut frame).await.unwrap();
-        let Event::Ack {
-            id: 7,
-            message: Some(message),
-        } = reassembler.accept(header, &mut frame).await.unwrap()
-        else {
-            panic!("expected the payload boundary to ack and dispatch together");
+        let Event::Message(message) = reassembler.accept(header, &mut frame).await.unwrap() else {
+            panic!("expected the payload boundary to dispatch with want_ack");
         };
+        assert_eq!(message.id, 7);
+        assert!(message.want_ack);
         assert_eq!(&message.payload[..], b"done");
         assert!(message.trailer.is_some());
 
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::LAST, 7, Kind::Response, b""));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::LAST, 7, Kind::Message, b""));
         let header = read_fragment_header(&mut frame).await.unwrap();
         assert!(matches!(
             reassembler.accept(header, &mut frame).await.unwrap(),
@@ -2325,14 +2500,14 @@ mod tests {
         let mut frame = FakeRecvFrame::new(fragment_bytes(
             Flags::FIRST | Flags::WANT_ACK,
             7,
-            Kind::Request,
+            Kind::Message,
             b"done",
         ));
         let mut reassembler = new_reassembler(Limits::default());
         let header = read_fragment_header(&mut frame).await.unwrap();
         reassembler.accept(header, &mut frame).await.unwrap();
 
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::LAST, 7, Kind::Request, b"more"));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::LAST, 7, Kind::Message, b"more"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         assert!(matches!(
             reassembler.accept(header, &mut frame).await,
@@ -2342,13 +2517,13 @@ mod tests {
 
     #[tokio::test]
     async fn first_last_fragment_is_the_fast_path_and_bypasses_incomplete_bookkeeping() {
-        let mut frame = FakeRecvFrame::new(fast_path_bytes(1, Kind::Request, b"hello"));
+        let mut frame = FakeRecvFrame::new(fast_path_bytes(1, Kind::Message, b"hello"));
         let mut reassembler = new_reassembler(Limits::default());
         let header = read_fragment_header(&mut frame).await.unwrap();
         let Event::Message(msg) = reassembler.accept(header, &mut frame).await.unwrap() else {
             panic!("fast path completes immediately");
         };
-        assert_eq!(msg.kind, Kind::Request);
+        assert_eq!(msg.kind, Kind::Message);
         assert_eq!(&msg.payload[..], b"hello");
         assert!(msg.trailer.is_none());
         assert_eq!(reassembler.incomplete.len(), 0);
@@ -2356,9 +2531,9 @@ mod tests {
 
     #[tokio::test]
     async fn continuation_fragments_append_directly_into_the_same_buffer() {
-        let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Request, b"hello, ");
-        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Request, b"world"));
-        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Request, b"!"));
+        let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Message, b"hello, ");
+        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"world"));
+        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Message, b"!"));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(Limits::default());
 
@@ -2369,20 +2544,20 @@ mod tests {
             reassembler.accept(header, &mut frame).await.unwrap(),
             Event::PayloadIncomplete { id: 1 }
         ));
-        assert_eq!(reassembler.payload_incomplete(), 1);
+        assert_eq!(reassembler.payload_incomplete(Lane::Server), 1);
         let header = read_fragment_header(&mut frame).await.unwrap();
         assert!(matches!(
             reassembler.accept(header, &mut frame).await.unwrap(),
             Event::None
         ));
-        assert_eq!(reassembler.payload_incomplete(), 1);
+        assert_eq!(reassembler.payload_incomplete(Lane::Server), 1);
         let header = read_fragment_header(&mut frame).await.unwrap();
         let Event::Message(msg) = reassembler.accept(header, &mut frame).await.unwrap() else {
             panic!("LAST completes the message");
         };
         assert_eq!(&msg.payload[..], b"hello, world!");
         assert_eq!(
-            reassembler.payload_incomplete(),
+            reassembler.payload_incomplete(Lane::Server),
             0,
             "the completed message hands its accounting to the endpoint"
         );
@@ -2390,11 +2565,11 @@ mod tests {
 
     #[tokio::test]
     async fn payload_read_never_overreads_past_declared_fragment_length() {
-        let mut bytes = fragment_bytes(Flags::FIRST | Flags::LAST, 1, Kind::Request, b"one");
+        let mut bytes = fragment_bytes(Flags::FIRST | Flags::LAST, 1, Kind::Message, b"one");
         bytes.extend(fragment_bytes(
             Flags::FIRST | Flags::LAST,
             2,
-            Kind::Request,
+            Kind::Message,
             b"two",
         ));
         // Deliver everything in one chunk so a single `recv()` call could
@@ -2419,7 +2594,7 @@ mod tests {
 
     #[tokio::test]
     async fn payload_read_handles_partial_chunked_delivery() {
-        let bytes = fragment_bytes(Flags::FIRST | Flags::LAST, 1, Kind::Request, b"hello");
+        let bytes = fragment_bytes(Flags::FIRST | Flags::LAST, 1, Kind::Message, b"hello");
         // Split the wire bytes into single-byte chunks to force many partial
         // `recv()` calls across both the header and payload reads.
         let pieces = bytes.into_iter().map(|b| vec![b]).collect();
@@ -2434,12 +2609,12 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_duplicate_first_fragment() {
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 1, Kind::Request, b"a"));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 1, Kind::Message, b"a"));
         let mut reassembler = new_reassembler(Limits::default());
         let header = read_fragment_header(&mut frame).await.unwrap();
         reassembler.accept(header, &mut frame).await.unwrap();
 
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 1, Kind::Request, b"b"));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 1, Kind::Message, b"b"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         assert!(matches!(
             reassembler.accept(header, &mut frame).await,
@@ -2449,7 +2624,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_continuation_without_active_message() {
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::NONE, 1, Kind::Request, b"a"));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::NONE, 1, Kind::Message, b"a"));
         let mut reassembler = new_reassembler(Limits::default());
         let header = read_fragment_header(&mut frame).await.unwrap();
         assert!(matches!(
@@ -2460,8 +2635,8 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_fragment_after_terminal_fragment() {
-        let mut bytes = fragment_bytes(Flags::FIRST | Flags::LAST, 1, Kind::Request, b"a");
-        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Request, b"b"));
+        let mut bytes = fragment_bytes(Flags::FIRST | Flags::LAST, 1, Kind::Message, b"a");
+        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"b"));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(Limits::default());
         let header = read_fragment_header(&mut frame).await.unwrap();
@@ -2475,8 +2650,8 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_inconsistent_kind_in_continuation() {
-        let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Request, b"a");
-        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Response, b"b"));
+        let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Message, b"a");
+        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Cancel, b"b"));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(Limits::default());
         let header = read_fragment_header(&mut frame).await.unwrap();
@@ -2495,7 +2670,7 @@ mod tests {
             ..Limits::default()
         };
         let mut frame =
-            FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 1, Kind::Request, b"hello"));
+            FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 1, Kind::Message, b"hello"));
         let mut reassembler = new_reassembler(limits);
         let header = read_fragment_header(&mut frame).await.unwrap();
         assert!(matches!(
@@ -2510,7 +2685,7 @@ mod tests {
             max_payload_size: 4,
             ..Limits::default()
         };
-        let mut frame = FakeRecvFrame::new(fast_path_bytes(1, Kind::Request, b"hello"));
+        let mut frame = FakeRecvFrame::new(fast_path_bytes(1, Kind::Message, b"hello"));
         let mut reassembler = new_reassembler(limits);
         let header = read_fragment_header(&mut frame).await.unwrap();
         assert!(matches!(
@@ -2526,8 +2701,8 @@ mod tests {
             max_payload_size: 6,
             ..Limits::default()
         };
-        let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Request, b"abcd");
-        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Request, b"abcd"));
+        let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Message, b"abcd");
+        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Message, b"abcd"));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(limits);
         let header = read_fragment_header(&mut frame).await.unwrap();
@@ -2542,15 +2717,18 @@ mod tests {
     #[tokio::test]
     async fn rejects_too_many_incomplete_messages() {
         let limits = Limits {
-            max_concurrent_calls: 1,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut reassembler = new_reassembler(limits);
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 1, Kind::Request, b"a"));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 2, Kind::Message, b"a"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         reassembler.accept(header, &mut frame).await.unwrap();
 
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 2, Kind::Request, b"a"));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 4, Kind::Message, b"a"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         assert!(matches!(
             reassembler.accept(header, &mut frame).await,
@@ -2566,15 +2744,18 @@ mod tests {
     #[tokio::test]
     async fn trailer_phase_messages_do_not_hold_concurrency_slots() {
         let limits = Limits {
-            max_concurrent_calls: 1,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut reassembler = new_reassembler(limits);
-        for id in 1..=3 {
+        for i in 1..=3 {
             let mut frame = FakeRecvFrame::new(fragment_bytes(
                 Flags::FIRST | Flags::TRAILER,
-                id,
-                Kind::Request,
+                i * 2,
+                Kind::Message,
                 b"a",
             ));
             let header = read_fragment_header(&mut frame).await.unwrap();
@@ -2583,21 +2764,21 @@ mod tests {
                 Event::Message(_)
             ));
         }
-        assert_eq!(reassembler.payload_phase, 0);
+        assert_eq!(reassembler.payload_phase[Lane::Client.index()], 0);
         assert_eq!(reassembler.incomplete.len(), 3);
 
         // The budget is still fully available to an ordinary payload-phase
         // message even with three trailers open.
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 4, Kind::Request, b"a"));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 8, Kind::Message, b"a"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         reassembler.accept(header, &mut frame).await.unwrap();
-        assert_eq!(reassembler.payload_phase, 1);
+        assert_eq!(reassembler.payload_phase[Lane::Client.index()], 1);
     }
 
     #[tokio::test]
     async fn rejects_nonzero_payload_on_abort() {
-        let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Request, b"a");
-        bytes.extend(fragment_bytes(Flags::ABORT, 1, Kind::Request, b"x"));
+        let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Message, b"a");
+        bytes.extend(fragment_bytes(Flags::ABORT, 1, Kind::Message, b"x"));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(Limits::default());
         let header = read_fragment_header(&mut frame).await.unwrap();
@@ -2611,8 +2792,8 @@ mod tests {
 
     #[tokio::test]
     async fn abort_discards_accumulated_buffer_without_completing() {
-        let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Request, b"abcd");
-        bytes.extend(fragment_bytes(Flags::ABORT, 1, Kind::Request, b""));
+        let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Message, b"abcd");
+        bytes.extend(fragment_bytes(Flags::ABORT, 1, Kind::Message, b""));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(Limits::default());
         let header = read_fragment_header(&mut frame).await.unwrap();
@@ -2630,9 +2811,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_abort_naming_the_other_direction() {
-        let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Response, b"abcd");
-        bytes.extend(fragment_bytes(Flags::ABORT, 1, Kind::Request, b""));
+    async fn rejects_abort_naming_a_different_kind() {
+        let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Message, b"abcd");
+        bytes.extend(fragment_bytes(Flags::ABORT, 1, Kind::Cancel, b""));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(Limits::default());
         let header = read_fragment_header(&mut frame).await.unwrap();
@@ -2646,7 +2827,7 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_abort_for_unknown_message() {
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::ABORT, 1, Kind::Request, b""));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::ABORT, 1, Kind::Message, b""));
         let mut reassembler = new_reassembler(Limits::default());
         let header = read_fragment_header(&mut frame).await.unwrap();
         assert!(matches!(
@@ -2659,7 +2840,7 @@ mod tests {
 
     #[tokio::test]
     async fn message_without_any_trailer_fragment_has_no_trailer() {
-        let mut frame = FakeRecvFrame::new(fast_path_bytes(1, Kind::Request, b"hello"));
+        let mut frame = FakeRecvFrame::new(fast_path_bytes(1, Kind::Message, b"hello"));
         let mut reassembler = new_reassembler(Limits::default());
         let header = read_fragment_header(&mut frame).await.unwrap();
         let Event::Message(msg) = reassembler.accept(header, &mut frame).await.unwrap() else {
@@ -2671,8 +2852,8 @@ mod tests {
 
     #[tokio::test]
     async fn present_but_empty_trailer_is_distinguishable_from_absent() {
-        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Request, b"hello");
-        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Request, b""));
+        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Message, b"hello");
+        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Message, b""));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(Limits::default());
         let header = read_fragment_header(&mut frame).await.unwrap();
@@ -2693,9 +2874,9 @@ mod tests {
 
     #[tokio::test]
     async fn single_fragment_trailer_reassembles_with_postcard_payload() {
-        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Request, b"hello");
-        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Request, b"world"));
-        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Request, b""));
+        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Message, b"hello");
+        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"world"));
+        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Message, b""));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(Limits::default());
 
@@ -2721,10 +2902,10 @@ mod tests {
 
     #[tokio::test]
     async fn multi_fragment_trailer_reassembles_with_empty_postcard_payload() {
-        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Request, b"");
-        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Request, b"ab"));
-        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Request, b"cd"));
-        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Request, b""));
+        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Message, b"");
+        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"ab"));
+        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"cd"));
+        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Message, b""));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(Limits::default());
 
@@ -2757,9 +2938,9 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_trailer_last_commit_with_nonzero_payload() {
-        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Request, b"");
-        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Request, b"a"));
-        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Request, b"x"));
+        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Message, b"");
+        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"a"));
+        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Message, b"x"));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(Limits::default());
 
@@ -2782,9 +2963,9 @@ mod tests {
 
     #[tokio::test]
     async fn payload_boundary_dispatches_before_any_trailer_data_arrives() {
-        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Request, b"");
-        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Request, b"ab"));
-        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Request, b""));
+        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Message, b"");
+        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"ab"));
+        bytes.extend(fragment_bytes(Flags::LAST, 1, Kind::Message, b""));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(Limits::default());
 
@@ -2818,7 +2999,7 @@ mod tests {
             Flags::FIRST | Flags::LAST | Flags::TRAILER,
             Flags::LAST | Flags::TRAILER,
         ] {
-            let mut frame = FakeRecvFrame::new(fragment_bytes(flags, 1, Kind::Request, b""));
+            let mut frame = FakeRecvFrame::new(fragment_bytes(flags, 1, Kind::Message, b""));
             let mut reassembler = new_reassembler(Limits::default());
             let header = read_fragment_header(&mut frame).await.unwrap();
             assert!(matches!(
@@ -2830,9 +3011,9 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_a_second_payload_boundary() {
-        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Request, b"");
-        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Request, b"a"));
-        bytes.extend(fragment_bytes(Flags::TRAILER, 1, Kind::Request, b"b"));
+        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Message, b"");
+        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"a"));
+        bytes.extend(fragment_bytes(Flags::TRAILER, 1, Kind::Message, b"b"));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(Limits::default());
 
@@ -2861,12 +3042,15 @@ mod tests {
         let limits = Limits {
             max_fragment_size: 4,
             max_payload_size: 8,
-            trailer_session_window: 3,
+            forward: crate::LaneLimits {
+                trailer_session_window: 3,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
-        let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Request, b"abcd");
-        bytes.extend(fragment_bytes(Flags::TRAILER, 1, Kind::Request, b"abcd"));
-        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Request, b"ab"));
+        let mut bytes = fragment_bytes(Flags::FIRST, 1, Kind::Message, b"abcd");
+        bytes.extend(fragment_bytes(Flags::TRAILER, 1, Kind::Message, b"abcd"));
+        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"ab"));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(limits);
         let header = read_fragment_header(&mut frame).await.unwrap();
@@ -2890,32 +3074,49 @@ mod tests {
     async fn rejects_trailers_exceeding_session_window() {
         let limits = Limits {
             max_fragment_size: 8,
-            trailer_session_window: 6,
+            forward: crate::LaneLimits {
+                trailer_session_window: 6,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
-        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Request, b"");
+        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 2, Kind::Message, b"");
         bytes.extend(fragment_bytes(
             Flags::FIRST | Flags::TRAILER,
-            2,
-            Kind::Request,
+            4,
+            Kind::Message,
             b"",
         ));
-        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Request, b"abcd"));
-        bytes.extend(fragment_bytes(Flags::NONE, 2, Kind::Request, b"abcd"));
+        bytes.extend(fragment_bytes(
+            Flags::FIRST | Flags::TRAILER,
+            1,
+            Kind::Message,
+            b"",
+        ));
+        bytes.extend(fragment_bytes(Flags::NONE, 2, Kind::Message, b"abcd"));
+        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"abcd"));
+        bytes.extend(fragment_bytes(Flags::NONE, 4, Kind::Message, b"abcd"));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(limits);
-        for _ in 0..2 {
+        for _ in 0..3 {
             let header = read_fragment_header(&mut frame).await.unwrap();
             reassembler.accept(header, &mut frame).await.unwrap();
         }
-        // Trailer 1 fits within the pool.
+        // Client-lane trailer 2 fits within the client pool.
         let header = read_fragment_header(&mut frame).await.unwrap();
         let Event::Trailer { len, .. } = reassembler.accept(header, &mut frame).await.unwrap()
         else {
             panic!("expected a trailer-data fragment");
         };
         drain_trailer_bytes(&mut frame, len).await;
-        // Trailer 2 does not fit what is left of the pool.
+        // Server-lane trailer 1 uses its own independent pool and succeeds.
+        let header = read_fragment_header(&mut frame).await.unwrap();
+        let Event::Trailer { len, .. } = reassembler.accept(header, &mut frame).await.unwrap()
+        else {
+            panic!("expected a server-lane trailer-data fragment");
+        };
+        drain_trailer_bytes(&mut frame, len).await;
+        // Client-lane trailer 4 does not fit what is left of the client pool.
         let header = read_fragment_header(&mut frame).await.unwrap();
         let Err(error) = reassembler.accept(header, &mut frame).await else {
             panic!("expected the overrun to be rejected");
@@ -2928,9 +3129,9 @@ mod tests {
 
     #[tokio::test]
     async fn abort_during_trailer_phase_discards_both_buffers() {
-        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Request, b"ab");
-        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Request, b"cd"));
-        bytes.extend(fragment_bytes(Flags::ABORT, 1, Kind::Request, b""));
+        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Message, b"ab");
+        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"cd"));
+        bytes.extend(fragment_bytes(Flags::ABORT, 1, Kind::Message, b""));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(Limits::default());
 
@@ -2986,7 +3187,7 @@ mod tests {
         };
         let mut scheduler = new_scheduler(&limits);
         scheduler.admit_message(
-            Kind::Request,
+            Kind::Message,
             1,
             Bytes::from_static(b"AAAAAAAA"),
             Default::default(),
@@ -2994,7 +3195,7 @@ mod tests {
             Default::default(),
         );
         scheduler.admit_message(
-            Kind::Request,
+            Kind::Message,
             2,
             Bytes::from_static(b"BBBBBBBB"),
             Default::default(),
@@ -3019,7 +3220,7 @@ mod tests {
     async fn scheduler_prioritizes_ack() {
         let mut scheduler = new_scheduler(&Limits::default());
         scheduler.admit_message(
-            Kind::Request,
+            Kind::Message,
             1,
             Bytes::from_static(b"request"),
             Default::default(),
@@ -3041,13 +3242,16 @@ mod tests {
     async fn scheduler_single_fragment_message_bypasses_concurrency_gate() {
         let limits = Limits {
             max_fragment_size: 4 + RawFragmentHeader::LEN,
-            max_concurrent_calls: 1,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut scheduler = new_scheduler(&limits);
         // Occupies the only fragmented-concurrency slot.
         scheduler.admit_message(
-            Kind::Request,
+            Kind::Message,
             1,
             Bytes::from_static(b"AAAAAAAA"),
             Default::default(),
@@ -3056,7 +3260,7 @@ mod tests {
         );
         // Fits in one fragment; must not be blocked by the slot above.
         scheduler.admit_message(
-            Kind::Request,
+            Kind::Message,
             2,
             Bytes::from_static(b"hi"),
             Default::default(),
@@ -3080,29 +3284,32 @@ mod tests {
     fn scheduler_defers_multi_fragment_message_when_active_fragmented_is_full() {
         let limits = Limits {
             max_fragment_size: 4 + RawFragmentHeader::LEN,
-            max_concurrent_calls: 1,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut scheduler = new_scheduler(&limits);
         scheduler.admit_message(
-            Kind::Request,
-            1,
+            Kind::Message,
+            2,
             Bytes::from_static(b"AAAAAAAA"),
             Default::default(),
             Trailer::None,
             Default::default(),
         );
         scheduler.admit_message(
-            Kind::Request,
-            2,
+            Kind::Message,
+            4,
             Bytes::from_static(b"BBBBBBBB"),
             Default::default(),
             Trailer::None,
             Default::default(),
         );
         assert_eq!(scheduler.active.len(), 1);
-        assert_eq!(scheduler.waiting.len(), 1);
-        assert_eq!(scheduler.active_fragmented, 1);
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
+        assert_eq!(scheduler.active_fragmented[Lane::Client.index()], 1);
     }
 
     #[tokio::test]
@@ -3113,7 +3320,7 @@ mod tests {
         };
         let mut scheduler = new_scheduler(&limits);
         scheduler.admit_message(
-            Kind::Request,
+            Kind::Message,
             1,
             Bytes::from_static(b"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
             Default::default(),
@@ -3135,48 +3342,51 @@ mod tests {
     async fn scheduler_promotes_waiting_message_when_a_slot_frees() {
         let limits = Limits {
             max_fragment_size: 4 + RawFragmentHeader::LEN,
-            max_concurrent_calls: 1,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut scheduler = new_scheduler(&limits);
         scheduler.admit_message(
-            Kind::Request,
-            1,
+            Kind::Message,
+            2,
             Bytes::from_static(b"AAAAAAAA"),
             Default::default(),
             Trailer::None,
             Default::default(),
         );
         scheduler.admit_message(
-            Kind::Request,
-            2,
+            Kind::Message,
+            4,
             Bytes::from_static(b"BBBBBBBB"),
             Default::default(),
             Trailer::None,
             Default::default(),
         );
-        assert_eq!(scheduler.waiting.len(), 1);
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
         let (mut sender, mut reader) = sender_pair();
 
         scheduler.advance(&mut sender).await.unwrap();
         let (flags, _, id, _) = read_wire_fragment(&mut reader).await;
-        assert_eq!(id, 1);
+        assert_eq!(id, 2);
         assert!(flags.contains(Flags::FIRST) && !flags.contains(Flags::LAST));
-        assert_eq!(scheduler.waiting.len(), 1);
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
 
         scheduler.advance(&mut sender).await.unwrap();
         let (flags, _, id, _) = read_wire_fragment(&mut reader).await;
-        assert_eq!(id, 1);
+        assert_eq!(id, 2);
         assert!(flags.contains(Flags::LAST));
-        assert_eq!(scheduler.waiting.len(), 0);
-        assert_eq!(scheduler.active_fragmented, 1);
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 0);
+        assert_eq!(scheduler.active_fragmented[Lane::Client.index()], 1);
     }
 
     #[test]
     fn scheduler_try_cancel_active_reports_not_active_after_terminal_sent() {
         let mut scheduler = new_scheduler(&Limits::default());
         scheduler.admit_message(
-            Kind::Request,
+            Kind::Message,
             1,
             Bytes::from_static(b"hi"),
             Default::default(),
@@ -3194,7 +3404,7 @@ mod tests {
     fn scheduler_try_cancel_active_reports_not_started_before_any_fragment_sent() {
         let mut scheduler = new_scheduler(&Limits::default());
         scheduler.admit_message(
-            Kind::Request,
+            Kind::Message,
             1,
             Bytes::from_static(b"AAAAAAAA"),
             Default::default(),
@@ -3215,7 +3425,7 @@ mod tests {
         };
         let mut scheduler = new_scheduler(&limits);
         scheduler.admit_message(
-            Kind::Request,
+            Kind::Message,
             1,
             Bytes::from_static(b"AAAAAAAA"),
             Default::default(),
@@ -3236,33 +3446,36 @@ mod tests {
     fn scheduler_try_cancel_active_discards_waiting_message_without_abort() {
         let limits = Limits {
             max_fragment_size: 4 + RawFragmentHeader::LEN,
-            max_concurrent_calls: 1,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut scheduler = new_scheduler(&limits);
         scheduler.admit_message(
-            Kind::Request,
-            1,
+            Kind::Message,
+            2,
             Bytes::from_static(b"AAAAAAAA"),
             Default::default(),
             Trailer::None,
             Default::default(),
         );
         scheduler.admit_message(
-            Kind::Request,
-            2,
+            Kind::Message,
+            4,
             Bytes::from_static(b"BBBBBBBB"),
             Default::default(),
             Trailer::None,
             Default::default(),
         );
-        assert_eq!(scheduler.waiting.len(), 1);
-        match scheduler.try_cancel_active(2) {
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
+        match scheduler.try_cancel_active(4) {
             AbortOutcome::Discarded { started, .. } => assert!(!started),
             AbortOutcome::NotActive => panic!("expected Discarded"),
         }
-        assert_eq!(scheduler.waiting.len(), 0);
-        assert_eq!(scheduler.active_fragmented, 1);
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 0);
+        assert_eq!(scheduler.active_fragmented[Lane::Client.index()], 1);
     }
 
     // --- Trailer scheduling tests ---
@@ -3271,39 +3484,42 @@ mod tests {
     fn scheduler_trailer_forces_multi_fragment_even_with_small_payload() {
         let limits = Limits {
             max_fragment_size: 1024 + RawFragmentHeader::LEN,
-            max_concurrent_calls: 1,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut scheduler = new_scheduler(&limits);
         // A trailer forces multi_fragment (and a terminal commit), occupying
         // the only concurrency slot even with a tiny postcard payload.
         scheduler.admit_message(
-            Kind::Request,
-            1,
+            Kind::Message,
+            2,
             Bytes::from_static(b"hi"),
             Default::default(),
             Trailer::Stream(SendShared::new(
-                Kind::Request,
-                1,
+                Kind::Message,
+                2,
                 &Limits { ..limits },
                 Arc::new(SessionWindow::new(usize::MAX)),
             )),
             Default::default(),
         );
         assert_eq!(scheduler.active.len(), 1);
-        assert_eq!(scheduler.active_fragmented, 1);
+        assert_eq!(scheduler.active_fragmented[Lane::Client.index()], 1);
         // A second, ordinary small message with no trailer must not be
         // starved by the trailer message occupying the only slot.
         scheduler.admit_message(
-            Kind::Request,
-            2,
+            Kind::Message,
+            4,
             Bytes::from_static(b"hi"),
             Default::default(),
             Trailer::None,
             Default::default(),
         );
         assert_eq!(scheduler.active.len(), 2);
-        assert_eq!(scheduler.waiting.len(), 0);
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 0);
     }
 
     /// Trailer fragments that arrive after a local discard are sunk without
@@ -3312,12 +3528,15 @@ mod tests {
     #[tokio::test]
     async fn fragments_arriving_after_a_discard_cost_no_credit() {
         let limits = Limits {
-            trailer_session_window: 1,
+            forward: crate::LaneLimits {
+                trailer_session_window: 1,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
-        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Request, b"");
-        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Request, b"a"));
-        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Request, b"b"));
+        let mut bytes = fragment_bytes(Flags::FIRST | Flags::TRAILER, 1, Kind::Message, b"");
+        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"a"));
+        bytes.extend(fragment_bytes(Flags::NONE, 1, Kind::Message, b"b"));
         let mut frame = FakeRecvFrame::new(bytes);
         let mut reassembler = new_reassembler(limits);
 
@@ -3346,13 +3565,13 @@ mod tests {
         let limits = Limits::default();
         let mut scheduler = new_scheduler(&limits);
         let shared = SendShared::new(
-            Kind::Request,
+            Kind::Message,
             1,
             &Limits { ..limits },
             Arc::new(SessionWindow::new(usize::MAX)),
         );
         scheduler.admit_message(
-            Kind::Request,
+            Kind::Message,
             1,
             Bytes::from_static(b"hi"),
             Default::default(),
@@ -3796,21 +4015,25 @@ mod tests {
 
     /// A budget a test can watch, and the scheduler that spends it.
     fn quota_scheduler(limits: &Limits) -> (Scheduler, Arc<PayloadBudget>) {
-        let budget = Arc::new(PayloadBudget::new(limits.max_outstanding_payload));
-        (Scheduler::new(limits, budget.clone()), budget)
+        let budget = Arc::new(PayloadBudget::new(limits.forward.max_outstanding_payload));
+        let reverse = Arc::new(PayloadBudget::new(limits.reverse.max_outstanding_payload));
+        (Scheduler::new(limits, [budget.clone(), reverse]), budget)
     }
 
     fn quota_limits(quota: usize) -> Limits {
         Limits {
             max_fragment_size: 4 + RawFragmentHeader::LEN,
-            max_outstanding_payload: quota,
+            forward: crate::LaneLimits {
+                max_outstanding_payload: quota,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         }
     }
 
     fn admit(scheduler: &mut Scheduler, id: u64, payload: &'static [u8]) {
         scheduler.admit_message(
-            Kind::Request,
+            Kind::Message,
             id,
             Bytes::from_static(payload),
             Default::default(),
@@ -3828,12 +4051,16 @@ mod tests {
         let limits = quota_limits(8);
         let (mut scheduler, budget) = quota_scheduler(&limits);
 
-        admit(&mut scheduler, 1, b"AAAAAA");
+        admit(&mut scheduler, 2, b"AAAAAA");
         assert_eq!(budget.available(), 2, "charged its whole payload at once");
         assert_eq!(scheduler.active.len(), 1);
 
-        admit(&mut scheduler, 2, b"BBBB");
-        assert_eq!(scheduler.waiting.len(), 1, "does not fit in the remainder");
+        admit(&mut scheduler, 4, b"BBBB");
+        assert_eq!(
+            scheduler.waiting[Lane::Client.index()].len(),
+            1,
+            "does not fit in the remainder"
+        );
         assert_eq!(budget.available(), 2, "and so was charged nothing");
     }
 
@@ -3846,9 +4073,9 @@ mod tests {
     async fn a_quota_blocked_send_is_pending_but_not_drainable_work() {
         let limits = quota_limits(4);
         let (mut scheduler, _budget) = quota_scheduler(&limits);
-        admit(&mut scheduler, 1, b"AAAAAAAA");
+        admit(&mut scheduler, 2, b"AAAAAAAA");
 
-        assert!(scheduler.waiting.len() == 1 && scheduler.active.is_empty());
+        assert!(scheduler.waiting[Lane::Client.index()].len() == 1 && scheduler.active.is_empty());
         assert!(
             scheduler.has_pending(),
             "`ready` must be polled, or the credit that would start this send              arrives with nobody registered on the pool"
@@ -3872,15 +4099,15 @@ mod tests {
     async fn returned_quota_starts_a_waiting_send() {
         let limits = quota_limits(4);
         let (mut scheduler, budget) = quota_scheduler(&limits);
-        admit(&mut scheduler, 1, b"AAAAAAAA");
-        assert_eq!(scheduler.waiting.len(), 1);
+        admit(&mut scheduler, 2, b"AAAAAAAA");
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
 
         budget.credit(4);
         tokio::time::timeout(Duration::from_millis(50), scheduler.ready())
             .await
             .expect("credit should have made the send ready");
         assert_eq!(scheduler.active.len(), 1);
-        assert_eq!(scheduler.waiting.len(), 0);
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 0);
         assert_eq!(budget.available(), 0);
     }
 
@@ -3892,19 +4119,27 @@ mod tests {
         let limits = quota_limits(8);
         let (mut scheduler, budget) = quota_scheduler(&limits);
 
-        admit(&mut scheduler, 1, b"AAAAAAAA");
-        admit(&mut scheduler, 2, b"BBBBBBBB");
-        admit(&mut scheduler, 3, b"C");
-        assert_eq!(scheduler.waiting.len(), 2, "the short one queues behind");
+        admit(&mut scheduler, 2, b"AAAAAAAA");
+        admit(&mut scheduler, 4, b"BBBBBBBB");
+        admit(&mut scheduler, 6, b"C");
+        assert_eq!(
+            scheduler.waiting[Lane::Client.index()].len(),
+            2,
+            "the short one queues behind"
+        );
 
         budget.credit(8);
         scheduler.promote_waiting();
         assert_eq!(
             scheduler.active.iter().map(|s| s.id).collect::<Vec<_>>(),
-            vec![1, 2],
+            vec![2, 4],
             "the large message that was waiting first goes first"
         );
-        assert_eq!(scheduler.waiting.len(), 1, "and 3 still waits its turn");
+        assert_eq!(
+            scheduler.waiting[Lane::Client.index()].len(),
+            1,
+            "and 6 still waits its turn"
+        );
     }
 
     /// Cancellation splits the charge, because the two halves come back from
@@ -3916,7 +4151,7 @@ mod tests {
         let (mut scheduler, budget) = quota_scheduler(&limits);
         let (mut transport, mut wire) = sender_pair();
 
-        admit(&mut scheduler, 1, b"AAAAAAAA");
+        admit(&mut scheduler, 2, b"AAAAAAAA");
         assert_eq!(budget.available(), 0);
 
         // One 4-byte fragment out of eight.
@@ -3925,7 +4160,7 @@ mod tests {
         assert_eq!(payload.len(), 4);
 
         assert!(matches!(
-            scheduler.try_cancel_active(1),
+            scheduler.try_cancel_active(2),
             AbortOutcome::Discarded { started: true, .. }
         ));
         assert_eq!(
@@ -3941,15 +4176,15 @@ mod tests {
     fn cancelling_a_waiting_message_settles_nothing() {
         let limits = quota_limits(4);
         let (mut scheduler, budget) = quota_scheduler(&limits);
-        admit(&mut scheduler, 1, b"AAAA");
-        admit(&mut scheduler, 2, b"BBBB");
+        admit(&mut scheduler, 2, b"AAAA");
+        admit(&mut scheduler, 4, b"BBBB");
         assert_eq!(budget.available(), 0);
 
         assert!(matches!(
-            scheduler.try_cancel_active(2),
+            scheduler.try_cancel_active(4),
             AbortOutcome::Discarded { started: false, .. }
         ));
-        assert_eq!(budget.available(), 0, "message 1 still holds all of it");
+        assert_eq!(budget.available(), 0, "message 2 still holds all of it");
     }
 
     /// Control fragments must never be gated by the quota. A peer parked on an
@@ -3962,9 +4197,9 @@ mod tests {
         let (mut scheduler, _budget) = quota_scheduler(&limits);
         let (mut transport, mut wire) = sender_pair();
 
-        admit(&mut scheduler, 1, b"AAAA");
-        admit(&mut scheduler, 2, b"BBBB");
-        assert_eq!(scheduler.waiting.len(), 1);
+        admit(&mut scheduler, 2, b"AAAA");
+        admit(&mut scheduler, 4, b"BBBB");
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
         scheduler.admit_credit(9, 64);
 
         scheduler.advance(&mut transport).await.unwrap();
@@ -3974,26 +4209,34 @@ mod tests {
         assert_eq!(u32::from_le_bytes(payload.try_into().unwrap()), 64);
     }
 
-    /// Payload credit names no message, so several releases collapse into one
-    /// fragment rather than one apiece. Calls retire in bursts, and a fragment
-    /// per retirement would be pure overhead.
+    /// Payload credit coalesces per lane into a single fragment rather than one
+    /// apiece, while keeping client and server lanes separate.
     #[tokio::test]
-    async fn payload_credit_coalesces_into_a_single_fragment() {
+    async fn payload_credit_coalesces_per_lane() {
         let limits = Limits::default();
         let (mut scheduler, _budget) = quota_scheduler(&limits);
         let (mut transport, mut wire) = sender_pair();
 
-        scheduler.admit_payload_credit(10);
-        scheduler.admit_payload_credit(20);
-        scheduler.admit_payload_credit(12);
-        assert_eq!(scheduler.control.len(), 1);
+        scheduler.admit_payload_credit(Lane::Client, 10);
+        scheduler.admit_payload_credit(Lane::Server, 5);
+        scheduler.admit_payload_credit(Lane::Client, 20);
+        scheduler.admit_payload_credit(Lane::Server, 7);
+        scheduler.admit_payload_credit(Lane::Client, 12);
+        assert_eq!(scheduler.control.len(), 2);
 
         scheduler.advance(&mut transport).await.unwrap();
         let (flags, kind, id, payload) = read_wire_fragment(&mut wire).await;
         assert_eq!(kind, Kind::PayloadCredit);
         assert_eq!(flags, Flags::FIRST | Flags::LAST);
-        assert_eq!(id, 0, "the id field is reserved and must be zero");
+        assert_eq!(id, Lane::Client.as_id());
         assert_eq!(u32::from_le_bytes(payload.try_into().unwrap()), 42);
+
+        scheduler.advance(&mut transport).await.unwrap();
+        let (flags, kind, id, payload) = read_wire_fragment(&mut wire).await;
+        assert_eq!(kind, Kind::PayloadCredit);
+        assert_eq!(flags, Flags::FIRST | Flags::LAST);
+        assert_eq!(id, Lane::Server.as_id());
+        assert_eq!(u32::from_le_bytes(payload.try_into().unwrap()), 12);
     }
 
     /// The aggregate backstop. Each message is legal on its own — the point of
@@ -4004,18 +4247,21 @@ mod tests {
     async fn rejects_messages_exceeding_the_session_payload_quota() {
         let limits = Limits {
             max_payload_size: 4,
-            max_outstanding_payload: 6,
+            forward: crate::LaneLimits {
+                max_outstanding_payload: 6,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut reassembler = new_reassembler(limits);
 
-        let mut frame = FakeRecvFrame::new(fast_path_bytes(1, Kind::Request, b"AAAA"));
+        let mut frame = FakeRecvFrame::new(fast_path_bytes(2, Kind::Message, b"AAAA"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         // Held, not dropped: the first message's charge is what leaves no room
         // for the second, and dropping it here would release it.
         let _first = reassembler.accept(header, &mut frame).await.unwrap();
 
-        let mut frame = FakeRecvFrame::new(fast_path_bytes(2, Kind::Request, b"BBBB"));
+        let mut frame = FakeRecvFrame::new(fast_path_bytes(4, Kind::Message, b"BBBB"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         let Err(error) = reassembler.accept(header, &mut frame).await else {
             panic!("expected a protocol error");
@@ -4031,32 +4277,41 @@ mod tests {
     /// can end goes through this one drop.
     #[tokio::test]
     async fn retiring_a_message_returns_its_quota_to_the_peer() {
-        struct Sink(std::sync::Mutex<Vec<u32>>);
+        struct Sink(std::sync::Mutex<Vec<(Lane, u32)>>);
         impl ControlSink for Arc<Sink> {
             fn credit(&self, _id: u64, _count: u32) {}
-            fn payload_credit(&self, count: u32) {
-                self.0.lock().unwrap().push(count);
+            fn payload_credit(&self, lane: Lane, count: u32) {
+                self.0.lock().unwrap().push((lane, count));
             }
             fn discard(&self, _id: u64) {}
         }
         let sink = Arc::new(Sink(Default::default()));
         let limits = Limits {
-            max_outstanding_payload: 16,
+            forward: crate::LaneLimits {
+                max_outstanding_payload: 16,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut reassembler = Reassembler::new(limits, Arc::new(sink.clone()));
 
-        let mut frame = FakeRecvFrame::new(fast_path_bytes(1, Kind::Request, b"AAAA"));
+        let mut frame = FakeRecvFrame::new(fast_path_bytes(2, Kind::Message, b"AAAA"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         let Event::Message(message) = reassembler.accept(header, &mut frame).await.unwrap() else {
             panic!("expected a complete message");
         };
-        assert_eq!(reassembler.payload_credit.available(), 12);
+        assert_eq!(
+            reassembler.payload_credit[Lane::Client.index()].available(),
+            12
+        );
         assert!(sink.0.lock().unwrap().is_empty(), "not released yet");
 
         drop(message);
-        assert_eq!(reassembler.payload_credit.available(), 16);
-        assert_eq!(*sink.0.lock().unwrap(), vec![4]);
+        assert_eq!(
+            reassembler.payload_credit[Lane::Client.index()].available(),
+            16
+        );
+        assert_eq!(*sink.0.lock().unwrap(), vec![(Lane::Client, 4)]);
     }
 
     /// A message cancelled before its last fragment never reaches the
@@ -4067,28 +4322,49 @@ mod tests {
     async fn aborting_a_partial_message_returns_its_quota() {
         let limits = Limits {
             max_fragment_size: 4 + RawFragmentHeader::LEN,
-            max_outstanding_payload: 16,
+            forward: crate::LaneLimits {
+                max_outstanding_payload: 16,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         let mut reassembler = new_reassembler(limits);
 
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 1, Kind::Request, b"AAAA"));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 2, Kind::Message, b"AAAA"));
         let header = read_fragment_header(&mut frame).await.unwrap();
         reassembler.accept(header, &mut frame).await.unwrap();
-        assert_eq!(reassembler.payload_credit.available(), 12);
+        assert_eq!(
+            reassembler.payload_credit[Lane::Client.index()].available(),
+            12
+        );
 
-        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::ABORT, 1, Kind::Request, b""));
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::ABORT, 2, Kind::Message, b""));
         let header = read_fragment_header(&mut frame).await.unwrap();
         reassembler.accept(header, &mut frame).await.unwrap();
-        assert_eq!(reassembler.payload_credit.available(), 16);
+        assert_eq!(
+            reassembler.payload_credit[Lane::Client.index()].available(),
+            16
+        );
     }
 
-    /// The id field is reserved rather than merely unused, so a future
-    /// revision can give it meaning without wondering what an old peer put
-    /// there.
+    /// The id field carries the lane (0 or 1); any other id is rejected.
     #[tokio::test]
-    async fn rejects_payload_credit_naming_a_message() {
+    async fn payload_credit_validates_lane_id() {
         let mut reassembler = new_reassembler(Limits::default());
+        for (id, expected_lane) in [(0, Lane::Client), (1, Lane::Server)] {
+            let mut frame = FakeRecvFrame::new(fragment_bytes(
+                Flags::FIRST | Flags::LAST,
+                id,
+                Kind::PayloadCredit,
+                &4u32.to_le_bytes(),
+            ));
+            let header = read_fragment_header(&mut frame).await.unwrap();
+            assert!(matches!(
+                reassembler.accept(header, &mut frame).await.unwrap(),
+                Event::PayloadCredit { lane, count: 4 } if lane == expected_lane
+            ));
+        }
+
         let mut frame = FakeRecvFrame::new(fragment_bytes(
             Flags::FIRST | Flags::LAST,
             7,
@@ -4100,9 +4376,42 @@ mod tests {
             panic!("expected a protocol error");
         };
         assert!(
-            format!("{error}").contains("must not name a message"),
+            format!("{error}").contains("lane id"),
             "unexpected error: {error}"
         );
+    }
+
+    #[tokio::test]
+    async fn error_fragment_carries_reason_code() {
+        let mut reassembler = new_reassembler(Limits::default());
+        for (byte, expected) in [(0u8, ErrorCode::Cancelled), (1u8, ErrorCode::ShuttingDown)] {
+            let mut frame = FakeRecvFrame::new(fragment_bytes(
+                Flags::FIRST | Flags::LAST,
+                4,
+                Kind::Error,
+                &[byte],
+            ));
+            let header = read_fragment_header(&mut frame).await.unwrap();
+            assert!(matches!(
+                reassembler.accept(header, &mut frame).await.unwrap(),
+                Event::Error { id: 4, code } if code == expected
+            ));
+        }
+
+        // Empty payload, multi-byte payload, and unknown error codes are all rejected.
+        for payload in [&[][..], &[0, 1][..], &[2][..]] {
+            let mut frame = FakeRecvFrame::new(fragment_bytes(
+                Flags::FIRST | Flags::LAST,
+                4,
+                Kind::Error,
+                payload,
+            ));
+            let header = read_fragment_header(&mut frame).await.unwrap();
+            assert!(matches!(
+                reassembler.accept(header, &mut frame).await,
+                Err(Error::Protocol(_))
+            ));
+        }
     }
 
     #[tokio::test]
@@ -4133,7 +4442,10 @@ mod tests {
         let generous = HandshakeV1::from_limits(
             &Limits {
                 max_payload_size: 1024,
-                max_outstanding_payload: 64 * 1024,
+                forward: crate::LaneLimits {
+                    max_outstanding_payload: 64 * 1024,
+                    ..crate::LaneLimits::default()
+                },
                 ..Limits::default()
             },
             None,
@@ -4141,7 +4453,10 @@ mod tests {
         let stingy = HandshakeV1::from_limits(
             &Limits {
                 max_payload_size: 1024,
-                max_outstanding_payload: 512,
+                forward: crate::LaneLimits {
+                    max_outstanding_payload: 512,
+                    ..crate::LaneLimits::default()
+                },
                 ..Limits::default()
             },
             None,
@@ -4151,21 +4466,157 @@ mod tests {
         // the cap down with it.
         let mut limits = Limits {
             max_payload_size: 1024,
-            max_outstanding_payload: 64 * 1024,
+            forward: crate::LaneLimits {
+                max_outstanding_payload: 64 * 1024,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         stingy.clamp_limits(&mut limits);
-        assert_eq!(limits.max_outstanding_payload, 512);
+        assert_eq!(limits.forward.max_outstanding_payload, 512);
         assert_eq!(limits.max_payload_size, 512);
 
         // And a generous peer leaves the relationship alone.
         let mut limits = Limits {
             max_payload_size: 1024,
-            max_outstanding_payload: 2048,
+            forward: crate::LaneLimits {
+                max_outstanding_payload: 2048,
+                ..crate::LaneLimits::default()
+            },
             ..Limits::default()
         };
         generous.clamp_limits(&mut limits);
-        assert_eq!(limits.max_outstanding_payload, 2048);
+        assert_eq!(limits.forward.max_outstanding_payload, 2048);
         assert_eq!(limits.max_payload_size, 1024);
+    }
+
+    /// Saturating the client lane's payload quota or concurrency slots in the
+    /// scheduler must never head-of-line block a server-lane send.
+    #[tokio::test]
+    async fn scheduler_lanes_are_independent() {
+        let limits = Limits {
+            max_fragment_size: 4 + RawFragmentHeader::LEN,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                max_outstanding_payload: 4,
+                ..crate::LaneLimits::default()
+            },
+            reverse: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                max_outstanding_payload: 8,
+                trailer_session_window: 16,
+            },
+            ..Limits::default()
+        };
+        let client_budget = Arc::new(PayloadBudget::new(limits.forward.max_outstanding_payload));
+        let server_budget = Arc::new(PayloadBudget::new(limits.reverse.max_outstanding_payload));
+        let mut scheduler = Scheduler::new(&limits, [client_budget.clone(), server_budget.clone()]);
+        let (mut transport, mut wire) = sender_pair();
+
+        // Park a client-lane send on exhausted client quota.
+        admit(&mut scheduler, 2, b"AAAAAAAA");
+        assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
+        assert!(scheduler.active.is_empty());
+
+        // A server-lane send starts immediately despite the parked client send.
+        admit(&mut scheduler, 1, b"BBBB");
+        assert_eq!(scheduler.active.len(), 1);
+        assert_eq!(server_budget.available(), 4);
+
+        scheduler.advance(&mut transport).await.unwrap();
+        let (_, kind, id, payload) = read_wire_fragment(&mut wire).await;
+        assert_eq!(kind, Kind::Message);
+        assert_eq!(id, 1);
+        assert_eq!(&payload[..], b"BBBB");
+    }
+
+    /// Saturating the client lane's payload quota and incomplete-message limit
+    /// in the reassembler must not reject server-lane messages.
+    #[tokio::test]
+    async fn reassembler_lanes_are_independent() {
+        let limits = Limits {
+            max_payload_size: 8,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                max_outstanding_payload: 4,
+                ..crate::LaneLimits::default()
+            },
+            reverse: crate::LaneLimits {
+                max_concurrent_calls: 1,
+                max_outstanding_payload: 4,
+                trailer_session_window: 16,
+            },
+            ..Limits::default()
+        };
+        let mut reassembler = new_reassembler(limits);
+
+        // Fill client lane's incomplete count and payload quota.
+        let mut frame = FakeRecvFrame::new(fragment_bytes(Flags::FIRST, 2, Kind::Message, b"AAAA"));
+        let header = read_fragment_header(&mut frame).await.unwrap();
+        reassembler.accept(header, &mut frame).await.unwrap();
+        assert_eq!(reassembler.payload_incomplete(Lane::Client), 1);
+        assert_eq!(
+            reassembler.payload_credit[Lane::Client.index()].available(),
+            0
+        );
+
+        // Server lane still has its full concurrency and payload quota.
+        let mut frame = FakeRecvFrame::new(fast_path_bytes(1, Kind::Message, b"BBBB"));
+        let header = read_fragment_header(&mut frame).await.unwrap();
+        let Event::Message(msg) = reassembler.accept(header, &mut frame).await.unwrap() else {
+            panic!("expected server-lane message to succeed");
+        };
+        assert_eq!(msg.id, 1);
+        assert_eq!(
+            reassembler.payload_credit[Lane::Server.index()].available(),
+            0
+        );
+        drop(msg);
+        assert_eq!(
+            reassembler.payload_credit[Lane::Server.index()].available(),
+            4
+        );
+    }
+
+    #[test]
+    fn handshake_clamps_reverse_limits_independently() {
+        let peer = HandshakeV1::from_limits(
+            &Limits {
+                forward: crate::LaneLimits {
+                    max_concurrent_calls: 100,
+                    max_outstanding_payload: 4096,
+                    trailer_session_window: 2048,
+                },
+                reverse: crate::LaneLimits {
+                    max_concurrent_calls: 0,
+                    max_outstanding_payload: 512,
+                    trailer_session_window: 0,
+                },
+                ..Limits::default()
+            },
+            None,
+        );
+        let mut local = Limits {
+            max_payload_size: 2048,
+            forward: crate::LaneLimits {
+                max_concurrent_calls: 200,
+                max_outstanding_payload: 8192,
+                trailer_session_window: 4096,
+            },
+            reverse: crate::LaneLimits {
+                max_concurrent_calls: 50,
+                max_outstanding_payload: 4096,
+                trailer_session_window: 4096,
+            },
+            ..Limits::default()
+        };
+        peer.clamp_limits(&mut local);
+        assert_eq!(local.forward.max_concurrent_calls, 100);
+        assert_eq!(local.forward.max_outstanding_payload, 4096);
+        assert_eq!(local.max_payload_size, 2048);
+        assert_eq!(local.forward.trailer_session_window, 2048);
+        assert_eq!(local.reverse.max_concurrent_calls, 0);
+        assert_eq!(local.reverse.max_outstanding_payload, 512);
+        assert_eq!(local.reverse.trailer_session_window, 1);
     }
 }

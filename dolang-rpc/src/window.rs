@@ -27,6 +27,8 @@ use std::{
     task::Waker,
 };
 
+use crate::fragment::Lane;
+
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
         .lock()
@@ -279,8 +281,8 @@ impl PayloadBudget {
 pub(crate) trait ControlSink: Send + Sync + 'static {
     /// Returns `count` retired trailer bytes for message `id`.
     fn credit(&self, id: u64, count: u32);
-    /// Returns `count` bytes of payload quota, for no particular message.
-    fn payload_credit(&self, count: u32);
+    /// Returns `count` bytes of payload quota on `lane`.
+    fn payload_credit(&self, lane: Lane, count: u32);
     /// Tells the peer to stop sending message `id`'s trailer.
     fn discard(&self, id: u64);
 }
@@ -321,7 +323,7 @@ impl PayloadCharge {
         // type system's benefit, not a case that arises.
         let count = u32::try_from(self.window.settle(self.id)).unwrap_or(u32::MAX);
         if count > 0 {
-            self.sink.payload_credit(count);
+            self.sink.payload_credit(Lane::from_id(self.id), count);
         }
     }
 }

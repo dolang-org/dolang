@@ -131,7 +131,7 @@ impl Builder {
     /// local endpoint use the smaller advertised value, raised to at least
     /// this endpoint's own `max_payload_size` before it is advertised.
     pub fn max_outstanding_payload(mut self, value: usize) -> Self {
-        self.limits.max_outstanding_payload = value;
+        self.limits.forward.max_outstanding_payload = value;
         self
     }
 
@@ -174,7 +174,7 @@ impl Builder {
     /// [`max_fragment_size`](Self::max_fragment_size) is legal but merely
     /// produces short fragments.
     pub fn trailer_session_window(mut self, value: usize) -> Self {
-        self.limits.trailer_session_window = value;
+        self.limits.forward.trailer_session_window = value;
         self
     }
 
@@ -243,7 +243,48 @@ impl Builder {
     /// Defaults to 1024; the peer and local endpoint use the smaller
     /// advertised value.
     pub fn max_concurrent_calls(mut self, value: usize) -> Self {
-        self.limits.max_concurrent_calls = value;
+        self.limits.forward.max_concurrent_calls = value;
+        self
+    }
+
+    /// Sets the maximum number of concurrent server-initiated (reverse) calls.
+    ///
+    /// Tracked independently from [`max_concurrent_calls`](Self::max_concurrent_calls)
+    /// so saturating forward concurrency cannot deadlock reverse callbacks.
+    /// Set to `0` to disable server-initiated calls on this session.
+    ///
+    /// Defaults to 1024; the peer and local endpoint use the smaller
+    /// advertised value.
+    pub fn reverse_max_concurrent_calls(mut self, value: usize) -> Self {
+        self.limits.reverse.max_concurrent_calls = value;
+        self
+    }
+
+    /// Sets the session-wide postcard payload quota for server-initiated
+    /// (reverse) calls, in bytes.
+    ///
+    /// Tracked independently from
+    /// [`max_outstanding_payload`](Self::max_outstanding_payload) so saturating
+    /// forward payload quota cannot deadlock reverse callbacks.
+    ///
+    /// Defaults to 16 MiB; the peer and local endpoint use the smaller
+    /// advertised value.
+    pub fn reverse_max_outstanding_payload(mut self, value: usize) -> Self {
+        self.limits.reverse.max_outstanding_payload = value;
+        self
+    }
+
+    /// Sets the session-wide trailer credit pool for server-initiated
+    /// (reverse) calls, in bytes.
+    ///
+    /// Tracked independently from
+    /// [`trailer_session_window`](Self::trailer_session_window) so saturating
+    /// forward trailer credit cannot deadlock reverse callbacks.
+    ///
+    /// Defaults to 16 MiB; the peer and local endpoint use the smaller
+    /// advertised value, floored at 1.
+    pub fn reverse_trailer_session_window(mut self, value: usize) -> Self {
+        self.limits.reverse.trailer_session_window = value;
         self
     }
 
@@ -587,7 +628,9 @@ impl UnboundClient {
     /// Consumes this endpoint and binds it to a concrete protocol type.
     ///
     /// The caller is responsible for choosing a `P` compatible with the
-    /// negotiated application protocol name and version.
+    /// negotiated application protocol name and version. A client bound with
+    /// this method refuses server-initiated callbacks; use
+    /// [`bind_with_handler`](Self::bind_with_handler) to handle them.
     pub fn bind<P: Protocol>(self) -> Client<P> {
         Client::from_transport(
             self.sender,
@@ -595,6 +638,34 @@ impl UnboundClient {
             self.limits,
             #[cfg(windows)]
             self.peer_process,
+        )
+    }
+
+    /// Consumes this endpoint, binds it to a concrete protocol type, and
+    /// installs a handler for server-initiated callbacks.
+    ///
+    /// The handler may be called concurrently for independent callbacks. Each
+    /// invocation must consume its
+    /// [`CallContext`](crate::server::CallContext) with
+    /// [`respond`](crate::server::CallContext::respond) or
+    /// [`respond_with_trailer`](crate::server::CallContext::respond_with_trailer);
+    /// dropping the context without responding reports a per-request error to
+    /// the server.
+    pub fn bind_with_handler<P: Protocol, H, F>(self, handler: H) -> Client<P>
+    where
+        H: Fn(crate::server::CallContext<P::CallbackResponse>, P::CallbackRequest) -> F
+            + Send
+            + Sync
+            + 'static,
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        Client::from_transport_with_handler(
+            self.sender,
+            self.receiver,
+            self.limits,
+            #[cfg(windows)]
+            self.peer_process,
+            Some(handler),
         )
     }
 }

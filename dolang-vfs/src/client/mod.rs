@@ -69,7 +69,7 @@ use crate::{
         Request, RequestKind, ResponseKind, SecDescRequest, SetAclRequest, SetJunctionRequest,
         SetXattrRequest, SpawnRequest, StdioRecvTarget, StdioSendTarget, StreamsRequest,
         SymlinkKind, SymlinkRequest, UnixVfsRequest, UpdateMetadataRequest, UpdateSecDescRequest,
-        VfsProtocol, WellKnownPathRequest, WindowsAdminRequest, XattrNamespaceRequest,
+        VfsProtocol, VfsResponse, WellKnownPathRequest, WindowsAdminRequest, XattrNamespaceRequest,
         XattrRequest, XattrsRequest, rpc_builder,
     },
     security::{Acl, AclKind, PrincipalId, PrincipalIdKind, SecurityInfo, SidName},
@@ -568,7 +568,7 @@ impl fmt::Debug for File {
 
 /// A cursor read, until the peer answers with the data trailer.
 pub(crate) struct ReadOp {
-    call: Call<VfsProtocol>,
+    call: Call<VfsResponse>,
     len: usize,
 }
 
@@ -636,8 +636,8 @@ impl Body {
 
 /// A cursor write, streamed into the request's data trailer.
 pub(crate) struct WriteOp {
-    send: Option<TrailerSend<Call<VfsProtocol>>>,
-    call: Option<Call<VfsProtocol>>,
+    send: Option<TrailerSend<Call<VfsResponse>>>,
+    call: Option<Call<VfsResponse>>,
     offset: u64,
     sent: usize,
 }
@@ -695,7 +695,7 @@ impl file::WriteOp for WriteOp {
 }
 
 /// An end-relative seek asking the peer for the file's length.
-pub(crate) struct SizeOp(Call<VfsProtocol>);
+pub(crate) struct SizeOp(Call<VfsResponse>);
 
 impl SizeOp {
     pub(crate) async fn cancel(mut self) {
@@ -1518,14 +1518,14 @@ impl Client {
         .into())
     }
 
-    fn call(&self, request: RequestKind) -> Call<VfsProtocol> {
+    fn call(&self, request: RequestKind) -> Call<VfsResponse> {
         self.shared.rpc.call(Request {
             vfs: self.vfs.as_ref().map(Gift::cite),
             kind: request,
         })
     }
 
-    fn call_with_trailer(&self, request: RequestKind) -> TrailerSend<Call<VfsProtocol>> {
+    fn call_with_trailer(&self, request: RequestKind) -> TrailerSend<Call<VfsResponse>> {
         self.shared.rpc.call_with_trailer(Request {
             vfs: self.vfs.as_ref().map(Gift::cite),
             kind: request,
@@ -1869,8 +1869,8 @@ enum ClientChildState {
 }
 
 struct PendingTrailerWrite {
-    send: Option<TrailerSend<Call<VfsProtocol>>>,
-    call: Option<Call<VfsProtocol>>,
+    send: Option<TrailerSend<Call<VfsResponse>>>,
+    call: Option<Call<VfsResponse>>,
     target: usize,
     sent: usize,
     unreported: usize,
@@ -1889,7 +1889,7 @@ struct PendingTrailerRead {
 pub struct RemotePipeSend {
     client: Client,
     stdio: Option<Gift<StdioSendMarker>>,
-    pending: Option<(StdioSendOperation, Call<VfsProtocol>)>,
+    pending: Option<(StdioSendOperation, Call<VfsResponse>)>,
     write_body: Option<PendingTrailerWrite>,
 }
 
@@ -1899,7 +1899,7 @@ pub struct RemotePipeSend {
 pub struct RemotePipeRecv {
     client: Client,
     stdio: Option<Gift<StdioRecvMarker>>,
-    pending: Option<Call<VfsProtocol>>,
+    pending: Option<Call<VfsResponse>>,
     read_body: Option<PendingTrailerRead>,
 }
 

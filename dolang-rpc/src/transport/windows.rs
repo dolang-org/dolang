@@ -35,11 +35,16 @@ impl EncodeHandles {
 
     pub(crate) fn finish(self) -> (OutgoingHandles, Vec<OwnedHandle>) {
         let escrow = self.handles;
-        match self.attachments {
-            AnyAttachments::Generic => {}
-            AnyAttachments::Windows(attachments) => attachments.finish(),
-        }
-        (OutgoingHandles, escrow)
+        let is_server = match self.attachments {
+            AnyAttachments::Generic => false,
+            AnyAttachments::Windows(attachments) => {
+                let is_server = attachments.is_server();
+                attachments.finish();
+                is_server
+            }
+        };
+        let needs_ack = !is_server && !escrow.is_empty();
+        (OutgoingHandles { needs_ack }, escrow)
     }
 }
 
@@ -73,7 +78,15 @@ impl EncodeHandles {
 }
 
 #[derive(Default)]
-pub(crate) struct OutgoingHandles;
+pub(crate) struct OutgoingHandles {
+    needs_ack: bool,
+}
+
+impl OutgoingHandles {
+    pub(crate) fn needs_ack(&self) -> bool {
+        self.needs_ack
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct ReceivedHandles;
@@ -225,6 +238,10 @@ impl WindowsAttachments {
             raw as usize
         };
         Ok(value)
+    }
+
+    pub(crate) fn is_server(&self) -> bool {
+        self.common.is_server
     }
 
     pub(crate) fn finish(mut self) {
