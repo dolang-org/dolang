@@ -582,7 +582,7 @@ def private_def()
     assert_eq!(decls, ["Open", "init", "get"]);
     let declared = &library.declared;
     let members: Vec<_> = (declared.decls[0][0].members.iter())
-        .map(|&(name, ..)| &*shard.strings[name.index()])
+        .map(|(key, _)| &*shard.strings[key.name.index()])
         .collect();
     // An importer sees only the public members, whose variance the class records
     assert_eq!(members, ["shown", "init", "get"]);
@@ -1271,7 +1271,7 @@ fn settled_type_with_free_binders() {
     content.types.push(types::Ty::Bound {
         depth: 0,
         slot: 0,
-        kind: types::WireKind::Type,
+        kind: crate::typeck::types::Kind::Type,
     });
     let entry = (content.settled.iter_mut())
         .find(|entry| entry.form == super::Form::Declared)
@@ -1444,10 +1444,12 @@ fn checker_types_round_trip() {
         }
     }
     let (names, locals) = (FxHashMap::default(), FxHashMap::default());
-    let mut encode = super::types::Encode::new(&db, &names, &locals);
+    let mut strings = super::types::Strings::default();
+    let mut encode = super::types::Encode::new(&db, &names, &locals, &mut strings);
     let node = encode.ty(ty).unwrap();
-    let table = encode.finish();
-    let read = super::types::Table::read(table.types, &table.strings, &[]).unwrap();
+    let types = encode.finish();
+    let strings = strings.finish();
+    let read = super::types::Table::read(types, &strings, &[]).unwrap();
     let (types, stale) = read.intern(&db, &Nothing);
     assert!(stale.is_empty());
     assert_eq!(types[node as usize], ty);
@@ -1773,7 +1775,7 @@ fn malformed_located() {
 /// application.
 #[test]
 fn stale_base_in_multiple_applications_is_reported_once() {
-    use super::types::{Arg, DeclRef, Named, Table, Ty, WireDeclKind, WireKind};
+    use super::types::{Arg, DeclRef, Named, Table, Ty, WireDeclKind};
     use crate::typeck::types::{Database, DeclId, DeclKind, Kind};
 
     let mut db = Database::new();
@@ -1802,7 +1804,7 @@ fn stale_base_in_multiple_applications_is_reported_once() {
             module: 0,
             item: 1,
             kind: WireDeclKind::Class,
-            result: WireKind::Type,
+            result: Kind::Type,
         })),
         // 1: `Top`
         Ty::Top,
@@ -1810,13 +1812,13 @@ fn stale_base_in_multiple_applications_is_reported_once() {
         Ty::Apply {
             base: 0,
             args: vec![Arg::Pos(1)],
-            kind: WireKind::Type,
+            kind: Kind::Type,
         },
         // 3: `dep.Box[dep.Box[Top]]`
         Ty::Apply {
             base: 0,
             args: vec![Arg::Pos(2)],
-            kind: WireKind::Type,
+            kind: Kind::Type,
         },
     ];
     let table = Table::read(types, &strings, &[]).unwrap();
