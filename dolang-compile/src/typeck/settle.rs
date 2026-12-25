@@ -310,9 +310,7 @@ fn public(tables: &elab::Tables<'_>, region: &cfg::Region) -> bool {
             let Some(elab::DeclNode::Methods(methods)) = tables.decl(region.decl).surface() else {
                 unreachable!("a method is declared as one")
             };
-            let primary = (methods.iter())
-                .find(|method| !method.overload)
-                .unwrap_or(&methods[0]);
+            let primary = elab::primary_method(methods);
             elab::sig::exported(tables, class) && (primary.public || primary.special.is_some())
         }
     }

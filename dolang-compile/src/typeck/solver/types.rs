@@ -802,6 +802,25 @@ pub(crate) struct Outcome {
     pub(crate) provenance: Provenance,
 }
 
+impl Outcome {
+    /// The primary residual explaining why this outcome remained unresolved,
+    /// preferring `Residual::Unsupported` when present.
+    pub(crate) fn primary_residual(&self) -> Residual {
+        let residuals = self
+            .diagnostics
+            .iter()
+            .filter_map(|diagnostic| match diagnostic.issue {
+                Issue::Residual(residual) => Some(residual),
+                Issue::Contradiction(_) => None,
+            });
+        residuals
+            .clone()
+            .find(|residual| matches!(residual, Residual::Unsupported(_)))
+            .or_else(|| residuals.clone().next())
+            .unwrap_or(Residual::Unsupported("no reason recorded"))
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Root {
     pub(super) obligation: ObligationId,

@@ -20,65 +20,48 @@ use crate::{
     RestKind,
     ast::SpecialMethod,
     diag::Span,
-    typeck::types::{DeclId, TypeTag, UnitId},
+    typeck::types::{DeclId, Scope, TypeTag, UnitId},
 };
 
-/// A string of a unit's string table
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct StrId(u32);
+macro_rules! id {
+    ($(#[$meta:meta])* $name:ident, $msg:literal) => {
+        $(#[$meta])*
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub(crate) struct $name(u32);
 
-impl StrId {
-    pub(crate) fn from_index(index: usize) -> Self {
-        Self(u32::try_from(index).expect("a unit's string table fits in a u32"))
-    }
+        impl $name {
+            pub(crate) fn from_index(index: usize) -> Self {
+                Self(u32::try_from(index).expect($msg))
+            }
 
-    pub(crate) fn index(self) -> usize {
-        self.0 as usize
-    }
+            pub(crate) fn index(self) -> usize {
+                self.0 as usize
+            }
+        }
+    };
 }
 
-/// A site of a shard's [`sites`](super::Shard::sites)
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct SiteId(u32);
-
-impl SiteId {
-    pub(crate) fn from_index(index: usize) -> Self {
-        Self(u32::try_from(index).expect("the sites fit in a u32"))
-    }
-
-    pub(crate) fn index(self) -> usize {
-        self.0 as usize
-    }
-}
-
-/// An entry of a shard's [`links`](super::Shard::links): something a unit's names refer to, as
-/// collection resolved it
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct LinkId(u32);
-
-impl LinkId {
-    pub(crate) fn from_index(index: usize) -> Self {
-        Self(u32::try_from(index).expect("the links fit in a u32"))
-    }
-
-    pub(crate) fn index(self) -> usize {
-        self.0 as usize
-    }
-}
-
-/// A module of a unit's module table
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ModuleId(u32);
-
-impl ModuleId {
-    pub(crate) fn from_index(index: usize) -> Self {
-        Self(u32::try_from(index).expect("a unit's module table fits in a u32"))
-    }
-
-    pub(crate) fn index(self) -> usize {
-        self.0 as usize
-    }
-}
+id!(
+    /// A string of a unit's string table
+    StrId,
+    "a unit's string table fits in a u32"
+);
+id!(
+    /// A site of a shard's [`sites`](super::Shard::sites)
+    SiteId,
+    "the sites fit in a u32"
+);
+id!(
+    /// An entry of a shard's [`links`](super::Shard::links): something a unit's names refer to, as
+    /// collection resolved it
+    LinkId,
+    "the links fit in a u32"
+);
+id!(
+    /// A module of a unit's module table
+    ModuleId,
+    "a unit's module table fits in a u32"
+);
 
 /// The type a written form was interned as, filled by population
 pub(crate) type Interned = AtomicId<TypeTag>;
@@ -431,7 +414,7 @@ pub(crate) struct Method {
     pub(crate) special: Option<SpecialMethod>,
     pub(crate) public: bool,
     /// Its namespace, from a `class` or `static` decorator
-    pub(crate) scope: MemberScope,
+    pub(crate) scope: Scope,
     /// Its decorators, besides `class` and `static`
     pub(crate) decorators: Vec<Decorator>,
     /// Its body, if it has one besides a `...` stub
@@ -450,20 +433,13 @@ pub(crate) enum Decorator {
     Other,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MemberScope {
-    Instance,
-    Class,
-    Static,
-}
-
 /// A field declaration, naming one or more fields that share an annotation
 #[derive(Clone)]
 pub(crate) struct Field {
     pub(crate) names: Vec<Name>,
     pub(crate) annot: Option<SiteId>,
     pub(crate) public: bool,
-    pub(crate) scope: MemberScope,
+    pub(crate) scope: Scope,
 }
 
 /// A member of a class body, in source order

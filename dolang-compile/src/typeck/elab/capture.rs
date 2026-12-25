@@ -19,7 +19,7 @@ use super::{
     Ambient, BinderRef, DeclNode, Referent, Role, Tables, sig,
     surface::{Ref, TypeExpr, TypeParam},
 };
-use crate::typeck::types::{DeclId, DeclKind, UnitId};
+use crate::typeck::types::{DeclId, DeclKind};
 
 /// Find the binders every declaration is lifted over.
 pub(crate) fn captures(tables: &mut Tables<'_>) {
@@ -35,14 +35,14 @@ pub(crate) fn captures(tables: &mut Tables<'_>) {
     for (_, site) in tables.sites() {
         needs.ambient = site.ambient;
         if let Some((decl, _)) = site.group() {
-            needs.ty(decl.index(), site.unit, &site.ty);
+            needs.ty(decl.index(), &site.ty);
         }
         if let Role::Bound(binder) = site.role {
             let node = needs.binders.len();
             needs.binders.push(FxHashSet::default());
             needs.deps.push(Vec::new());
             needs.bounds.insert(binder, node);
-            needs.ty(node, site.unit, &site.ty);
+            needs.ty(node, &site.ty);
         }
     }
     for id in tables.decl_ids() {
@@ -185,25 +185,25 @@ impl Needs<'_, '_> {
         }
     }
 
-    fn ty(&mut self, node: usize, unit: UnitId, ty: &TypeExpr) {
+    fn ty(&mut self, node: usize, ty: &TypeExpr) {
         match ty {
             TypeExpr::Name(head) => {
                 self.name(node, head);
             }
             TypeExpr::Const { .. } | TypeExpr::Error { .. } => {}
             TypeExpr::App { base, args, .. } => {
-                self.ty(node, unit, base);
+                self.ty(node, base);
                 for ty in args.iter().flat_map(TypeParam::tys) {
-                    self.ty(node, unit, ty);
+                    self.ty(node, ty);
                 }
             }
             TypeExpr::Schema { params, .. }
             | TypeExpr::Tuple { params, .. }
-            | TypeExpr::Pack { params, .. } => self.params(node, unit, params),
-            TypeExpr::Group { ty, .. } => self.ty(node, unit, ty),
+            | TypeExpr::Pack { params, .. } => self.params(node, params),
+            TypeExpr::Group { ty, .. } => self.ty(node, ty),
             TypeExpr::Union { members, .. } => {
                 for member in members {
-                    self.ty(node, unit, member);
+                    self.ty(node, member);
                 }
             }
             TypeExpr::Func {
@@ -213,11 +213,11 @@ impl Needs<'_, '_> {
                 ret,
                 ..
             } => {
-                self.params(node, unit, params);
+                self.params(node, params);
                 for ty in [input, output].into_iter().flatten() {
-                    self.ty(node, unit, ty);
+                    self.ty(node, ty);
                 }
-                self.ty(node, unit, ret);
+                self.ty(node, ret);
                 let written = [input.is_some(), output.is_some()];
                 let ambients = sig::func_channels(self.tables, self.ambient, written);
                 for (index, ambient) in ambients.into_iter().enumerate() {
@@ -226,15 +226,15 @@ impl Needs<'_, '_> {
             }
             TypeExpr::Quantified { decl, func, .. } => {
                 let outer = self.ambient.replace((*decl, 0));
-                self.ty(node, unit, func);
+                self.ty(node, func);
                 self.ambient = outer;
             }
         }
     }
 
-    fn params(&mut self, node: usize, unit: UnitId, params: &[TypeParam]) {
+    fn params(&mut self, node: usize, params: &[TypeParam]) {
         for ty in params.iter().flat_map(TypeParam::tys) {
-            self.ty(node, unit, ty);
+            self.ty(node, ty);
         }
     }
 
@@ -248,17 +248,14 @@ impl Needs<'_, '_> {
                 self.binders[node].insert(binder);
             }
             Ambient::Of(owner, sig) => {
-                let func = sig::function(self.tables, owner, sig);
-                let Some(implicit) = [func.input, func.output][index] else {
+                let Ok(Some(implicit)) =
+                    sig::enter_ambient(self.tables, &mut self.expanding, owner, sig, index)
+                else {
                     return;
                 };
-                if self.expanding.contains(&(owner, sig, index)) {
-                    return;
-                }
-                self.expanding.push((owner, sig, index));
                 let site = self.tables.site(implicit);
                 let outer = std::mem::replace(&mut self.ambient, site.ambient);
-                self.ty(node, site.unit, &site.ty);
+                self.ty(node, &site.ty);
                 self.ambient = outer;
                 self.expanding.pop();
             }

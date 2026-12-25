@@ -185,15 +185,18 @@ impl Resolve for Resolver<'_, '_> {
     fn source(&self, decl: DeclId) -> (DeclKind, Kind) {
         let tables = self.tables;
         let found = tables.decl(decl);
-        let alias = || tables.alias_kind(decl).map_or(Kind::Type, |of| of.kind);
-        match found.kind {
-            // A pipe placeholder stands for its nominee
-            DeclKind::OpaqueAlias if tables.nominated.contains_key(&decl) => {
-                (DeclKind::Alias, alias())
+        let kind = match found.kind {
+            DeclKind::Alias | DeclKind::OpaqueAlias => {
+                tables.type_kind(decl).map_or(Kind::Type, |of| of.kind)
             }
-            DeclKind::Alias | DeclKind::OpaqueAlias => (found.kind, alias()),
-            kind => (kind, Kind::Type),
-        }
+            _ => Kind::Type,
+        };
+        let db_kind = match found.kind {
+            // A pipe placeholder stands for its nominee
+            DeclKind::OpaqueAlias if tables.nominated.contains_key(&decl) => DeclKind::Alias,
+            kind => kind,
+        };
+        (db_kind, kind)
     }
 
     fn group(&self, decl: DeclId) -> Option<Box<[Kind]>> {

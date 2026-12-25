@@ -21,32 +21,23 @@
 //! lanes, which leaves no other way for a signature to admit a key that isn't a
 //! symbol. Recursion among transparent aliases must be contractive and regular.
 
-use dolang_util::sort::SortDyn;
-
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashSet;
 
 use super::{
-    AccessorChannel, BadRecursion, BinderRef, BoundLanes, BoundViolation, DeclNode, Designated,
-    Diag, DynamicCast, Fill, Head, KeyedPatternPacks, NegativeCount, NotAClass, ParameterKeys,
-    QuantifiedArgument, Referent, RestLanes, Role, Scoped, SettledCycle, SettledValue, Tables,
-    UnitDiag, UnquotableResult, interface,
-    quote::Unquotable,
+    AccessorChannel, DeclNode, Designated, Diag, Fill, Role, Scoped, Tables, UnitDiag,
     sig::{self, Form},
-    surface::{
-        Class, Interned, ParamKind, Quantifier, Ref, TypeExpr, TypeKey, TypeParam, TypeQuant,
-    },
+    surface::{Class, Interned, ParamKind, Quantifier, TypeExpr, TypeKey, TypeParam, TypeQuant},
 };
 use crate::{
     RestKind,
     diag::Span,
     typeck::{
         report::Report,
-        settings::Level,
-        solver::{EnvironmentId, Gas, Issue, Provenance, Residual, Solver, Status},
+        solver::{EnvironmentId, Gas, Provenance, Residual, Solver, Status},
         types::{
-            Argument, Binder, Binding, BoundRef, Database, DeclId, DeclKind, Element, Function,
-            Intrinsic, Kind, Literal, Multiplicity, Rest, SchemaItem, SettledMember, Style, Type,
-            TypeId, UnionMember, UnitId, UnitSpan,
+            Argument, Binder, Binding, Database, DeclId, DeclKind, Element, Function, Intrinsic,
+            Kind, Literal, Multiplicity, Rest, SchemaItem, Style, Type, TypeId, UnionMember,
+            UnitId, UnitSpan,
         },
     },
 };
@@ -105,169 +96,23 @@ pub(crate) fn wellformed(
 /// each channel a decorated getter's or setter's function writes must admit
 /// `Value`, as a written accessor's must. One that settled to what's unknown
 /// passes. A decorated method, or an export whose decorators settling finds
-/// ([`sig::settles`]), that didn't settle is diagnosed if it's in `cycles`, its
-/// region blocked on its own declaration; otherwise, in a strict unit, it's
-/// undecided, since its value is of unknown type. One in `unquotable`, a public
-/// declaration whose decorators gave what no typelib can write, is diagnosed at
-/// its first decorator.
-pub(crate) fn settled_members(
-    db: &Database,
-    tables: &Tables<'_>,
-    unit: UnitId,
-    cycles: &FxHashSet<DeclId>,
-    unquotable: &FxHashMap<DeclId, (Span, Unquotable)>,
-    diags: &mut Vec<UnitDiag>,
-) -> Vec<Unresolved> {
-    let report = tables.info(unit).settings.undecided() != Level::Quiet;
-    let mut check = Check {
-        db,
-        tables,
-        diags,
-        unresolved: Vec::new(),
-    };
-    for id in tables.unit_decl_ids(unit) {
-        let (what, accessor) = match tables.surface(id) {
-            DeclNode::Methods(methods) => {
-                let primary = methods
-                    .iter()
-                    .find(|method| !method.overload)
-                    .unwrap_or(&methods[0]);
-                match sig::method_form(tables, primary) {
-                    Form::Getter { decorated: true } => ("getter", Some(false)),
-                    Form::Setter { decorated: true } => ("setter", Some(true)),
-                    Form::Decorated => ("method", None),
-                    Form::Plain | Form::Getter { .. } | Form::Setter { .. } => continue,
-                }
-            }
-            DeclNode::Defs(_) if sig::settles(tables, id) => ("def", None),
-            DeclNode::Class(_) if sig::settles(tables, id) => ("class", None),
-            _ => continue,
-        };
-        let span = db.declaration(id).source.span;
-        let Some(settled) = db.settled(id) else {
-            // Its value is of unknown type
-            if cycles.contains(&id) {
-                let diag = SettledCycle {
-                    span: span.span,
-                    what,
-                };
-                check.report(Verdict::Fails, span, diag);
-            } else if report {
-                let residual = Residual::Unsupported("decorators that don't settle");
-                check.unresolved.push(Unresolved { span, residual });
-            }
-            continue;
-        };
-        // What a typelib can't write is unknown, whatever it is
-        if let Some(&(decorator, why)) = unquotable.get(&id) {
-            let why = match why {
-                Unquotable::Form(form) => Ok(form),
-                Unquotable::Private(private) => {
-                    let declaration = tables.decl(private);
-                    let name = declaration
-                        .name
-                        .map_or("", |name| tables.name(declaration.unit, name));
-                    Err((interface::kind_word(declaration.kind), name.to_owned()))
-                }
-            };
-            let diag = UnquotableResult {
-                span: decorator,
-                what,
-                why,
-            };
-            let span = UnitSpan {
-                unit,
-                span: decorator,
-            };
-            check.report(Verdict::Fails, span, diag);
-            continue;
-        }
-        let ty = match settled {
-            // An export's value may be anything
-            SettledMember::Declared(_) => continue,
-            SettledMember::Method(ty) => ty,
-            // What's unknown may be a function
-            SettledMember::Value(ty) if matches!(db.ty(ty), Type::Unknown(_)) => continue,
-            SettledMember::Value(_) => {
-                let diag = SettledValue {
-                    span: span.span,
-                    what,
-                };
-                check.report(Verdict::Fails, span, diag);
-                continue;
-            }
-        };
-        // Its channels may name its own binders, which a check can't hold
-        let (Some(setter), Type::Function(function)) = (accessor, db.ty(ty)) else {
-            continue;
-        };
-        let class = tables.decl(id).outer.map(|(class, _)| class);
-        let channels = [(true, function.input), (false, function.output)];
-        for (input, channel) in channels {
-            let Some(channel) = channel else {
-                continue;
-            };
-            let verdict = check.relate(class, db.top(), channel);
-            let diag = AccessorChannel {
-                span: span.span,
-                setter,
-                input,
-            };
-            check.report(verdict, span, diag);
-        }
-    }
-    check.unresolved
-}
-
-/// Check that recursion among every unit's transparent aliases is contractive and
-/// regular. A cycle may cross units, so this is checked over them all at once.
-/// An alias with a rejected reference stands for the dynamic type or schema
-/// afterward, so that exposing it can't revisit it.
-pub(crate) fn recursion(
-    db: &mut Database,
-    tables: &Tables<'_>,
-    diags: &mut Vec<UnitDiag>,
-) -> Vec<Unresolved> {
-    let mut check = Check {
-        db,
-        tables,
-        diags,
-        unresolved: Vec::new(),
-    };
-    let rejected = check.recursion();
-    let unresolved = check.unresolved;
-    for id in rejected {
-        let declaration = db.declaration(id);
-        let unknown = db.unknown_of(declaration.source.result_kind);
-        let ty = match db.ty(declaration.ty) {
-            Type::Quantified { binders, .. } => db.intern(Type::Quantified {
-                binders: binders.clone(),
-                body: unknown,
-            }),
-            _ => unknown,
-        };
-        db.retype(id, ty);
-    }
-    unresolved
-}
-
 /// Whether a check held
-enum Verdict {
+pub(super) enum Verdict {
     Holds,
     Fails,
     Undecided(Residual),
 }
 
-struct Check<'a, 'u> {
-    db: &'a Database,
-    tables: &'a Tables<'u>,
-    diags: &'a mut Vec<UnitDiag>,
-    unresolved: Vec<Unresolved>,
+pub(super) struct Check<'a, 'u> {
+    pub(super) db: &'a Database,
+    pub(super) tables: &'a Tables<'u>,
+    pub(super) diags: &'a mut Vec<UnitDiag>,
+    pub(super) unresolved: Vec<Unresolved>,
 }
 
 impl Check<'_, '_> {
     /// The database declaration of a declaration signature
-    fn declaration(&self, key: (DeclId, usize)) -> DeclId {
+    pub(super) fn declaration(&self, key: (DeclId, usize)) -> DeclId {
         self.tables
             .sig_decl(key)
             .expect("every signature is declared")
@@ -275,13 +120,14 @@ impl Check<'_, '_> {
 
     /// Relate two types interpreted in `scope`'s group, holding its binders rigid,
     /// with a solver of its own
-    fn relate(&self, scope: Option<DeclId>, actual: TypeId, expected: TypeId) -> Verdict {
+    pub(super) fn relate(
+        &self,
+        scope: Option<DeclId>,
+        actual: TypeId,
+        expected: TypeId,
+    ) -> Verdict {
         let gas = Gas::default();
-        let mut solver = Solver::new(self.db, &gas);
-        #[cfg(feature = "debug")]
-        {
-            solver.named(self.tables, crate::typeck::types::Style::Full);
-        }
+        let mut solver = super::solver(self.db, self.tables, &gas);
         let environment = self.environment(&mut solver, scope);
         solver.constrain(
             solver.view(actual, environment),
@@ -292,16 +138,7 @@ impl Check<'_, '_> {
         match outcome.status {
             Status::Proven => Verdict::Holds,
             Status::Contradicted => Verdict::Fails,
-            Status::Unresolved => Verdict::Undecided(
-                outcome
-                    .diagnostics
-                    .iter()
-                    .find_map(|diagnostic| match diagnostic.issue {
-                        Issue::Residual(residual) => Some(residual),
-                        Issue::Contradiction(_) => None,
-                    })
-                    .unwrap_or(Residual::Unsupported("no reason recorded")),
-            ),
+            Status::Unresolved => Verdict::Undecided(outcome.primary_residual()),
         }
     }
 
@@ -458,7 +295,12 @@ impl Check<'_, '_> {
     }
 
     /// Diagnose a failed check, or record an undecided one
-    fn report(&mut self, verdict: Verdict, span: UnitSpan, diag: impl Report + Send + 'static) {
+    pub(super) fn report(
+        &mut self,
+        verdict: Verdict,
+        span: UnitSpan,
+        diag: impl Report + Send + 'static,
+    ) {
         #[cfg(feature = "debug")]
         if !matches!(verdict, Verdict::Holds) {
             let mut message = String::new();
@@ -848,11 +690,7 @@ impl Check<'_, '_> {
             else {
                 continue;
             };
-            let lanes = match kind {
-                RestKind::Pos => Rest::Positional,
-                RestKind::Key => Rest::Keyed,
-                RestKind::Mixed => Rest::All,
-            };
+            let lanes = Rest::from(*kind);
             let site = tables.site(annot);
             let Some(ty) = site.interned.get() else {
                 continue;
@@ -923,420 +761,6 @@ impl Check<'_, '_> {
             );
         }
     }
-
-    /// Check recursion among transparent aliases: every cycle must pass through a
-    /// reference guarded by a nominal application's arguments, a function type or
-    /// a schema's items (contractive), and each reference within a cycle must pass
-    /// the referring alias's binders unchanged (regular). An argument to an alias
-    /// is guarded when the alias's body puts the binder it fills only under a
-    /// guard. Returns the aliases with a reference diagnosed.
-    fn recursion(&mut self) -> Vec<DeclId> {
-        let mut rejected = Vec::new();
-        let mut aliases: Vec<DeclId> = self
-            .tables
-            .own_facts()
-            .flat_map(|facts| &facts.aliases)
-            .filter(|(_, head)| !matches!(head, Head::Error))
-            .map(|(&id, _)| id)
-            .collect();
-        aliases.sort_by_key_dyn(&mut |id| id.index());
-        // An alias standing for an error is left out of the graph, so an edge
-        // to one would reach a node with nothing computed for it
-        let checked: FxHashSet<DeclId> = aliases.iter().copied().collect();
-        let mut edges: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
-        for &id in &aliases {
-            let decl = self.tables.decl(id);
-            let targets = edges.entry(id).or_default();
-            if let Some(body) = alias_body(self.tables, decl.surface()) {
-                body.names(&mut |head| {
-                    if let Some(Referent::Decl(target)) = self.tables.linked(head.link)
-                        && checked.contains(target)
-                    {
-                        targets.push(*target);
-                    }
-                });
-            }
-        }
-        let sccs = components(&aliases, &edges);
-        let unguarded = self.unguarded_binders(&aliases, &sccs);
-        for component in sccs {
-            let cyclic = component.len() > 1
-                || edges
-                    .get(&component[0])
-                    .is_some_and(|targets| targets.contains(&component[0]));
-            if !cyclic {
-                continue;
-            }
-            let members: FxHashSet<DeclId> = component.iter().copied().collect();
-            let mut found = Vec::new();
-            for &id in &component {
-                let decl = self.tables.decl(id);
-                if let Some(body) = alias_body(self.tables, decl.surface()) {
-                    self.walk(body, false, &unguarded, &mut |head, span, app, guarded| {
-                        self.reference(
-                            decl.unit, id, &members, head, span, app, guarded, &mut found,
-                        );
-                    });
-                }
-            }
-            // A cycle needs one guard, so an unguarded reference is only wrong on a
-            // cycle of unguarded references
-            let mut bare: FxHashMap<DeclId, Vec<DeclId>> = FxHashMap::default();
-            for reference in found.iter().filter(|reference| !reference.guarded) {
-                bare.entry(reference.alias)
-                    .or_default()
-                    .push(reference.target);
-            }
-            let mut unguarded = FxHashMap::default();
-            for bare_component in components(&component, &bare) {
-                for &id in &bare_component {
-                    unguarded.insert(id, bare_component.clone());
-                }
-            }
-            for reference in found {
-                let cyclic = !reference.guarded
-                    && (reference.alias == reference.target
-                        || unguarded[&reference.alias].contains(&reference.target));
-                if cyclic || !reference.regular {
-                    let diag = BadRecursion {
-                        span: reference.span,
-                        alias: reference.name,
-                        irregular: !cyclic,
-                    };
-                    #[cfg(feature = "debug")]
-                    {
-                        let mut message = String::new();
-                        let _ = diag.message(&mut message);
-                        let location = self.tables.locate(reference.unit, reference.span);
-                        dolang_util::debug_eprintln!(topic: "typeck.wf", "{location}: fails: {message}");
-                    }
-                    self.diags.push((reference.unit, Diag::new(diag)));
-                    if !rejected.contains(&reference.alias) {
-                        rejected.push(reference.alias);
-                    }
-                }
-            }
-        }
-        rejected
-    }
-
-    /// For each alias, its own binders that its body names outside a guard.
-    /// A binder the body never names is guarded, since nothing filling it
-    /// recurs. Aliases in a cycle start with every binder unguarded and shed
-    /// them until nothing changes, so that the cycle grants itself no guard;
-    /// `components` come dependencies first.
-    fn unguarded_binders(
-        &self,
-        aliases: &[DeclId],
-        components: &[Vec<DeclId>],
-    ) -> FxHashMap<DeclId, FxHashSet<BinderRef>> {
-        let mut unguarded: FxHashMap<DeclId, FxHashSet<BinderRef>> = aliases
-            .iter()
-            .map(|&id| (id, self.own_binders(id).collect()))
-            .collect();
-        for component in components {
-            loop {
-                let mut changed = false;
-                for &id in component {
-                    let decl = self.tables.decl(id);
-                    let Some(body) = alias_body(self.tables, decl.surface()) else {
-                        continue;
-                    };
-                    let mut named = FxHashSet::default();
-                    self.walk(body, false, &unguarded, &mut |head, _, _, guarded| {
-                        if !guarded
-                            && let Some(&Referent::Binder(binder)) = self.tables.linked(head.link)
-                            && binder.decl == id
-                        {
-                            named.insert(binder);
-                        }
-                    });
-                    if named != unguarded[&id] {
-                        unguarded.insert(id, named);
-                        changed = true;
-                    }
-                }
-                if !changed {
-                    break;
-                }
-            }
-        }
-        unguarded
-    }
-
-    /// The binders a declaration declares itself, not those it's lifted over,
-    /// in order
-    fn own_binders(&self, decl: DeclId) -> impl Iterator<Item = BinderRef> {
-        self.tables
-            .group((decl, 0))
-            .into_iter()
-            .flatten()
-            .filter(move |binder| binder.decl == decl)
-    }
-
-    /// Walk an alias's body, calling `visit` with each name heading a type,
-    /// the application it heads if any, and whether it's guarded
-    fn walk<F>(
-        &self,
-        ty: &TypeExpr,
-        guarded: bool,
-        unguarded: &FxHashMap<DeclId, FxHashSet<BinderRef>>,
-        visit: &mut F,
-    ) where
-        F: FnMut(&Ref, Span, Option<&TypeExpr>, bool),
-    {
-        match ty {
-            TypeExpr::Const { .. } | TypeExpr::Error { .. } => {}
-            TypeExpr::Group { ty, .. } => self.walk(ty, guarded, unguarded, visit),
-            TypeExpr::Union { members: union, .. } => {
-                for member in union {
-                    self.walk(member, guarded, unguarded, visit);
-                }
-            }
-            TypeExpr::Name(head) => visit(head, ty.span(), None, guarded),
-            TypeExpr::App { base, args, .. } => {
-                let TypeExpr::Name(head) = base.ungrouped() else {
-                    return;
-                };
-                visit(head, ty.span(), Some(ty), guarded);
-                let target = match self.tables.linked(head.link) {
-                    Some(&Referent::Decl(target)) => Some(target),
-                    _ => None,
-                };
-                let nominal = target.is_some_and(|target| {
-                    !self.tables.alias(target).is_some()
-                        && self.db.declaration(target).source.kind.nominal()
-                });
-                // An alias's positional argument fills its binder in order, and
-                // is guarded if the alias guards that binder
-                let positional = args
-                    .iter()
-                    .all(|arg| matches!(arg, TypeParam::Pos { quant: None, .. }));
-                let alias = target.and_then(|target| Some((target, unguarded.get(&target)?)));
-                let filled: Vec<bool> = match alias {
-                    Some((target, names)) if positional => {
-                        let own: Vec<BinderRef> = self.own_binders(target).collect();
-                        (0..args.len())
-                            .map(|i| own.get(i).is_some_and(|binder| !names.contains(binder)))
-                            .collect()
-                    }
-                    _ => vec![false; args.len()],
-                };
-                for (arg, filled) in args.iter().zip(filled) {
-                    for ty in arg.tys() {
-                        self.walk(ty, guarded || nominal || filled, unguarded, visit);
-                    }
-                }
-            }
-            TypeExpr::Schema { params, .. } => {
-                for param in params {
-                    // An inclusion's items are the schema's own
-                    let guarded = guarded
-                        || !matches!(
-                            param,
-                            TypeParam::Pos {
-                                quant: Some(TypeQuant::Include),
-                                ..
-                            }
-                        );
-                    for ty in param.tys() {
-                        self.walk(ty, guarded, unguarded, visit);
-                    }
-                }
-            }
-            // These forms apply a class, which guards them as any nominal type does
-            TypeExpr::Tuple { params, .. } | TypeExpr::Pack { params, .. } => {
-                for ty in params.iter().flat_map(TypeParam::tys) {
-                    self.walk(ty, true, unguarded, visit);
-                }
-            }
-            TypeExpr::Quantified { func, .. } => self.walk(func, guarded, unguarded, visit),
-            TypeExpr::Func {
-                params,
-                input,
-                output,
-                ret,
-                ..
-            } => {
-                for ty in params.iter().flat_map(TypeParam::tys) {
-                    self.walk(ty, true, unguarded, visit);
-                }
-                for ty in [input, output].into_iter().flatten() {
-                    self.walk(ty, true, unguarded, visit);
-                }
-                self.walk(ret, true, unguarded, visit);
-            }
-        }
-    }
-
-    /// Note a name in a recursive alias's body, applied as `app` if it is, if it
-    /// refers to the cycle
-    #[allow(clippy::too_many_arguments)]
-    fn reference(
-        &self,
-        unit: UnitId,
-        alias: DeclId,
-        members: &FxHashSet<DeclId>,
-        head: &Ref,
-        span: Span,
-        app: Option<&TypeExpr>,
-        guarded: bool,
-        found: &mut Vec<Recursive>,
-    ) {
-        let Some(&Referent::Decl(target)) = self.tables.linked(head.link) else {
-            return;
-        };
-        if members.contains(&target) {
-            found.push(Recursive {
-                unit,
-                alias,
-                target,
-                span,
-                name: self.tables.quote(unit, *head),
-                guarded,
-                regular: self.regular(alias, target, app),
-            });
-        }
-    }
-
-    /// Whether a reference to `target` passes the referring alias's binders
-    /// unchanged
-    fn regular(&self, alias: DeclId, target: DeclId, app: Option<&TypeExpr>) -> bool {
-        let own = self
-            .tables
-            .group((alias, 0))
-            .expect("population groups each signature")
-            .len();
-        let args: Vec<TypeId> = match app {
-            Some(app) => {
-                let TypeExpr::App { interned, .. } = app else {
-                    return true;
-                };
-                let Some(id) = interned.get() else {
-                    return true;
-                };
-                match self.db.ty(id) {
-                    Type::Apply { args, .. } => {
-                        let Some(args) = args
-                            .iter()
-                            .map(|arg| match *arg {
-                                Argument::Positional(ty) => Some(ty),
-                                _ => None,
-                            })
-                            .collect::<Option<Vec<_>>>()
-                        else {
-                            return false;
-                        };
-                        args
-                    }
-                    // Recovered, and already diagnosed
-                    _ => return true,
-                }
-            }
-            // A bare name passes only the binders the target is lifted over
-            None => {
-                let group = self
-                    .tables
-                    .group((alias, 0))
-                    .expect("population groups each signature");
-                let Some(slots) = self
-                    .tables
-                    .group((target, 0))
-                    .expect("population groups each signature")
-                    .iter()
-                    .map(|binder| group.iter().position(|b| b == binder))
-                    .collect::<Option<Vec<_>>>()
-                else {
-                    return false;
-                };
-                return slots.len() == own && slots.iter().enumerate().all(|(i, &s)| i == s);
-            }
-        };
-        args.len() == own
-            && args.iter().enumerate().all(|(slot, &arg)| {
-                matches!(*self.db.ty(arg), Type::Bound { reference, .. }
-                    if reference == BoundRef::new(0, slot))
-            })
-    }
-}
-
-/// A reference to an alias of a cycle, in the body of one
-struct Recursive {
-    unit: UnitId,
-    /// The alias it's written in
-    alias: DeclId,
-    target: DeclId,
-    span: Span,
-    name: String,
-    guarded: bool,
-    /// Whether it passes the referring alias's binders unchanged
-    regular: bool,
-}
-
-/// The written body of a transparent alias
-fn alias_body<'t>(tables: &'t Tables<'_>, node: Option<&DeclNode>) -> Option<&'t TypeExpr> {
-    match node {
-        Some(DeclNode::Alias(alias)) => alias.body.map(|body| tables.site_ty(body)),
-        _ => None,
-    }
-}
-
-/// The strongly connected components of a graph, by Tarjan's algorithm
-fn components(nodes: &[DeclId], edges: &FxHashMap<DeclId, Vec<DeclId>>) -> Vec<Vec<DeclId>> {
-    struct Tarjan<'a> {
-        edges: &'a FxHashMap<DeclId, Vec<DeclId>>,
-        index: FxHashMap<DeclId, usize>,
-        low: FxHashMap<DeclId, usize>,
-        stack: Vec<DeclId>,
-        on_stack: FxHashSet<DeclId>,
-        components: Vec<Vec<DeclId>>,
-    }
-
-    impl Tarjan<'_> {
-        fn visit(&mut self, node: DeclId) {
-            let index = self.index.len();
-            self.index.insert(node, index);
-            self.low.insert(node, index);
-            self.stack.push(node);
-            self.on_stack.insert(node);
-            for &next in self.edges.get(&node).into_iter().flatten() {
-                if !self.index.contains_key(&next) {
-                    self.visit(next);
-                    let low = self.low[&node].min(self.low[&next]);
-                    self.low.insert(node, low);
-                } else if self.on_stack.contains(&next) {
-                    let low = self.low[&node].min(self.index[&next]);
-                    self.low.insert(node, low);
-                }
-            }
-            if self.low[&node] == index {
-                let mut component = Vec::new();
-                while let Some(member) = self.stack.pop() {
-                    self.on_stack.remove(&member);
-                    component.push(member);
-                    if member == node {
-                        break;
-                    }
-                }
-                self.components.push(component);
-            }
-        }
-    }
-
-    let mut tarjan = Tarjan {
-        edges,
-        index: FxHashMap::default(),
-        low: FxHashMap::default(),
-        stack: Vec::new(),
-        on_stack: FxHashSet::default(),
-        components: Vec::new(),
-    };
-    for &node in nodes {
-        if !tarjan.index.contains_key(&node) {
-            tarjan.visit(node);
-        }
-    }
-    tarjan.components
 }
 
 /// The item each of a variadic binder's items is bounded by, if its bound is
@@ -1370,4 +794,199 @@ fn each_item(db: &Database, rest: Rest, bound: TypeId) -> Option<TypeId> {
         _ => None,
     }?;
     (item != db.top()).then_some(item)
+}
+
+use crate::diag::Severity;
+use std::fmt::{self, Write};
+
+/// A type argument, or a binder's default, that doesn't satisfy its binder's bound
+struct BoundViolation {
+    span: Span,
+    /// The binder with its bound, as written: `T @ Num`
+    binder: String,
+    default: bool,
+}
+
+impl Report for BoundViolation {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        match self.default {
+            false => write!(w, "this does not satisfy `{}`", self.binder),
+            true => write!(w, "the default does not satisfy `{}`", self.binder),
+        }
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A rest binder's bound that may have items its sigil doesn't take
+struct BoundLanes(Span, Rest);
+
+impl Report for BoundLanes {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        let (sigil, items) = match self.1 {
+            Rest::Positional => ("*", "positional items"),
+            Rest::Keyed => ("**", "items keyed by symbols"),
+            Rest::All => ("...", "positional items and items keyed by symbols"),
+        };
+        write!(w, "a `{sigil}` binder's bound must have only {items}")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
+/// `Meta` or `Impl` written of what isn't a class
+struct NotAClass {
+    span: Span,
+    /// `Meta` or `Impl`, as written
+    former: &'static str,
+}
+
+impl Report for NotAClass {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "`{}` needs a class", self.former)
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A function type whose parameters admit keys that aren't symbols
+struct ParameterKeys(Span);
+
+impl Report for ParameterKeys {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "function parameters must have symbol keys")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
+/// A rest whose schema, or a pack its pattern maps over, may have items outside
+/// its lanes
+struct RestLanes {
+    span: Span,
+    kind: RestKind,
+    pattern: bool,
+}
+
+impl Report for RestLanes {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        let (sigil, items) = match self.kind {
+            RestKind::Pos => ("*", "positional items"),
+            RestKind::Key => ("**", "items keyed by symbols"),
+            RestKind::Mixed => ("...", "positional items and items keyed by symbols"),
+        };
+        match self.pattern {
+            true => write!(
+                w,
+                "a `{sigil}` rest's pattern must map over packs of only {items}"
+            ),
+            false => write!(w, "a `{sigil}` rest's schema must have only {items}"),
+        }
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A keyed `...` pattern over a pack that may have keyed items, whose keys its
+/// own key would replace
+struct KeyedPatternPacks(Span);
+
+impl Report for KeyedPatternPacks {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "a keyed `...` pattern must map over packs of only positional items"
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
+/// A quantified function type written as a type argument, which instantiating a
+/// binder with would be impredicative
+struct QuantifiedArgument(Span);
+
+impl Report for QuantifiedArgument {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "a generic function type can't be a type argument")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
+/// A checked cast whose type brings in the dynamic type, which any value fits, so
+/// only an unchecked cast can assert it
+struct DynamicCast(Span);
+
+impl Report for DynamicCast {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "a checked cast can't bring in `Unknown`; use `!@`")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
+}
+
+/// A `Repeat` written with a negative count
+struct NegativeCount(Span);
+
+impl Report for NegativeCount {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "a repeated schema can't have a negative count")
+    }
+
+    fn span(&self) -> Span {
+        self.0
+    }
 }

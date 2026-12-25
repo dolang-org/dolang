@@ -819,7 +819,7 @@ fn variances(
         }
     }
     let (facts, shift) = match &tables.facts[unit.index()] {
-        UnitFacts::Own(facts) => (&**facts, 0),
+        UnitFacts::Own(facts) => (&facts.shared, 0),
         UnitFacts::Lent(library) => (&library.facts, tables.base(unit).decls),
     };
     for (&(decl, binder), &variance) in &facts.captured {

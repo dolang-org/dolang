@@ -24,10 +24,7 @@
 //! diagnosed. Only class supertypes and a method's own binder bounds are read,
 //! so the order in which methods are specialized doesn't matter.
 
-use super::{
-    BadReceiver, DeclNode, Diag, ParamTy, ReceiverBound, SiteId, Slot, SpecializedReceiver, Tables,
-    UnitDiag,
-};
+use super::{DeclNode, Diag, ParamTy, Slot, Tables, UnitDiag, surface::SiteId};
 use crate::typeck::{
     solver::{Gas, Provenance, Reach, Solver, Status, Term},
     types::{
@@ -71,7 +68,7 @@ pub(crate) fn specialize(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec
                     undecided,
                 })
             };
-            let walked = walk(db, method, receiver, class_id);
+            let walked = walk(db, tables, method, receiver, class_id);
             let diag = match walked {
                 Walk::Reached(args) if overload => {
                     rewrites.push((method, slots, args));
@@ -93,7 +90,7 @@ pub(crate) fn specialize(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec
                         });
                     let fits = implementation.and_then(|(decl, own)| {
                         let wide = receiver_of(db, decl)?;
-                        Some(below(db, method, receiver, decl, wide, &own))
+                        Some(below(db, tables, method, receiver, decl, wide, &own))
                     });
                     match fits {
                         Some(Ok(args)) => {
@@ -111,7 +108,7 @@ pub(crate) fn specialize(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec
                         None => bad(ReceiverBound::Class, matches!(walked, Walk::Undecided)),
                     }
                 }
-                _ => match widens(db, method, receiver, class_id, &slots) {
+                _ => match widens(db, tables, method, receiver, class_id, &slots) {
                     Status::Proven => continue,
                     Status::Unresolved => bad(ReceiverBound::Instances, true),
                     Status::Contradicted if matches!(walked, Walk::Reached(_)) => {
@@ -158,9 +155,15 @@ enum Walk {
     Undecided,
 }
 
-fn walk(db: &Database, method: DeclId, receiver: TypeId, class: DeclId) -> Walk {
+fn walk(
+    db: &Database,
+    tables: &Tables<'_>,
+    method: DeclId,
+    receiver: TypeId,
+    class: DeclId,
+) -> Walk {
     let gas = Gas::default();
-    let mut solver = Solver::new(db, &gas);
+    let mut solver = super::solver(db, tables, &gas);
     let environment = solver.rigid_environment(method);
     match solver.reach(solver.view(receiver, environment), class) {
         Ok(Reach::Reached(args)) => args
@@ -212,13 +215,14 @@ fn class_slots(tables: &Tables<'_>, sig: (DeclId, usize), class: DeclId) -> Vec<
 /// below it
 fn widens(
     db: &Database,
+    tables: &Tables<'_>,
     method: DeclId,
     receiver: TypeId,
     class: DeclId,
     slots: &[usize],
 ) -> Status {
     let gas = Gas::default();
-    let mut solver = Solver::new(db, &gas);
+    let mut solver = super::solver(db, tables, &gas);
     solver.rigid_environment(method);
     let rigids = db.rigids(method);
     let instance = db.intern(Type::Decl(class));
@@ -251,6 +255,7 @@ fn widens(
 /// `slots` of the implementation's group, gives what it's solved as, if it is.
 fn below(
     db: &Database,
+    tables: &Tables<'_>,
     method: DeclId,
     receiver: TypeId,
     implementation: DeclId,
@@ -258,7 +263,7 @@ fn below(
     slots: &[usize],
 ) -> Result<Vec<Option<TypeId>>, Status> {
     let gas = Gas::default();
-    let mut solver = Solver::new(db, &gas);
+    let mut solver = super::solver(db, tables, &gas);
     let environment = solver.rigid_environment(method);
     let actual = solver.view(receiver, environment);
     solve_receiver(db, &mut solver, implementation, wide, actual, &[], slots)
@@ -403,4 +408,94 @@ fn with_receiver(db: &mut Database, body: TypeId, receiver: TypeId) -> TypeId {
         ..function.clone()
     };
     db.intern(Type::Function(function))
+}
+
+use crate::{
+    diag::{Severity, Span},
+    typeck::report::Report,
+};
+use std::fmt::{self, Write};
+
+/// A receiver annotation that doesn't relate to its method's class as its
+/// signature requires
+struct BadReceiver {
+    span: Span,
+    class: String,
+    bound: ReceiverBound,
+    /// The relation could not be decided either way
+    undecided: bool,
+}
+
+/// What a receiver annotation must be below or above
+#[derive(Clone, Copy)]
+enum ReceiverBound {
+    /// An overload's is below the class
+    Class,
+    /// An overload's is below its implementation's annotated receiver
+    Implementation,
+    /// An implementation's is above the class
+    Instances,
+}
+
+impl Report for BadReceiver {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        let class = &self.class;
+        match (self.bound, self.undecided) {
+            (ReceiverBound::Implementation, false) => {
+                write!(w, "`self` must be below the implementation's `self`")
+            }
+            (ReceiverBound::Implementation, true) => {
+                write!(
+                    w,
+                    "cannot tell whether this is below the implementation's `self`"
+                )
+            }
+            (bound, undecided) => {
+                let relation = match bound {
+                    ReceiverBound::Instances => "supertype",
+                    _ => "subtype",
+                };
+                match undecided {
+                    false => write!(w, "`self` must be a `{class}` or a {relation} of it"),
+                    true => write!(
+                        w,
+                        "cannot tell whether this is a `{class}` or a {relation} of it"
+                    ),
+                }
+            }
+        }
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A method implementation's receiver annotation that narrows or specializes
+/// its class, which only an overload may do
+struct SpecializedReceiver {
+    span: Span,
+    class: String,
+}
+
+impl Report for SpecializedReceiver {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "only an `@def` overload may narrow `self` below a `{}`",
+            self.class
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
 }

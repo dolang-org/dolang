@@ -35,7 +35,7 @@ use rustc_hash::FxHashMap;
 use super::{
     Ambient, BinderRef, DeclNode, Designated, Head, ParamTy, Referent, RestSlot, Slot, Tables,
     UnitFacts, sig,
-    surface::{Member, Ref, SiteId, TypeExpr, TypeKey, TypeParam},
+    surface::{Member, Ref, SiteId, TypeExpr, TypeParam},
 };
 use crate::{
     ast::SpecialMethod,
@@ -478,7 +478,7 @@ impl<'t> Collect<'t, '_> {
                 }
             }
         }
-        let func = sig::function(tables, decl, sig);
+        let func = tables.surface(decl).signature(sig);
         for (ambient, written) in [
             (completed.input, func.input),
             (completed.output, func.output),
@@ -519,18 +519,11 @@ impl<'t> Collect<'t, '_> {
     }
 
     /// Whether a field's type is an application of `std.Phantom`
-    fn phantom(&self, mut ty: &TypeExpr) -> bool {
-        while let TypeExpr::Group { ty: inner, .. } = ty {
-            ty = inner;
-        }
-        let TypeExpr::App { base, .. } = ty else {
+    fn phantom(&self, ty: &TypeExpr) -> bool {
+        let TypeExpr::App { base, .. } = ty.ungrouped() else {
             return false;
         };
-        let mut base = &**base;
-        while let TypeExpr::Group { ty: inner, .. } = base {
-            base = inner;
-        }
-        matches!(base, TypeExpr::Name(head)
+        matches!(base.ungrouped(), TypeExpr::Name(head)
             if matches!(self.referent(head), Some(Referent::Decl(decl))
                 if self.tables.designated.get(decl) == Some(&Designated::Phantom)))
     }
@@ -629,11 +622,7 @@ impl<'t> Collect<'t, '_> {
                 _ => {}
             },
             TypeExpr::App { base, args, .. } => {
-                let mut head = &**base;
-                while let TypeExpr::Group { ty, .. } = head {
-                    head = ty;
-                }
-                if let TypeExpr::Name(head) = head
+                if let TypeExpr::Name(head) = base.ungrouped()
                     && let Some(&Referent::Decl(decl)) = self.referent(head)
                     && self.is_type(decl)
                 {
@@ -692,21 +681,21 @@ impl<'t> Collect<'t, '_> {
             // A quantified type's written channel is walked where it is written
             Ambient::Of(decl, _) if self.tables.decl(decl).kind == DeclKind::Quantifier => {}
             Ambient::Of(decl, sig) => {
-                let func = sig::function(self.tables, decl, sig);
-                let Some(implicit) = [func.input, func.output][index] else {
-                    return;
-                };
-                // A channel that contains a function type taking that channel is used
-                // in every direction its nesting reaches
-                if self.expanding.contains(&(decl, sig, index)) {
-                    if !self.saturated {
-                        self.saturated = true;
-                        self.site(implicit, u);
-                        self.saturated = false;
-                    }
-                    return;
-                }
-                self.expanding.push((decl, sig, index));
+                let implicit =
+                    match sig::enter_ambient(self.tables, &mut self.expanding, decl, sig, index) {
+                        Ok(Some(implicit)) => implicit,
+                        Ok(None) => return,
+                        // A channel that contains a function type taking that channel is used
+                        // in every direction its nesting reaches
+                        Err(implicit) => {
+                            if !self.saturated {
+                                self.saturated = true;
+                                self.site(implicit, u);
+                                self.saturated = false;
+                            }
+                            return;
+                        }
+                    };
                 self.site(implicit, u);
                 self.expanding.pop();
             }
@@ -716,17 +705,8 @@ impl<'t> Collect<'t, '_> {
 
     /// Walk the items of a schema or parameter list.
     fn items(&mut self, params: &'t [TypeParam], u: Use) {
-        for param in params {
-            match param {
-                TypeParam::Pos { ty, .. } | TypeParam::AnyKey(_, Some(ty)) => self.ty(ty, u),
-                TypeParam::Key { key, ty, .. } => {
-                    if let TypeKey::Type(key) = key {
-                        self.ty(key, u);
-                    }
-                    self.ty(ty, u);
-                }
-                TypeParam::AnyPos(_) | TypeParam::AnyKey(_, None) | TypeParam::Open(_) => {}
-            }
+        for ty in params.iter().flat_map(TypeParam::tys) {
+            self.ty(ty, u);
         }
     }
 }

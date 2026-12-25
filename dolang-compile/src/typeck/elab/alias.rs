@@ -4,7 +4,7 @@
 
 use rustc_hash::FxHashMap;
 
-use super::{AliasCycle, DeclNode, Diag, Head, Referent, Tables, UnitDiag, surface::TypeExpr};
+use super::{DeclNode, Diag, Head, Referent, Tables, UnitDiag, surface::TypeExpr};
 use crate::typeck::types::{DeclId, DeclKind};
 
 /// Find the head of every transparent alias.
@@ -24,7 +24,7 @@ pub(crate) fn aliases(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
     let heads = aliases.heads;
     for (id, head) in heads {
         let head = head.expect("every alias is finished");
-        tables.facts_mut(id).aliases.insert(id, head);
+        tables.source_facts_mut(id).aliases.insert(id, head);
     }
 }
 
@@ -87,5 +87,27 @@ impl Aliases<'_, '_> {
             | TypeExpr::Pack { .. } => Head::Structural,
             TypeExpr::Error { .. } => Head::Error,
         }
+    }
+}
+
+use crate::{
+    diag::{Severity, Span},
+    typeck::report::Report,
+};
+use std::fmt::{self, Write};
+
+struct AliasCycle(Span);
+
+impl Report for AliasCycle {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "alias refers to itself")
+    }
+
+    fn span(&self) -> Span {
+        self.0
     }
 }

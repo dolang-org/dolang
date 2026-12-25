@@ -118,6 +118,16 @@ pub(crate) enum Rest {
     Keyed,
 }
 
+impl From<crate::RestKind> for Rest {
+    fn from(kind: crate::RestKind) -> Self {
+        match kind {
+            crate::RestKind::Pos => Self::Positional,
+            crate::RestKind::Key => Self::Keyed,
+            crate::RestKind::Mixed => Self::All,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Binding {
     Positional,

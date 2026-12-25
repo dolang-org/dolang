@@ -12,28 +12,28 @@
 //! type or schema of the kind its position requires, so the database keeps every
 //! structural invariant. Nothing here validates the database.
 
-use std::{
-    collections::hash_map::Entry as MapEntry,
-    fmt::{self, Write},
-    slice,
-};
+use std::collections::hash_map::Entry as MapEntry;
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
+mod apply;
+mod cycles;
+mod diag;
+use diag::{KeyedInclusion, TooManyBinders, TypeTooDeep};
+
 use super::{
     Ambient, BinderRef, DeclNode, Designated, Diag, Head, ParamTy, Referent, RestSlot, Role, Slot,
-    Tables, UnitDiag,
+    Tables, UnitDiag, primary_method,
     sig::{self, Form},
     surface::{
-        self, BinderKind, Class, ConstLit, Member as SourceMember, MemberScope, Name, ParamKind,
-        Ref, Signature, SiteId, Super, Symbol, TypeExpr, TypeKey, TypeParam, TypeQuant,
+        self, BinderKind, Class, ConstLit, Member as SourceMember, Name, ParamKind, Ref, Signature,
+        SiteId, Super, Symbol, TypeExpr, TypeKey, TypeParam, TypeQuant,
     },
 };
 use crate::{
     RestKind,
     ast::SpecialMethod,
     diag::Span,
-    diag::{NoteKind, Severity},
     typeck::report::Report,
     typeck::types::{
         Argument, Binder, BinderOrigin, BinderSource, Binding, BoundRef, Case, Database, DeclId,
@@ -682,16 +682,13 @@ impl<'t, 'u> Populate<'t, 'u> {
                 ty
             }
             Ambient::Of(decl, sig) => {
-                let func = sig::function(self.tables, decl, sig);
-                let Some(implicit) = [func.input, func.output][index] else {
-                    return self.db.unknown();
-                };
                 // A channel containing a function type that takes that channel would
                 // be infinite
-                if self.expanding.contains(&(decl, sig, index)) {
+                let Ok(Some(implicit)) =
+                    sig::enter_ambient(self.tables, &mut self.expanding, decl, sig, index)
+                else {
                     return self.db.unknown();
-                }
-                self.expanding.push((decl, sig, index));
+                };
                 let owner = Group {
                     unit: self.tables.decl(decl).unit,
                     ..group
@@ -832,18 +829,10 @@ impl<'t, 'u> Populate<'t, 'u> {
                 self.binder(group, binder)
             }
             Some(&Referent::Decl(decl)) => {
-                let result = match tables.decl(decl).kind {
-                    DeclKind::Class | DeclKind::Protocol => Kind::Type,
-                    DeclKind::Alias | DeclKind::OpaqueAlias => {
-                        tables
-                            .alias_kind(decl)
-                            .expect("every alias has a kind")
-                            .kind
-                    }
-                    DeclKind::Function | DeclKind::Closure | DeclKind::Quantifier => {
-                        return self.unknown(expected);
-                    }
+                let Some(kind) = tables.type_kind(decl) else {
+                    return self.unknown(expected);
                 };
+                let result = kind.kind;
                 if result != expected || self.broken.contains(&(decl, 0)) || group.broken {
                     return self.unknown(expected);
                 }
@@ -856,328 +845,6 @@ impl<'t, 'u> Populate<'t, 'u> {
                 self.apply(group, decl, args, (head, span), depth)
             }
             _ => self.unknown(expected),
-        }
-    }
-
-    /// A type declaration applied to type arguments, or named without any, by the
-    /// name it is written with and the span of the whole
-    fn apply(
-        &mut self,
-        group: Group<'_>,
-        decl: DeclId,
-        args: Option<&[TypeParam]>,
-        (head, span): (&Ref, Span),
-        depth: usize,
-    ) -> TypeId {
-        let tables = self.tables;
-        let result = match tables.decl(decl).kind {
-            DeclKind::Class | DeclKind::Protocol => Kind::Type,
-            _ => {
-                tables
-                    .alias_kind(decl)
-                    .expect("every alias has a kind")
-                    .kind
-            }
-        };
-        let base = self.db.intern(Type::Decl(decl));
-        let full: Vec<_> = tables
-            .lifted(decl)
-            .expect("every declaration is lifted")
-            .iter()
-            .map(|binder| self.binder(group, binder))
-            .collect();
-        let written = tables.written_binders(decl, 0);
-        let binder = |slot| BinderRef { decl, sig: 0, slot };
-        let application = |db: &Database, full: Vec<Argument>| match full.is_empty() {
-            true => base,
-            false => db.intern(Type::Apply {
-                base,
-                args: full.into(),
-                kind: result,
-            }),
-        };
-        let positional = |full: Vec<TypeId>| full.into_iter().map(Argument::Positional).collect();
-
-        if written.len() == 0 {
-            // Arguments to what takes none are already diagnosed
-            if args.is_some_and(|args| !args.is_empty()) {
-                return self.unknown(result);
-            }
-            return application(self.db, positional(full));
-        }
-        let args = match args {
-            Some(args) => args,
-            None => {
-                if written
-                    .clone()
-                    .any(|written| !written.default && !matches!(written.kind, BinderKind::Rest(_)))
-                {
-                    let name = tables.quote(group.unit, *head);
-                    self.report(group.unit, BareGeneric { span, name });
-                    return self.unknown(result);
-                }
-                &[]
-            }
-        };
-        let fills = tables.fill(group.unit, decl, args);
-        // An item where a schema's shorthand is expected, or an inclusion where a
-        // schema is required, is already diagnosed, and leaves the type unknown
-        if fills
-            .iter()
-            .any(|fill| matches!(fill, super::Fill::Unfit | super::Fill::Included(_)))
-        {
-            return self.unknown(result);
-        }
-
-        // Where the arguments after an expansion go is not known until its pack is,
-        // so they stay as written
-        if fills
-            .iter()
-            .any(|fill| matches!(fill, super::Fill::Unknown | super::Fill::Expand(None)))
-        {
-            let mut out = positional(full);
-            for arg in args {
-                let kind_of = |ty: &TypeExpr| tables.kind_of(ty).unwrap_or(Kind::Type);
-                out.push(match arg {
-                    TypeParam::Pos { quant: None, ty } => {
-                        Argument::Positional(self.intern(group, ty, kind_of(ty), depth))
-                    }
-                    TypeParam::Key {
-                        quant: None,
-                        key: TypeKey::Sym(name),
-                        ty,
-                        ..
-                    } => Argument::Keyword(
-                        self.db.intern_symbol(tables.name(group.unit, *name)),
-                        self.intern(group, ty, kind_of(ty), depth),
-                    ),
-                    _ => {
-                        let items = self.items(group, slice::from_ref(arg), true, depth);
-                        Argument::Expand(match &items[..] {
-                            [
-                                SchemaItem {
-                                    multiplicity: Multiplicity::Required,
-                                    element: Element::Include(schema),
-                                },
-                            ] => *schema,
-                            _ => self.schema(items),
-                        })
-                    }
-                });
-            }
-            return application(self.db, out);
-        }
-
-        let count = written.len();
-        let mut given: Vec<Option<TypeId>> = vec![None; count];
-        let mut items: Vec<Option<Vec<SchemaItem>>> = vec![None; count];
-        // `Foo[T]` for `Foo[{*T}]`, or `Foo[K, V]` for `Foo[{*(K): V}]`
-        let mut shorthand = Vec::new();
-        let short = tables.shorthand(decl);
-        for (arg, fill) in args.iter().zip(fills) {
-            match fill {
-                super::Fill::Binder(slot) => {
-                    let ty = arg.plain().expect("only a plain argument fills a binder");
-                    given[slot] = Some(self.intern(group, ty, self.kind(binder(slot)), depth));
-                }
-                super::Fill::Item(slot) => {
-                    if let (TypeParam::Pos { quant: None, ty }, Some(_)) = (arg, short) {
-                        shorthand.push(self.intern(group, ty, Kind::Type, depth));
-                        items[slot].get_or_insert_default();
-                        continue;
-                    }
-                    let item = self.items(group, slice::from_ref(arg), true, depth);
-                    items[slot].get_or_insert_default().extend(item);
-                }
-                super::Fill::Expand(Some(slot)) => {
-                    let more = self.items(group, slice::from_ref(arg), true, depth);
-                    items[slot].get_or_insert_default().extend(more);
-                }
-                // Already diagnosed
-                super::Fill::Excess | super::Fill::UnknownKeyword => {}
-                super::Fill::Unfit | super::Fill::Included(_) => unreachable!(),
-                super::Fill::Unknown | super::Fill::Expand(None) => unreachable!(),
-            }
-        }
-        let short = short.unwrap_or(0);
-        match shorthand[..] {
-            [] => {}
-            [ty] => items[short].get_or_insert_default().insert(
-                0,
-                Self::item(Multiplicity::Repeated, Element::Positional(ty)),
-            ),
-            [key, value, ..] => items[short].get_or_insert_default().insert(
-                0,
-                Self::item(Multiplicity::Repeated, Element::Keyed { key, value }),
-            ),
-        }
-
-        self.complete(group, decl, full, given, items, span)
-    }
-
-    /// Complete an application of a type declaration from the arguments given for
-    /// its binders, after those it is lifted over. Omitted arguments take defaults,
-    /// which see the arguments before them.
-    fn complete(
-        &mut self,
-        group: Group<'_>,
-        decl: DeclId,
-        mut full: Vec<TypeId>,
-        given: Vec<Option<TypeId>>,
-        mut items: Vec<Option<Vec<SchemaItem>>>,
-        span: Span,
-    ) -> TypeId {
-        let tables = self.tables;
-        let result = match tables.decl(decl).kind {
-            DeclKind::Class | DeclKind::Protocol => Kind::Type,
-            _ => {
-                tables
-                    .alias_kind(decl)
-                    .expect("every alias has a kind")
-                    .kind
-            }
-        };
-        let written: Vec<_> = tables.written_binders(decl, 0).collect();
-        let count = written.len();
-        let binder = |slot| BinderRef { decl, sig: 0, slot };
-        let lifted = full.len();
-        let mut placeholder = full.clone();
-        placeholder.extend((0..count).map(|slot| self.unknown(self.kind(binder(slot)))));
-        let mut missing = Vec::new();
-        for slot in 0..count {
-            let kind = self.kind(binder(slot));
-            let ty = if let Some(ty) = given[slot] {
-                ty
-            } else if let Some(items) = items[slot].take() {
-                // A lone expansion of a schema fills the pack with it as is, so
-                // `Foo[...S]` is `Foo` applied to `S` rather than to `{...S}`
-                match items[..] {
-                    [
-                        SchemaItem {
-                            element: Element::Include(schema),
-                            ..
-                        },
-                    ] => schema,
-                    _ => self.schema(items),
-                }
-            } else if let Some(default) = self.default(binder(slot)) {
-                self.db.substitute(default, &placeholder)
-            } else if let BinderKind::Rest(_) = written[slot].kind {
-                self.schema(Vec::new())
-            } else {
-                missing.push(slot);
-                self.unknown(kind)
-            };
-            placeholder[lifted + slot] = ty;
-            full.push(ty);
-        }
-        if !missing.is_empty() {
-            let owner = tables.decl(decl).unit;
-            let mut names = missing
-                .iter()
-                .take(3)
-                .map(|&slot| format!("`{}`", tables.str(owner, written[slot].name)))
-                .collect::<Vec<_>>()
-                .join(", ");
-            if missing.len() > 3 {
-                let _ = write!(names, ", and {} more", missing.len() - 3);
-            }
-            self.report(group.unit, MissingTypeArgs { span, names });
-        }
-        let base = self.db.intern(Type::Decl(decl));
-        if full.is_empty() {
-            return base;
-        }
-        let args: Vec<_> = full.into_iter().map(Argument::Positional).collect();
-        self.db.intern(Type::Apply {
-            base,
-            args: args.into(),
-            kind: result,
-        })
-    }
-
-    /// The body of a pipe placeholder: its nominee applied to the placeholder's
-    /// binders in order, or `Unknown` without one
-    fn pipe(&mut self, group: Group<'_>, placeholder: DeclId) -> TypeId {
-        let Some(nominee) = self.tables.nominated[&placeholder] else {
-            return self.unknown(Kind::Type);
-        };
-        let mut given = vec![None; self.tables.binder_count(nominee, 0)];
-        for (slot, filled) in sig::positional(self.tables, nominee)
-            .into_iter()
-            .enumerate()
-            .take(self.tables.binder_count(placeholder, 0))
-        {
-            let binder = BinderRef {
-                decl: placeholder,
-                sig: 0,
-                slot,
-            };
-            given[filled] = Some(self.binder(group, binder));
-        }
-        let items = vec![None; given.len()];
-        let span = self
-            .tables
-            .decl(placeholder)
-            .name_span()
-            .expect("a designated declaration is named");
-        self.complete(group, nominee, Vec::new(), given, items, span)
-    }
-
-    /// A binder's default, interned in its declaration's group
-    fn default(&mut self, binder: BinderRef) -> Option<TypeId> {
-        let tables = self.tables;
-        // A typelib's binder's default is installed with its declaration, after
-        // the binders it is lifted over
-        if !tables.decl(binder.decl).is_sourced() {
-            let decl = (tables.sig_decl((binder.decl, binder.sig))).unwrap_or(binder.decl);
-            let Type::Quantified { binders, .. } = self.db.ty(self.db.declaration(decl).ty) else {
-                return None;
-            };
-            let lifted = tables.lifted(binder.decl).map_or(0, |lifted| lifted.len());
-            return binders.get(lifted + binder.slot)?.default;
-        }
-        let written = &tables.binders(binder.decl, binder.sig)[binder.slot];
-        let default = written.default?;
-        match self.defaults.get(&binder) {
-            Some(Some(ty)) => return Some(*ty),
-            // A default that refers to its own binder through an application, such
-            // as `:Rest @ Foo[S] = Foo[S]`, whose omitted `Rest` is this default
-            // again. Tying the knot is #1756; until then, it is an error.
-            Some(None) => {
-                let unit = tables.decl(binder.decl).unit;
-                let span = tables.site(default).ty.span();
-                let name = tables.name(unit, written.name).to_owned();
-                self.report(unit, CyclicDefault { span, name });
-                return Some(self.unknown(self.kind(binder)));
-            }
-            None => {}
-        }
-        self.defaults.insert(binder, None);
-        let unit = tables.decl(binder.decl).unit;
-        let group = self.scope(Some((binder.decl, binder.sig)), unit);
-        let pattern = self.pattern.take();
-        let ty = self.site(group, default, self.kind(binder), 0);
-        self.pattern = pattern;
-        self.defaults.insert(binder, Some(ty));
-        Some(ty)
-    }
-
-    /// A binder's bound. A variadic binder's bound may bound each item rather than
-    /// the whole pack.
-    fn bound(&mut self, group: Group<'_>, binder: BinderRef, site: SiteId) -> TypeId {
-        let (group, ty) = self.enter(group, site);
-        let kind = self.kind(binder);
-        let written = &self.tables.binders(binder.decl, binder.sig)[binder.slot];
-        let unit = self.tables.decl(binder.decl).unit;
-        let group = Group { unit, ..group };
-        match written.kind {
-            BinderKind::Rest(rest) if self.tables.kind_of(ty) != Some(Kind::Schema) => {
-                let item = self.intern(group, ty, Kind::Type, 0);
-                let items = rest_items(rest, item, self.sym());
-                self.schema(items)
-            }
-            _ => self.intern(group, ty, kind, 0),
         }
     }
 
@@ -1209,11 +876,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                     let binding = match written.kind {
                         BinderKind::Pos => Binding::Positional,
                         BinderKind::Key => Binding::Keyword(name),
-                        BinderKind::Rest(kind) => Binding::Rest(match kind {
-                            RestKind::Mixed => Rest::All,
-                            RestKind::Pos => Rest::Positional,
-                            RestKind::Key => Rest::Keyed,
-                        }),
+                        BinderKind::Rest(kind) => Binding::Rest(Rest::from(kind)),
                     };
                     (name, written.name.span, binding)
                 }
@@ -1468,7 +1131,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                     let completed = tables
                         .sig(id, sig)
                         .expect("every def and method has a signature");
-                    let func = sig::function(tables, id, sig);
+                    let func = tables.surface(id).signature(sig);
                     let params = self.params(id, group, func, &completed.params);
                     let [input, output] = [
                         (0, completed.input, func.input),
@@ -1495,10 +1158,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                     // signature, which shares its implementation's form
                     declaration.source.decorated = match tables.surface(id) {
                         DeclNode::Methods(methods) => {
-                            let primary = methods
-                                .iter()
-                                .find(|method| !method.overload)
-                                .unwrap_or(&methods[0]);
+                            let primary = primary_method(methods);
                             declaration.source.is_abstract = sig::abstract_method(tables, primary);
                             sig::method_form(tables, primary).decorated()
                         }
@@ -1705,10 +1365,7 @@ impl<'t, 'u> Populate<'t, 'u> {
             if decl.outer == Some((id, 0))
                 && let Some(DeclNode::Methods(found)) = decl.surface()
             {
-                let primary = found
-                    .iter()
-                    .find(|method| !method.overload)
-                    .unwrap_or(&found[0]);
+                let primary = primary_method(found);
                 methods.insert(primary.name.span, (method, primary));
             }
         }
@@ -1718,11 +1375,7 @@ impl<'t, 'u> Populate<'t, 'u> {
         for member in &class.members {
             match *member {
                 SourceMember::Field(ref field) => {
-                    let scope = match field.scope {
-                        MemberScope::Instance => Scope::Instance,
-                        MemberScope::Class => Scope::Class,
-                        MemberScope::Static => Scope::Static,
-                    };
+                    let scope = field.scope;
                     for &name in &field.names {
                         let key = MemberKey {
                             name: self.db.intern_symbol(tables.name(unit, name)),
@@ -1757,7 +1410,7 @@ impl<'t, 'u> Populate<'t, 'u> {
                         special: primary.special.is_some(),
                         private: !primary.public && primary.special.is_none(),
                     };
-                    let scope = sig::method_scope(primary);
+                    let scope = primary.scope;
                     // A special method other than `(init)` is reached by the runtime
                     // from anywhere
                     let public = primary.public
@@ -1813,85 +1466,6 @@ impl<'t, 'u> Populate<'t, 'u> {
         }
         members
     }
-
-    /// Diagnose each cycle of supertypes among classes and protocols once, where
-    /// it closes, in declaration order. Returns the supertype references that
-    /// close them, by the declaring class and the supertype interned.
-    fn inheritance_cycles(&mut self) -> Vec<(DeclId, TypeId)> {
-        let mut closing = Vec::new();
-        let tables = self.tables;
-        let count = tables.decl_id_count();
-        let mut edges: Vec<Vec<(DeclId, &Super)>> = vec![Vec::new(); count];
-        for id in tables.decl_ids() {
-            let Some(DeclNode::Class(class)) = tables.decl(id).surface() else {
-                continue;
-            };
-            for super_ref in &class.supers {
-                let target = match tables.linked(super_ref.head.link) {
-                    Some(Referent::Decl(target)) => match tables.decl(*target).kind {
-                        DeclKind::Class | DeclKind::Protocol => Some(*target),
-                        DeclKind::Alias => match tables.alias(*target) {
-                            Some(Head::Decl(found))
-                                if matches!(
-                                    tables.decl(*found).kind,
-                                    DeclKind::Class | DeclKind::Protocol
-                                ) =>
-                            {
-                                Some(*found)
-                            }
-                            _ => None,
-                        },
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                if let Some(target) = target {
-                    edges[id.index()].push((target, super_ref));
-                }
-            }
-        }
-        #[derive(Clone, Copy, PartialEq)]
-        enum Color {
-            White,
-            Gray,
-            Black,
-        }
-        let mut color = vec![Color::White; count];
-        for root in 0..count {
-            if color[root] != Color::White {
-                continue;
-            }
-            // Iterative depth-first search, with each node's next edge
-            let mut stack = vec![(root, 0)];
-            color[root] = Color::Gray;
-            while let Some((node, edge)) = stack.last_mut() {
-                let node = *node;
-                let Some(&(target, super_ref)) = edges[node].get(*edge) else {
-                    color[node] = Color::Black;
-                    stack.pop();
-                    continue;
-                };
-                *edge += 1;
-                match color[target.index()] {
-                    Color::White => {
-                        color[target.index()] = Color::Gray;
-                        stack.push((target.index(), 0));
-                    }
-                    Color::Gray => {
-                        let unit = tables.decl(DeclId::from_index(node)).unit;
-                        self.report(unit, InheritanceCycle(super_ref.head.span));
-                        let ty = super_ref
-                            .interned
-                            .get()
-                            .expect("population interns a supertype naming a class");
-                        closing.push((DeclId::from_index(node), ty));
-                    }
-                    Color::Black => {}
-                }
-            }
-        }
-        closing
-    }
 }
 
 /// The items of a rest parameter or variadic bound of `item`s: `{*T}`, `{**T}` or
@@ -1912,157 +1486,5 @@ fn rest_items(kind: RestKind, item: TypeId, sym: TypeId) -> Vec<SchemaItem> {
         RestKind::Pos => vec![positional],
         RestKind::Key => vec![keyed],
         RestKind::Mixed => vec![positional, keyed],
-    }
-}
-
-/// A generic declaration applied to too few type arguments
-struct MissingTypeArgs {
-    span: Span,
-    names: String,
-}
-
-impl Report for MissingTypeArgs {
-    fn severity(&self) -> Severity {
-        Severity::Error
-    }
-
-    fn message(&self, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "missing type arguments for {}", self.names)
-    }
-
-    fn span(&self) -> Span {
-        self.span
-    }
-}
-
-/// A binder default that reaches itself through an omitted type argument
-struct CyclicDefault {
-    span: Span,
-    name: String,
-}
-
-impl Report for CyclicDefault {
-    fn severity(&self) -> Severity {
-        Severity::Error
-    }
-
-    fn message(&self, w: &mut dyn Write) -> fmt::Result {
-        write!(
-            w,
-            "the default of `{}` refers to itself through an omitted type argument",
-            self.name
-        )
-    }
-
-    fn span(&self) -> Span {
-        self.span
-    }
-}
-
-/// A generic declaration named without the type arguments it needs
-struct BareGeneric {
-    span: Span,
-    name: String,
-}
-
-impl Report for BareGeneric {
-    fn severity(&self) -> Severity {
-        Severity::Error
-    }
-
-    fn message(&self, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "`{}` needs type arguments", self.name)
-    }
-
-    fn span(&self) -> Span {
-        self.span
-    }
-}
-
-/// An item of a tuple form that may admit keyed items: a bare `...` when `open`,
-/// and otherwise an inclusion
-struct KeyedInclusion {
-    span: Span,
-    open: bool,
-}
-
-impl Report for KeyedInclusion {
-    fn severity(&self) -> Severity {
-        Severity::Error
-    }
-
-    fn message(&self, w: &mut dyn Write) -> fmt::Result {
-        match self.open {
-            true => write!(w, "`...` admits keyed items, which a tuple type can't hold"),
-            false => write!(
-                w,
-                "included schema may have keyed items, which a tuple type can't hold"
-            ),
-        }
-    }
-
-    fn span(&self) -> Span {
-        self.span
-    }
-
-    fn notes(&self) -> Vec<(NoteKind, String)> {
-        let note = match self.open {
-            true => "`(*)` is a tuple of any positional items",
-            false => {
-                "a keyed item makes a `Pack`; to include keyed items without one, write `Pack[...{...}]`"
-            }
-        };
-        vec![(NoteKind::Help, note.to_owned())]
-    }
-}
-
-struct InheritanceCycle(Span);
-
-impl Report for InheritanceCycle {
-    fn severity(&self) -> Severity {
-        Severity::Error
-    }
-
-    fn message(&self, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "class inherits from itself")
-    }
-
-    fn span(&self) -> Span {
-        self.0
-    }
-}
-
-struct TooManyBinders(Span);
-
-impl Report for TooManyBinders {
-    fn severity(&self) -> Severity {
-        Severity::Error
-    }
-
-    fn message(&self, w: &mut dyn Write) -> fmt::Result {
-        write!(
-            w,
-            "declaration has more than {MAX_BINDERS} binders, counting those it captures"
-        )
-    }
-
-    fn span(&self) -> Span {
-        self.0
-    }
-}
-
-struct TypeTooDeep(Span);
-
-impl Report for TypeTooDeep {
-    fn severity(&self) -> Severity {
-        Severity::Error
-    }
-
-    fn message(&self, w: &mut dyn Write) -> fmt::Result {
-        write!(w, "type is nested more than {MAX_TYPE_DEPTH} deep")
-    }
-
-    fn span(&self) -> Span {
-        self.0
     }
 }

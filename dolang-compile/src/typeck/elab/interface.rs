@@ -74,10 +74,7 @@ impl Shard<'_> {
                                 // Overload signatures share their implementation's
                                 // visibility
                                 Some(DeclNode::Methods(methods)) => {
-                                    let primary = methods
-                                        .iter()
-                                        .find(|method| !method.overload)
-                                        .unwrap_or(&methods[0]);
+                                    let primary = super::primary_method(methods);
                                     primary.public || primary.special.is_some()
                                 }
                                 _ => true,

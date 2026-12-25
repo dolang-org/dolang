@@ -17,10 +17,9 @@
 use dolang_util::sort::SortDyn;
 
 use super::{
-    Ambient, BadNominee, BinderRef, DeclNode, Designated, Diag, KindOf, MisdeclaredIntrinsic,
-    MissingAnnotation, MissingIntrinsic, PLACEHOLDERS, ParamTy, Ref, Referent, RestSlot, Sig, Slot,
-    Tables, Target, UnitDiag,
-    surface::{BinderKind, Class, Decorator, Member, MemberScope, Method, ParamKind, Signature},
+    Ambient, BinderRef, DeclNode, Designated, Diag, KindOf, PLACEHOLDERS, ParamTy, Referent,
+    RestSlot, Sig, Slot, Tables, Target, UnitDiag,
+    surface::{BinderKind, Class, Decorator, Member, Method, ParamKind, Ref, Signature, SiteId},
 };
 use crate::diag::Span;
 use crate::typeck::settings::Settings;
@@ -46,7 +45,10 @@ pub(crate) fn signatures(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
                             );
                         }
                     }
-                    tables.facts_mut(decl).sigs.insert((decl, sig), completed);
+                    tables
+                        .source_facts_mut(decl)
+                        .sigs
+                        .insert((decl, sig), completed);
                     missing_params(tables, decl, sig, diags);
                 }
             }
@@ -72,7 +74,7 @@ pub(crate) fn signatures(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
                         }
                     }
                 }
-                tables.facts_mut(decl).fields.extend(fields);
+                tables.source_facts_mut(decl).fields.extend(fields);
             }
             // Its omitted channels are implicit binders, as a def's are
             Some(DeclNode::Quantifier(_) | DeclNode::Closure(_)) => {
@@ -113,14 +115,30 @@ pub(crate) fn signatures(tables: &mut Tables<'_>, diags: &mut Vec<UnitDiag>) {
     }
 }
 
-/// The signature of a def, method or `do` block
-pub(crate) fn function<'t>(tables: &'t Tables<'_>, decl: DeclId, sig: usize) -> &'t Signature {
-    match tables.surface(decl) {
-        DeclNode::Defs(defs) => &defs[sig].sig,
-        DeclNode::Methods(methods) => &methods[sig].sig,
-        DeclNode::Closure(closure) => &closure.sig,
-        _ => unreachable!("only a def, method or block has a signature"),
+/// Begin expanding an `Ambient::Of(owner, sig)` channel `index` into the
+/// written site for that channel, guarding against recursive channel cycles.
+///
+/// Returns `Ok(None)` when the signature has no written channel at `index`,
+/// `Ok(Some(site))` when the caller should visit `site` and then pop
+/// `expanding`, and `Err(site)` when `(owner, sig, index)` is already on
+/// `expanding`.
+pub(super) fn enter_ambient(
+    tables: &Tables<'_>,
+    expanding: &mut Vec<(DeclId, usize, usize)>,
+    owner: DeclId,
+    sig: usize,
+    index: usize,
+) -> Result<Option<SiteId>, SiteId> {
+    let func = tables.surface(owner).signature(sig);
+    let Some(implicit) = [func.input, func.output][index] else {
+        return Ok(None);
+    };
+    let key = (owner, sig, index);
+    if expanding.contains(&key) {
+        return Err(implicit);
     }
+    expanding.push(key);
+    Ok(Some(implicit))
 }
 
 /// The ambient channels of a def, method or `do` block signature, as a function
@@ -135,8 +153,8 @@ pub(crate) fn function<'t>(tables: &'t Tables<'_>, decl: DeclId, sig: usize) -> 
 pub(crate) fn channels(tables: &Tables<'_>, decl: DeclId, sig: usize) -> [Ambient; 2] {
     let written = match tables.surface(decl) {
         DeclNode::Quantifier(quantifier) => quantifier.written,
-        _ => {
-            let func = function(tables, decl, sig);
+        node => {
+            let func = node.signature(sig);
             [func.input.is_some(), func.output.is_some()]
         }
     };
@@ -187,9 +205,9 @@ fn settings<'t>(tables: &'t Tables<'_>, decl: DeclId) -> &'t Settings {
 }
 
 fn complete(tables: &Tables<'_>, decl: DeclId, sig: usize) -> Sig {
-    let func = function(tables, decl, sig);
+    let func = tables.surface(decl).signature(sig);
     let receiver = match tables.surface(decl) {
-        DeclNode::Methods(methods) => match method_scope(&methods[sig]) {
+        DeclNode::Methods(methods) => match methods[sig].scope {
             Scope::Static => None,
             scope => Some(scope),
         },
@@ -225,13 +243,10 @@ fn missing_params(tables: &Tables<'_>, decl: DeclId, sig: usize, diags: &mut Vec
     let unit = tables.decl(decl).unit;
     let (name, receiver) = match tables.surface(decl) {
         DeclNode::Defs(defs) => (defs[sig].name, false),
-        DeclNode::Methods(methods) => (
-            methods[sig].name,
-            method_scope(&methods[sig]) != Scope::Static,
-        ),
+        DeclNode::Methods(methods) => (methods[sig].name, methods[sig].scope != Scope::Static),
         _ => unreachable!("only a def or method has a signature"),
     };
-    let func = function(tables, decl, sig);
+    let func = tables.surface(decl).signature(sig);
     for (index, param) in func.params.iter().enumerate() {
         if param.annot.is_some() || (receiver && index == 0) {
             continue;
@@ -316,15 +331,6 @@ pub(crate) fn params(
             }),
         })
         .collect()
-}
-
-/// The scope of a method
-pub(crate) fn method_scope(method: &Method) -> Scope {
-    match method.scope {
-        MemberScope::Instance => Scope::Instance,
-        MemberScope::Class => Scope::Class,
-        MemberScope::Static => Scope::Static,
-    }
 }
 
 /// What a method's decorators make of it
@@ -699,4 +705,120 @@ pub(crate) fn positional(tables: &Tables<'_>, decl: DeclId) -> Vec<usize> {
         .filter(|(_, binder)| matches!(binder.kind, BinderKind::Pos))
         .map(|(slot, _)| slot)
         .collect()
+}
+
+use super::declared_here;
+use crate::{
+    diag::Severity,
+    typeck::report::{Annotation, Report},
+};
+use std::fmt::{self, Write};
+
+/// A declaration of `std` with a designated name but the wrong kind of declaration
+struct MisdeclaredIntrinsic {
+    span: Span,
+    expected: &'static str,
+}
+
+impl Report for MisdeclaredIntrinsic {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "the checker requires this to be {}", self.expected)
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A designated declaration the checker requires that `std` doesn't declare. Each
+/// check that needs it is left undecided, without its own report.
+struct MissingIntrinsic {
+    span: Span,
+    name: &'static str,
+}
+
+impl Report for MissingIntrinsic {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(
+            w,
+            "`std` doesn't declare `{}`, which the checker requires",
+            self.name
+        )
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// An annotation a strict unit omits
+#[derive(Clone)]
+struct MissingAnnotation {
+    span: Span,
+    what: &'static str,
+}
+
+impl Report for MissingAnnotation {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        write!(w, "a strict unit must annotate this {}", self.what)
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+}
+
+/// A pipe placeholder's nominee that can't stand for it
+#[derive(Clone)]
+struct BadNominee {
+    span: Span,
+    /// The nominee, qualified by its module
+    nominee: String,
+    placeholder: &'static str,
+    /// Where the nominee was declared, when in the same unit
+    declared: Option<Span>,
+    /// The nominee is not a class or protocol, rather than a class that can't take
+    /// the placeholder's type arguments
+    not_class: bool,
+}
+
+impl Report for BadNominee {
+    fn severity(&self) -> Severity {
+        Severity::Error
+    }
+
+    fn message(&self, w: &mut dyn Write) -> fmt::Result {
+        match self.not_class {
+            true => write!(
+                w,
+                "`{}` must be a class to stand for `{}`",
+                self.nominee, self.placeholder
+            ),
+            false => write!(
+                w,
+                "`{}` can't take the type arguments of `{}`",
+                self.nominee, self.placeholder
+            ),
+        }
+    }
+
+    fn span(&self) -> Span {
+        self.span
+    }
+
+    fn annotations(&self) -> Vec<Annotation> {
+        declared_here(self.declared)
+    }
 }
