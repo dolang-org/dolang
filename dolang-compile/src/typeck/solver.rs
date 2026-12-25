@@ -165,8 +165,18 @@ impl<'db> Solver<'db> {
         Self::with_depth(db, gas, DEPTH)
     }
 
+    /// [`Self::new`], skipping explanations for rejected alternatives whose
+    /// rejections won't be read
+    pub(crate) fn quiet(db: &'db Database, gas: &'db Gas) -> Self {
+        Self::build(db, gas, DEPTH, false)
+    }
+
     /// [`Self::new`], with traversals recursing at most `depth` deep
     pub(crate) fn with_depth(db: &'db Database, gas: &'db Gas, depth: usize) -> Self {
+        Self::build(db, gas, depth, true)
+    }
+
+    fn build(db: &'db Database, gas: &'db Gas, depth: usize, explain_rejections: bool) -> Self {
         assert!(db.is_sealed(), "solver requires a sealed database");
         Self {
             db,
@@ -175,7 +185,7 @@ impl<'db> Solver<'db> {
             memos: Memos::default(),
             caches: AssumptionCaches::default(),
             scratch: Scratch::default(),
-            ctx: Context::root(depth),
+            ctx: Context::root(depth, explain_rejections),
             parent: None,
             child: Cell::new(false),
         }
@@ -282,11 +292,6 @@ impl<'db> Solver<'db> {
         self.assume(decl);
         self.ctx.groups.insert(decl, rigids.into());
         self.caches.rigid_bounds.get_mut().clear();
-    }
-
-    /// Skip explaining rejected alternatives whose rejections won't be read
-    pub(crate) fn quiet(&mut self) {
-        self.ctx.explain_rejections = false;
     }
 
     /// Check the assumed declarations as a unit with `settings` would. Without

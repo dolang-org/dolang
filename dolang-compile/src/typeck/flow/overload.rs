@@ -119,7 +119,7 @@ impl Flow<'_, '_> {
             unreachable!("only a def's run varies")
         };
         self.declared[func.index()] = self.tables.declared_signature(db, decl, sig);
-        if super::extend_scope(&mut self.scope, self.db, self.tables, (decl, sig)) {
+        if super::extend_scope(&mut self.solvers.scope, self.db, self.tables, (decl, sig)) {
             self.candidates.get_mut().clear();
         }
         self.variant = Some(Variant {

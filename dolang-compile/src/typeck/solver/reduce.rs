@@ -43,7 +43,7 @@
 
 use std::ops::ControlFlow::{self, Break, Continue};
 
-use super::alternatives::UnionRefutation;
+use super::alternatives::{MemberVerdict, UnionRefutation, UnionVerdict};
 use super::*;
 use crate::typeck::types::Projected;
 
@@ -927,45 +927,27 @@ impl Solver<'_> {
         view: TypeView,
         members: &[UnionMember],
     ) -> Result<(), Issue> {
-        let mut state = UnionRefutation::new(self, self.closed(actual))?;
-        let mut cycle = false;
-        for member in members.iter() {
-            let UnionMember::Type(ty) = *member else {
-                state.observe_projection(self, member);
-                continue;
-            };
-            let Ok(expected) = self.reify(view.child(ty)) else {
-                state.mark_open();
-                continue;
-            };
-            if state.observe_type_before_probe(self, self.closed(expected)) {
-                continue;
-            }
-            let (status, recursive) = self.probe_cycle(actual, expected, Some(obligation))?;
-            cycle |= recursive;
-            match status {
-                Status::Proven => return Ok(()),
-                Status::Contradicted => state.observe_rejected_type(self, self.closed(expected))?,
-                Status::Unresolved => state.mark_open(),
-            }
-        }
-        if !state.is_outside() && !cycle {
-            // `Type[C]` holds `C`'s own object, `Meta[C]`, so it's outside where
-            // that is
-            if let Some(witness) = self.own_object(actual)
-                && let Err(Issue::Contradiction(_)) =
-                    self.closed_member(obligation, witness, view, members)
-            {
-                return Err(Issue::Contradiction(Contradiction::Outside));
+        let verdict =
+            UnionRefutation::check(self, obligation, self.closed(actual), view, members, |member| {
+                let Ok(expected) = self.reify(member) else {
+                    return Ok(MemberVerdict::Open);
+                };
+                let (status, recursive) = self.probe_cycle(actual, expected, Some(obligation))?;
+                Ok(match (status, recursive) {
+                    (Status::Proven, _) => MemberVerdict::Proven,
+                    (Status::Contradicted, _) => MemberVerdict::Rejected,
+                    (Status::Unresolved, true) => MemberVerdict::Cycle,
+                    (Status::Unresolved, false) => MemberVerdict::Open,
+                })
+            })?;
+        match verdict {
+            UnionVerdict::Proven => Ok(()),
+            UnionVerdict::Outside => Err(Issue::Contradiction(Contradiction::Outside)),
+            UnionVerdict::Cycle => Err(Residual::Cycle.into()),
+            UnionVerdict::Open => {
+                Err(Residual::Unsupported("a type that may be inside a union member").into())
             }
         }
-        Err(match (state.is_outside(), cycle) {
-            (true, _) => Issue::Contradiction(Contradiction::Outside),
-            (false, true) => Residual::Cycle.into(),
-            (false, false) => {
-                Residual::Unsupported("a type that may be inside a union member").into()
-            }
-        })
     }
 
     /// The object of the class a closed `Type[C[A]]` is of, `Meta[C[A]]`, one of

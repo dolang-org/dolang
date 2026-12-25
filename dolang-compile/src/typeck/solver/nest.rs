@@ -455,7 +455,7 @@ pub(super) struct Context<'db> {
 }
 
 impl<'db> Context<'db> {
-    pub(super) fn root(depth: usize) -> Self {
+    pub(super) fn root(depth: usize, explain_rejections: bool) -> Self {
         Self {
             verdicts: None,
             depth,
@@ -463,7 +463,7 @@ impl<'db> Context<'db> {
             groups: FxHashMap::default(),
             settings: &STRICT,
             lenient: false,
-            explain_rejections: true,
+            explain_rejections,
             closed: false,
             inherits: true,
             tracks: false,
