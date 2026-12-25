@@ -24,10 +24,14 @@
 //! diagnostics are published at once.
 //!
 //! Every change to a workspace's table, from a handler or a file on disk,
-//! puts its check off by [`CHECK_DELAY`]; the worker waits on its channel
-//! with `recv_timeout` until the earliest check is due. A check covers the
-//! members whose checks aren't valid, not the open ones; opening a document
-//! only decides whether its check is published. Each member gets the
+//! puts its check off by [`CHECK_DELAY`] (overridable via
+//! `initializationOptions.checkDelayMs`); the worker waits on its channel
+//! with `recv_timeout` until the earliest check is due. When the delay is
+//! `0`, compiling a document checks its workspace before emitting
+//! `Event::Projected`, merging the checker's diagnostics and analysis into
+//! that event instead of emitting a deferred `Event::Checked` for it. A check
+//! covers the members whose checks aren't valid, not the open ones; opening a
+//! document only decides whether its check is published. Each member gets the
 //! checker's diagnostics located in it and the run's analysis. An open one
 //! republishes its compile diagnostics merged with the checker's.
 //!
@@ -722,6 +726,8 @@ enum Request {
     Compile(Job),
     /// A workspace whose table changed, to check once it settles
     Due(Arc<Workspace>),
+    /// Overrides the worker's type-check debounce delay
+    SetCheckDelay(Duration),
     References(Refs),
     Symbols(Symbols),
 }
@@ -761,12 +767,16 @@ const REFERENCES_BATCH: usize = 64;
 /// The most checks a search for references makes, which ends one that the
 /// table keeps changing under
 const REFERENCES_ROUNDS: usize = 256;
+/// The most retries a synchronous check makes when files keep changing on disk
+const SYNC_CHECK_ROUNDS: usize = 8;
 
 enum Event {
     Projected {
         uri: Uri,
         document: Box<Document>,
         diagnostics: Vec<Diagnostic>,
+        /// Whether a synchronous check just settled this projection's member
+        checked: bool,
         done: oneshot::Sender<Arc<Document>>,
     },
     /// A check of a revision
@@ -840,9 +850,15 @@ impl Worker {
                 .map(|i| match &batch[i] {
                     Request::Compile(job) => batch[i + 1..].iter().any(|later| match later {
                         Request::Compile(later) => later.uri == job.uri,
-                        Request::Due(_) | Request::References(_) | Request::Symbols(_) => false,
+                        Request::Due(_)
+                        | Request::SetCheckDelay(_)
+                        | Request::References(_)
+                        | Request::Symbols(_) => false,
                     }),
-                    Request::Due(_) | Request::References(_) | Request::Symbols(_) => false,
+                    Request::Due(_)
+                    | Request::SetCheckDelay(_)
+                    | Request::References(_)
+                    | Request::Symbols(_) => false,
                 })
                 .collect();
             for (request, superseded) in batch.into_iter().zip(superseded) {
@@ -850,10 +866,19 @@ impl Worker {
                     Request::Compile(job) if superseded => self.due(&job.workspace),
                     Request::Compile(job) => self.compile(job),
                     Request::Due(workspace) => self.due(&workspace),
+                    Request::SetCheckDelay(delay) => self.check_delay = Some(delay),
                     Request::References(refs) => self.references(refs),
                     Request::Symbols(symbols) => self.symbols(symbols),
                 }
             }
+        }
+    }
+
+    /// Marks `workspace`'s module path for reindexing.
+    fn mark_indexing(&mut self, workspace: &Arc<Workspace>) {
+        workspace.reindex();
+        if !(self.indexing.iter()).any(|indexing| indexing.as_ptr() == Arc::as_ptr(workspace)) {
+            self.indexing.push(Arc::downgrade(workspace));
         }
     }
 
@@ -864,11 +889,10 @@ impl Worker {
         let Some(delay) = self.check_delay else {
             return;
         };
-        workspace.reindex();
-        if !(self.indexing.iter()).any(|indexing| indexing.as_ptr() == Arc::as_ptr(workspace)) {
-            self.indexing.push(Arc::downgrade(workspace));
-        }
-        let deadline = Instant::now() + delay;
+        self.mark_indexing(workspace);
+        let Some(deadline) = Instant::now().checked_add(delay) else {
+            return;
+        };
         let pending = self
             .pending
             .iter_mut()
@@ -887,7 +911,12 @@ impl Worker {
             encoding,
             done,
         } = job;
-        self.due(&workspace);
+        let sync_check = self.check_delay == Some(Duration::ZERO);
+        if sync_check {
+            self.mark_indexing(&workspace);
+        } else {
+            self.due(&workspace);
+        }
         if !workspace.current(&member) {
             return;
         }
@@ -898,7 +927,15 @@ impl Worker {
         // The panic hook has logged the panic itself
         let Ok(mut document) = projected else {
             log::error!("failed to compile {}", uri.as_str());
+            if sync_check {
+                self.due(&workspace);
+            }
             return;
+        };
+        let checked = if sync_check {
+            self.check_now(&workspace, Some(&member))
+        } else {
+            false
         };
         // The same text keeps its check until the workspace's is done
         let diagnostics = match member.checked() {
@@ -913,8 +950,36 @@ impl Worker {
             uri,
             document: Box::new(document),
             diagnostics,
+            checked,
             done,
         });
+    }
+
+    /// Checks a workspace immediately, skipping `Event::Checked` for `skip`
+    /// (whose caller merges its check into `Event::Projected`), and returning
+    /// whether `skip` was settled with an analysis.
+    fn check_now(&mut self, workspace: &Arc<Workspace>, skip: Option<&Arc<Member>>) -> bool {
+        self.pending
+            .retain(|(pending, _)| pending.as_ptr() != Arc::as_ptr(workspace));
+        let start = Instant::now();
+        for _ in 0..SYNC_CHECK_ROUNDS {
+            let round = panic::catch_unwind(AssertUnwindSafe(|| workspace.prepare()));
+            match round {
+                Ok(Round::Checks(checks)) => {
+                    let settled = self.run_checks(workspace, checks, skip);
+                    log::debug!("checked a workspace in {:?}", start.elapsed());
+                    return settled;
+                }
+                Ok(Round::Changed) => continue,
+                Err(_) => {
+                    log::error!("failed to prepare a check");
+                    return false;
+                }
+            }
+        }
+        // The table kept changing on disk; retry on the worker loop
+        self.due(workspace);
+        false
     }
 
     /// Checks a workspace whose table has settled.
@@ -930,15 +995,21 @@ impl Worker {
                 return;
             }
         };
-        self.run_checks(workspace, checks);
+        self.run_checks(workspace, checks, None);
         log::debug!("checked a workspace in {:?}", start.elapsed());
     }
 
     /// Makes `checks` of a workspace, storing what each made of its members
-    /// and publishing it for those the client has open.
-    fn run_checks(&mut self, workspace: &Workspace, checks: Vec<Check>) {
+    /// and publishing it for those the client has open. Skips `Event::Checked`
+    /// for `skip` and returns whether `skip` was settled with an analysis.
+    fn run_checks(
+        &mut self,
+        workspace: &Workspace,
+        checks: Vec<Check>,
+        skip: Option<&Arc<Member>>,
+    ) -> bool {
         if checks.is_empty() {
-            return;
+            return false;
         }
         let encodings: HashMap<Uri, PositionEncodingKind> = {
             let documents = self.documents.lock().expect("documents lock poisoned");
@@ -948,6 +1019,7 @@ impl Worker {
                 .map(|(uri, handle)| (uri.clone(), handle.encoding.clone()))
                 .collect()
         };
+        let mut skipped_analyzed = false;
         for check in checks {
             let checked = panic::catch_unwind(AssertUnwindSafe(|| {
                 check_units(workspace, &check, &encodings)
@@ -963,6 +1035,10 @@ impl Worker {
                     && let Some(checked) = member.checked()
                     && checked.analyzed.is_some()
                 {
+                    if skip.is_some_and(|skip| Arc::ptr_eq(&member, skip)) {
+                        skipped_analyzed = true;
+                        continue;
+                    }
                     let uri = uri.clone();
                     _ = self.events.send(Event::Checked {
                         uri,
@@ -972,6 +1048,7 @@ impl Worker {
                 }
             }
         }
+        skipped_analyzed
     }
 
     /// Takes a step of indexing the first workspace still to index.
@@ -1024,7 +1101,9 @@ impl Worker {
                     importers = workspace.importers(&name.module);
                 }
                 Round::Checks(checks) if checks.is_empty() => break,
-                Round::Checks(checks) => self.run_checks(workspace, checks),
+                Round::Checks(checks) => {
+                    self.run_checks(workspace, checks, None);
+                }
             }
         }
         let mut found = Found::default();
@@ -1341,12 +1420,14 @@ async fn publish(
                 uri,
                 document,
                 diagnostics,
+                checked,
                 done,
             } => {
                 let document = Arc::<Document>::from(document);
                 let version = document.member.as_ref().and_then(|member| member.version());
                 if lock().project(&uri, &document) {
                     client.publish_diagnostics(uri, diagnostics, version).await;
+                    checked_any |= checked;
                 }
                 _ = done.send(document);
             }
@@ -2099,6 +2180,22 @@ fn project(
     }
 }
 
+/// Reads `initializationOptions.checkDelayMs`, returning `None` when unset or
+/// invalid so the backend keeps its existing delay.
+fn parse_check_delay(options: Option<&serde_json::Value>) -> Option<Duration> {
+    let value = options?.get("checkDelayMs")?;
+    if value.is_null() {
+        return None;
+    }
+    match value.as_u64() {
+        Some(ms) => Some(Duration::from_millis(ms)),
+        None => {
+            log::warn!("ignoring invalid initializationOptions.checkDelayMs: {value}");
+            None
+        }
+    }
+}
+
 impl LanguageServer for Backend {
     async fn initialize(&self, params: InitializeParams) -> Result<InitializeResult> {
         let position_encoding = Self::choose_position_encoding(&params);
@@ -2146,6 +2243,9 @@ impl LanguageServer for Backend {
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
             self.source_documents.store(sources, Ordering::Relaxed);
+            if let Some(delay) = parse_check_delay(params.initialization_options.as_ref()) {
+                self.send(Request::SetCheckDelay(delay));
+            }
         }
         *self
             .position_encoding
@@ -2784,6 +2884,8 @@ mod tests {
         refreshes_hints: bool,
         /// Whether the client shows sources that are no files
         shows_sources: bool,
+        /// Optional `checkDelayMs` initialization option to send
+        check_delay_ms: Option<Value>,
     }
 
     impl Harness {
@@ -2812,6 +2914,7 @@ mod tests {
                 next_id: 1,
                 refreshes_hints: false,
                 shows_sources: false,
+                check_delay_ms: None,
             }
         }
 
@@ -2951,6 +3054,15 @@ mod tests {
                     name: folder.display().to_string(),
                 })
                 .collect::<Vec<_>>();
+            let mut init_options = serde_json::Map::new();
+            if self.shows_sources {
+                init_options.insert("sourceDocuments".to_owned(), json!(true));
+            }
+            if let Some(delay) = &self.check_delay_ms {
+                init_options.insert("checkDelayMs".to_owned(), delay.clone());
+            }
+            let initialization_options =
+                (!init_options.is_empty()).then_some(Value::Object(init_options));
             let result = self
                 .send_request::<request::Initialize>(InitializeParams {
                     capabilities: ClientCapabilities {
@@ -2967,8 +3079,7 @@ mod tests {
                         ..Default::default()
                     },
                     workspace_folders: (!folders.is_empty()).then_some(folders),
-                    initialization_options: (self.shows_sources)
-                        .then(|| json!({ "sourceDocuments": true })),
+                    initialization_options,
                     ..Default::default()
                 })
                 .await;
@@ -6023,5 +6134,193 @@ pub def f x @ Int -> Int
             )
             .await;
         assert_eq!(script.diagnostics, []);
+    }
+
+    #[test]
+    fn parse_check_delay_handles_valid_and_invalid_values() {
+        assert_eq!(parse_check_delay(None), None);
+        assert_eq!(parse_check_delay(Some(&json!({}))), None);
+        assert_eq!(
+            parse_check_delay(Some(&json!({ "checkDelayMs": null }))),
+            None
+        );
+        assert_eq!(
+            parse_check_delay(Some(&json!({ "checkDelayMs": 0 }))),
+            Some(Duration::ZERO)
+        );
+        assert_eq!(
+            parse_check_delay(Some(&json!({ "checkDelayMs": 25 }))),
+            Some(Duration::from_millis(25))
+        );
+        assert_eq!(
+            parse_check_delay(Some(&json!({ "checkDelayMs": -1 }))),
+            None
+        );
+        assert_eq!(
+            parse_check_delay(Some(&json!({ "checkDelayMs": 1.5 }))),
+            None
+        );
+        assert_eq!(
+            parse_check_delay(Some(&json!({ "checkDelayMs": "0" }))),
+            None
+        );
+        assert_eq!(
+            parse_check_delay(Some(&json!({ "checkDelayMs": true }))),
+            None
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn check_delay_ms_overrides_default_delay() {
+        let mut harness = Harness::checking(Duration::from_secs(60));
+        harness.check_delay_ms = Some(json!(10));
+        harness.initialize(vec![PositionEncodingKind::UTF16]).await;
+        let uri: Uri = "file:///override-delay.dol".parse().unwrap();
+        let compiled = harness
+            .open(uri, "import not_bundled\nnot_bundled.f 1\n", 1)
+            .await;
+        assert_eq!(compiled.diagnostics, []);
+        let checked = harness.next_publish().await;
+        let messages: Vec<_> = checked
+            .diagnostics
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(messages, ["module `not_bundled` not found"]);
+        harness.quiet().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn check_delay_zero_publishes_merged_diagnostics_once() {
+        let mut harness = Harness::checking(Duration::from_secs(60));
+        harness.check_delay_ms = Some(json!(0));
+        harness.initialize(vec![PositionEncodingKind::UTF16]).await;
+        let uri: Uri = "file:///sync-check.dol".parse().unwrap();
+        let text = "let unused = 1\nimport not_bundled\nnot_bundled.f 1\n";
+
+        let opened = harness.open(uri.clone(), text, 1).await;
+        let messages: Vec<_> = opened
+            .diagnostics
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(
+            messages,
+            ["unused variable", "module `not_bundled` not found"]
+        );
+        harness.quiet().await;
+
+        let changed = "import still_missing\nstill_missing.f 1\n";
+        harness.change(uri.clone(), changed, 2).await;
+        let updated = harness.next_publish().await;
+        assert_eq!(updated.version, Some(2));
+        let messages: Vec<_> = updated
+            .diagnostics
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(messages, ["module `still_missing` not found"]);
+        harness.quiet().await;
+
+        let request = Request::build(notification::DidSaveTextDocument::METHOD)
+            .params(json!(DidSaveTextDocumentParams {
+                text: Some(changed.to_owned()),
+                text_document: TextDocumentIdentifier { uri },
+            }))
+            .finish();
+        let service = &mut harness.service;
+        let socket = &mut harness.socket;
+        let save = async move { service.ready().await.unwrap().call(request).await.unwrap() };
+        let observe = async move {
+            let published = socket.next().await.unwrap();
+            let params: PublishDiagnosticsParams =
+                serde_json::from_value(published.params().cloned().unwrap()).unwrap();
+            let refresh = socket.next().await.unwrap();
+            assert_eq!(refresh.method(), request::SemanticTokensRefresh::METHOD);
+            let (_, id, _) = refresh.into_parts();
+            socket
+                .send(Response::from_ok(id.unwrap(), Value::Null))
+                .await
+                .unwrap();
+            params
+        };
+        let (save, saved) = tokio::join!(save, observe);
+        assert_eq!(save, None);
+        let messages: Vec<_> = saved
+            .diagnostics
+            .iter()
+            .map(|d| d.message.as_str())
+            .collect();
+        assert_eq!(messages, ["module `still_missing` not found"]);
+        harness.quiet().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn check_delay_zero_publishes_checked_for_importers() {
+        // The modules import `std`, which only `dodo lsp-test` bundles
+        if typelib_index::lookup("std").is_none() {
+            return;
+        }
+        let tree = Directory::repo();
+        let a_source = "pub def f x @ Int -> Int\n  x\n";
+        let b_source = "import a\na.f 1\n";
+        tree.write("lib/a.dol", a_source);
+        tree.write("main.dol", b_source);
+        let mut harness = Harness::checking(Duration::from_secs(60));
+        harness.check_delay_ms = Some(json!(0));
+        harness
+            .initialize_in(vec![PositionEncodingKind::UTF16], &[&tree.0])
+            .await;
+
+        let a_uri = Uri::from_file_path(tree.0.join("lib/a.dol")).unwrap();
+        let b_uri = Uri::from_file_path(tree.0.join("main.dol")).unwrap();
+        assert_eq!(
+            harness.open(a_uri.clone(), a_source, 1).await.diagnostics,
+            []
+        );
+        assert_eq!(
+            harness.open(b_uri.clone(), b_source, 1).await.diagnostics,
+            []
+        );
+        harness.quiet().await;
+
+        harness
+            .change(a_uri.clone(), "pub def f x @ Str -> Str\n  x\n", 2)
+            .await;
+        let first = harness.next_publish().await;
+        let second = harness.next_publish().await;
+        let by_uri: HashMap<Uri, PublishDiagnosticsParams> =
+            [(first.uri.clone(), first), (second.uri.clone(), second)]
+                .into_iter()
+                .collect();
+        assert_eq!(by_uri[&a_uri].diagnostics, []);
+        assert_eq!(by_uri[&b_uri].diagnostics.len(), 1);
+        harness.quiet().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn check_delay_zero_refreshes_inlay_hints() {
+        // The checker knows `Int` only with the bundled std typelib
+        if typelib_index::lookup("std").is_none() {
+            return;
+        }
+        let mut harness = Harness::checking(Duration::from_secs(60));
+        harness.refreshes_hints = true;
+        harness.check_delay_ms = Some(json!(0));
+        harness.initialize(vec![PositionEncodingKind::UTF16]).await;
+        let uri: Uri = "file:///sync-inlay-hints.dol".parse().unwrap();
+        let text = "let s = 1\nlet n = (s + 1)\necho $n\n";
+        let opened = harness.open(uri.clone(), text, 1).await;
+        assert_eq!(opened.diagnostics, []);
+        let refresh = harness.next_client_request().await;
+        assert_eq!(refresh.method(), request::InlayHintRefreshRequest::METHOD);
+        let (_, id, _) = refresh.into_parts();
+        harness
+            .socket
+            .send(Response::from_ok(id.unwrap(), Value::Null))
+            .await
+            .unwrap();
+        assert!(!inlay_hints(&mut harness, uri).await.is_empty());
+        harness.quiet().await;
     }
 }
