@@ -76,6 +76,7 @@ fn function(db: &mut Database, types: &[TypeId], result: TypeId) -> TypeId {
             result,
             input: None,
             output: None,
+            diverges: false,
         }),
     )
 }
@@ -1020,6 +1021,7 @@ fn unknown_schema_is_a_distinct_schema() {
         result,
         input: None,
         output: None,
+        diverges: false,
     });
     intern(&mut db, func);
     assert_panics(|| {
@@ -1339,18 +1341,21 @@ fn local_kind_checks_reject_invalid_shapes() {
             result: top,
             input: None,
             output: None,
+            diverges: false,
         }),
         Type::Function(Function {
             params: empty,
             result: empty,
             input: None,
             output: None,
+            diverges: false,
         }),
         Type::Function(Function {
             params: empty,
             result: top,
             input: Some(empty),
             output: None,
+            diverges: false,
         }),
         Type::Schema(
             vec![SchemaItem {
@@ -1442,6 +1447,7 @@ fn shifting_respects_groups_slots_and_cutoffs() {
             result: outer,
             input: Some(outer),
             output: Some(local),
+            diverges: false,
         }),
     );
     let b = Binder {
@@ -1553,6 +1559,7 @@ fn all_structural_edges_are_walked_and_rebuilt() {
             result: leaves[6],
             input: Some(leaves[7]),
             output: Some(leaves[8]),
+            diverges: false,
         }),
     );
     let rest_bound = intern(
@@ -1693,6 +1700,7 @@ fn forward_schema_kinds_are_checked_when_sealing() {
         result: db.top(),
         input: None,
         output: None,
+        diverges: false,
     }));
     let empty = db.intern(Type::Schema(alias::Box::default()));
     db.populate(id, definition(source, empty));
@@ -2498,6 +2506,7 @@ fn restrictions_lower_and_imply_key_bounds() {
             result: int,
             input: None,
             output: None,
+            diverges: false,
         }),
     );
     let f = quantify(&mut db, vec![binder(Kind::Type)], body);
@@ -2589,6 +2598,7 @@ fn repeats_reduce_by_exact_count_and_keep_their_count_binder_exact() {
             result: item,
             input: None,
             output: None,
+            diverges: false,
         }),
     );
     let f = quantify(&mut db, vec![binder(Kind::Type)], body);
@@ -2753,6 +2763,7 @@ fn copies_remap_symbols_and_declarations() {
             result,
             input: None,
             output: None,
+            diverges: false,
         }),
     );
     let rigid = intern(
@@ -3075,6 +3086,7 @@ fn shorthands_render_by_the_keys_of_their_delimiter() {
                     result: top,
                     input: None,
                     output: None,
+                    diverges: false,
                 }),
             );
             (params, func, schema, function)
@@ -3171,6 +3183,7 @@ fn erased_arguments_are_written_as_their_bounds_where_they_vary() {
             result: nil,
             input: Some(read),
             output: Some(read),
+            diverges: false,
         }),
     );
     let channels_write = intern(
@@ -3180,6 +3193,7 @@ fn erased_arguments_are_written_as_their_bounds_where_they_vary() {
             result: nil,
             input: Some(write),
             output: Some(write),
+            diverges: false,
         }),
     );
     let nested_channels = function(&mut db, &[channels_read], nil);
@@ -3266,6 +3280,7 @@ fn decay_locked_memoizes_deep_shared_covariant_dag() {
             result: one,
             input: None,
             output: None,
+            diverges: false,
         }),
     );
     let mut expected_leaf = intern(
@@ -3275,6 +3290,7 @@ fn decay_locked_memoizes_deep_shared_covariant_dag() {
             result: one,
             input: None,
             output: None,
+            diverges: false,
         }),
     );
     for _ in 0..40 {
@@ -3301,6 +3317,7 @@ fn without_channels_memoizes_shared_dag_and_preserves_identity() {
             result: top,
             input: Some(explicit),
             output: None,
+            diverges: false,
         }),
     );
     let mut stripped = intern(
@@ -3310,6 +3327,7 @@ fn without_channels_memoizes_shared_dag_and_preserves_identity() {
             result: top,
             input: Some(input),
             output: None,
+            diverges: false,
         }),
     );
     let mut expected = intern(
@@ -3319,6 +3337,7 @@ fn without_channels_memoizes_shared_dag_and_preserves_identity() {
             result: top,
             input: None,
             output: None,
+            diverges: false,
         }),
     );
     let (pair_id, pair_ty, pair_source) = declare(&mut db, DeclKind::Class, "Pair");

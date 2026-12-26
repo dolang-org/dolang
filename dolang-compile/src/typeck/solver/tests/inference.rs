@@ -459,12 +459,14 @@ fn assignments_wake_nested_applications_functions_and_channels() {
         result: open_array,
         input: Some(r),
         output: Some(open_array),
+        diverges: false,
     }));
     let closed = db.intern(Type::Function(Function {
         params: schema(&db, &[closed_array]),
         result: closed_array,
         input: Some(one),
         output: Some(closed_array),
+        diverges: false,
     }));
     db.seal();
     let gas = Gas::default();

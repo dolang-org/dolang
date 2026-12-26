@@ -594,6 +594,7 @@ impl Flow<'_, '_> {
             result: if set { self.nil() } else { item },
             input: None,
             output: None,
+            diverges: false,
         }));
         self.db.intern(Type::Quantified {
             binders: vec![Binder {

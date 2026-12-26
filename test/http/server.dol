@@ -1,6 +1,6 @@
 import compress fs fs.windows http io sys time
-  http.server: {dispatch, files, listen}
-  net: {Ip4Addr, SockAddr}
+  http.server: {dispatch, files, listen, serve}
+  net: {., Ip4Addr, SockAddr}
   std: {StateError, ValueError}
   test: {assert, assert_catch, assert_eq, assert_ne, assert_throws, test}
 
@@ -727,3 +727,169 @@ def interrupted_drain_leaves_server_running()
     assert_eq (fetch listener.url) ok
   assert_eq $events ["interrupted"]
   assert_eq $errors []
+
+#[test]
+def dispatch_multiple_listeners()
+  listen do |l1|
+    listen do |l2|
+      strand.scope do |s|
+        let server = s.spawn do
+          dispatch $l1 $l2 do |req|
+            req.respond "seen $(req.path)"
+        assert_eq (fetch "$(l1.url)one") "seen /one"
+        assert_eq (fetch "$(l2.url)two") "seen /two"
+        # Closing one listener leaves the other serving.
+        l1.close()
+        assert_eq (fetch "$(l2.url)still") "seen /still"
+        # Closing the last listener ends dispatch cleanly.
+        l2.close()
+        server.join()
+
+#[test]
+def dispatch_spread_listeners()
+  listen do |l1|
+    listen do |l2|
+      let listeners = [l1, l2]
+      strand.scope do |s|
+        let server = s.spawn do
+          dispatch ...listeners do |req|
+            req.respond "ok $(req.path)"
+        try
+          assert_eq (fetch "$(l1.url)a") "ok /a"
+          assert_eq (fetch "$(l2.url)b") "ok /b"
+        finally
+          server.cancel()
+          try server.join()
+          catch std.CanceledError: _ => nil
+
+#[test]
+def dispatch_empty_listeners_throws()
+  assert_throws $ValueError do dispatch do |_req| nil
+  let empty = []
+  assert_throws $ValueError do dispatch ...empty do |_req| nil
+
+#[test]
+def dispatch_multi_listener_shares_connection_limit()
+  let entered_send entered_recv = strand.channel 1
+  let release_send release_recv = strand.channel 1
+  let active = 0
+  let max_active = 0
+  listen do |l1|
+    listen do |l2|
+      strand.scope do |s|
+        let server = s.spawn do
+          dispatch $l1 $l2 connections: 1 do |req|
+            active = (active + 1)
+            if (active > max_active) => max_active = active
+            try
+              if (req.path == "/hold")
+                entered_send.put true
+                release_recv.(next)()
+              req.respond $req.path
+            finally
+              active = (active - 1)
+        try
+          let first = s.spawn do fetch "$(l1.url)hold"
+          entered_recv.(next)()
+          let second = s.spawn do fetch "$(l2.url)wait"
+          time.sleep 0.05
+          assert_eq $max_active 1
+          release_send.put true
+          assert_eq $first.join() "/hold"
+          assert_eq $second.join() "/wait"
+          assert_eq $max_active 1
+        finally
+          server.cancel()
+          try server.join()
+          catch std.CanceledError: _ => nil
+
+#[test]
+def dispatch_multi_listener_error_ends_dispatch()
+  listen do |l1|
+    listen do |l2|
+      strand.scope do |s|
+        s.launch do
+          try
+            http.get $l2.url
+            nil
+          catch http.Error: _
+            nil
+        let handler = do |_req| throw StateError "broken"
+        assert_throws $StateError do dispatch $l1 $l2 $handler
+
+def pick_port()
+  listen host: "127.0.0.1" port: 0 do |l|
+    l.address.port
+
+#[test]
+def serve_multiple_endpoints()
+  let p1 = pick_port()
+  let p2 = pick_port()
+  strand.scope do |s|
+    let server = s.spawn do
+      serve
+        endpoint:
+          host: 127.0.0.1
+          port: $p1
+        endpoint:
+          host: $Ip4Addr.LOCALHOST
+          port: $p2
+        do |req|
+          req.respond "ok $(req.path)"
+    try
+      time.timeout 5 do
+        net.wait_port "127.0.0.1" $p1 interval: 0.02
+        net.wait_port "127.0.0.1" $p2 interval: 0.02
+      assert_eq (fetch "http://127.0.0.1:$p1/one") "ok /one"
+      assert_eq (fetch "http://127.0.0.1:$p2/two") "ok /two"
+    finally
+      server.cancel()
+      try server.join()
+      catch std.CanceledError: _ => nil
+
+#[test]
+def serve_single_endpoint_with_ip_addr_and_hostname()
+  let p1 = pick_port()
+  strand.scope do |s|
+    let server = s.spawn do
+      serve host: $Ip4Addr.LOCALHOST port: $p1 do |req|
+        req.respond "ip"
+    try
+      time.timeout 5 do net.wait_port $Ip4Addr.LOCALHOST $p1 interval: 0.02
+      assert_eq (fetch "http://127.0.0.1:$p1/") "ip"
+    finally
+      server.cancel()
+      try server.join()
+      catch std.CanceledError: _ => nil
+
+  let p2 = pick_port()
+  strand.scope do |s|
+    let server = s.spawn do
+      serve host: "localhost" port: $p2 do |req|
+        req.respond "host"
+    try
+      time.timeout 5 do net.wait_port "localhost" $p2 interval: 0.02
+      assert_eq (fetch "http://localhost:$p2/") "host"
+    finally
+      server.cancel()
+      try server.join()
+      catch std.CanceledError: _ => nil
+
+#[test]
+def serve_partial_bind_failure_closes_earlier_endpoints()
+  let p1 = pick_port()
+  listen host: "127.0.0.1" port: 0 reuse: false do |occupied|
+    let p2 = occupied.address.port
+    assert_throws $sys.AddrInUseError do
+      serve
+        endpoint:
+          host: 127.0.0.1
+          port: $p1
+          reuse: false
+        endpoint:
+          host: 127.0.0.1
+          port: $p2
+          reuse: false
+        do |_req| nil
+    # The first endpoint was closed when binding the second failed.
+    listen host: "127.0.0.1" port: $p1 reuse: false do |_| nil

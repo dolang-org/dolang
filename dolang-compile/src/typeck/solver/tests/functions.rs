@@ -42,6 +42,7 @@ fn ambient_channels_are_related_by_variance() {
             result,
             input,
             output,
+            diverges: false,
         }))
     };
     let a = make(Some(one), Some(two), one);
@@ -119,6 +120,7 @@ fn omitted_channels_are_used_through_their_default_bounds() {
         result: db.top(),
         input: Some(input),
         output: Some(output),
+        diverges: false,
     }));
     let f = generic(
         &mut db,
@@ -183,6 +185,7 @@ fn calls_bind_arguments_as_the_runtime_does() {
         result: str,
         input: None,
         output: None,
+        diverges: false,
     }));
     // (Int, Int) -> Str
     let pair = function(&db, &[int, int], str);
@@ -316,6 +319,7 @@ fn parameter_lists_are_related_contravariantly() {
             result: int,
             input: None,
             output: None,
+            diverges: false,
         }))
     };
     let one = f(&db, items(&db, vec![positional(Req, int)]));
@@ -365,6 +369,7 @@ fn parameter_lists_fill_by_count() {
             result: int,
             input: None,
             output: None,
+            diverges: false,
         }))
     };
     let optional = f(&db, Opt);
@@ -415,6 +420,7 @@ fn omitted_channels_are_gradual() {
             result: int,
             input,
             output,
+            diverges: false,
         }))
     };
     let reads_nums = f(&db, Some(iter_num), None);

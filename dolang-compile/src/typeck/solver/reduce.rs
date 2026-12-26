@@ -898,6 +898,7 @@ impl Solver<'_> {
             result: self.db.top(),
             input: Some(self.db.bottom()),
             output: Some(self.db.bottom()),
+            diverges: false,
         }));
         Ok(self.view(ty, function.environment))
     }

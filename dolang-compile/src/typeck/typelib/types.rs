@@ -135,6 +135,7 @@ pub(super) enum Ty {
         result: u32,
         input: Option<u32>,
         output: Option<u32>,
+        diverges: bool,
     },
     Schema(Vec<Item>),
     Quantified {
@@ -338,6 +339,7 @@ impl Ty {
                 result,
                 input,
                 output,
+                ..
             } => {
                 visit(*params);
                 visit(*result);
@@ -543,6 +545,7 @@ impl Table {
                 result,
                 input,
                 output,
+                ..
             } => {
                 expect(*params, Kind::Schema)?;
                 for ty in [Some(*result), *input, *output].into_iter().flatten() {
@@ -801,11 +804,13 @@ impl Table {
                     result,
                     input,
                     output,
+                    diverges,
                 } => Type::Function(Function {
                     params: at(*params),
                     result: at(*result),
                     input: input.map(at),
                     output: output.map(at),
+                    diverges: *diverges,
                 }),
                 Ty::Schema(items) => Type::Schema(
                     (items.iter())
@@ -1026,6 +1031,7 @@ impl<'a> Encode<'a> {
                 result: self.ty(func.result)?,
                 input: self.opt_ty(func.input)?,
                 output: self.opt_ty(func.output)?,
+                diverges: func.diverges,
             },
             Type::Schema(items) => Ty::Schema(
                 (items.iter())
@@ -1229,6 +1235,7 @@ mod tests {
             result: 0,
             input: None,
             output: None,
+            diverges: false,
         };
         assert_eq!(read(vec![Ty::Top, function]).map(drop), wrong);
         // A union's type member is a type

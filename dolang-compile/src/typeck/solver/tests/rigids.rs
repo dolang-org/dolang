@@ -164,6 +164,7 @@ fn rest_rigids_are_bounded_by_their_shapes() {
             result: top,
             input: None,
             output: None,
+            diverges: false,
         }));
         let f = generic(
             &mut db,

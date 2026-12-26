@@ -1311,42 +1311,9 @@ impl Solver<'_> {
             .and_then(|default| self.below_upper(id, default))
             .unwrap_or(true);
         if admitted {
-            self.state_mut(id).mark(VariableFlags::FELL_BACK);
             self.constrain(default, Term::Infer(id), Provenance::infallible());
         }
         admitted
-    }
-
-    /// Whether a term's solution rests on a choice that defaulting made without
-    /// a lower bound to make it from: a binder's default, or a variable without
-    /// lower bounds defaulted to the meet of its upper bounds or to bottom. A
-    /// bottom that's chosen only picks the least type, rather than saying that
-    /// nothing has it.
-    pub(crate) fn chosen(&self, term: Term) -> Result<bool, Residual> {
-        let mut seen = FxHashSet::default();
-        let mut pending = vec![term];
-        while let Some(term) = pending.pop() {
-            let mut leaves = FxHashSet::default();
-            self.leaves(term, 0, 0, &mut leaves)?;
-            for leaf in leaves {
-                let Term::Infer(id) = leaf else {
-                    continue;
-                };
-                if !seen.insert(id) {
-                    continue;
-                }
-                let state = self.state(id);
-                let lower = self.bounds(id).lower;
-                if state.has(VariableFlags::FELL_BACK)
-                    || state.has(VariableFlags::DEFAULTED) && lower.is_empty()
-                {
-                    return Ok(true);
-                }
-                pending.extend(lower);
-                pending.extend(state.assignment.get());
-            }
-        }
-        Ok(false)
     }
 
     /// Whether a candidate can be shown to satisfy each of a variable's solved

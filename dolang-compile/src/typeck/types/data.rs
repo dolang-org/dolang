@@ -215,6 +215,10 @@ pub(crate) struct Function {
     /// Absence means no explicit ambient-channel declaration, not an inference hole.
     pub(crate) input: Option<TypeId>,
     pub(crate) output: Option<TypeId>,
+    /// Whether the signature's declared return type is literally `Never`
+    /// (intensional divergence), as opposed to a generic or projected return
+    /// type that later instantiates to bottom.
+    pub(crate) diverges: bool,
 }
 
 impl Function {

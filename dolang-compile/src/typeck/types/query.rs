@@ -570,6 +570,7 @@ impl Database {
                         result,
                         input,
                         output,
+                        diverges: function.diverges,
                     }))
                 }
             }

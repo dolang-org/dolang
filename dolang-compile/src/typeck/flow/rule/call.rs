@@ -287,7 +287,7 @@ impl Flow<'_, '_> {
         }
         let spread = self.designated(Designated::Spread);
         let decision = self.decide(at, span, expected, &|_, rule| {
-            vec![call_constraint(
+            let (result, obligation) = call_constraint(
                 rule,
                 values,
                 spread,
@@ -295,10 +295,12 @@ impl Flow<'_, '_> {
                 callee_type,
                 input,
                 output.clone(),
-            )]
+            );
+            rule.state.root_call = Some(obligation);
+            vec![result]
         });
         let given = decision.values[0];
-        if given == bottom && !decision.chosen[0] {
+        if given == bottom && (!decision.decided || decision.diverges) {
             self.diverge(span, decision.decided);
         }
         trace!(
@@ -779,7 +781,7 @@ impl Flow<'_, '_> {
                 let spread = self.designated(Designated::Spread);
                 let name = self.call_name(call.member, call.callee);
                 let (input, output) = call.channels.clone();
-                let result = call_constraint(
+                let (result, obligation) = call_constraint(
                     rule,
                     &call.values,
                     spread,
@@ -788,7 +790,9 @@ impl Flow<'_, '_> {
                     input,
                     output,
                 );
-                rule.state.calls.push((result, call.span, rule.repeated));
+                rule.state
+                    .calls
+                    .push((result, obligation, call.span, rule.repeated));
                 let given = instance.map_or(result, |instance| rule.closed(instance));
                 (given, None)
             }
@@ -831,6 +835,7 @@ impl Flow<'_, '_> {
             params,
             input,
             output,
+            diverges,
             ..
         } = passed_signature(db, data, &declared, |var| match &output {
             Some((output, template, written)) if *output == var => {
@@ -844,6 +849,7 @@ impl Flow<'_, '_> {
                 result,
                 input,
                 output,
+                diverges,
             }))
         };
         let mut blinded = None;
@@ -1245,7 +1251,7 @@ fn call_constraint<'p>(
     callee: TypeId,
     input: Option<TypeId>,
     output: Ambient,
-) -> Term {
+) -> (Term, crate::typeck::solver::ObligationId) {
     let (arguments, spans) = rule.arguments(values, spread, span);
     let result = rule.solver.infer_result();
     let input = input.map(|ty| rule.closed(ty));
@@ -1292,14 +1298,12 @@ fn call_constraint<'p>(
         callee: name.as_deref().map(alias::Box::new_str),
     };
     let constraint = rule.solver.constrain_call(call, actual(kind, span));
+    let obligation = rule.solver.obligation(constraint);
     if open && let Some(shared) = &mut rule.state.output {
-        shared
-            .calls
-            .push((rule.solver.obligation(constraint), span));
+        shared.calls.push((obligation, span));
     }
     if rule.logging && logs {
-        let obligation = rule.solver.obligation(constraint);
         rule.state.logged.push(Pending::Callee(obligation, span));
     }
-    result
+    (result, obligation)
 }

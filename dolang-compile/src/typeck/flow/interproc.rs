@@ -745,5 +745,6 @@ pub(super) fn instantiate_block(db: &Database, declared: &Function, own: &[TypeI
         result: instantiate(declared.result),
         input: declared.input.map(instantiate),
         output: declared.output.map(instantiate),
+        diverges: declared.diverges,
     }
 }

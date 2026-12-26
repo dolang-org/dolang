@@ -341,3 +341,52 @@ pub def defaulted()
   nothing()
   least()
   log 1 2
+
+# Generic return types instantiated with `Never` (extensional bottom) do not
+# trigger "never returns" warnings, and `for` over an empty iterator still
+# reaches the code after the loop
+pub def empty_pack empty @ Pack[] -> Int
+  for _ = empty
+    nil
+  42
+
+pub def empty_iter empty @ Iter[std.Never] -> Int
+  for _ = empty
+    nil
+  42
+
+pub def empty_unpack empty @ Pack[] -> Int
+  for _k _v = empty
+    nil
+  42
+
+@def overloaded_rest x@Int -> Int
+@def overloaded_rest x@Int :a@Int **rest@{*a: Int} -> Int
+pub def overloaded_rest _x **rest
+  for entry = rest
+    match entry
+      (:a: _) => nil
+      _ => nil
+  42
+
+def first_item[T] xs @ Array[T] -> T
+  xs[0]
+
+pub def generic_never xs @ Array[std.Never] -> Int
+  let _ = first_item $xs
+  42
+
+# A generic function whose signature is literally `-> Never` still diverges
+def panic[T] _x @ T -> std.Never
+  throw "panic"
+
+pub def generic_diverges()
+  panic 1
+  log 1 2
+  # warning: unreachable code
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   panic 1
+  #    |   ------- any code after this call is unreachable
+  # LL |   log 1 2
+  #    |   ^^^^^^^
