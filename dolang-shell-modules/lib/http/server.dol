@@ -35,21 +35,17 @@
 
 @check strict
 
-import fs: {., Path}
+import sys
+  fs: {., Path}
   http._server: {serve_stream}
-  net: {., Ip4Addr, Ip6Addr, @IpAddr, @SockAddr, @TcpListener, @Accepted: NetAccepted}
-  std: {RuntimeError}
-  sys
+  net: {., Ip4Addr, Ip6Addr, IpAddr, @SockAddr, @TcpListener, @Accepted: NetAccepted}
+  std: {RuntimeError, ValueError}
   time: {@DateTime}
   url: {Url}
 
-@let Headers = Dict[Str | Sym, Str | DateTime]
+pub import http._server: {Connection, Admitted, Request, Response}
 
-pub import http._server:
-  - Connection
-  - Admitted
-  - Request
-  - Response
+@let Headers = Dict[Str | Sym, Str | DateTime]
 
 # A connection a [`Listener`](http.server.Listener) accepted, which nothing
 # serves yet.
@@ -208,46 +204,14 @@ do
 def raise err @ RuntimeError
   throw err
 
-# Serves a listener's connections until its iteration ends, handling each
-# request with `handler`.
-#
-# A [`BrokenPipeError`](sys.BrokenPipeError) from the handler is dropped,
-# since it means the peer left. Any other
-# [`RuntimeError`](std.RuntimeError) is passed to `on_error`, and the server
-# carries on if that returns. By default it throws the error again, which
-# ends `dispatch`, as any other error from the handler does.
-#
-# ## Example
-#
-# ```
-# import http.server
-#
-# server.listen port: 0 do |listener|
-#   echo "listening on $(listener.addr)"
-#   server.dispatch $listener do |req|
-#     req.respond "ok\n"
-# ```
-#
-# ## Errors
-#
-# | Error                              | Condition                                                  |
-# | ---------------------------------- | ---------------------------------------------------------- |
-# | [`RuntimeError`](std.RuntimeError) | Thrown by `handler` and rethrown by `on_error`             |
-pub def dispatch
-  # Listener to serve.
-  listener @ Listener
-  # Called with each request.
+def dispatch_iter
+  source @ std.BaseIterable[Accepted]
   handler @ (Request -> nil)
-  # Connections served at once. 64 by default.
-  :connections @ Int = 64
-  # Requests handled at once on one connection. 16 by default. Only HTTP/2
-  # connections carry more than one.
-  :requests @ Int = 16
-  # Called with a [`RuntimeError`](std.RuntimeError) the handler threw. By
-  # default it throws the error again.
-  :on_error @ (RuntimeError -> nil) = raise
+  :connections @ Int
+  :requests @ Int
+  :on_error @ (RuntimeError -> nil)
 do
-  strand.pool $connections $listener do |accepted|
+  strand.pool $connections $source do |accepted|
     accepted.with do |conn|
       strand.pool $requests $conn do |admitted|
         try
@@ -258,8 +222,117 @@ do
         catch RuntimeError: err
           on_error $err
 
-# Binds a listening socket and serves it with `handler` until the calling
-# strand is canceled.
+# Serves connections from one or more listeners until their iteration ends,
+# handling each request with `handler`.
+#
+# Connections from every listener share the `connections` limit and `on_error`
+# handler. A [`BrokenPipeError`](sys.BrokenPipeError) from the handler is
+# dropped, since it means the peer left. Any other
+# [`RuntimeError`](std.RuntimeError) is passed to `on_error`, and the server
+# carries on if that returns. By default it throws the error again, which
+# ends `dispatch`, as any other error from the handler does.
+#
+# ## Example
+#
+# ```
+# import http.server
+#
+# server.listen port: 0 do |listener|
+#   echo "listening on $(listener.address)"
+#   server.dispatch $listener do |req|
+#     req.respond "ok\n"
+# ```
+#
+# ## Errors
+#
+# | Error                              | Condition                                      |
+# | ---------------------------------- | ---------------------------------------------- |
+# | [`ValueError`](std.ValueError)     | No listeners were given                        |
+# | [`RuntimeError`](std.RuntimeError) | Thrown by `handler` and rethrown by `on_error` |
+@def dispatch
+  # Listeners to serve.
+  *listeners @ Listener
+  # Called with each request.
+  handler @ (Request -> nil)
+  # Connections served at once. 64 by default.
+  :connections @ Int = ...
+  # Requests handled at once on one connection. 16 by default. Only HTTP/2
+  # connections carry more than one.
+  :requests @ Int = ...
+  # Called with a [`RuntimeError`](std.RuntimeError) the handler threw. By
+  # default it throws the error again.
+  :on_error @ (RuntimeError -> nil) = ...
+do -> nil
+
+pub def dispatch :connections = 64 :requests = 16 :on_error = raise *args
+  if (args.len < 2)
+    throw ValueError "dispatch requires at least one listener"
+  let handler = (args[-1] !@ (Request -> nil))
+  let listeners = (args[..-1] !@ Tuple[*Listener])
+  if (listeners.len == 1)
+    return dispatch_iter $listeners[0] $handler :connections :requests :on_error
+  let orig_in = strand.input()
+  pipeline
+    do let _ = fork
+      for listener = listeners
+        do strand.from $listener
+    do
+      let accepted = strand.input()
+      strand.with_io input: $orig_in do
+        dispatch_iter $accepted $handler :connections :requests :on_error
+
+# An endpoint for [`serve`](http.server.serve) to bind.
+pub @let Endpoint = Map $
+  # Address to bind, or a host name to resolve. `127.0.0.1` by default.
+  ?host: (Str | IpAddr)
+  # Port to bind. 8080 by default.
+  ?port: Int
+  # How many connections the system may hold until they are accepted. 1024 by
+  # default; the system may lower it.
+  ?backlog: Int
+  # Whether to bind a port that closed connections still linger on. True by
+  # default. It has no effect on Windows, where such a port can always be bound.
+  ?reuse: Bool
+  # Whether a listener bound to `::` accepts only IPv6 connections. False by
+  # default, so it accepts IPv4 connections too.
+  ?v6_only: Bool
+
+def bind_endpoint ep@Endpoint listeners@Array[Listener]
+  let host @ (Str | IpAddr) = ep.get :host: default: "127.0.0.1"
+  let port @ Int = ep.get :port: default: 8080
+  let backlog @ Int = ep.get :backlog: default: 1024
+  let reuse @ Bool = ep.get :reuse: default: true
+  let v6_only @ Bool = ep.get :v6_only: default: false
+  if let IpAddr(addr) = host
+    listeners.push $ listen host: $addr :port :backlog :reuse :v6_only
+    return nil
+  let addrs @ Array[IpAddr] = []
+  for sa = net.resolve $host $port
+    if !addrs.any(do |a| a == sa.addr)
+      addrs.push $sa.addr
+  if (addrs.len == 1)
+    listeners.push $ listen host: $addrs[0] :port :backlog :reuse :v6_only
+    return nil
+  let bound = 0
+  let skipped @ (sys.Error | nil) = nil
+  for addr = addrs
+    try
+      listeners.push $ listen host: $addr :port :backlog :reuse :v6_only
+      bound = (bound + 1)
+    catch sys.AddrNotAvailableError: err
+      if (skipped == nil) => skipped = err
+    catch sys.UnsupportedError: err
+      if (skipped == nil) => skipped = err
+  if (bound == 0)
+    if let sys.Error(err) = skipped
+      throw err
+
+# Binds one or more listening sockets and serves them with `handler` until the
+# calling strand is canceled.
+#
+# When `host` is a host name, every address [`net.resolve`](net.resolve) returns
+# is bound. Unavailable address families (such as IPv6 when disabled on the
+# host) are skipped as long as at least one address binds.
 #
 # ## Example
 #
@@ -270,29 +343,99 @@ do
 #   req.respond "hello\n"
 # ```
 #
+# Pass `endpoint:` one or more times to bind several endpoints:
+#
+# ```
+# server.serve
+#   endpoint:
+#     host: 127.0.0.1
+#     port: 8080
+#   endpoint:
+#     host: "::1"
+#     port: 8080
+#   do |req|
+#     req.respond "hello\n"
+# ```
+#
 # ## Errors
 #
-# | Error                              | Condition                                                  |
-# | ---------------------------------- | ---------------------------------------------------------- |
-# | [`Error`](sys.Error)               | Binding the listening socket failed                        |
-# | [`RuntimeError`](std.RuntimeError) | Thrown by `handler` and rethrown by `on_error`             |
-pub def serve
+# | Error                              | Condition                                      |
+# | ---------------------------------- | ---------------------------------------------- |
+# | [`Error`](sys.Error)               | Binding a listening socket failed              |
+# | [`RuntimeError`](std.RuntimeError) | Thrown by `handler` and rethrown by `on_error` |
+@def serve
   # Called with each request.
   handler @ (Request -> nil)
-  # Address to bind. `127.0.0.1` by default.
-  :host @ Str = "127.0.0.1"
+  # Address to bind, or a host name to resolve. `127.0.0.1` by default.
+  :host @ (Str | IpAddr) = ...
   # Port to bind. 8080 by default.
-  :port @ Int = 8080
+  :port @ Int = ...
+  # How many connections the system may hold until they are accepted. 1024 by
+  # default; the system may lower it.
+  :backlog @ Int = ...
+  # Whether to bind a port that closed connections still linger on. True by
+  # default. It has no effect on Windows, where such a port can always be bound.
+  :reuse @ Bool = ...
+  # Whether a listener bound to `::` accepts only IPv6 connections. False by
+  # default, so it accepts IPv4 connections too.
+  :v6_only @ Bool = ...
   # Connections served at once. 64 by default.
-  :connections @ Int = 64
-  # Requests handled at once on one connection. 16 by default.
-  :requests @ Int = 16
+  :connections @ Int = ...
+  # Requests handled at once on one connection. 16 by default. Only HTTP/2
+  # connections carry more than one.
+  :requests @ Int = ...
   # Called with a [`RuntimeError`](std.RuntimeError) the handler threw. By
   # default it throws the error again.
-  :on_error @ (RuntimeError -> nil) = raise
+  :on_error @ (RuntimeError -> nil) = ...
+do -> nil
+
+@def serve
+  # Called with each request.
+  handler @ (Request -> nil)
+  # Endpoint to bind. Repeat to serve several endpoints at once.
+  :endpoint @ Endpoint
+  # Connections served at once. 64 by default.
+  :connections @ Int = ...
+  # Requests handled at once on one connection. 16 by default. Only HTTP/2
+  # connections carry more than one.
+  :requests @ Int = ...
+  # Called with a [`RuntimeError`](std.RuntimeError) the handler threw. By
+  # default it throws the error again.
+  :on_error @ (RuntimeError -> nil) = ...
+  # Additional endpoints to bind.
+  **rest @ {*endpoint: Endpoint}
+do -> nil
+
+pub def serve
+  handler
+  :host = nil
+  :port = nil
+  :backlog = nil
+  :reuse = nil
+  :v6_only = nil
+  :connections = 64
+  :requests = 16
+  :on_error = raise
+  **rest
 do
-  listen :host :port do |listener|
-    dispatch $listener $handler :connections :requests :on_error
+  let endpoints @ Array[Endpoint] = if rest.len
+    [...rest.values()]
+  else
+    array $
+      if (host != nil) => :host
+      if (port != nil) => :port
+      if (backlog != nil) => :backlog
+      if (reuse != nil) => :reuse
+      if (v6_only != nil) => :v6_only
+
+  let listeners @ Array[Listener] = []
+  try
+    for ep = endpoints
+      bind_endpoint $ep $listeners
+    dispatch ...listeners $handler :connections :requests :on_error
+  finally
+    for listener = listeners
+      listener.close()
 
 # Media types by file extension. Text types are sent as UTF-8.
 let MEDIA_TYPES = $
