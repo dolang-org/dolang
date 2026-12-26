@@ -9,14 +9,17 @@ def fetch url
   res.text()
 
 # Runs `block` with a listener whose requests `handler` answers, and stops the
-# server gracefully afterward. Errors the handler raises are added to `errors`.
+# server afterward. Errors the handler raises are added to `errors`.
 def with_server handler block :errors = []
   listen do |listener|
     strand.scope do |s|
-      s.launch do dispatch $listener $handler on_error: (do |err| errors.push(err))
-      let res = block $listener
-      listener.shutdown()
-      res
+      let server = s.spawn do dispatch $listener $handler on_error: (do |err| errors.push(err))
+      try
+        block $listener
+      finally
+        server.cancel()
+        try server.join()
+        catch std.CanceledError: _ => nil
 
 #[test]
 def whole_response()
@@ -238,18 +241,22 @@ def respond_after_handle_raises()
 def route_on_admitted_head()
   listen do |listener|
     strand.scope do |s|
-      s.launch do
+      let server = s.spawn do
         for accepted = listener
-          accepted.serve do |conn|
+          accepted.with do |conn|
             for admitted = conn
               if (admitted.path == "/a")
-                admitted.handle do |req| req.respond a
+                admitted.with do |req| req.respond a
               else
-                admitted.handle do |req| req.respond status: 404
-      assert_eq (fetch (listener.url / "/a")) a
-      let err = assert_catch $http.StatusError do http.get (listener.url / "/b")
-      assert_eq $err.status 404
-      listener.shutdown()
+                admitted.with do |req| req.respond status: 404
+      try
+        assert_eq (fetch (listener.url / "/a")) a
+        let err = assert_catch $http.StatusError do http.get (listener.url / "/b")
+        assert_eq $err.status 404
+      finally
+        server.cancel()
+        try server.join()
+        catch std.CanceledError: _ => nil
 
 #[test]
 def claiming_twice_raises()
@@ -258,14 +265,14 @@ def claiming_twice_raises()
     strand.scope do |s|
       s.launch do
         let accepted = listener.accept()
-        accepted.serve do |conn|
-          assert_throws $StateError do accepted.serve do |_conn| nil
+        accepted.with do |conn|
+          assert_throws $StateError do accepted.with do |_conn| nil
           for admitted = conn
-            admitted.handle do |req| req.respond ok
-            assert_throws $StateError do admitted.handle do |_req| nil
+            admitted.with do |req| req.respond ok
+            assert_throws $StateError do admitted.with do |_req| nil
             seen.push 1
+            break
       assert_eq (fetch listener.url) ok
-      listener.shutdown()
   assert_eq $seen.len 1
 
 #[test]
@@ -291,7 +298,7 @@ def serve_after_listener_close_raises()
         catch _
           nil
       listener.accept()
-    assert_throws $StateError do accepted.serve do |_conn| ran.push 1
+    assert_throws $StateError do accepted.with do |_conn| ran.push 1
   assert_eq $ran []
 
 #[test]
@@ -302,15 +309,15 @@ def strands_waiting_together_each_accept()
       for _ = (0..2)
         s.launch do
           let accepted = listener.accept()
-          accepted.serve do |conn|
+          accepted.with do |conn|
             for admitted = conn
-              admitted.handle do |req| req.respond ok
+              admitted.with do |req| req.respond ok
               served.push 1
+              break
       time.timeout 2 do
         let _ = fork
           do fetch $listener.url
           do fetch $listener.url
-      listener.shutdown()
   assert_eq $served.len 2
 
 #[test]
@@ -319,23 +326,61 @@ def listener_and_connection_lock_as_themselves()
     assert_eq (listener.locked()) $listener
     strand.scope do |s|
       s.launch do
-        listener.accept().serve do |conn|
+        listener.accept().with do |conn|
           assert_eq (conn.locked()) $conn
           for admitted = conn
-            admitted.handle do |req| req.respond ok
+            admitted.with do |req| req.respond ok
+            break
       assert_eq (fetch listener.url) ok
-      listener.shutdown()
 
 #[test]
-def shutdown_lets_request_in_flight_finish()
+def closing_listener_lets_request_in_flight_finish()
   listen do |listener|
     strand.scope do |s|
       s.launch do
-        dispatch $listener do |req|
-          listener.shutdown()
-          time.sleep 0.1
-          req.respond done
+        for accepted = listener
+          accepted.with do |conn|
+            for admitted = conn
+              admitted.with do |req|
+                listener.close()
+                time.sleep 0.1
+                req.respond done
+              break
       assert_eq (fetch listener.url) done
+
+#[test]
+def canceling_with_drains_response()
+  let tx rx = strand.channel()
+  listen do |listener|
+    strand.scope do |s|
+      let server = s.spawn do
+        listener.accept().with do |conn|
+          for admitted = conn
+            admitted.with do |req|
+              tx.put true
+              try
+                time.sleep 30
+              finally
+                req.respond drained
+      let client = s.spawn do fetch $listener.url
+      let _ = rx.next()
+      server.cancel()
+      try server.join()
+      catch std.CanceledError: _ => nil
+      assert_eq (client.join()) drained
+
+#[test]
+def with_returns_block_result()
+  listen do |listener|
+    strand.scope do |s|
+      let server = s.spawn do
+        listener.accept().with do |conn|
+          let admitted = conn.next()
+          admitted.with do |req|
+            req.respond ok
+            42
+      assert_eq (fetch listener.url) ok
+      assert_eq (server.join()) 42
 
 #[test]
 def requests_run_concurrently_across_connections()
@@ -416,10 +461,10 @@ def handle_raises_when_peer_leaves()
           nil
         catch _
           nil
-      listener.accept().serve do |conn|
+      listener.accept().with do |conn|
         let admitted = conn.next()
         assert_throws $sys.BrokenPipeError do
-          admitted.handle do |_req| time.sleep 30
+          admitted.with do |_req| time.sleep 30
 
 #[test]
 def leaving_serve_closes_connection()
@@ -427,7 +472,7 @@ def leaving_serve_closes_connection()
     strand.scope do |s|
       s.launch do
         let accepted = listener.accept()
-        accepted.serve do |conn|
+        accepted.with do |conn|
           let _admitted = conn.next()
       assert_throws $http.Error do http.get $listener.url
 
@@ -602,12 +647,11 @@ def admitted_has_url()
       s.launch do
         fetch "$(listener.url)where"
         nil
-      listener.accept().serve do |conn|
+      listener.accept().with do |conn|
         for admitted = conn
           assert_eq $admitted.url.path "/where"
-          admitted.handle do |req| req.respond ok
-          # Ends the iteration once the response is out.
-          listener.shutdown()
+          admitted.with do |req| req.respond ok
+          break
 
 #[test]
 def files_refuses_unreadable_file()

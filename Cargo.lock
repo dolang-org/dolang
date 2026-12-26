@@ -883,7 +883,6 @@ dependencies = [
  "bytes",
  "dolang",
  "dolang-ext-net",
- "dolang-ext-shell",
  "dolang-ext-time",
  "dolang-ext-url",
  "futures",

@@ -3,12 +3,13 @@
 
 use std::{
     borrow::Cow,
+    cell::RefCell,
     future::poll_fn,
     io,
     marker::PhantomData,
     net::SocketAddr,
     pin::Pin,
-    rc::Rc,
+    rc::{Rc, Weak},
     task::{Context, Poll, ready},
 };
 
@@ -27,6 +28,7 @@ use dolang::runtime::{
     vm::ModuleBuilder,
     with_instance, with_interrupt_mask, with_interrupt_token, with_slots,
 };
+use dolang_ext_net::claim_accepted;
 use dolang_ext_time::{as_datetime, datetime};
 use dolang_ext_url::create_url;
 use futures::{
@@ -49,31 +51,34 @@ use tokio::{
 use crate::{
     conn::{self, Exchange, Reply, ReplyBody, Source},
     global::Global,
-    net::Shared,
 };
 
 /// Requests a connection can hold between hyper and its iteration.
 const ADMIT_QUEUE: usize = 1;
 
 /// Runs `block` with a `Connection` serving `stream`, which is closed by the
-/// time this returns.
-pub(crate) async fn serve<'v, 's>(
+/// time this returns. On a normal exit or any non-abort error, shuts down the
+/// connection gracefully and drains under `InterruptMask::DO`; an abort cuts
+/// the connection off immediately.
+async fn serve<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, Global<'v>>,
     stream: TcpStream,
-    listener: &Shared,
     block: &Value<'v>,
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
     let local = stream.local_addr().into_do_io(strand)?;
     let (admit, admitted) = mpsc::channel(ADMIT_QUEUE);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let (abort, registration) = AbortHandle::new_pair();
-    let (done, finished) = oneshot::channel::<()>();
-    let task = Abortable::new(conn::drive(stream, admit, listener.phase()), registration);
+    let (done, mut finished) = oneshot::channel::<()>();
+    let task = Abortable::new(conn::drive(stream, admit, shutdown_rx), registration);
     strand.vm().spawn_task(async move {
         let _ = task.await;
         drop(done);
     });
+    let admitted = Rc::new(Mutex::new(Some(admitted)));
+    let pending = Rc::new(RefCell::new(Vec::<Weak<Exchange>>::new()));
     with_slots!(strand, |mut connection| {
         global.types.connection.create_with_annex(
             strand,
@@ -81,15 +86,46 @@ pub(crate) async fn serve<'v, 's>(
             ConnectionAnnex {
                 global,
                 local,
-                admitted: Mutex::new(admitted),
+                admitted: admitted.clone(),
+                pending: pending.clone(),
             },
             &mut connection,
         );
         let res = call!(strand, block, &connection, out);
-        abort.abort();
+        // Stop admitting new requests and finish any unclaimed exchanges so
+        // graceful shutdown cannot hang waiting for GC.
         with_interrupt_mask!(strand, InterruptMask::all(), {
-            let _ = finished.await;
+            admitted.lock().await.take();
         });
+        for weak in pending.take() {
+            if let Some(exchange) = weak.upgrade()
+                && !exchange.is_finished()
+            {
+                exchange.finish();
+            }
+        }
+        let aborted = strand.interrupt_token().is_aborted()
+            || matches!(&res, Err(err) if err.kind() == ErrorKind::Abort);
+        let drained = if !aborted {
+            let _ = shutdown_tx.send(());
+            with_interrupt_mask!(strand, InterruptMask::DO, {
+                strand
+                    .interrupt_guard(async |_strand| {
+                        let _ = (&mut finished).await;
+                        Ok(())
+                    })
+                    .await
+            })
+        } else {
+            Ok(())
+        };
+        if aborted || drained.is_err() {
+            abort.abort();
+            with_interrupt_mask!(strand, InterruptMask::all(), {
+                let _ = finished.await;
+            });
+        }
+        drained?;
         res
     })
 }
@@ -101,7 +137,10 @@ pub(crate) struct ConnectionAnnex<'v> {
     /// The address the connection was accepted on.
     local: SocketAddr,
     /// The requests hyper offers. A lock, so strands can share the iteration.
-    admitted: Mutex<mpsc::Receiver<Rc<Exchange>>>,
+    admitted: Rc<Mutex<Option<mpsc::Receiver<Rc<Exchange>>>>>,
+    /// Exchanges handed out by `next`, so leaving `serve` can finish any that
+    /// were never claimed.
+    pending: Rc<RefCell<Vec<Weak<Exchange>>>>,
 }
 
 impl<'v> Object<'v> for Connection {
@@ -138,12 +177,25 @@ impl<'v> Object<'v> for Connection {
     ) -> Result<'v, 's, bool> {
         let annex = this.annex();
         loop {
-            let exchange = annex.admitted.lock().await.recv().await;
+            let exchange = {
+                let mut guard = annex.admitted.lock().await;
+                match guard.as_mut() {
+                    Some(rx) => rx.recv().await,
+                    None => return Ok(false),
+                }
+            };
             let Some(exchange) = exchange else {
                 return Ok(false);
             };
             if exchange.is_gone() {
                 continue;
+            }
+            {
+                let mut pending = annex.pending.borrow_mut();
+                if pending.len() == pending.capacity() {
+                    pending.retain(|weak| weak.upgrade().is_some_and(|ex| !ex.is_finished()));
+                }
+                pending.push(Rc::downgrade(&exchange));
             }
             annex.global.types.admitted.create_with_annex(
                 strand,
@@ -322,7 +374,7 @@ fn head<'v, 'a, T: Object<'v, Annex = ExchangeAnnex<'v>>>(
 }
 
 pub(crate) struct Admitted {
-    /// `handle` was called.
+    /// `with` was called.
     claimed: bool,
 }
 
@@ -334,18 +386,18 @@ impl<'v> Object<'v> for Admitted {
     type TypeAnnex = ();
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
-        head(builder).method("handle", async move |this, strand, args, _out| {
+        head(builder).method("with", async move |this, strand, args, out| {
             unpack!(strand, args => block);
             {
                 let mut borrow = this.borrow_mut(strand)?;
                 if borrow.claimed {
-                    return Err(Error::state_error(strand, "request already handled"));
+                    return Err(Error::state_error(strand, "request already claimed"));
                 }
                 borrow.claimed = true;
             }
             let annex = this.annex();
             let exchange = annex.exchange.clone();
-            with_slots!(strand, |mut request, mut value| {
+            with_slots!(strand, |mut request| {
                 annex.global.types.request.create_with_annex(
                     strand,
                     Request,
@@ -373,7 +425,7 @@ impl<'v> Object<'v> for Admitted {
                     with_interrupt_token!(
                         strand,
                         token.clone(),
-                        call!(strand, block, &request, &mut value)
+                        call!(strand, block, &request, out)
                     )
                 });
                 abort.abort();
@@ -824,9 +876,20 @@ pub(crate) fn configure<'v, 'a>(
     module: ModuleBuilder<'v, 'a>,
     global: State<'v, Global<'v>>,
 ) -> ModuleBuilder<'v, 'a> {
+    let tls = global.syms.tls;
     module
         .value("Connection", global.types.connection)
         .value("Admitted", global.types.admitted)
         .value("Request", global.types.request)
         .value("Response", global.types.response)
+        .function("serve_stream", async move |strand, args, out| {
+            unpack!(strand, args => accepted, block, ?:tls);
+            if let Some(tls) = tls
+                && !matches!(tls.view(strand), View::Nil)
+            {
+                return Err(Error::unsupported(strand, "TLS is not yet supported"));
+            }
+            let (stream, _peer) = claim_accepted(strand, &accepted)?;
+            serve(strand, global, stream, &block, out).await
+        })
 }

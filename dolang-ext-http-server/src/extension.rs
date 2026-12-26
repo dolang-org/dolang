@@ -9,7 +9,7 @@ use dolang::{
 
 use crate::{
     global::{self, Global},
-    net, server,
+    server,
 };
 
 /// HTTP server extension
@@ -30,7 +30,6 @@ impl Extension for HttpServerExt {
             let global = Global::new(reg);
             let global = reg.register_state::<global::Tag>(global);
             let module = reg.module("http._server");
-            let module = net::configure(module, global);
             server::configure(module, global).commit();
         });
         Ok(())

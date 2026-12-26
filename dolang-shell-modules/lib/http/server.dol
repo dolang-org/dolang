@@ -18,14 +18,14 @@
 #   strand.scope do |s|
 #     for accepted = listener
 #       s.launch do
-#         accepted.serve do |conn|
+#         accepted.with do |conn|
 #           for admitted = conn
-#             admitted.handle do |req|
+#             admitted.with do |req|
 #               req.respond status: 200 "hello\n"
 # ```
 #
 # What iteration yields still belongs to its parent, which closes it on exit.
-# `serve` and `handle` claim it for the duration of a block.
+# `with` claims it for the duration of a block.
 #
 # [`files`](http.server.files) makes a handler that serves a directory:
 #
@@ -35,18 +35,175 @@
 
 @check strict
 
-import fs: {., Path} std: {RuntimeError} time: {@DateTime} sys
+import fs: {., Path}
+  http._server: {serve_stream}
+  net: {., Ip4Addr, Ip6Addr, @IpAddr, @SockAddr, @TcpListener, @Accepted: NetAccepted}
+  std: {RuntimeError}
+  sys
+  time: {@DateTime}
+  url: {Url}
 
 @let Headers = Dict[Str | Sym, Str | DateTime]
 
 pub import http._server:
-  - listen
-  - Listener
-  - Accepted
   - Connection
   - Admitted
   - Request
   - Response
+
+# A connection a [`Listener`](http.server.Listener) accepted, which nothing
+# serves yet.
+#
+# It belongs to the listener, which closes it on exit, until
+# [`with`](http.server.Accepted.with) claims it.
+pub class Accepted
+  field inner @ NetAccepted
+  field tls @ Value = nil
+
+  def (init) self inner@NetAccepted :tls@Value = nil
+    self.#inner = inner
+    self.#tls = tls
+
+  # The peer's socket address, as the system reports it. A listener bound to
+  # `::` may report an IPv4 peer as an IPv4-mapped address, which
+  # [`unmap`](net.IpAddr.unmap) converts.
+  #[getter]
+  pub def peer self -> SockAddr
+    self.#inner.peer
+
+  # Claims the connection and calls `block` with a
+  # [`Connection`](http.server.Connection) serving HTTP over it.
+  #
+  # Leaving the block normally or with a non-abort error shuts the connection
+  # down gracefully and drains responses in flight. An abort closes the
+  # connection immediately. A failure the peer causes, such as a reset or a
+  # malformed request, ends the connection's iteration and raises nothing.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the connection was claimed before, or was
+  # closed, as it is once its listener exits.
+  pub def with[R]
+    self
+    # Called with the connection.
+    block @ (Connection -> R)
+  do -> R
+    serve_stream $self.#inner $block tls: $self.#tls
+
+  # Closes the connection without serving it.
+  pub def close self
+    self.#inner.close()
+
+# A listening socket. Iterating it accepts connections.
+#
+# Iteration ends once the listener is closed. A failure to accept throws from
+# the iteration, except one that concerns only the connection being accepted,
+# which is skipped. Several strands may accept from one listener.
+pub class Listener: std.Iter[Accepted]
+  field inner @ TcpListener
+  field tls @ Value = nil
+
+  def (init) self inner@TcpListener :tls@Value = nil
+    self.#inner = inner
+    self.#tls = tls
+
+  # The server's base URL. Use `/` to build request paths: the URL's string
+  # form ends in `/`. A listener bound to every address (`0.0.0.0` or `::`)
+  # gives the loopback address here.
+  #[getter]
+  pub def url self -> Url
+    let addr = self.#inner.address
+    let addr = if (addr.addr == Ip4Addr.UNSPECIFIED)
+      addr.with_addr $Ip4Addr.LOCALHOST
+    else if (addr.addr == Ip6Addr.UNSPECIFIED)
+      addr.with_addr $Ip6Addr.LOCALHOST
+    else
+      addr
+    let scheme = (self.#tls != nil && "https" || "http")
+    Url "$scheme://$addr/"
+
+  # The bound socket address. Its port is the one the system picked when
+  # none was given.
+  #[getter]
+  pub def address self -> SockAddr
+    self.#inner.address
+
+  # Accepts one connection.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the listener was closed.
+  pub def accept self -> Accepted
+    Accepted (self.#inner.accept()) tls: $self.#tls
+
+  # Stops accepting, and closes every accepted connection that nothing has
+  # claimed. Claimed connections are left to their `with` blocks.
+  pub def close self
+    self.#inner.close()
+
+  pub def locked self -> Listener
+    self
+
+  pub def (next) self -> Accepted
+    Accepted (self.#inner.(next)()) tls: $self.#tls
+
+# Binds a listening socket.
+#
+# Outside the host VFS context this throws
+# [`UnsupportedError`](std.UnsupportedError) unless
+# [split networking](vfs.with_network) is selected.
+@def listen
+  # Address to bind, or a host name to resolve. `127.0.0.1` by default.
+  :host @ (Str | IpAddr) = ...
+  # Port to bind. By default the system picks a free one.
+  :port @ Int = ...
+  # How many connections the system may hold until they are accepted. 1024 by
+  # default; the system may lower it.
+  :backlog @ Int = ...
+  # Whether to bind a port that closed connections still linger on. True by
+  # default. It has no effect on Windows, where such a port can always be bound.
+  :reuse @ Bool = ...
+  # Whether a listener bound to `::` accepts only IPv6 connections. False by
+  # default, so it accepts IPv4 connections too.
+  :v6_only @ Bool = ...
+do -> Listener
+
+# Binds a listening socket and calls `block` with it. The listener is closed
+# when the block exits.
+#
+# Outside the host VFS context this throws
+# [`UnsupportedError`](std.UnsupportedError) unless
+# [split networking](vfs.with_network) is selected.
+@def listen[R]
+  # Called with the listener.
+  block @ (Listener -> R)
+  # Address to bind, or a host name to resolve. `127.0.0.1` by default.
+  :host @ (Str | IpAddr) = ...
+  # Port to bind. By default the system picks a free one.
+  :port @ Int = ...
+  # How many connections the system may hold until they are accepted. 1024 by
+  # default; the system may lower it.
+  :backlog @ Int = ...
+  # Whether to bind a port that closed connections still linger on. True by
+  # default. It has no effect on Windows, where such a port can always be bound.
+  :reuse @ Bool = ...
+  # Whether a listener bound to `::` accepts only IPv6 connections. False by
+  # default, so it accepts IPv4 connections too.
+  :v6_only @ Bool = ...
+do -> R
+
+pub def listen
+  block = nil
+  :host = "127.0.0.1"
+  :port = 0
+  :backlog = 1024
+  :reuse = true
+  :v6_only = false
+do
+  if let Func(func) = block
+    net.listen :host :port :backlog :reuse :v6_only do |inner| func (Listener inner)
+  else
+    Listener $ net.listen :host :port :backlog :reuse :v6_only
 
 def raise err @ RuntimeError
   throw err
@@ -91,10 +248,10 @@ pub def dispatch
   :on_error @ (RuntimeError -> nil) = raise
 do
   strand.pool $connections $listener do |accepted|
-    accepted.serve do |conn|
+    accepted.with do |conn|
       strand.pool $requests $conn do |admitted|
         try
-          admitted.handle $handler
+          admitted.with $handler
         catch sys.BrokenPipeError: _
           # The peer left.
           nil

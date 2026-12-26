@@ -93,11 +93,11 @@ needs to decide where work runs. Each level yields its work by iteration, and
 a method taking a block claims one item for the duration of the block:
 
 - A [`Listener`](http.server.Listener) yields accepted connections.
-  [`Accepted.serve`](http.server.Accepted.serve) serves one, and closes it
-  when the block exits.
+  [`Accepted.with`](http.server.Accepted.with) claims one, and shuts it down
+  gracefully when the block exits.
 - A [`Connection`](http.server.Connection) yields requests as they arrive.
-  [`Admitted.handle`](http.server.Admitted.handle) handles one, and the
-  request is finished when the block exits.
+  [`Admitted.with`](http.server.Admitted.with) claims one, and the request is
+  finished when the block exits.
 - A [`Request`](http.server.Request) is answered with `respond`.
 
 ```
@@ -107,23 +107,23 @@ listen port: 8080 do |listener|
   strand.scope do |s|
     for accepted = listener
       s.launch do
-        accepted.serve do |conn|
+        accepted.with do |conn|
           for admitted = conn
-            admitted.handle do |req|
+            admitted.with do |req|
               req.respond "hello\n"
 ```
 
 What iteration yields still belongs to its parent, which closes it on exit, so
-leaving the `listen` block closes the connections nothing served yet.
+leaving the `listen` block closes the connections nothing claimed yet.
 An [`Admitted`](http.server.Admitted) has the request's head, so a script can
 route on it before choosing a strand to handle it on.
 
-If the client goes away, the block given to `handle` is canceled, and `handle`
-throws [`BrokenPipeError`](sys.BrokenPipeError).
+If the client goes away, the block given to `Admitted.with` is canceled, and
+`with` throws [`BrokenPipeError`](sys.BrokenPipeError).
 
-[`Listener.shutdown`](http.server.Listener.shutdown) stops a server
-gracefully: the listener's iteration ends, and each connection's iteration
-ends once the requests in flight are answered.
+Leaving `Accepted.with` normally or with a non-abort error (including strand
+cancellation) shuts the connection down gracefully and drains responses in
+flight; an abort closes the connection immediately.
 [`dispatch`](http.server.dispatch) is the loop `serve` runs over a listener,
 for a script that binds the listener itself:
 
