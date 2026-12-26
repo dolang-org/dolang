@@ -603,16 +603,15 @@ impl Solver<'_> {
         separated
     }
 
-    /// The single required item of each literal key of a case, with the key
+    /// Each required item of a literal key of a case, with the key
     fn required<'a>(&self, lanes: &'a Lanes) -> Vec<(TypeId, &'a KeyedAtom)> {
-        let keys: Vec<Option<TypeId>> = (lanes.shape.keyed.iter())
-            .map(|atom| self.literal_type(atom.key).ok().flatten())
-            .collect();
-        (lanes.shape.keyed.iter().zip(&keys))
-            .filter_map(|(atom, &key)| {
-                let key = key?;
-                let single = keys.iter().filter(|&&other| other == Some(key)).count() == 1;
-                (single && atom.multiplicity == Multiplicity::Required).then_some((key, atom))
+        lanes
+            .shape
+            .keyed
+            .iter()
+            .filter_map(|atom| {
+                let key = self.literal_type(atom.key).ok().flatten()?;
+                (atom.multiplicity == Multiplicity::Required).then_some((key, atom))
             })
             .collect()
     }
