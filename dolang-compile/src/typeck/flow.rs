@@ -443,9 +443,7 @@ impl<'a, 'u> Flow<'a, 'u> {
         for (var, ty) in inherited {
             self.accumulator(var).ty = ty;
         }
-        for &id in &self.run.funcs.clone() {
-            self.enter(id);
-        }
+        self.enter(self.run.root);
         self.iterate();
         let mut results = self.final_pass();
         sort(&mut results.problems, &mut results.unresolved);
@@ -532,7 +530,9 @@ impl<'a, 'u> Flow<'a, 'u> {
                 .funcs
                 .iter()
                 .copied()
-                .filter(|&func| self.awaits_signature(func) && !waits(self, func))
+                .filter(|&func| {
+                    self.entered(func) && self.awaits_signature(func) && !waits(self, func)
+                })
                 .collect();
             if self.dynamic_signatures(&stranded) {
                 continue;
@@ -1157,16 +1157,17 @@ impl<'a, 'u> Flow<'a, 'u> {
             .retain(|&(block, _, _)| !within(block));
         self.worklist.gaps.retain(|&(block, _)| !within(block));
         self.worklist.passes.retain(|&(block, _), _| !within(block));
-        let funcs: Vec<FuncId> = self
-            .run
-            .funcs
-            .iter()
-            .copied()
-            .filter(|&id| within(ir.func(id).entry))
-            .collect();
-        for id in funcs {
-            self.enter(id);
-        }
+        self.interproc
+            .awaited
+            .retain(|&id| !within(ir.func(id).entry));
+        self.enter(func);
+    }
+
+    /// Whether `func`'s entry block has been reached in this run
+    fn entered(&self, func: FuncId) -> bool {
+        self.worklist
+            .states
+            .contains_key(&(self.ir.func(func).entry, CtxId::ROOT))
     }
 
     /// Enter a function with nothing assigned
@@ -1523,6 +1524,9 @@ impl<'a, 'u> Flow<'a, 'u> {
                         self.escape(state, var);
                         let slot = self.slot(var);
                         self.step.escaped.set(slot, true);
+                    }
+                    if self.run.funcs.contains(&func) && !self.entered(func) {
+                        self.enter(func);
                     }
                 }
             }
