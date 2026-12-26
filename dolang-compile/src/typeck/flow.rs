@@ -2071,9 +2071,11 @@ impl<'a, 'u> Flow<'a, 'u> {
                 if self.step.diverged.is_some() {
                     return;
                 }
-                let mut bound = state.clone();
-                if self.bind(at, &mut bound, pattern, (item, None), *span, true) {
-                    self.flow(at.ctx, *body, bound);
+                if item != self.db.bottom() {
+                    let mut bound = state.clone();
+                    if self.bind(at, &mut bound, pattern, (item, None), *span, true) {
+                        self.flow(at.ctx, *body, bound);
+                    }
                 }
                 self.flow(at.ctx, *exit, state);
             }

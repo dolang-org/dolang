@@ -256,6 +256,7 @@ fn a_rests_items_are_the_arguments_they_come_from() {
         result: two,
         input: None,
         output: None,
+        diverges: false,
     }));
     db.seal();
     let gas = Gas::default();

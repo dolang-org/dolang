@@ -925,8 +925,6 @@ bitflags::bitflags! {
         const DEFAULTED = 1 << 0;
         /// A default keeps its literals, as an item projection's key does
         const EXACT = 1 << 1;
-        /// It has taken its fallback (see [`super::Solver::fall_back`])
-        const FELL_BACK = 1 << 2;
         /// It instantiates a binder of a call or a quantified type (see
         /// [`super::Solver::unconstrained`])
         const BINDER = 1 << 3;

@@ -148,6 +148,7 @@ fn rest_skolems_are_bounded_by_their_shapes() {
             result: int,
             input: None,
             output: None,
+            diverges: false,
         }))
     };
     // [*R] (...R) -> Int
@@ -355,6 +356,7 @@ fn implicit_channels_are_settled_by_their_skolems() {
             result,
             input: Some(input),
             output: None,
+            diverges: false,
         }));
         quantified(
             db,

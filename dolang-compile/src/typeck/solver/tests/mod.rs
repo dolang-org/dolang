@@ -98,6 +98,7 @@ fn function(db: &Database, params: &[TypeId], result: TypeId) -> TypeId {
         result,
         input: None,
         output: None,
+        diverges: false,
     }))
 }
 
@@ -303,6 +304,7 @@ fn function_term(s: &Solver<'_>, params: &[Term], result: Term) -> Term {
         result: slot(result),
         input: None,
         output: None,
+        diverges: false,
     };
     let ty = s.db.intern(Type::Function(function));
     let environment = s.intern_environment(s.empty_environment(), group);

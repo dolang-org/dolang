@@ -507,11 +507,13 @@ impl<'t, 'u> Populate<'t, 'u> {
                         None => self.ambient(group, ambients[index], index, depth),
                     });
                 let result = self.intern(group, ret, Kind::Type, depth);
+                let diverges = result == self.db.bottom();
                 self.db.intern(Type::Function(Function {
                     params,
                     result,
                     input: Some(input),
                     output: Some(output),
+                    diverges,
                 }))
             }
             TypeExpr::Quantified { decl, func, .. } if expected == Kind::Type => {
@@ -1146,11 +1148,13 @@ impl<'t, 'u> Populate<'t, 'u> {
                         }
                     });
                     let result = self.slot(id, group, &completed.ret);
+                    let diverges = result == self.db.bottom();
                     let body = self.db.intern(Type::Function(Function {
                         params,
                         result,
                         input: Some(input),
                         output: Some(output),
+                        diverges,
                     }));
                     let mut declaration =
                         self.declaration((id, sig), DeclKind::Function, Kind::Type, body);
@@ -1211,11 +1215,13 @@ impl<'t, 'u> Populate<'t, 'u> {
                     Some(written) => self.site(group, written, Kind::Type, 0),
                     None => self.db.unknown(),
                 };
+                let diverges = result == self.db.bottom();
                 let body = self.db.intern(Type::Function(Function {
                     params,
                     result,
                     input: Some(input),
                     output: Some(output),
+                    diverges,
                 }));
                 out.push((
                     id,

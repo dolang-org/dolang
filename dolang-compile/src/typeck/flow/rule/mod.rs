@@ -46,13 +46,13 @@
 //! defaults, but in a run that defaults, each sub-rule first defaults its own
 //! variables, as a rule of its own would.
 //!
-//! A call that gives bottom ends the path of the step or terminal making it (see
-//! [`Flow::diverge`]), unless defaulting chose it (see [`Solver::chosen`]): that
-//! bottom only picks the least type the call's result can have. It's decided
-//! never to return only if its rule is decided and doesn't take a `do` block's
-//! result that isn't known yet to be bottom. A union's alternatives end it only
-//! if they all do, as do a comprehension `if`'s branches, and a comprehension
-//! `for`'s body, which may run no times, never does.
+//! A call whose callee is intensionally diverging (every signature it reaches
+//! declares `-> Never`) ends the path of the step or terminal making it (see
+//! [`Flow::diverge`]). It's decided never to return only if its rule is decided
+//! and doesn't take a `do` block's result that isn't known yet to be bottom. A
+//! union's alternatives end it only if they all do, as do a comprehension `if`'s
+//! branches, and a comprehension `for`'s body, which may run no times, never
+//! does.
 mod blame;
 mod call;
 mod collection;
@@ -108,11 +108,14 @@ struct RuleState {
     /// The variables standing for the results of `do` blocks, by each block's
     /// result variable, whose upper bounds are what's expected of them
     expecting: Vec<(VarId, Term)>,
-    /// The calls held back, by the variable standing for each one's result and
-    /// its span, and whether it may occur zero times: a result that's bottom
-    /// ends the path, and unless it may not occur, means the whole isn't
-    /// produced
-    calls: Vec<(Term, Span, bool)>,
+    /// The calls held back, by the variable standing for each one's result,
+    /// its call obligation, its span, and whether it may occur zero times: a
+    /// result that's bottom from an intensionally diverging callee (or an
+    /// undecided rule) ends the path, and unless it may not occur, means the
+    /// whole isn't produced
+    calls: Vec<(Term, ObligationId, Span, bool)>,
+    /// The call obligation of the rule's own top-level call, if any
+    root_call: Option<ObligationId>,
     /// What the final pass logs once it's solved: the `do` blocks and
     /// arguments held back that it types, and the calls written in source that
     /// it checks
@@ -488,8 +491,8 @@ struct Decision {
     values: Vec<TypeId>,
     /// Whether they're decided
     decided: bool,
-    /// Whether each is a bottom that defaulting chose
-    chosen: Vec<bool>,
+    /// Whether the rule's top-level call intensionally diverges (`-> Never`)
+    diverges: bool,
 }
 
 /// Phase 4 output of [`Flow::decide`], carried from [`Flow::reify_decision`]
@@ -564,11 +567,11 @@ impl<'a> Flow<'a, '_> {
         if self.observing() && self.worklist.exhausted.contains(&span) {
             self.undecided(span, Residual::Exhausted);
         }
-        let chosen = self.commit_decision(at, span, run, &mut reified);
+        let diverges = self.commit_decision(at, span, run, &mut reified);
         Decision {
             values: reified.values,
             decided: reified.decided,
-            chosen,
+            diverges,
         }
     }
 
@@ -883,13 +886,7 @@ impl<'a> Flow<'a, '_> {
     /// Phases 5–6 of [`Flow::decide`]: count trial failures, propagate held-call
     /// divergence, and either blame/log (reporting pass) or publish fixed-point
     /// facts to `do`-block signatures and output templates.
-    fn commit_decision(
-        &mut self,
-        at: At,
-        span: Span,
-        run: Run<'_>,
-        reified: &mut Reified,
-    ) -> Vec<bool> {
+    fn commit_decision(&mut self, at: At, span: Span, run: Run<'_>, reified: &mut Reified) -> bool {
         let Reified {
             values,
             decided,
@@ -906,6 +903,7 @@ impl<'a> Flow<'a, '_> {
                     pending,
                     expecting,
                     calls,
+                    root_call,
                     logged,
                     isolated,
                     output,
@@ -929,20 +927,19 @@ impl<'a> Flow<'a, '_> {
             self.step.failures += 1;
         }
         let bottom = self.db.bottom();
-        let chosen = |solver: &Solver<'_>, term| solver.chosen(term).unwrap_or(false);
-        for &(term, span, repeated) in &calls {
-            if solver.reify(term).is_ok_and(|ty| ty == bottom) && !chosen(&solver, term) {
+        for &(term, obligation, span, repeated) in &calls {
+            if solver.reify(term).is_ok_and(|ty| ty == bottom)
+                && (!decided || solver.diverges(obligation))
+            {
                 self.diverge(span, decided);
                 if !repeated {
                     values.fill(bottom);
                 }
             }
         }
-        let chosen = values
-            .iter()
-            .zip(&results)
-            .map(|(&ty, &term)| ty == bottom && chosen(&solver, term))
-            .collect();
+        let diverges = decided
+            && values.first().copied() == Some(bottom)
+            && root_call.is_some_and(|obligation| solver.diverges(obligation));
         if self.observing() {
             let blame = blame.as_mut().expect("created when observing");
             self.blame(&solver, &outcomes, apart, &isolated, blame);
@@ -997,7 +994,7 @@ impl<'a> Flow<'a, '_> {
                 self.join_written(var, concluded.written);
             }
         }
-        chosen
+        diverges
     }
 
     /// Values that must each fit a type, giving a known result. Without the type,

@@ -173,6 +173,7 @@ fn ambient_binders_are_bounded_by_the_callers_channels() {
         result: input,
         input: Some(input),
         output: None,
+        diverges: false,
     }));
     // f[<I @ Iter[Unknown]]() -> I
     let f = quantified(
@@ -385,6 +386,7 @@ fn pack_binders_take_the_remaining_arguments() {
             result: db.top(),
             input: None,
             output: None,
+            diverges: false,
         })),
     );
     let keyed_params = items(&db, vec![keyed(Req, a, int), include(Req, ps)]);
@@ -397,6 +399,7 @@ fn pack_binders_take_the_remaining_arguments() {
             result: db.top(),
             input: None,
             output: None,
+            diverges: false,
         })),
     );
     let rest = schema(&db, &[str, int]);
@@ -480,6 +483,7 @@ fn a_pack_bounded_by_a_mapping_over_itself_settles() {
             result: db.top(),
             input: None,
             output: None,
+            diverges: false,
         })),
     );
     db.seal();

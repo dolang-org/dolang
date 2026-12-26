@@ -179,6 +179,52 @@ impl Solver<'_> {
         }
     }
 
+    /// Whether a call's callee is intensionally diverging: every function
+    /// signature the call reaches declares `-> Never` (rather than a generic
+    /// or projected return type that later instantiated to bottom).
+    pub(crate) fn diverges(&self, obligation: ObligationId) -> bool {
+        self.diverges_at(obligation, &mut Vec::new())
+    }
+
+    fn diverges_at(&self, obligation: ObligationId, seen: &mut Vec<ObligationId>) -> bool {
+        if seen.contains(&obligation) {
+            return false;
+        }
+        seen.push(obligation);
+        let Relation::Call(call) = self.relation(obligation) else {
+            return false;
+        };
+        let mut union = Vec::new();
+        let mut next = None;
+        for dependency in self.dependencies(obligation) {
+            match dependency.step {
+                Step::Arguments => {
+                    return matches!(
+                        self.head(call.callee),
+                        Ok(Head::Structural(view))
+                            if matches!(self.db.ty(view.ty), Type::Function(func) if func.diverges)
+                    );
+                }
+                Step::UnionMember(_) => union.push(dependency.obligation),
+                Step::Instantiation
+                | Step::Overload(_)
+                | Step::Callable(_)
+                | Step::RigidBound
+                | Step::SkolemBound
+                | Step::IntrinsicBacking(_)
+                | Step::Metatype => match next {
+                    Some(child) if child != dependency.obligation => return false,
+                    _ => next = Some(dependency.obligation),
+                },
+                _ => {}
+            }
+        }
+        if !union.is_empty() {
+            return union.into_iter().all(|child| self.diverges_at(child, seen));
+        }
+        next.is_some_and(|child| self.diverges_at(child, seen))
+    }
+
     /// The implicit binders a call's own channels fill, by slot: the caller
     /// supplies its channels, so they're never inferred. An omitted one is
     /// gradual.

@@ -69,6 +69,7 @@ fn unknown_channels_are_consistent_at_any_depth() {
             result: one,
             input: Some(input),
             output: Some(one),
+            diverges: false,
         }))
     };
     let dynamic = channels(&db, unknown);

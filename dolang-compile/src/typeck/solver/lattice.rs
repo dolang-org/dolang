@@ -168,7 +168,19 @@ impl Solver<'_> {
                     let member = joined.members[index].expect("a member");
                     comparable(member).expect("a compared member")
                 };
-                if candidates.iter().any(|&index| below(ty, kept(index))) {
+                let diverges = |ty: TypeId| match self.db.ty(ty) {
+                    Type::Function(func) => func.diverges,
+                    Type::Quantified { body, .. } => {
+                        matches!(self.db.ty(*body), Type::Function(func) if func.diverges)
+                    }
+                    _ => false,
+                };
+                if let Some(&index) = candidates.iter().find(|&&index| below(ty, kept(index))) {
+                    // Two mutually-subtyping functions differing only in
+                    // `diverges` join to the non-diverging one, regardless of order
+                    if !diverges(ty) && diverges(kept(index)) && below(kept(index), ty) {
+                        joined.replace(index, member);
+                    }
                     continue;
                 }
                 let dropped: Vec<(usize, Option<TypeId>)> = candidates

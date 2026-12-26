@@ -198,6 +198,7 @@ impl Solver<'_> {
                     // It does no I/O, so its channels take any caller's
                     input: Some(db.top()),
                     output: Some(db.top()),
+                    diverges: false,
                 }));
                 return Some(abstracted(constructor).map(|constructor| Signature {
                     overloads: Vec::new(),
@@ -227,6 +228,7 @@ impl Solver<'_> {
             };
             let function = db.intern(Type::Function(Function {
                 result: if own { receiver } else { instance },
+                diverges: false,
                 ..function.clone()
             }));
             abstracted(match binders {

@@ -1412,6 +1412,7 @@ fn checker_types_round_trip() {
         result: t,
         input: None,
         output: None,
+        diverges: false,
     }));
     let ty = db.intern(Type::Quantified {
         binders: vec![Binder {

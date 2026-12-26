@@ -217,6 +217,7 @@ fn unsupported_nested_forms_stay_residual() {
         result: one,
         input: None,
         output: None,
+        diverges: false,
     }));
     db.seal();
     // Instantiation with a fresh variable forces it through the invariant pair

@@ -308,6 +308,7 @@ fn bounded_over_itself(binding: Binding) -> (Database, DeclId, TypeId, TypeId, T
         result: db.top(),
         input: None,
         output: None,
+        diverges: false,
     }));
     let f = generic(
         &mut db,
@@ -358,6 +359,7 @@ fn a_bound_over_its_binder_leaves_the_sigil_to_instantiation() {
             result: db.top(),
             input: None,
             output: None,
+            diverges: false,
         }))
     };
     let (symbols, others) = (taking(sym), taking(ord));
@@ -1061,6 +1063,7 @@ fn a_remainder_admitting_a_literal_key_takes_its_further_items() {
             result: int,
             input: None,
             output: None,
+            diverges: false,
         }))
     };
     let on_base = method(base);
@@ -1331,6 +1334,7 @@ fn a_mapping_over_a_pack_being_inferred_chooses_it_from_the_items() {
             result: db.top(),
             input: None,
             output: None,
+            diverges: false,
         }))
     };
     // [*Us] (...Box[Us]) -> Value
@@ -1431,6 +1435,7 @@ fn mapping_callee(db: &Database, rest: Rest, two: bool, pattern: TypeId, result:
             result,
             input: None,
             output: None,
+            diverges: false,
         })),
     )
 }
@@ -1585,6 +1590,7 @@ fn an_inverted_pack_is_exactly_its_items() {
         result: db.top(),
         input: None,
         output: None,
+        diverges: false,
     }));
     let callee = mapping_callee(&db, Rest::Positional, false, pattern, takes);
     let expected = function(&db, &[int, int], db.top());
@@ -1649,6 +1655,7 @@ fn an_actual_mapping_over_a_pack_being_inferred_waits_for_it() {
         result: db.top(),
         input: None,
         output: None,
+        diverges: false,
     }));
     let callee = quantified(
         &db,
@@ -1674,6 +1681,7 @@ fn takes(db: &Database, params: Vec<SchemaItem>) -> TypeId {
         result: db.top(),
         input: None,
         output: None,
+        diverges: false,
     }))
 }
 

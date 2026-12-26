@@ -30,6 +30,7 @@ fn identity(db: &Database) -> TypeId {
         result: t,
         input: None,
         output: None,
+        diverges: false,
     }));
     db.intern(Type::Quantified {
         binders: vec![Binder {
@@ -51,6 +52,7 @@ fn nest(db: &Database, ty: TypeId) -> TypeId {
         result: ty,
         input: None,
         output: None,
+        diverges: false,
     }))
 }
 
