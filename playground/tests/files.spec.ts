@@ -109,16 +109,18 @@ test('files upload into the focused directory, asking before replacing one', asy
   await expect(item(page, 'u.txt')).toBeVisible();
   expect(await contents(page, '/up/u.txt')).toBe('first');
 
-  page.once('dialog', dialog => dialog.dismiss());
   await upload('second');
+  const firstModal = page.getByRole('dialog', { name: 'Replace file' });
+  await expect(firstModal).toBeVisible();
+  await firstModal.getByRole('button', { name: 'Cancel' }).click();
+  await expect(firstModal).toBeHidden();
   await expect(page.locator('#files-error')).toBeEmpty();
   expect(await contents(page, '/up/u.txt')).toBe('first');
 
-  page.once('dialog', dialog => {
-    expect(dialog.message()).toContain('/up/u.txt');
-    void dialog.accept();
-  });
   await upload('third');
+  const secondModal = page.getByRole('dialog', { name: 'Replace file' });
+  await expect(secondModal).toContainText('/up/u.txt');
+  await secondModal.getByRole('button', { name: 'Replace' }).click();
   await expect.poll(() => contents(page, '/up/u.txt')).toBe('third');
 });
 
@@ -134,20 +136,22 @@ test('a file downloads with its name and contents', async ({ page }) => {
 
 test('folders are created, and deleted with what they hold', async ({ page }) => {
   await openFiles(page);
-  page.once('dialog', dialog => void dialog.accept('docs'));
   await button(page, 'New folder').click();
+  const promptModal = page.getByRole('dialog', { name: 'New folder' });
+  await expect(promptModal).toBeVisible();
+  await promptModal.getByRole('textbox').fill('docs');
+  await promptModal.getByRole('button', { name: 'Create' }).click();
   await expect(item(page, 'docs')).toBeVisible();
   await seed(page, { '/docs/inner/x.txt': 'x' });
   await button(page, 'Refresh').click();
   await item(page, 'docs').click();
   await expect(item(page, 'inner')).toBeVisible();
 
-  page.once('dialog', dialog => {
-    expect(dialog.message()).toContain('everything in it');
-    void dialog.accept();
-  });
   await item(page, 'docs').focus();
   await button(page, 'Delete').click();
+  const deleteModal = page.getByRole('dialog', { name: 'Delete folder' });
+  await expect(deleteModal).toContainText('everything in it');
+  await deleteModal.getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByRole('treeitem')).toHaveCount(0);
   expect(await contents(page, '/docs/inner/x.txt')).toBeNull();
 });
@@ -223,8 +227,8 @@ test('a file a script leaves open is released when its run ends', async ({ page 
   await run(page);
   await openFiles(page);
   await item(page, 'held.txt').click();
-  page.once('dialog', dialog => void dialog.accept());
   await button(page, 'Delete').click();
+  await page.getByRole('dialog', { name: 'Delete file' }).getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByRole('treeitem')).toHaveCount(0);
   await expect(page.locator('#files-error')).toBeEmpty();
 });
@@ -245,15 +249,15 @@ test('a locked file gives an error, and the tree still works', async ({ page }) 
   }));
   await openFiles(page);
   await item(page, 'locked.txt').click();
-  page.once('dialog', dialog => void dialog.accept());
   await button(page, 'Delete').click();
+  await page.getByRole('dialog', { name: 'Delete file' }).getByRole('button', { name: 'Delete' }).click();
   await expect(page.locator('#files-error')).toHaveText('locked.txt is open in a running script.');
   await expect(item(page, 'locked.txt')).toBeVisible();
 
   await page.evaluate(() => (window as { locker?: Worker }).locker?.terminate());
-  page.once('dialog', dialog => void dialog.accept());
   await item(page, 'locked.txt').click();
   await button(page, 'Delete').click();
+  await page.getByRole('dialog', { name: 'Delete file' }).getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByRole('treeitem')).toHaveCount(0);
   await expect(page.locator('#files-error')).toBeEmpty();
 });

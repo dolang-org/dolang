@@ -5,6 +5,7 @@ import { ChangeSet, StateEffect, StateField, type Extension, type Text } from '@
 import { Decoration, EditorView, type DecorationSet } from '@codemirror/view';
 import type { RunError, RunFrame } from './protocol';
 import { snippet } from './problems';
+import { el as element } from './dom';
 
 const raisedEffect = StateEffect.define<{ from: number, to: number } | undefined>();
 const raisedLine = Decoration.line({ class: 'cm-raised-line' });
@@ -25,12 +26,10 @@ const raised = StateField.define<DecorationSet>({
   provide: field => EditorView.decorations.from(field),
 });
 
-const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-};
+/** A frame's qualified function name as plain text */
+export function frameQualifiedName(frame: RunFrame): string {
+  return `${frame.module !== undefined ? `${frame.module}.` : ''}${frame.receiver}${frame.method !== undefined ? `.${frame.method}` : ''}`;
+}
 
 /** A frame's function, qualified by its module if it has one */
 export function frameName(frame: RunFrame): HTMLElement {
@@ -120,7 +119,7 @@ export function backtrace(list: HTMLElement) {
       return frames.map((entry, index) => {
         const at = entry.at;
         const here = at && 'from' in at;
-        const qualified = `${entry.module !== undefined ? `${entry.module}.` : ''}${entry.receiver}${entry.method !== undefined ? `.${entry.method}` : ''}`;
+        const qualified = frameQualifiedName(entry);
         const place = here && ran ? ` at line ${line(ran, at.from)}` : at && 'path' in at ? ` at ${at.path}:${at.line}:${at.column}` : '';
         return `  ${String(index).padStart(width)}: ${qualified}${place}\n`;
       }).join('');

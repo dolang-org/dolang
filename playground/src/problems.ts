@@ -9,6 +9,7 @@ import {
 } from '@codemirror/lint';
 import type { Diagnostic, Fix } from './protocol';
 import { markup, plain } from './markup';
+import { el as element } from './dom';
 
 const lintSeverity = { error: 'error', warning: 'warning', lint: 'info' } as const;
 
@@ -34,12 +35,6 @@ const labelMarks = StateField.define<DecorationSet>({
 /** A span to draw under a line of a snippet */
 export interface Span { from: number; to: number; primary: boolean; message: string }
 
-const element = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string) => {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-};
 // The width of `text` in columns, counting each code point as one
 const columns = (text: string) => [...text].length;
 
