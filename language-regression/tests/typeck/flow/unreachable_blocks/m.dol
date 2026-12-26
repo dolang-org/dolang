@@ -1,0 +1,66 @@
+# A `do` block in a branch made unreachable by narrowing or divergence is never
+# created, so its body is not entered or defaulted to dynamic/Value parameters.
+
+@check strict
+
+def f block@(Int -> nil) => block 0
+def use_int _x@Int => nil
+def use_str _x@Str => nil
+def fail msg@Str -> std.Never => throw std.ValueError $msg
+
+# Direct narrowing makes the branch unreachable
+pub def narrowed x@nil
+  if (x != nil)
+    f do |inner|
+      use_int $inner
+
+# Overloaded `@def`: one overload passes `nil` (unreachable branch), another
+# passes a callable (reachable branch)
+@def with_cb -> nil
+@def with_cb cb@(Int -> nil) -> nil
+pub def with_cb cb = nil
+  if (cb != nil)
+    f do |inner|
+      cb $inner
+      use_int $inner
+
+# A real error inside the reachable overload is still reported under that overload
+@def with_cb_err -> nil
+@def with_cb_err cb@(Int -> nil) -> nil
+pub def with_cb_err cb = nil
+  if (cb != nil)
+    f do |inner|
+      cb $inner
+      use_str $inner
+# error: expected `Str`, found `Int`
+#   --> m.dol:LL:LL
+#    |
+# LL | @def with_cb_err cb@(Int -> nil) -> nil
+#    |      ----------- checked under this overload
+# ...
+# LL |       use_str $inner
+#    |                ^^^^^
+
+# A `do` block after a never-returning call is not entered either
+pub def after_never()
+  fail "stop"
+  f do |inner|
+    use_int $inner
+# warning: unreachable code
+#   --> m.dol:LL:LL
+#    |
+# LL |     fail "stop"
+#    |     ----------- any code after this call is unreachable
+# LL | /   f do |inner|
+# LL | |     use_int $inner
+#    | |__________________^
+
+# A reachable `do` block not passed to a typed callable still defaults to Value
+pub def stranded()
+  let _b = do |inner|
+    use_int $inner
+# error: expected `Int`, found `Value`
+#   --> m.dol:LL:LL
+#    |
+# LL |     use_int $inner
+#    |              ^^^^^

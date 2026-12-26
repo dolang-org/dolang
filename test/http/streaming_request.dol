@@ -198,20 +198,24 @@ def failing_block_aborts_the_request()
   let bodies @ Array[Bin] = []
   listen do |listener|
     strand.scope do |s|
-      s.launch do
+      let server = s.spawn do
         dispatch $listener on_error: (do |_err| nil) do |req| bodies.push $req.body()
-      assert_throws $ValueError str: "value error: gave up" do
-        http.post $listener.url
-          body: do |out|
-            out.write "partial"
-            throw ValueError "gave up"
-      assert_throws $TimedOutError do
-        time.timeout 0.1 do
+      try
+        assert_throws $ValueError str: "value error: gave up" do
           http.post $listener.url
             body: do |out|
               out.write "partial"
-              time.sleep 60
-      listener.shutdown()
+              throw ValueError "gave up"
+        assert_throws $TimedOutError do
+          time.timeout 0.1 do
+            http.post $listener.url
+              body: do |out|
+                out.write "partial"
+                time.sleep 60
+      finally
+        server.cancel()
+        try server.join()
+        catch std.CanceledError: _ => nil
   # The server never takes the partial body for a whole one.
   assert_eq $bodies.len 0
 

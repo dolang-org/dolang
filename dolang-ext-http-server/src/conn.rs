@@ -29,18 +29,8 @@ use hyper::{
 use hyper_util::{rt::TokioIo, server::conn::auto};
 use tokio::{
     net::TcpStream,
-    sync::{Notify, mpsc, oneshot, watch},
+    sync::{Notify, mpsc, oneshot},
 };
-
-/// Where a listener is in its life. Served connections watch it too.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Phase {
-    Open,
-    /// `shutdown` was called: nothing more is accepted, and connections end
-    /// once their in-flight requests have.
-    Stopping,
-    Closed,
-}
 
 /// The head and body of a response, as the VM hands them to the task.
 pub(crate) struct Reply {
@@ -390,11 +380,11 @@ impl<F: Future<Output = ()> + 'static> Executor<F> for LocalExec {
 }
 
 /// Serves one connection until it ends, offering each request on `admit`.
-/// Once `phase` leaves [`Phase::Open`], the connection shuts down gracefully.
+/// Once `shutdown` fires, the connection shuts down gracefully.
 pub(crate) async fn drive(
     stream: TcpStream,
     admit: mpsc::Sender<Rc<Exchange>>,
-    mut phase: watch::Receiver<Phase>,
+    mut shutdown: oneshot::Receiver<()>,
 ) {
     let (exec_tx, mut exec_rx) = local::unbounded();
     let builder = auto::Builder::new(LocalExec(exec_tx));
@@ -405,7 +395,7 @@ pub(crate) async fn drive(
     loop {
         tokio::select! {
             _ = conn.as_mut() => break,
-            _ = phase.wait_for(|phase| *phase != Phase::Open), if !stopping => {
+            _ = &mut shutdown, if !stopping => {
                 stopping = true;
                 conn.as_mut().graceful_shutdown();
             }

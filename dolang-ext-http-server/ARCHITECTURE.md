@@ -3,51 +3,58 @@
 Implements the native half of the `http.server` module: an HTTP server, served
 with hyper on the VM's own thread, that hands connections and requests to Do
 code by iteration. It registers `http._server`; the Do module
-`dolang-shell-modules/lib/http/server.dol` re-exports it as `http.server` and
-adds the convenience loops (`dispatch`, `serve`), which are written in Do so
-that they use the same pools and scopes a script would. The stub
-(`dolang-shell-modules/stub/http/_server.dol`) documents the API. The design
-and its open questions are in issue #1908.
+`dolang-shell-modules/lib/http/server.dol` builds `Listener`, `Accepted`, and
+`listen` on `net`, re-exports the native types as `http.server`, and adds the
+convenience loops (`dispatch`, `serve`), which are written in Do so that they
+use the same pools and scopes a script would. The stub
+(`dolang-shell-modules/stub/http/_server.dol`) documents the native half.
 
 ## Three levels, two handles each
 
 Each level hands out work as an object that still belongs to its parent, and a
 method taking a block claims it:
 
-- `Listener` yields `Accepted`; `Accepted.serve` runs a block with a
+- `Listener` yields `Accepted`; `Accepted.with` claims the underlying
+  `net.Accepted` via `http._server.serve_stream` and runs a block with a
   `Connection`.
-- `Connection` yields `Admitted`; `Admitted.handle` runs a block with a
+- `Connection` yields `Admitted`; `Admitted.with` runs a block with a
   `Request`.
 - `Request.respond` sends a whole response, drains a stream as the body, or
   runs a block with a `Response` to write the body.
 
 An unclaimed object is cleaned up when its parent goes away, and a claimed one
-when its block exits. A claim always runs its block or raises: serving a
-connection its listener already closed is a `StateError`, as is claiming
-twice, since either is a mistake in the script's scoping.
+when its block exits. A claim always runs its block or raises: claiming a
+connection its listener already closed is a `StateError`, as is claiming twice,
+since either is a mistake in the script's scoping.
 
 ## Layers
 
-- **`src/net.rs`** owns the listener and the accepted streams nothing serves
-  yet. It knows nothing of HTTP: a socket API (#1906) is meant to replace it,
-  and `Accepted.serve` is its only call into the HTTP half.
 - **`src/conn.rs`** is the hyper side. Nothing in it touches the VM, and every
   type is `'static`, which hyper's connection builder requires of the service
   and its bodies.
-- **`src/server.rs`** is the VM side of a served connection: `serve`, and the
-  objects from `Connection` down.
+- **`src/server.rs`** is the VM side of a served connection: `serve_stream`,
+  and the objects from `Connection` down.
 
-## Ownership without finalizers
+## Ownership and graceful drain without finalizers
 
-Nothing relies on the collector to release a socket promptly:
+Nothing relies on the collector to release a socket or finish a request
+promptly:
 
-- The listener keeps weak references to its unserved streams and takes each
-  one when it closes. `serve` takes the stream the same way, so whichever
-  comes first wins.
-- `serve` spawns `conn::drive` with `Vm::spawn_task`, aborts it when the block
-  exits, and waits for it to finish before returning. The task owns the stream
-  and every hyper future of the connection, including its HTTP/2 stream tasks
-  (`LocalExec`, as in `http.mock`), so aborting it drops them all.
+- Unclaimed connections belong to their `net` listener, which closes them on
+  exit. `serve_stream` claims the `TcpStream` from `net.Accepted` via
+  `dolang_ext_net::claim_accepted`.
+- `serve_stream` spawns `conn::drive` with `Vm::spawn_task`, tracks weak
+  references to the `Exchange`s `Connection.next` handed out, and owns the
+  admit receiver.
+- When the `serve_stream` block exits, it closes the admit receiver and
+  finishes any unclaimed `Exchange`s so hyper cannot wait on GC. On a normal
+  exit or any non-abort error, it signals `conn::drive` to call hyper's
+  `graceful_shutdown()` and awaits task completion under `InterruptMask::DO`.
+  On `ABORTED` (either from the block or arriving during the drain), it aborts
+  `conn::drive` immediately and waits for it to finish under
+  `InterruptMask::all()`. The task owns the stream and every hyper future of
+  the connection, including its HTTP/2 stream tasks (`LocalExec`, as in
+  `http.mock`), so aborting it drops them all.
 
 ## The exchange
 
@@ -106,13 +113,13 @@ no further, and treats a stream that ends early as an error.
 
 ## Canceling a handler
 
-`Admitted.handle` runs its block under an interrupt token nested in the calling
+`Admitted.with` runs its block under an interrupt token nested in the calling
 strand's, as `time.timeout` does, and a small task cancels that token when the
 exchange is gone. The token can't live in the exchange, which must be
-`'static`. The block is canceled on whichever strand `handle` was called from,
+`'static`. The block is canceled on whichever strand `with` was called from,
 and only the block: the strand's own token is untouched.
 
-`handle` always runs the block, even if the peer is already gone, and raises
+`with` always runs the block, even if the peer is already gone, and raises
 whatever the block raises, after the client gets its 500 or broken response.
 The one translation is the cancellation itself: the strand was not canceled,
 so a cancellation that leaves the block becomes a `BrokenPipeError`, the same
