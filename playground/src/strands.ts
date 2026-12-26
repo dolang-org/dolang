@@ -4,7 +4,7 @@
 // dump. Items are keyed by strand ID, so expansion and focus survive updates.
 import { hotkeysCoreFeature, syncDataLoaderFeature, type TreeInstance } from '@headless-tree/core';
 import { mountTree } from './tree';
-import { frameName } from './trace';
+import { frameName, frameQualifiedName } from './trace';
 import type { RunFrame, StrandInfo } from './protocol';
 
 type Item =
@@ -46,10 +46,7 @@ export function strands(container: HTMLElement, note: HTMLElement, places: Place
     getItemName: item => {
       const data = item.getItemData();
       if (data.kind === 'strand') return `strand ${data.id}`;
-      if (data.kind === 'frame') {
-        const { module, receiver, method } = data.frame;
-        return `${module !== undefined ? `${module}.` : ''}${receiver}${method !== undefined ? `.${method}` : ''}`;
-      }
+      if (data.kind === 'frame') return frameQualifiedName(data.frame);
       return '';
     },
     isItemFolder: item => (children.get(item.getId())?.length ?? 0) > 0,

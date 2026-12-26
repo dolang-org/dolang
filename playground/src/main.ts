@@ -1,7 +1,7 @@
-import { Compartment, EditorState, StateEffect, StateField } from '@codemirror/state';
+import { EditorState } from '@codemirror/state';
 import {
-  Decoration, EditorView, highlightActiveLine, highlightActiveLineGutter, hoverTooltip, keymap, lineNumbers, WidgetType,
-  type DecorationSet, type Tooltip,
+  EditorView, highlightActiveLine, highlightActiveLineGutter, hoverTooltip, keymap, lineNumbers,
+  type Tooltip,
 } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory } from '@codemirror/commands';
 import { bracketMatching } from '@codemirror/language';
@@ -9,9 +9,12 @@ import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete';
 import { highlightSelectionMatches, search, searchKeymap } from '@codemirror/search';
 import { AnsiUp } from 'ansi_up';
 import type {
-  AnalysisReply, AnalysisRequest, Diagnostic, HoverTip, InlayHint, PageCall, RunReply, RunRequest, Occurrence, Stream,
-  TokenRange,
+  AnalysisReply, AnalysisRequest, Diagnostic, HoverTip, PageCall, RunReply, RunRequest, Stream,
 } from './protocol';
+import {
+  hintEffect, highlights, hintsShown, inlayHints, occurrenceEffect, occurrences, showHints, tokenEffect,
+} from './editor';
+import { confirmDialog } from './dialog';
 import { exampleGroups, examples, exampleSlugs, exampleTitles } from './examples';
 import { decodeSource, encodeSource } from './share';
 import { loadDraft, saveDraft, store, stored } from './drafts';
@@ -48,83 +51,6 @@ const selectTab = tabs(element('execution').querySelector('[role=tablist]')!, id
 const problemList = problems(element('problems'), element('problems-count'), new URL('../api/', document.baseURI));
 const trace = backtrace(element('backtrace'));
 const strandTree = strands(element('strands'), element('strands-note'), trace);
-const tokenEffect = StateEffect.define<TokenRange[]>();
-const highlights = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update(value, transaction) {
-    value = value.map(transaction.changes);
-    for (const effect of transaction.effects) {
-      if (effect.is(tokenEffect)) {
-        value = Decoration.set(effect.value.map(token =>
-          Decoration.mark({ class: `token-${token.kind}` }).range(token.from, token.to)), true);
-      }
-    }
-    return value;
-  },
-  provide: field => EditorView.decorations.from(field),
-});
-
-// The names of the declaration under the cursor
-const occurrenceEffect = StateEffect.define<Occurrence[]>();
-const occurrenceMark = Decoration.mark({ class: 'cm-occurrence' });
-const writeMark = Decoration.mark({ class: 'cm-occurrence cm-occurrence-write' });
-const occurrences = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update(value, transaction) {
-    if (transaction.docChanged) value = Decoration.none;
-    for (const effect of transaction.effects) {
-      if (effect.is(occurrenceEffect)) {
-        value = Decoration.set(effect.value.map(span => (span.write ? writeMark : occurrenceMark).range(span.from, span.to)), true);
-      }
-    }
-    return value;
-  },
-  provide: field => EditorView.decorations.from(field),
-});
-// The checked types of the latest check's unannotated bindings, after their
-// names. Clicking one that can be written inserts it as the annotation.
-class HintWidget extends WidgetType {
-  constructor(readonly hint: InlayHint) { super(); }
-  override eq(other: HintWidget) {
-    const [a, b] = [this.hint, other.hint];
-    return a.at === b.at && a.label === b.label && a.edit === b.edit && a.tooltip === b.tooltip;
-  }
-  override toDOM(view: EditorView) {
-    const { at, label, tooltip, edit } = this.hint;
-    const dom = document.createElement('span');
-    dom.className = edit === undefined ? 'cm-inlay-hint' : 'cm-inlay-hint cm-inlay-hint-edit';
-    dom.textContent = label;
-    const type = tooltip ?? label.replace(/^ ?@ ?/, '');
-    dom.title = edit === undefined ? type : `${type}\nClick to insert`;
-    if (edit !== undefined) {
-      dom.onmousedown = event => {
-        if (event.button !== 0) return;
-        event.preventDefault();
-        view.dispatch({ changes: { from: at, insert: edit } });
-      };
-    }
-    return dom;
-  }
-  override ignoreEvent() { return true; }
-}
-const hintEffect = StateEffect.define<InlayHint[]>();
-// Kept whether or not they're shown, so showing them needs no new check
-const inlayHints = StateField.define<DecorationSet>({
-  create: () => Decoration.none,
-  update(value, transaction) {
-    // An edit leaves them for a source no longer there, as the LSP's are
-    if (transaction.docChanged) value = Decoration.none;
-    for (const effect of transaction.effects) {
-      if (effect.is(hintEffect)) {
-        value = Decoration.set(effect.value.map(hint =>
-          Decoration.widget({ widget: new HintWidget(hint), side: 1 }).range(hint.at)), true);
-      }
-    }
-    return value;
-  },
-});
-const showHints = new Compartment();
-const hintsShown = (on: boolean) => on ? EditorView.decorations.from(inlayHints) : [];
 const hintToggle = element<HTMLButtonElement>('type-hints');
 const hintsOn = () => hintToggle.getAttribute('aria-pressed') === 'true';
 hintToggle.setAttribute('aria-pressed', String(stored('hints') === true));
@@ -361,12 +287,20 @@ function summarize(outcome: 'finished' | 'raised' | 'cancelled' | 'exited', note
   // A failing status reads as an error
   summary.className = outcome === 'exited' ? (status === 0 ? 'finished' : 'raised') : outcome;
 }
+const flashTimers = new WeakMap<HTMLButtonElement, ReturnType<typeof setTimeout>>();
+
 // Shows the latest flash of `label` on `button`, as for a copy.
 function flash(button: HTMLButtonElement, label: string) {
+  const previous = flashTimers.get(button);
+  if (previous !== undefined) clearTimeout(previous);
   const original = button.dataset.label ?? button.textContent ?? '';
   button.dataset.label = original;
   button.textContent = label;
-  setTimeout(() => { button.textContent = original; delete button.dataset.label; }, 1500);
+  flashTimers.set(button, setTimeout(() => {
+    flashTimers.delete(button);
+    button.textContent = original;
+    delete button.dataset.label;
+  }, 1500));
 }
 function endStop() {
   clearTimeout(stopTimer);
@@ -499,7 +433,6 @@ function replaceRunWorker() {
         setError(error?.message ?? '');
         if (error) trace.show(error);
         const { canceled, exit } = reply.value;
-        const failed = error !== undefined || (exit ?? 0) !== 0;
         if (exit !== undefined) summarize('exited', '', exit);
         else summarize(canceled ? 'cancelled' : error ? 'raised' : 'finished');
         showSnapshot();
@@ -582,8 +515,16 @@ copyButton.onclick = async () => {
 help(element<HTMLButtonElement>('help'), element<HTMLDialogElement>('help-dialog'), new URL('docs/', document.baseURI));
 // Loads example `name`, asking first if that would replace edits. Choosing
 // the current one again restores it, and undo brings the edits back.
-function choose(name: string): boolean {
-  if (view.state.doc.toString() !== loadedDoc && !confirm('Replace your edits with this example?')) return false;
+async function choose(name: string): Promise<boolean> {
+  if (view.state.doc.toString() !== loadedDoc) {
+    const confirmed = await confirmDialog({
+      title: 'Replace edits',
+      message: 'Replace your edits with this example?',
+      confirmLabel: 'Replace',
+      danger: true,
+    });
+    if (!confirmed) return false;
+  }
   label = name;
   loadedDoc = exampleText(label);
   element('example-name').textContent = label;
@@ -645,4 +586,4 @@ async function init() {
   startAnalysisWorker();
   replaceRunWorker();
 }
-init();
+init().catch(error => failLoad(error instanceof Error ? error.message : String(error)));

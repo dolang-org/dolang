@@ -829,23 +829,23 @@ const editorText = (page: Page) => page.getByRole('textbox', { name: 'Do source'
 const savedDraft = (page: Page) => page.evaluate(() => localStorage.getItem('dolang-playground:draft'));
 
 test('choosing an example asks before replacing edits', async ({ page }) => {
-  const dialogs: string[] = [];
-  page.on('dialog', dialog => {
-    dialogs.push(dialog.message());
-    return dialogs.length === 1 ? dialog.dismiss() : dialog.accept();
-  });
+  const modal = page.getByRole('dialog', { name: 'Replace edits' });
   // Unedited text is replaced without asking
   await pick(page, 'Blank');
   await expect(editorText(page)).toHaveText('');
-  expect(dialogs).toEqual([]);
+  await expect(modal).toBeHidden();
   await source(page, 'echo edited');
   await pick(page, 'Hello, Do');
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'Cancel' }).click();
+  await expect(modal).toBeHidden();
   await expect(example(page, 'Blank')).toHaveAttribute('aria-current', 'true');
   await expect(editorText(page)).toHaveText('echo edited');
   await pick(page, 'Hello, Do');
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'Replace' }).click();
   await expect(example(page, 'Hello, Do')).toHaveAttribute('aria-current', 'true');
   await expect(editorText(page)).toContainText('Hello');
-  expect(dialogs).toHaveLength(2);
 });
 
 test('the examples drawer closes once an example loads, on Escape, and on a click elsewhere', async ({ page }) => {
@@ -908,7 +908,6 @@ test('the arrow keys move between the visible examples', async ({ page }) => {
 });
 
 test('the title bar names the example last loaded', async ({ page }) => {
-  page.on('dialog', dialog => dialog.accept());
   const title = page.locator('#example-title');
   await expect(title).toHaveText('Hello, Do');
   await pick(page, 'Checksums');
@@ -917,6 +916,7 @@ test('the title bar names the example last loaded', async ({ page }) => {
   await source(page, 'echo edited');
   await expect(title).toHaveText('Checksums');
   await pick(page, 'Blank');
+  await page.getByRole('dialog', { name: 'Replace edits' }).getByRole('button', { name: 'Replace' }).click();
   await expect(title).toHaveText('Blank');
 });
 
@@ -930,11 +930,11 @@ test('a draft survives a reload, and a shared link wins over it without replacin
   await page.goto('/');
   await expect(editorText(page)).toHaveText('echo draft');
   // A restored draft is an edit, so replacing it asks
-  let asked = false;
-  page.once('dialog', dialog => { asked = true; return dialog.dismiss(); });
   await pick(page, 'Blank');
+  const modal = page.getByRole('dialog', { name: 'Replace edits' });
+  await expect(modal).toBeVisible();
+  await modal.getByRole('button', { name: 'Cancel' }).click();
   await expect(editorText(page)).toHaveText('echo draft');
-  expect(asked).toBe(true);
   await page.goto(shared);
   await expect(editorText(page)).toHaveText('echo shared');
   await page.goto('/');
@@ -1348,15 +1348,16 @@ test('an error shows its backtrace, linked to the source as it changes', async (
 });
 
 test('choosing the current example again restores it after asking', async ({ page }) => {
+  const modal = page.getByRole('dialog', { name: 'Replace edits' });
   await pick(page, 'Hello, Do');
   const original = await doc(page);
   await source(page, 'echo edited');
-  page.once('dialog', dialog => dialog.dismiss());
   await pick(page, 'Hello, Do');
+  await modal.getByRole('button', { name: 'Cancel' }).click();
   expect(await doc(page)).toBe('echo edited');
-  page.once('dialog', dialog => dialog.accept());
   await pick(page, 'Hello, Do');
-  expect(await doc(page)).toBe(original);
+  await modal.getByRole('button', { name: 'Replace' }).click();
+  await expect.poll(() => doc(page)).toBe(original);
   // Undo brings the edits back
   await expect(page.locator('.cm-content')).toBeFocused();
   await page.keyboard.press('ControlOrMeta+z');

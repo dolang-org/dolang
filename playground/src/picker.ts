@@ -19,7 +19,7 @@ export interface PickerElements {
  * marks the example loaded some other way.
  */
 export function picker(elements: PickerElements, blank: string, groups: Map<string, string[]>,
-  choose: (name: string) => boolean): (name: string) => void {
+  choose: (name: string) => boolean | Promise<boolean>): (name: string) => void {
   const { pane, list, toggle } = elements;
   const collapsed = new Set(Array.isArray(stored('collapsed-examples')) ? stored('collapsed-examples') as string[] : []);
   const entries: HTMLButtonElement[] = [];
@@ -27,8 +27,8 @@ export function picker(elements: PickerElements, blank: string, groups: Map<stri
   const entry = (name: string) => {
     const button = Object.assign(document.createElement('button'), { className: 'example', textContent: name, tabIndex: -1 });
     button.dataset.example = name;
-    button.onclick = () => {
-      if (!choose(name)) return;
+    button.onclick = async () => {
+      if (!(await choose(name))) return;
       mark(name);
       show(false);
     };
@@ -97,6 +97,7 @@ export function picker(elements: PickerElements, blank: string, groups: Map<stri
   });
   document.addEventListener('pointerdown', event => {
     const target = event.target as Node;
+    if (target instanceof Element && target.closest('dialog[open]')) return;
     if (!pane.hidden && !pane.contains(target) && !toggle.contains(target)) show(false);
   });
 

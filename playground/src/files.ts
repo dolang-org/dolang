@@ -7,6 +7,7 @@ import {
   type DragTarget, type ItemInstance, type TreeInstance,
 } from '@headless-tree/core';
 import { mountTree } from './tree';
+import { confirmDialog, promptDialog } from './dialog';
 import * as opfs from './opfs';
 
 type Item = ItemInstance<opfs.Entry>;
@@ -208,7 +209,12 @@ export function files(elements: FilesElements): Files {
     const handle = await opfs.dirHandle(dir);
     for (const file of chosen) {
       if (await opfs.exists(handle, file.name)
-        && !confirm(`Replace ${opfs.join(dir, file.name)} with the uploaded file?`)) continue;
+        && !(await confirmDialog({
+          title: 'Replace file',
+          message: `Replace ${opfs.join(dir, file.name)} with the uploaded file?`,
+          confirmLabel: 'Replace',
+          danger: true,
+        }))) continue;
       await opfs.writeFile(handle, file.name, file);
     }
     return dir;
@@ -221,7 +227,12 @@ export function files(elements: FilesElements): Files {
       const { name, path } = item.getItemData();
       const replaced = opfs.join(to, name);
       if (await opfs.exists(handle, name)) {
-        if (!confirm(`Replace ${replaced} with ${path}?`)) continue;
+        if (!(await confirmDialog({
+          title: 'Replace entry',
+          message: `Replace ${replaced} with ${path}?`,
+          confirmLabel: 'Replace',
+          danger: true,
+        }))) continue;
         await opfs.remove(replaced);
       }
       await opfs.move(path, to);
@@ -268,9 +279,13 @@ export function files(elements: FilesElements): Files {
     const dir = targetDir();
     if (chosen.length > 0) void operate(dir, () => upload(dir, chosen));
   };
-  elements.newFolder.onclick = () => {
+  elements.newFolder.onclick = async () => {
     const dir = targetDir();
-    const name = prompt(`Name of the new folder in ${dir}:`)?.trim();
+    const name = (await promptDialog({
+      title: 'New folder',
+      message: `Name of the new folder in ${dir}:`,
+      confirmLabel: 'Create',
+    }))?.trim();
     if (!name) return;
     void operate(opfs.join(dir, name), async () => {
       await opfs.makeDir(dir, name);
@@ -281,10 +296,17 @@ export function files(elements: FilesElements): Files {
     const { path } = focused();
     void operate(path, () => opfs.download(path));
   };
-  elements.remove.onclick = () => {
+  elements.remove.onclick = async () => {
     const { path, kind } = focused();
+    if (path === '/') return;
     const question = kind === 'directory' ? `Delete ${path} and everything in it?` : `Delete ${path}?`;
-    if (path === '/' || !confirm(question)) return;
+    const confirmed = await confirmDialog({
+      title: kind === 'directory' ? 'Delete folder' : 'Delete file',
+      message: question,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (!confirmed) return;
     void operate(path, () => opfs.remove(path));
   };
   elements.refresh.onclick = () => void operate('/', async () => {});

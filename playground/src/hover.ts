@@ -146,6 +146,39 @@ export function markdown(hover: Hover, bundled: Bundled): string | undefined {
   return signatures ? docsMarkdown : `${typed}\n\n---\n\n${docsMarkdown}`;
 }
 
+let currentLink: ((href: string) => string | undefined) | undefined;
+let currentHighlight: ((code: string) => string | undefined) | undefined;
+
+// An untagged fence is Do, as in the API docs
+const md = new MarkdownIt({
+  html: false,
+  highlight: (code, lang) =>
+    (currentHighlight && ['', 'dolang'].includes(lang) ? currentHighlight(code) : undefined) ?? '',
+});
+md.core.ruler.push('doc_links', state => {
+  for (const block of state.tokens) {
+    if (!block.children) continue;
+    let unlinked = false;
+    block.children = block.children.filter(token => {
+      if (token.type === 'link_close' && unlinked) {
+        unlinked = false;
+        return false;
+      }
+      if (token.type !== 'link_open') return true;
+      const href = token.attrGet('href') ?? '';
+      const target = currentLink ? currentLink(href) : /^(https?|mailto):/i.test(href) ? href : undefined;
+      if (target === undefined) {
+        unlinked = true;
+        return false;
+      }
+      token.attrSet('href', target);
+      token.attrSet('target', '_blank');
+      token.attrSet('rel', 'noopener');
+      return true;
+    });
+  }
+});
+
 /**
  * Renders hover Markdown to HTML. Raw HTML in doc comments is escaped and
  * unsafe link schemes are refused, since a shared link's doc comments are
@@ -158,35 +191,14 @@ export function html(
   link?: (href: string) => string | undefined,
   highlight?: (code: string) => string | undefined,
 ): string {
-  // An untagged fence is Do, as in the API docs
-  const md = new MarkdownIt({
-    html: false,
-    highlight: (code, lang) => (highlight && ['', 'dolang'].includes(lang) ? highlight(code) : undefined) ?? '',
-  });
-  md.core.ruler.push('doc_links', state => {
-    for (const block of state.tokens) {
-      if (!block.children) continue;
-      let unlinked = false;
-      block.children = block.children.filter(token => {
-        if (token.type === 'link_close' && unlinked) {
-          unlinked = false;
-          return false;
-        }
-        if (token.type !== 'link_open') return true;
-        const href = token.attrGet('href') ?? '';
-        const target = link ? link(href) : /^(https?|mailto):/i.test(href) ? href : undefined;
-        if (target === undefined) {
-          unlinked = true;
-          return false;
-        }
-        token.attrSet('href', target);
-        token.attrSet('target', '_blank');
-        token.attrSet('rel', 'noopener');
-        return true;
-      });
-    }
-  });
-  return md.render(markdown);
+  currentLink = link;
+  currentHighlight = highlight;
+  try {
+    return md.render(markdown);
+  } finally {
+    currentLink = undefined;
+    currentHighlight = undefined;
+  }
 }
 
 const escape = (text: string) =>
