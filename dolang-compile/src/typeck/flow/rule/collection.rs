@@ -11,7 +11,7 @@ use super::{
 use crate::{
     diag::Span,
     typeck::{
-        cfg::{Collection, Expr, ExprKind},
+        cfg::{Collection, Expect, Expr, ExprKind},
         elab::Designated,
         solver::{CallArgument, Gas, OriginKind, Provenance, Status, Term},
         types::{
@@ -55,6 +55,9 @@ pub(super) enum Shape {
     Array(Option<Term>),
     /// A dict whose schema is chosen: its type, and the schema
     Chosen(Term, Term),
+    /// A dict whose schema is guided by a soft pattern hint: its type, and its
+    /// schema variable, constrained without blaming items
+    SoftChosen(Term, Term),
     /// A tuple or `Pack` whose schema is chosen: its type
     Fitted(Term),
     /// A dict with the lanes its items can fill, positional then keyed
@@ -152,7 +155,9 @@ impl Flow<'_, '_> {
         let shape = match kind {
             // An expectation that isn't solved may still give the element, open
             // in the binders it names, as an alternative it has gives a dict's
-            // schema
+            // schema. A soft hint leaves the array's element inferred from its
+            // items so misfits aren't blamed and items aren't widened.
+            Collection::Array if rule.soft => Shape::Array(None),
             Collection::Array => {
                 let fresh = expected
                     .and_then(|expected| rule.solver.reify(expected).ok())
@@ -180,12 +185,15 @@ impl Flow<'_, '_> {
                 let mut candidates = expected
                     .map(|expected| self.candidates(rule, class, expected, false))
                     .unwrap_or_default();
+                if rule.soft {
+                    candidates.retain(|&candidate| self.shaped(rule, class, candidate));
+                }
                 // Else a binder's bound with items of its own gives the shape,
                 // but not the items' types: the dict's schema is below the
                 // bound's, as its items decay. One that only repeats lanes, as
                 // a constructor's does, leaves the dict as it would be without
                 // the call.
-                let bounded = candidates.is_empty() && !values.values.is_empty();
+                let bounded = !rule.soft && candidates.is_empty() && !values.values.is_empty();
                 if bounded {
                     candidates = shape
                         .or(expected)
@@ -194,6 +202,18 @@ impl Flow<'_, '_> {
                     candidates.retain(|&candidate| self.shaped(rule, class, candidate));
                 }
                 match self.choose(rule, class, &candidates, values, span) {
+                    Some(candidate) if rule.soft && !values.values.is_empty() => {
+                        let bound = self
+                            .candidate_schema(rule, class, candidate)
+                            .expect("a shaped candidate's schema");
+                        let schema = rule.solver.infer_kind(Kind::Schema, Rest::All);
+                        rule.expect(schema, rule.closed(bound), span);
+                        let ty = rule.term(|holes| {
+                            let schema = holes.hole(schema, Kind::Schema);
+                            holes.apply(class, vec![schema])
+                        });
+                        Shape::SoftChosen(ty, schema)
+                    }
                     Some(candidate) if bounded => {
                         // One that's shaped has a solved schema
                         let bound = self
@@ -207,14 +227,14 @@ impl Flow<'_, '_> {
                         });
                         Shape::Chosen(ty, schema)
                     }
-                    Some(candidate) => {
+                    Some(candidate) if !rule.soft => {
                         let (ty, schema) = self.candidate(rule, class, candidate);
                         Shape::Chosen(ty, schema)
                     }
-                    None if values.values.is_empty() => Shape::Empty,
+                    _ if values.values.is_empty() => Shape::Empty,
                     // A lane is present where an item can fill it, and an empty
                     // dict has the keyed lane
-                    None => {
+                    _ => {
                         let (mut has_positional, mut has_keyed) = (false, false);
                         for placed in &values.values {
                             let (positional, keyed) = match placed.value {
@@ -242,7 +262,25 @@ impl Flow<'_, '_> {
                 }
             }
             // A tuple or `Pack` whose expectation chooses its schema is checked
-            // against it, as a dict is
+            // against it, as a dict is. Under a soft hint, items keep their own
+            // inferred types and a chosen union arm is added as an expectation.
+            Collection::Tuple | Collection::Pack if rule.soft => {
+                let shape = match kind {
+                    Collection::Tuple => Shape::Items(Rest::Positional),
+                    _ => Shape::Items(Rest::All),
+                };
+                let term = collection_constraint(rule, values, class, shape, spread, span);
+                if let Some(expected) = expected {
+                    let candidates = self.candidates(rule, class, expected, false);
+                    if candidates.len() > 1
+                        && let Some(candidate) = self.choose(rule, class, &candidates, values, span)
+                    {
+                        let (ty, _) = self.candidate(rule, class, candidate);
+                        rule.expect(term, ty, span);
+                    }
+                }
+                return (term, None);
+            }
             Collection::Tuple | Collection::Pack => {
                 let candidates = expected
                     .map(|expected| self.candidates(rule, class, expected, false))
@@ -682,26 +720,35 @@ impl Eval<'_, '_, '_> {
     /// schema expects of them. Neither a tuple nor a `Pack` has a vertical form,
     /// so neither holds a comprehension. With an expected type, the collection
     /// types the `do` blocks among its items.
-    pub(in super::super) fn collection(&mut self, expr: &Expr, expected: Option<TypeId>) -> TypeId {
+    pub(in super::super) fn collection(&mut self, expr: &Expr, expected: Option<Expect>) -> TypeId {
         let ExprKind::Collection { kind, .. } = &expr.kind else {
             unreachable!("a collection")
         };
+        let expected_ty = expected.map(Expect::ty);
+        let soft = expected.is_some_and(Expect::is_hint);
         let fresh = self.flow.fresh(
             *kind,
             self.flow.designated(collection_role(*kind)),
-            expected,
+            expected_ty,
         );
-        let prepared = self.prepare_collection(expr, Some(&fresh));
+        let prepared = self.prepare_collection_with(expr, Some(&fresh), soft);
         if let Some(ty) = self.flow.unchecked_collection(self.at, &prepared) {
             return ty;
         }
-        let seed = match prepared.kind {
-            Collection::Array => fresh.array.map(|(ty, _)| ty).or(expected),
-            _ => expected,
+        let seed = match (prepared.kind, soft) {
+            (Collection::Array, false) => fresh.array.map(|(ty, _)| ty).or(expected_ty),
+            _ => expected_ty,
         };
+        let seed = seed.map(|ty| {
+            if soft {
+                Expect::Hint(ty)
+            } else {
+                Expect::Exact(ty)
+            }
+        });
         self.flow
-            .conclude(self.at, prepared.span, seed, |flow, rule| {
-                let expected = expected.map(|ty| rule.closed(ty));
+            .conclude_expect(self.at, prepared.span, seed, |flow, rule| {
+                let expected = expected_ty.map(|ty| rule.closed(ty));
                 vec![flow.collection_term(rule, &prepared, expected, None).0]
             })[0]
     }
@@ -717,17 +764,30 @@ impl Eval<'_, '_, '_> {
         expr: &Expr,
         fresh: Option<&Fresh>,
     ) -> PreparedCollection {
+        self.prepare_collection_with(expr, fresh, false)
+    }
+
+    fn prepare_collection_with(
+        &mut self,
+        expr: &Expr,
+        fresh: Option<&Fresh>,
+        soft: bool,
+    ) -> PreparedCollection {
         let ExprKind::Collection { kind, items, .. } = &expr.kind else {
             unreachable!("a collection")
         };
-        let params = fresh
-            .and_then(|fresh| fresh.array)
+        let params = (!soft)
+            .then(|| fresh.and_then(|fresh| fresh.array))
+            .flatten()
             .map(|(_, element)| Params {
                 rest: Some(element),
                 ..Params::default()
             });
         let (contextual, hold) = match fresh {
-            Some(fresh) => (fresh.expected.is_some(), !fresh.candidates.is_empty()),
+            Some(fresh) => (
+                fresh.expected.is_some(),
+                !fresh.candidates.is_empty() || (soft && fresh.array.is_some()),
+            ),
             None => (true, true),
         };
         let values = self.values(items, params.as_ref(), contextual, hold);
@@ -824,6 +884,12 @@ pub(super) fn collection_constraint<'p>(
             let (arguments, _) = rule.arguments(values, spread, span);
             let exact = rule.solver.arguments_schema(&arguments);
             rule.constrain(exact, schema, checked_item(span));
+            ty
+        }
+        Shape::SoftChosen(ty, schema) => {
+            let (arguments, _) = rule.arguments(values, spread, span);
+            let exact = rule.solver.arguments_schema(&arguments);
+            rule.constrain(exact, schema, Provenance::relayed());
             ty
         }
         // A tuple's or `Pack`'s items are its schema's, which is reported as

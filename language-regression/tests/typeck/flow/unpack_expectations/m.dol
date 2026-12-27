@@ -1,0 +1,166 @@
+@check strict
+
+# Unpack patterns synthesize soft `Unpack[{...}]` expectations for their RHS or
+# scrutinee, guiding lambdas and preserving collection shapes without widening
+# unannotated items or blaming refutable mismatches (#1287).
+
+pub def tuple_lambda() -> Int
+  let f@((Int) -> Int) n@Int = ((do |x| x + 1), 2)
+  f $n
+
+pub def partial_tuple() -> Int
+  let f@((Int) -> Int) n = ((do |x| x + 1), 2)
+  let _ = n
+  #       ^: flow 2
+  f $n
+
+pub def unannotated_tuple()
+  let a b = (1, "hello")
+  let _ = a
+  #       ^: flow 1
+  let _ = b
+  #       ^: flow "hello"
+
+pub def record_and_pack() -> Int
+  let f@((Int) -> Int) :g@((Str) -> Int) = {do |x| x + 1, g: do |s| s.len}
+  let h@((Int) -> Int) :k@((Str) -> Int) = (do |x| x + 2, k: do |s| s.len)
+  (f 1 + g "hi" + h 3 + k "bye")
+
+# Unannotated nested vertical dicts preserve their keys and inferred value types (#1081)
+pub def nested_vertical_dict()
+  let :name address: (:city :zip) = $
+    name: "Alice"
+    address:
+      city: "Seattle"
+      zip: "98101"
+  let _ = name
+  #       ^~~~: flow std.Str
+  let _ = city
+  #       ^~~~: flow std.Str
+  let _ = zip
+  #       ^~~: flow std.Str
+
+pub def nested_dict_lambda() -> Int
+  let outer: (f: f@((Int) -> Int) n: n) = $
+    outer:
+      f: do |x| (x + 1)
+      n: 41
+  let _ = n
+  #       ^: flow std.Int
+  f $n
+
+pub def optional_and_rest() -> Int
+  let (f@((Int) -> Int) n = 10) = ((do |x| x + 1),)
+  let :a@((Int) -> Int) **rest = {a: do |x| x + 1, b: "ok", c: true}
+  let _ = rest
+  (f n + a 2)
+
+pub def typed_rest() -> Int
+  let *fs@((Int) -> Int) = [do |x| x + 1, do |x| x + 2]
+  let total = 0
+  for f = fs
+    total = (total + f 1)
+  total
+
+pub def schema_rest() -> Int
+  let a ...rest@{((Int) -> Int), Int} = (1, do |x| x + 1, 2)
+  let f n = rest
+  (a + f n)
+
+pub def alternation_dict() -> Int
+  let (kind: :a: f: f@((Int) -> Int)) | (kind: :b: g: f@((Int) -> Int)) = $
+    kind: :a:
+    f: do |x| (x + 1)
+  f 1
+
+pub def match_tuple_arms() -> (Int | nil)
+  match (:ok:, do |x| x + 1)
+    :ok: f@((Int) -> Int) => f 41
+    :err: _msg@Str => 0
+
+pub def match_dict_arms() -> (Int | nil)
+  match {kind: :inc:, f: do |x| x + 1}
+    kind: :inc: :f@((Int) -> Int) => f 41
+    kind: :len: :g@((Str) -> Int) => g "hi"
+
+pub def match_union_scrutinee c @ Bool -> (Int | nil)
+  match (c && (1, 2) || (1, 2, 3))
+    a@Int b@Int => (a + b)
+    a@Int b@Int c@Int => (a + b + c)
+
+pub def bind_stmt() -> Int
+  bind ((do |x| x + 1), 41)
+    - f@((Int) -> Int)
+    - n
+  let _ = n
+  #       ^: flow 41
+  f $n
+
+# Refutable `let ... else` passes the expectation to matching branches without
+# reporting misfits on non-matching branches
+pub def refutable_let_else c @ Bool -> Int
+  let f@((Int) -> Int) n = match c
+    true => ((do |x| x + 1), 41)
+    false => (1, 2, 3)
+  else
+    return 0
+  f $n
+
+pub def refutable_dict_else c @ Bool -> Int
+  let :a :b = match c
+    true => {a: 1, b: 2}
+    false => {a: 1, b: 2, c: 3}
+  else
+    return 0
+  (a + b)
+
+pub def refutable_lambda_else c @ Bool -> Int
+  let a b = match c
+    true => (1, 2)
+    false => do |x @ Int| (x + 1)
+  # warning: `(Int, <Unknown, >Unknown) -> Int` is not unpackable, so this pattern never matches it
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |     let a b = match c
+  #    |  _____________^
+  # LL | |     true => (1, 2)
+  # LL | |     false => do |x @ Int| (x + 1)
+  #    | |_________________________________^
+  #    |
+  #    = help: test the type first, as in `Array(...)`, or match it in an earlier arm
+  else
+    return 0
+  (a + b)
+
+pub def if_let_unpack() -> Int
+  if let (f@((Int) -> Int) n) = ((do |x| x + 1), 41)
+    f $n
+  else
+    0
+
+# Composes with #1286: synthesized Unpack expectation flows into if/match/try leaves
+pub def branched_unpack c @ Bool -> Int
+  let f@((Int) -> Int) n = if c
+    ((do |x| x + 1), 10)
+  else
+    ((do |x| x + 2), 20)
+  let _ = n
+  #       ^: flow 10 | 20
+  f $n
+
+def make_pair[T] f @ T n @ Int -> (T, Int)
+  (f, n)
+
+pub def generic_call_unpack() -> Int
+  let f@((Int) -> Int) n = make_pair (do |x| x + 1) 41
+  f $n
+
+# Mismatched item is reported at the binding, not on the tuple literal itself
+pub def mismatch_reported_at_binding()
+  let _a@Int _b@Str = (1, 2)
+  # error: `2` does not fit the annotation `Str`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _a@Int _b@Str = (1, 2)
+  #    |              ^^
+  nil

@@ -4,16 +4,20 @@ use std::rc::Rc;
 
 use super::{Scope, expr, scope::Frame, synthetic};
 use crate::{
-    ast::{self, CondPattern, Guard, Ident, PatBind, PatIdent, PatItem, visit::Node},
+    RestKind,
+    ast::{self, Arm, CondPattern, Guard, Ident, PatBind, PatIdent, PatItem, visit::Node},
     diag,
     lex::Op,
     typeck::{
         cfg::{
-            Against, Assume, BlockId, Expr, ExprKind, Item, Pattern, PatternItem, PatternKey,
-            Relation, Step, Terminal, VarId,
+            Against, Assume, BlockId, Expect, Expr, ExprKind, Item, Pattern, PatternItem,
+            PatternKey, Relation, Step, Terminal, VarId,
         },
-        elab::Referent,
-        types::{DeclId, DeclKind, Literal},
+        elab::{Designated, Referent},
+        types::{
+            Argument, DeclId, DeclKind, Element, Kind, Literal, Multiplicity, SchemaItem, Type,
+            TypeId, UnionMember,
+        },
     },
 };
 
@@ -98,6 +102,7 @@ impl<'u> Scope<'_, '_, 'u> {
             self.emit(Step::Let {
                 pattern,
                 value: expr(ExprKind::Copy(var), span),
+                expected: None,
             });
             self.nested_lets(inner, frame);
         }
@@ -260,6 +265,7 @@ impl<'u> Scope<'_, '_, 'u> {
                 self.emit(Step::Let {
                     pattern,
                     value: expr(ExprKind::Copy(var), span),
+                    expected: None,
                 });
                 self.goto(next);
             } else {
@@ -267,6 +273,7 @@ impl<'u> Scope<'_, '_, 'u> {
                 self.end(Terminal::Unpack {
                     pattern,
                     value: expr(ExprKind::Copy(var), span),
+                    expected: None,
                     then: next,
                     else_,
                 });
@@ -525,6 +532,7 @@ impl<'u> Scope<'_, '_, 'u> {
                 self.emit(Step::Let {
                     pattern: Pattern::Bind(var),
                     value,
+                    expected: None,
                 });
                 self.goto(then);
             }
@@ -544,6 +552,7 @@ impl<'u> Scope<'_, '_, 'u> {
                 self.emit(Step::Let {
                     pattern: Pattern::Bind(var),
                     value: expr(ExprKind::Operand, span),
+                    expected: None,
                 });
                 self.goto(then);
                 self.switch(failed);
@@ -551,12 +560,14 @@ impl<'u> Scope<'_, '_, 'u> {
                 self.goto(else_);
             }
             ast::Pattern::TypeTest(_) | ast::Pattern::Constant { .. } | ast::Pattern::Alt(_) => {
-                let var = self.materialize(value);
+                let expected = self.pattern_expectation(pattern).map(Expect::into_hint);
+                let var = self.materialize_expected(value, expected);
                 let then = self.defaulted(pattern, Vec::new(), frame, then);
                 let entry = self.nested_tests(vec![(var, pattern, span)], frame, then, else_);
                 self.goto(entry);
             }
             pattern @ ast::Pattern::Unpack(_) => {
+                let expected = self.pattern_expectation(pattern).map(Expect::into_hint);
                 let (bound, nested) = self.pattern(pattern, frame);
                 let then = self.defaulted(pattern, Vec::new(), frame, then);
                 let then = self.nested_tests(nested, frame, then, else_);
@@ -568,6 +579,7 @@ impl<'u> Scope<'_, '_, 'u> {
                 self.end(Terminal::Unpack {
                     pattern: bound,
                     value,
+                    expected,
                     then,
                     else_,
                 });
@@ -593,6 +605,192 @@ impl<'u> Scope<'_, '_, 'u> {
             self.in_frame(frame, |scope| {
                 scope.test(&guard.expr, guard.bind.as_ref(), frame, body, fallback)
             });
+        }
+    }
+
+    /// Synthesize a fixed expectation from a pattern's annotations and shape.
+    /// A lone annotated name gives an exact expectation; unpack patterns,
+    /// constants, type tests, and alternations give soft hints (`Expect::Hint`)
+    /// so refutable patterns never report misfits or widen unannotated items.
+    /// A bare unannotated name gives `None`.
+    pub(super) fn pattern_expectation(&self, pattern: &ast::Pattern) -> Option<Expect> {
+        match pattern {
+            ast::Pattern::Ident(PatIdent { ty, .. }) => ty
+                .as_deref()
+                .and_then(|annot| self.annotation(annot))
+                .map(Expect::Exact),
+            ast::Pattern::Constant { value, .. } => self.const_type(value).map(Expect::Hint),
+            ast::Pattern::TypeTest(test) => {
+                let class = self.pattern_class(test);
+                if let Some(class) = class
+                    && !matches!(
+                        self.lower.db.ty(self.lower.db.declaration(class).ty),
+                        Type::Quantified { .. }
+                    )
+                {
+                    return Some(Expect::Hint(self.lower.db.intern(Type::Decl(class))));
+                }
+                self.pattern_expectation(&test.pattern)
+                    .map(Expect::into_hint)
+            }
+            ast::Pattern::Alt(alt) => {
+                let members: Vec<UnionMember> = alt
+                    .alts
+                    .iter()
+                    .map(|pat| Some(UnionMember::Type(self.pattern_expectation(pat)?.ty())))
+                    .collect::<Option<_>>()?;
+                if members.is_empty() {
+                    return None;
+                }
+                Some(Expect::Hint(
+                    self.lower.db.intern(Type::Union(members.into())),
+                ))
+            }
+            ast::Pattern::Unpack(items) => self.unpack_expectation(items),
+        }
+    }
+
+    /// Synthesize a soft expectation for a `match` scrutinee as the union of
+    /// its arms' pattern expectations. If any arm gives `None` (such as a bare
+    /// catch-all name), the whole `match` gives `None`.
+    pub(super) fn match_expectation<B>(&self, arms: &[Arm<B>]) -> Option<Expect> {
+        if arms.is_empty() {
+            return None;
+        }
+        let members: Vec<UnionMember> = arms
+            .iter()
+            .map(|arm| {
+                Some(UnionMember::Type(
+                    self.pattern_expectation(&arm.pattern)?.ty(),
+                ))
+            })
+            .collect::<Option<_>>()?;
+        Some(Expect::Hint(
+            self.lower.db.intern(Type::Union(members.into())),
+        ))
+    }
+
+    /// Synthesize `Unpack[{...}]` from an unpack pattern's items
+    fn unpack_expectation(&self, items: &[PatItem]) -> Option<Expect> {
+        let db = self.lower.db;
+        let top = db.top();
+        let mut schema_items = Vec::with_capacity(items.len());
+        for item in items {
+            let multiplicity = match has_default(item) {
+                true => Multiplicity::Optional,
+                false => Multiplicity::Required,
+            };
+            let item_ty = |bind: &PatBind, ty: Option<&ast::Annot>| match bind {
+                PatBind::Ident(_) => ty.and_then(|annot| self.annotation(annot)).unwrap_or(top),
+                PatBind::Nested { pattern, .. } => self
+                    .pattern_expectation(pattern)
+                    .map(Expect::ty)
+                    .unwrap_or(top),
+            };
+            match item {
+                PatItem::Pos { bind, ty, .. } => {
+                    let value = item_ty(bind, ty.as_deref());
+                    schema_items.push(SchemaItem {
+                        multiplicity,
+                        element: Element::Positional(value),
+                    });
+                }
+                PatItem::Key {
+                    key_span, bind, ty, ..
+                } => {
+                    let key = db.intern(Type::Literal(Literal::Sym(self.symbol(*key_span))));
+                    let value = item_ty(bind, ty.as_deref());
+                    schema_items.push(SchemaItem {
+                        multiplicity,
+                        element: Element::Keyed { key, value },
+                    });
+                }
+                PatItem::ConstKey {
+                    key_const,
+                    bind,
+                    ty,
+                    ..
+                } => {
+                    let key = self.const_type(key_const)?;
+                    let value = item_ty(bind, ty.as_deref());
+                    schema_items.push(SchemaItem {
+                        multiplicity,
+                        element: Element::Keyed { key, value },
+                    });
+                }
+                PatItem::Rest { kind, ty, .. } => {
+                    let annot = ty.as_deref().and_then(|annot| self.annotation(annot));
+                    match annot {
+                        Some(schema) if db.kind(schema) == Kind::Schema => {
+                            schema_items.push(SchemaItem {
+                                multiplicity: Multiplicity::Required,
+                                element: Element::Include(schema),
+                            });
+                        }
+                        other => {
+                            let elem = other.unwrap_or(top);
+                            if *kind != RestKind::Key {
+                                schema_items.push(SchemaItem {
+                                    multiplicity: Multiplicity::Repeated,
+                                    element: Element::Positional(elem),
+                                });
+                            }
+                            if *kind != RestKind::Pos {
+                                schema_items.push(SchemaItem {
+                                    multiplicity: Multiplicity::Repeated,
+                                    element: Element::Keyed {
+                                        key: top,
+                                        value: elem,
+                                    },
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let schema = db.intern(Type::Schema(schema_items.into()));
+        self.unpack_type(schema).map(Expect::Hint)
+    }
+
+    /// `Unpack[schema, Unknown, Unknown, Unknown]`, leaving the rest proxies
+    /// unchecked so nested `Unpack` expectations don't multiply through
+    /// `UnpackRest` at every level
+    fn unpack_type(&self, schema: TypeId) -> Option<TypeId> {
+        let unpack = self.lower.tables.designated_decl(Designated::Unpack)?;
+        let db = self.lower.db;
+        let Type::Quantified { binders, .. } = db.ty(db.declaration(unpack).ty) else {
+            return None;
+        };
+        let mut args = vec![db.unknown(); binders.len()];
+        args[0] = schema;
+        Some(db.intern(Type::Apply {
+            base: db.intern(Type::Decl(unpack)),
+            args: args.into_iter().map(Argument::Positional).collect(),
+            kind: Kind::Type,
+        }))
+    }
+
+    /// The regular type of a folded constant pattern or constant key
+    fn const_type(&self, value: &ast::Const) -> Option<TypeId> {
+        let db = self.lower.db;
+        match value {
+            ast::Const::Nil => Some(db.intern(Type::Literal(Literal::Nil))),
+            ast::Const::Bool(b) => Some(db.intern(Type::Literal(Literal::Bool(*b)))),
+            ast::Const::Int(n) => Some(db.intern(Type::Literal(Literal::Int(*n)))),
+            ast::Const::Str(s) => Some(db.intern(Type::Literal(Literal::Str(s.as_str().into())))),
+            ast::Const::Sym(sym) => Some(db.intern(Type::Literal(Literal::Sym(self.symbol(*sym))))),
+            ast::Const::F64(_) => self
+                .lower
+                .tables
+                .designated_decl(Designated::Float)
+                .map(|decl| db.intern(Type::Decl(decl))),
+            ast::Const::Bin(_) => self
+                .lower
+                .tables
+                .designated_decl(Designated::Bin)
+                .map(|decl| db.intern(Type::Decl(decl))),
+            ast::Const::Error => None,
         }
     }
 }

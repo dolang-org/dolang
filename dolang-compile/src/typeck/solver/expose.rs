@@ -216,7 +216,7 @@ impl Solver<'_> {
         if let Some(&repeated) = root.scratch.repeated.borrow().get(&(decl, class)) {
             return repeated;
         }
-        let several = {
+        let types: Option<Vec<TypeId>> = {
             let solver = self.side_query(decl);
             let group = db
                 .rigids(decl)
@@ -231,7 +231,37 @@ impl Solver<'_> {
             let Ok(instances) = solver.instances(nominal, class) else {
                 return false;
             };
-            instances.len() > 1
+            if instances.len() <= 1 {
+                None
+            } else {
+                instances
+                    .iter()
+                    .map(|inst| solver.applied(class, &inst.arguments).ok())
+                    .collect()
+            }
+        };
+        let several = match types {
+            None => false,
+            Some(types) => {
+                // If the first instance is a subtype of every later one (e.g.
+                // `Tuple[*Ts]`'s `Unpack[Ts]` subsuming `Seq[Union[...Ts]]`'s
+                // `Unpack[Union[...Ts]]`), it is strictly more specific and
+                // stands for all of them.
+                let first = types[0];
+                let subsumed = types[1..].iter().all(|&other| {
+                    let mut check = self.side_query(decl);
+                    check.constrain(
+                        check.closed(first),
+                        check.closed(other),
+                        Provenance::probe(),
+                    );
+                    check
+                        .solve()
+                        .iter()
+                        .all(|outcome| outcome.status == Status::Proven)
+                });
+                !subsumed
+            }
         };
         root.scratch
             .repeated

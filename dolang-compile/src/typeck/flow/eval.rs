@@ -10,7 +10,7 @@ use super::{
     rule::passed_signature,
 };
 use crate::typeck::{
-    cfg::{Expr, ExprKind, FuncId, FuncKind, Origin},
+    cfg::{Expect, Expr, ExprKind, FuncId, FuncKind, Origin},
     elab::{Designated, Referent, Tables, Target},
     solver::{ClassObject, Gas, NarrowTarget, Status},
     types::{
@@ -62,7 +62,7 @@ impl<'a, 'u> Flow<'a, 'u> {
         state: &mut State,
         operands: &mut VecDeque<TypeId>,
         expr: &Expr,
-        expected: Option<TypeId>,
+        expected: Option<Expect>,
     ) -> TypeId {
         self.eval_ctx(at, state, operands).expect(expr, expected)
     }
@@ -121,8 +121,9 @@ impl Eval<'_, '_, '_> {
     /// its signature alone. The expression's rule may solve toward it. A source
     /// expression's type and expectation are logged, except a variable reference,
     /// which logs what it read, and an operand, whose span its push logged.
-    pub(super) fn expect(&mut self, expr: &Expr, expected: Option<TypeId>) -> TypeId {
+    pub(super) fn expect(&mut self, expr: &Expr, expected: Option<Expect>) -> TypeId {
         let unknown = self.flow.db.unknown();
+        let expected_ty = expected.map(Expect::ty);
         let ty = match &expr.kind {
             ExprKind::Literal(literal) => self.flow.literal(literal),
             ExprKind::Float => self.flow.designated_type(Designated::Float),
@@ -134,7 +135,7 @@ impl Eval<'_, '_, '_> {
                 self.flow.intrinsic(Intrinsic::Str)
             }
             ExprKind::BinConcat { parts, .. } => self.bin_concat(parts),
-            ExprKind::Fmt(parts) => self.fmt_seq(parts, expr.span, expected),
+            ExprKind::Fmt(parts) => self.fmt_seq(parts, expr.span, expected_ty),
             ExprKind::FmtValue { .. } | ExprKind::FmtParam { .. } => self.fmt(expr),
             &ExprKind::Var(var) => {
                 let fact = self.flow.read(self.at, self.state, var);
@@ -177,13 +178,13 @@ impl Eval<'_, '_, '_> {
             &ExprKind::Lambda(func) => self
                 .flow
                 .expected_lambda(self.at, func, expected, expr.span),
-            ExprKind::Call { .. } => self.call(expr, expected),
-            ExprKind::Invoke { .. } => self.invoke(expr, expected),
-            ExprKind::Get { .. } => self.get(expr, expected),
-            ExprKind::Index { .. } => self.index(expr, expected),
+            ExprKind::Call { .. } => self.call(expr, expected_ty),
+            ExprKind::Invoke { .. } => self.invoke(expr, expected_ty),
+            ExprKind::Get { .. } => self.get(expr, expected_ty),
+            ExprKind::Index { .. } => self.index(expr, expected_ty),
             ExprKind::Unary { .. } => self.unary(expr),
             ExprKind::Binary { .. } => self.binary(expr),
-            ExprKind::Range { .. } => self.range(expr, expected),
+            ExprKind::Range { .. } => self.range(expr, expected_ty),
             ExprKind::Collection { .. } => self.collection(expr, expected),
             ExprKind::Operand => self.operands.pop_front().expect("an operand for each hole"),
             ExprKind::Never => self.flow.db.bottom(),
@@ -212,7 +213,7 @@ impl Eval<'_, '_, '_> {
                 };
                 self.flow.log(expr.span, Role::Item, seen);
             }
-            if let Some(expected) = expected {
+            if let Some(expected) = expected_ty {
                 self.flow.log(expr.span, Role::Expected, Seen::ty(expected));
             }
         }
@@ -233,7 +234,7 @@ impl Eval<'_, '_, '_> {
     fn cast(&mut self, value: &Expr, ty: TypeId, checked: bool) -> TypeId {
         let span = value.span;
         let found = match checked {
-            true => self.expect(value, Some(ty)),
+            true => self.expect(value, Some(Expect::Exact(ty))),
             false => self.eval(value),
         };
         if found == self.flow.db.bottom() {
@@ -266,7 +267,7 @@ impl Eval<'_, '_, '_> {
             .collect();
         let (found, probed) = self.flow.probe_results(false, |flow| {
             flow.eval_ctx(at, &mut state, &mut operands)
-                .expect(value, Some(ty))
+                .expect(value, Some(Expect::Exact(ty)))
         });
         let fits = found != self.flow.db.bottom()
             && found != self.flow.db.unknown()

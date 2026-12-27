@@ -194,6 +194,32 @@ pub(crate) struct Signature {
     pub(crate) result: Option<VarId>,
 }
 
+/// An expectation passed to an expression from its binding or pattern context
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Expect {
+    /// From an explicit annotation or signature: collections adopt and check against it
+    Exact(TypeId),
+    /// Synthesized from a destructuring or match pattern: guides inference and
+    /// preserves collection shapes without widening items or reporting misfits
+    Hint(TypeId),
+}
+
+impl Expect {
+    pub(crate) fn ty(self) -> TypeId {
+        match self {
+            Self::Exact(ty) | Self::Hint(ty) => ty,
+        }
+    }
+
+    pub(crate) fn is_hint(self) -> bool {
+        matches!(self, Self::Hint(_))
+    }
+
+    pub(crate) fn into_hint(self) -> Self {
+        Self::Hint(self.ty())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Origin {
     /// Written in source, by its binding's span and name
@@ -201,9 +227,10 @@ pub(crate) enum Origin {
     /// Introduced by lowering, such as a `for` loop's iterator or a caught exception
     Synthetic,
     /// Synthetic temporary carrying a binding's or assignment's expectation to
-    /// the leaves of an `if`/`match`/`try` RHS. Its `annotation` is an
-    /// expectation only, never checked or settled on the temporary itself.
-    Expect,
+    /// the leaves of an `if`/`match`/`try` RHS or a `match` scrutinee. Its
+    /// `annotation` is an expectation only, never checked or settled on the
+    /// temporary itself.
+    Expect { hint: bool },
     /// The state of one of `self`'s fields in `(init)`
     Field(MemberKey),
     /// Whether `(init)` initialized a superclass of `self`'s class: `true` once
@@ -283,6 +310,7 @@ pub(crate) enum Step {
     Let {
         pattern: Pattern,
         value: Expr,
+        expected: Option<Expect>,
     },
     Assign(Target),
     /// Join a pattern item's default into its variable's state, since the item may
@@ -370,6 +398,7 @@ pub(crate) enum Terminal {
     Unpack {
         pattern: Pattern,
         value: Expr,
+        expected: Option<Expect>,
         then: BlockId,
         else_: BlockId,
     },
@@ -751,6 +780,7 @@ impl Ir {
                     span,
                     synthetic: true,
                 },
+                expected: None,
             });
         }
         block.terminal = Terminal::Branch {

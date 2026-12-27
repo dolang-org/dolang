@@ -137,8 +137,8 @@ pub(crate) use tree::{Layout, analyze};
 
 use super::{
     cfg::{
-        BlockId, EscapeKind, Expr, ExprKind, FuncId, FuncKind, Ir, Origin, Pattern, PatternItem,
-        PatternKey, Run, Step, Tag, Target, Terminal, VarFlags, VarId,
+        BlockId, EscapeKind, Expect, Expr, ExprKind, FuncId, FuncKind, Ir, Origin, Pattern,
+        PatternItem, PatternKey, Run, Step, Tag, Target, Terminal, VarFlags, VarId,
     },
     elab::{Designated, Tables},
     settings::{Level, Settings, Unions},
@@ -1364,14 +1364,18 @@ impl<'a, 'u> Flow<'a, 'u> {
         state.dup = false;
         self.step.diverged = None;
         match step {
-            Step::Let { pattern, value } => {
+            Step::Let {
+                pattern,
+                value,
+                expected,
+            } => {
                 let link = self.source_link(at, state, value);
                 let source = self.source_var(at, value);
                 let mut operands = Self::operands(state, value.operands());
-                let expected = match *pattern {
-                    Pattern::Bind(var) => self.annotation(var),
+                let expected = (*expected).or_else(|| match *pattern {
+                    Pattern::Bind(var) => self.var_expectation(var),
                     Pattern::Unpack { .. } => None,
-                };
+                });
                 let iteratee = match *pattern {
                     Pattern::Bind(var) if self.ir.var(var).flags.contains(VarFlags::ITERATEE) => {
                         Some(value.span)
@@ -1398,13 +1402,9 @@ impl<'a, 'u> Flow<'a, 'u> {
                 let mut operands = Self::operands(state, count);
                 match *target {
                     Target::Var { var, .. } => {
-                        let expected = match self.annotation(var) {
-                            Some(annotation) => Some(annotation),
-                            None if self.ir.var(var).origin == Origin::Expect => {
-                                self.ir.var(var).annotation
-                            }
-                            None => self.result_expectation(var, at),
-                        };
+                        let expected = self
+                            .var_expectation(var)
+                            .or_else(|| self.result_expectation(var, at).map(Expect::Exact));
                         let ty = self.expect(at, state, &mut operands, value, expected);
                         if self.step.diverged.is_some() {
                             return false;
@@ -1436,7 +1436,13 @@ impl<'a, 'u> Flow<'a, 'u> {
                         module, item, span, ..
                     } => {
                         let expected = self.written_import(module, item, span);
-                        let ty = self.expect(at, state, &mut operands, value, expected);
+                        let ty = self.expect(
+                            at,
+                            state,
+                            &mut operands,
+                            value,
+                            expected.map(Expect::Exact),
+                        );
                         if self.step.diverged.is_some() {
                             return false;
                         }
@@ -1472,7 +1478,13 @@ impl<'a, 'u> Flow<'a, 'u> {
                     Some(present) => self
                         .eval_ctx(at, state, &mut operands)
                         .default_above(value, present),
-                    None => self.expect(at, state, &mut operands, value, annotation),
+                    None => self.expect(
+                        at,
+                        state,
+                        &mut operands,
+                        value,
+                        annotation.map(Expect::Exact),
+                    ),
                 };
                 if self.step.diverged.is_some() {
                     return false;
@@ -1998,13 +2010,14 @@ impl<'a, 'u> Flow<'a, 'u> {
             Terminal::Unpack {
                 pattern,
                 value,
+                expected,
                 then,
                 else_,
             } => {
                 let source = self.source_var(at, value);
                 let mut operands = Self::operands(&mut state, value.operands());
                 self.raise(at.ctx, data.handler, &state);
-                let ty = self.eval(at, &mut state, &mut operands, value);
+                let ty = self.expect(at, &mut state, &mut operands, value, *expected);
                 if self.step.diverged.is_some() {
                     return;
                 }
@@ -2124,7 +2137,7 @@ impl<'a, 'u> Flow<'a, 'u> {
                     self.raise(at.ctx, data.handler, &state);
                 }
                 let result = self.ir.func(*func).result;
-                let expected = self.result_expectation(result, at);
+                let expected = self.result_expectation(result, at).map(Expect::Exact);
                 let mut operands = Self::operands(&mut state, value.operands());
                 let ty = self.expect(at, &mut state, &mut operands, value, expected);
                 if self.step.diverged.is_some() {

@@ -519,6 +519,9 @@ impl Flow<'_, '_> {
         held: Held<'p>,
         expected: Option<Term>,
     ) -> Option<(&'p PreparedCollection, DeclId, TypeId, Shape)> {
+        if rule.soft {
+            return None;
+        }
         let Prepared::Collection(collection) = held.prepared else {
             return None;
         };
@@ -685,6 +688,7 @@ impl Flow<'_, '_> {
                 repeated: held.repeated,
                 defaulting: rule.defaulting,
                 blind: rule.blind,
+                soft: rule.soft,
                 ..Rule::new(&mut fork, db, gas)
             };
             let (given, seeded) = self.held_term(&mut sub, held.prepared, expected, shape);
@@ -937,7 +941,7 @@ impl Flow<'_, '_> {
         &mut self,
         at: At,
         func: FuncId,
-        expected: Option<TypeId>,
+        expected: Option<crate::typeck::cfg::Expect>,
         span: Span,
     ) -> TypeId {
         let Some((expected, lambda)) =
@@ -945,10 +949,8 @@ impl Flow<'_, '_> {
         else {
             return self.lambda(at, func, span);
         };
-        self.conclude(at, span, None, |_, rule| {
-            let term = rule.lambda(&lambda, span);
-            rule.constrain(term, rule.closed(expected), Provenance::relayed());
-            vec![term]
+        self.conclude_expect(at, span, Some(expected), |_, rule| {
+            vec![rule.lambda(&lambda, span)]
         })[0]
     }
 }

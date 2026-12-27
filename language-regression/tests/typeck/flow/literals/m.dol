@@ -71,7 +71,8 @@ pub def dicts t @ (Int, Str)
   let _ = (a, b)
   #        ^: flow std.Int
   let _ = (foo, bar)
-  #             ^~~: flow std.Bool | std.Nil
+  #        ^~~: flow std.Bool
+  #             ^~~: flow std.Nil
   let _spread_only = {...t}
   # error: a dict can't take positional `Int`, which `Spread[{Int, Str}]` spreads
   #   --> m.dol:LL:LL

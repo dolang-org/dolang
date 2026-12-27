@@ -587,7 +587,7 @@ impl Eval<'_, '_, '_> {
                 Value::Held(item_at, index, expr.span)
             });
         }
-        Err(self.expect(expr, expected))
+        Err(self.expect(expr, expected.map(crate::typeck::cfg::Expect::Exact)))
     }
 
     /// Evaluate the items of an argument list or collection in order, each

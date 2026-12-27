@@ -647,6 +647,7 @@ fn spliced(ir: &Ir, region: &Region) -> bool {
         Owner::Export { .. } => matches!(&entry.steps[..], [Step::Let {
             pattern: Pattern::Bind(var),
             value,
+            ..
         }] if *var == region.result
             && matches!(value.kind, ExprKind::Settled(decl) if decl == region.decl)),
     };
