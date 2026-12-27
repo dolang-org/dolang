@@ -38,6 +38,7 @@ members = [
   "dolang-ext-regex",
   "dolang-ext-glob",
   "dolang-ext-json",
+  "dolang-ext-ini",
   "dolang-ext-compile",
   "dolang-ext-load",
   "dolang-ext-xml",
@@ -88,6 +89,7 @@ default-members = [
   "dolang-ext-regex",
   "dolang-ext-glob",
   "dolang-ext-json",
+  "dolang-ext-ini",
   "dolang-ext-compile",
   "dolang-ext-load",
   "dolang-ext-xml",
@@ -262,6 +264,11 @@ version = "0.1.1"
 [workspace.dependencies.dolang-ext-xml]
 path = "dolang-ext-xml"
 version = "0.1.1"
+
+
+[workspace.dependencies.dolang-ext-ini]
+path = "dolang-ext-ini"
+version = "0.1.0"
 
 
 [workspace.dependencies.dolang-ext-yaml]

@@ -19,6 +19,7 @@ dolang-ext-compress.workspace = true
 dolang-ext-digest.workspace = true
 dolang-ext-glob.workspace = true
 dolang-ext-http = { workspace = true, features = ["json"] }
+dolang-ext-ini.workspace = true
 dolang-ext-json.workspace = true
 dolang-ext-load.workspace = true
 dolang-ext-net.workspace = true
@@ -43,6 +44,7 @@ dolang-shell-modules = { workspace = true, features = [
   "compress",
   "glob",
   "http",
+  "ini",
   "json",
   "patch",
   "progress",

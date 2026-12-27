@@ -1,0 +1,285 @@
+@check strict
+
+import
+  ini:
+    - Comment
+    - Document
+    - EmitError
+    - Entry
+    - ParseError
+    - Section
+    - decode
+    - emit
+    - encode
+    - parse
+  test:
+    - assert
+    - assert_catch
+    - assert_eq
+    - test
+  std:
+    - DataError
+    - IndexError
+    - TypeError
+    - ValueError
+
+#[test]
+def decode_windows_basic()
+  let src = r|
+    ; top comment
+    RootKey = top value
+
+    [General]
+    ; comment inside section
+    Host = localhost
+    Port = 8080
+    Empty =
+    Equals = a=b=c
+    Semicolon = a ; not a comment
+    HashVal = #not a comment
+    #HashKey = still a key
+
+  let cfg = decode $src dialect: :WINDOWS:
+  assert_eq $cfg["rootkey"] "top value"
+  let Dict(general) = cfg["general"]
+  assert_eq $general["host"] "localhost"
+  assert_eq $general["port"] "8080"
+  assert_eq $general["empty"] ""
+  assert_eq $general["equals"] "a=b=c"
+  assert_eq $general["semicolon"] "a ; not a comment"
+  assert_eq $general["hashval"] "#not a comment"
+  assert_eq $general["#hashkey"] "still a key"
+
+#[test]
+def decode_windows_quoting_and_bom()
+  let src = "\u{FEFF}[Quotes]\r\nDouble = \"  spaced  \"\r\nSingle = '  also spaced  '\r\nMismatched = \"a\" b\r\nOneQuote = \"\r\nEmptyQuoted = \"\"\r\n"
+  let cfg = decode $src dialect: :WINDOWS:
+  let Dict(q) = cfg["quotes"]
+  assert_eq $q["double"] "  spaced  "
+  assert_eq $q["single"] "  also spaced  "
+  assert_eq $q["mismatched"] "\"a\" b"
+  assert_eq $q["onequote"] "\""
+  assert_eq $q["emptyquoted"] ""
+
+#[test]
+def decode_windows_case_folding_and_merging()
+  let src = r|
+    [Server]
+    Host = first
+    Tag = a
+
+    [SERVER]
+    HOST = second
+    tag = b
+
+  let cfg = decode $src dialect: :WINDOWS:
+  let Dict(srv) = cfg["server"]
+  # Last-wins on plain indexing
+  assert_eq $srv["host"] "second"
+  assert_eq $srv["tag"] "b"
+  # Multimap Dict preserves all repeated values
+  assert_eq (srv.get "host" 0) "first"
+  assert_eq (srv.get "host" 1) "second"
+  assert_eq (srv.get "tag" 0) "a"
+  assert_eq (srv.get "tag" 1) "b"
+
+#[test]
+def encode_windows_round_trip()
+  let data = {
+    "root": "  padded  ",
+    "app": {
+      "host": "localhost",
+      "double": "\"quoted\"",
+      "single": "'quoted'",
+      "semi": "a ; b",
+    },
+  }
+  let text = encode $data dialect: :WINDOWS:
+  let decoded = decode $text dialect: :WINDOWS:
+  assert_eq $decoded["root"] "  padded  "
+  let Dict(app) = decoded["app"]
+  assert_eq $app["host"] "localhost"
+  assert_eq $app["double"] "\"quoted\""
+  assert_eq $app["single"] "'quoted'"
+  assert_eq $app["semi"] "a ; b"
+
+#[test]
+def encode_windows_repeated_keys()
+  let sec = ({} @ Dict[Str, Str])
+  sec.insert "item" "one"
+  sec.insert "item" "two"
+  let text = encode {"list": sec} dialect: :WINDOWS:
+  assert_eq $text "[list]\nitem=one\nitem=two\n"
+  let decoded = decode $text dialect: :WINDOWS:
+  let Dict(list) = decoded["list"]
+  assert_eq (list.get "item" 0) "one"
+  assert_eq (list.get "item" 1) "two"
+
+#[test]
+def encode_errors()
+  # Cycle detection
+  let cyclic @ Dict[Str, std.Unknown] = {}
+  cyclic["self"] = cyclic
+  let err = assert_catch $EmitError do
+    encode (cyclic !@ std.Unknown) dialect: :WINDOWS:
+  assert_eq $err.kind :CYCLE:
+  assert_eq $err.path ("self",)
+
+  # Invalid section name
+  let bad_sec = assert_catch $EmitError do
+    encode {"bad]sec": {"k": "v"}} dialect: :WINDOWS:
+  assert_eq $bad_sec.kind :INVALID_SECTION:
+  assert_eq $bad_sec.path ("bad]sec",)
+
+  # Invalid key
+  let bad_key = assert_catch $EmitError do
+    encode {"sec": {"a=b": "v"}} dialect: :WINDOWS:
+  assert_eq $bad_key.kind :INVALID_KEY:
+  assert_eq $bad_key.path ("sec", "a=b")
+
+  # Invalid value (newline)
+  let bad_val = assert_catch $EmitError do
+    encode {"sec": {"k": "line1\nline2"}} dialect: :WINDOWS:
+  assert_eq $bad_val.kind :INVALID_VALUE:
+  assert_eq $bad_val.path ("sec", "k")
+
+#[test]
+def parse_errors()
+  let e1 = assert_catch $ParseError do
+    parse "[unclosed\n" dialect: :WINDOWS:
+  assert_eq $e1.kind :SYNTAX:
+  assert_eq $e1.line 1
+  assert_eq $e1.column 1
+
+  # ParseError is a DataError subclass
+  assert_catch $DataError do
+    parse "[unclosed\n" dialect: :WINDOWS:
+
+  let e2 = assert_catch $ParseError do
+    parse "[unclosed" dialect: :WINDOWS:
+  assert_eq $e2.kind :EOF:
+
+  let e3 = assert_catch $ParseError do
+    parse "[]\n" dialect: :WINDOWS:
+  assert_eq $e3.kind :INVALID_SECTION:
+  assert_eq $e3.line 1
+  assert_eq $e3.column 2
+
+  let e4 = assert_catch $ParseError do
+    parse "=val\n" dialect: :WINDOWS:
+  assert_eq $e4.kind :INVALID_KEY:
+  assert_eq $e4.line 1
+  assert_eq $e4.column 1
+
+  let e5 = assert_catch $ParseError do
+    parse "[sec] trailing\n" dialect: :WINDOWS:
+  assert_eq $e5.kind :SYNTAX:
+  assert_eq $e5.line 1
+  assert_eq $e5.column 7
+
+  let e6 = assert_catch $ParseError do
+    decode "no_equals\n" dialect: :WINDOWS:
+  assert_eq $e6.kind :SYNTAX:
+  assert_eq $e6.line 1
+  assert_eq $e6.column 1
+
+#[test]
+def parse_and_edit_document_ast()
+  let src = r|
+    ; file header
+    Root = 1
+
+    [Server]
+    ; host setting
+    Host = localhost
+    Port = 8080
+    Tag = alpha
+    Tag = beta
+
+  let doc = parse $src dialect: :WINDOWS:
+  assert_eq $doc.dialect :WINDOWS:
+  assert_eq $doc.preamble.len 2
+  assert_eq $doc.sections.len 1
+
+  # Case-insensitive lookup preserves original spelling
+  let srv = doc["server"]
+  assert_eq $srv.name "Server"
+  assert_eq $srv["host"] "localhost"
+  assert_eq (srv.get "missing" default: "fallback") "fallback"
+  assert_eq (srv.get_all "tag") ["alpha", "beta"]
+
+  # In-place update preserves original key spelling (`Host`) and comment
+  srv["host"] = "0.0.0.0"
+  # Updating duplicate key collapses extras
+  srv["tag"] = "only"
+  assert_eq (srv.get_all "tag") ["only"]
+
+  # Insert appends a duplicate
+  srv.insert "Tag" "second"
+  assert_eq (srv.get_all "tag") ["only", "second"]
+
+  # Delete removes all matching keys
+  assert (srv.delete "port")
+  assert (!(srv.delete "port"))
+
+  # Ensure new section
+  let extra = doc.ensure_section "Extra"
+  extra.push (Comment " added section")
+  extra["Key"] = "  spaced  "
+
+  let emitted = emit $doc
+  let expected = r|
+    ; file header
+    Root=1
+
+    [Server]
+    ; host setting
+    Host=0.0.0.0
+    Tag=only
+    Tag=second
+
+    [Extra]
+    ; added section
+    Key="  spaced  "
+  assert_eq $emitted $expected
+
+  # to_dict matches decode
+  let d = doc.to_dict()
+  assert_eq $d (decode emitted dialect: :WINDOWS:)
+
+#[test]
+def document_section_helpers_and_validation()
+  let doc = Document dialect: :WINDOWS:
+    - (Comment " header")
+    - (Entry "a" "1")
+    - (Section "First" (Entry "x" "10"))
+    - (Section "FIRST" (Entry "x" "20"))
+
+  assert_eq ((doc.get_sections "first").len) 2
+  assert_eq $doc["first"]["x"] "20"
+  assert_eq (doc.get_section "missing") nil
+
+  assert_catch $IndexError do
+    let _ = doc["missing"]
+  assert_catch $IndexError do
+    let _ = doc["first"]["missing"]
+
+  assert (doc.delete_section "first")
+  assert (!(doc.delete_section "first"))
+  assert_eq $doc.sections.len 0
+
+  # Validation on constructors / mutations
+  assert_catch $ValueError do
+    Comment "bad\nline"
+  assert_catch $ValueError do
+    Entry "bad=key" "v"
+  assert_catch $ValueError do
+    Entry "k" "bad\nval"
+  assert_catch $ValueError do
+    Section "bad]name"
+  assert_catch $ValueError do
+    Document (Section "A") (Entry "late" "1") dialect: :WINDOWS:
+  assert_catch $TypeError do
+    decode "a=1" dialect: ("WINDOWS" !@ std.Unknown)
+  let _ = assert_catch $ValueError do
+    decode "a=1" dialect: (:UNKNOWN: !@ std.Unknown)

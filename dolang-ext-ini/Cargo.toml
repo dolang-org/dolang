@@ -1,0 +1,15 @@
+[package]
+name = "dolang-ext-ini"
+version = "0.1.0"
+description = "INI extension for the Do language."
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lib]
+test = true
+doctest = false
+
+[dependencies.dolang]
+workspace = true

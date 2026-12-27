@@ -108,6 +108,10 @@ const TABLE: &[Row] = &[
         sources: &["lib/http/server"],
     },
     Row {
+        when: &["ini"],
+        sources: &["stub/ini"],
+    },
+    Row {
         when: &["json"],
         sources: &["stub/json"],
     },

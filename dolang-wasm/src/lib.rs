@@ -243,6 +243,7 @@ fn config() -> Config<'static> {
         .unwrap();
     dolang_ext_net::NetExt.apply_compiler(&mut config).unwrap();
     dolang_ext_xml::XmlExt.apply_compiler(&mut config).unwrap();
+    dolang_ext_ini::IniExt.apply_compiler(&mut config).unwrap();
     dolang_ext_json::JsonExt
         .apply_compiler(&mut config)
         .unwrap();
@@ -296,6 +297,7 @@ async fn execute(
         dolang_ext_uuid::UuidExt.apply_vm(builder).unwrap();
         dolang_ext_net::NetExt.apply_vm(builder).unwrap();
         dolang_ext_xml::XmlExt.apply_vm(builder).unwrap();
+        dolang_ext_ini::IniExt.apply_vm(builder).unwrap();
         dolang_ext_json::JsonExt.apply_vm(builder).unwrap();
         dolang_ext_yaml::YamlExt.apply_vm(builder).unwrap();
         // The shell's console is the page's.

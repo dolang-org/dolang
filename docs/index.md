@@ -147,7 +147,7 @@ control ([`security`](security)), Windows administration
 terminal output ([`term`](term), [`progress`](progress)).
 
 **Data and protocols** — artifact [transfers](transfer), [HTTP](http),
-[URLs](url), [JSON](json), [TOML](toml), [XML](xml), [YAML](yaml),
+[URLs](url), [INI](ini), [JSON](json), [TOML](toml), [XML](xml), [YAML](yaml),
 [SQLite](sqlite), [regex](regex), [base64](base64), [digests](digest),
 [zip](zip), [tar](tar), [compression](compress), [time](time),
 [UUIDs](uuid), [glob](glob), [patch](patch), and [shlex](shlex).
