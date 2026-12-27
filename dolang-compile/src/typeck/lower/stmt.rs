@@ -17,12 +17,9 @@ use crate::{
     },
     diag,
     source::Span,
-    typeck::{
-        cfg::{
-            BlockId, ElseKind, EscapeKind, Expr, ExprKind, Item, Pattern, Step, Target, Terminal,
-            VarFlags, VarId,
-        },
-        types::TypeId,
+    typeck::cfg::{
+        BlockId, ElseKind, EscapeKind, Expect, Expr, ExprKind, Item, Pattern, Step, Target,
+        Terminal, VarFlags, VarId,
     },
 };
 
@@ -67,25 +64,27 @@ impl<'u> Scope<'_, '_, 'u> {
             }
             Stmt::Prim(prim) => self.prim(prim, dest),
             Stmt::Let(node) => {
-                let expected = match &node.bind {
-                    ast::Pattern::Ident(ast::PatIdent {
-                        ty: Some(annot), ..
-                    }) => self.annotation(annot),
-                    _ => None,
-                };
+                let mut expected = self.pattern_expectation(&node.bind);
+                if node.else_branch.is_some() {
+                    expected = expected.map(Expect::into_hint);
+                }
                 let value = self.prim_value(&node.rhs, expected);
                 if let Some((body, span)) = &node.else_branch {
                     self.binding_else(&node.bind, value, body, *span, ElseKind::Let, dest);
                 } else {
-                    self.bind(&node.bind, value, dest);
+                    self.bind(&node.bind, value, expected, dest);
                 }
             }
             Stmt::Bind(node) => {
+                let mut expected = self.pattern_expectation(&node.bind);
+                if node.else_branch.is_some() {
+                    expected = expected.map(Expect::into_hint);
+                }
                 let value = self.expr(&node.expr);
                 if let Some((body, span)) = &node.else_branch {
                     self.binding_else(&node.bind, value, body, *span, ElseKind::Bind, dest);
                 } else {
-                    self.bind(&node.bind, value, dest);
+                    self.bind(&node.bind, value, expected, dest);
                 }
             }
             Stmt::Assign(node) => self.assignment(node, dest),
@@ -179,7 +178,7 @@ impl<'u> Scope<'_, '_, 'u> {
 
     /// The value of a statement's right-hand side. An `if`, `match` or `try` leaves it in a
     /// synthetic variable, carrying `expected` to its leaves when present.
-    fn prim_value(&mut self, prim: &'u PrimStmt, expected: Option<TypeId>) -> Expr {
+    fn prim_value(&mut self, prim: &'u PrimStmt, expected: Option<Expect>) -> Expr {
         match prim {
             PrimStmt::Expr(node) => self.expr(node),
             PrimStmt::If(_) | PrimStmt::Match(_) | PrimStmt::Try(_) => {
@@ -196,6 +195,7 @@ impl<'u> Scope<'_, '_, 'u> {
         self.emit(Step::Let {
             pattern: Pattern::Bind(var),
             value,
+            expected: None,
         });
         var
     }
@@ -230,13 +230,19 @@ impl<'u> Scope<'_, '_, 'u> {
     }
 
     /// Bind a pattern to a value, whose operands are the only ones on the stack
-    fn bind(&mut self, pattern: &'u ast::Pattern, value: Expr, dest: Option<VarId>) {
+    fn bind(
+        &mut self,
+        pattern: &'u ast::Pattern,
+        value: Expr,
+        expected: Option<Expect>,
+        dest: Option<VarId>,
+    ) {
         let span = value.span;
         if matches!(
             pattern,
             ast::Pattern::TypeTest(_) | ast::Pattern::Constant { .. } | ast::Pattern::Alt(_)
         ) {
-            let var = self.materialize(value);
+            let var = self.materialize_expected(value, expected);
             let frame = self.ctx.frame.clone();
             self.nested_lets(vec![(var, pattern, self.locate(pattern.span()))], &frame);
             self.pattern_defaults(pattern, &frame, false);
@@ -245,9 +251,14 @@ impl<'u> Scope<'_, '_, 'u> {
         }
         let frame = self.ctx.frame.clone();
         let (bound, nested) = self.pattern(pattern, &frame);
+        let expected = match bound {
+            Pattern::Bind(_) => None,
+            Pattern::Unpack { .. } => expected,
+        };
         self.emit(Step::Let {
             pattern: bound,
             value,
+            expected,
         });
         self.nested_lets(nested, &frame);
         self.pattern_defaults(pattern, &frame, false);
@@ -258,7 +269,9 @@ impl<'u> Scope<'_, '_, 'u> {
         let span = node.equal_span;
         if let LValue::Ident(ident) = &node.lhs {
             let var = self.var(ident);
-            let expected = var.and_then(|var| self.graph().var(var).annotation);
+            let expected = var
+                .and_then(|var| self.graph().var(var).annotation)
+                .map(Expect::Exact);
             let value = self.prim_value(&node.rhs, expected);
             let Some(var) = var else {
                 self.emit(Step::Eval(value));
@@ -275,7 +288,7 @@ impl<'u> Scope<'_, '_, 'u> {
             && let private = matches!(node.lhs, LValue::PrivateField { .. })
             && let Some((var, dispatches)) = self.own_field(object, *field, private)
         {
-            let expected = self.graph().var(var).annotation;
+            let expected = self.graph().var(var).annotation.map(Expect::Exact);
             let value = self.prim_value(&node.rhs, expected);
             // A setter overriding the field may observe the others
             if dispatches {
@@ -482,8 +495,9 @@ impl<'u> Scope<'_, '_, 'u> {
     ) {
         let span = node.scrutinee.span();
         // Later arms test the same variable, which earlier arms' failed tests narrow
+        let expected = self.match_expectation(&node.arms);
         let value = self.expr(&node.scrutinee);
-        let var = self.materialize(value);
+        let var = self.materialize_expected(value, expected);
         for (index, arm) in node.arms.iter().enumerate() {
             let fallback = if index + 1 < node.arms.len() || need_fallback {
                 self.block()
@@ -574,6 +588,7 @@ impl<'u> Scope<'_, '_, 'u> {
                 self.emit(Step::Let {
                     pattern: Pattern::Bind(iter),
                     value,
+                    expected: None,
                 });
                 (Some(iter), span)
             }

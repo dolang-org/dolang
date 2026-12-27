@@ -567,6 +567,7 @@ impl<'u> Scope<'_, '_, 'u> {
         self.emit(Step::Let {
             pattern: Pattern::Bind(var),
             value,
+            expected: None,
         });
         if let Some(dest) = dest {
             self.assign(dest, expr(ExprKind::Copy(var), self.locate(span)));
@@ -720,6 +721,7 @@ impl<'u> Scope<'_, '_, 'u> {
         self.emit(Step::Let {
             pattern: Pattern::Bind(var),
             value,
+            expected: None,
         });
         Some(var)
     }

@@ -31,11 +31,11 @@ use scope::{DeclKey, Frame};
 
 use super::{
     cfg::{
-        BlockId, EscapeKind, Expr, ExprKind, FuncId, FuncKind, Graph, Ir, Origin, Step, Terminal,
-        VarId,
+        BlockId, EscapeKind, Expect, Expr, ExprKind, FuncId, FuncKind, Graph, Ir, Origin, Step,
+        Terminal, VarId,
     },
     elab::{DeclAst, Tables, surface::SiteId},
-    types::{Database, DeclId, Literal, MemberKey, SymbolId, TypeId, UnitId},
+    types::{Database, DeclId, Literal, MemberKey, SymbolId, UnitId},
 };
 use crate::{
     ast::{Class, Function, Stmt},
@@ -406,14 +406,22 @@ impl<'u> Scope<'_, '_, 'u> {
     }
 
     /// Put `value` in a variable: its own when it already reads one, or a fresh
-    /// synthetic otherwise
-    fn materialize(&self, value: Expr) -> VarId {
+    /// synthetic otherwise, carrying `expected` to `value` when it allocates one
+    fn materialize_expected(&self, value: Expr, expected: Option<Expect>) -> VarId {
         match value.kind {
             ExprKind::Var(var) | ExprKind::Copy(var) => {
                 self.emit(Step::Eval(value));
                 var
             }
-            _ => self.temporary(value),
+            _ => {
+                let var = self.synthetic_expected(expected);
+                self.emit(Step::Let {
+                    pattern: super::cfg::Pattern::Bind(var),
+                    value,
+                    expected: None,
+                });
+                var
+            }
         }
     }
 
@@ -597,14 +605,19 @@ impl<'u> Scope<'_, '_, 'u> {
             .alloc_var(self.ctx.func, Origin::Synthetic, None)
     }
 
-    /// A synthetic variable for an `if`/`match`/`try` RHS, carrying `expected`
-    /// to its leaves when present
-    fn synthetic_expected(&self, expected: Option<TypeId>) -> VarId {
-        let origin = match expected {
-            Some(_) => Origin::Expect,
-            None => Origin::Synthetic,
+    /// A synthetic variable for an `if`/`match`/`try` RHS or a `match` scrutinee,
+    /// carrying `expected` to its leaves when present
+    fn synthetic_expected(&self, expected: Option<Expect>) -> VarId {
+        let (origin, annotation) = match expected {
+            Some(expected) => (
+                Origin::Expect {
+                    hint: expected.is_hint(),
+                },
+                Some(expected.ty()),
+            ),
+            None => (Origin::Synthetic, None),
         };
-        self.graph().alloc_var(self.ctx.func, origin, expected)
+        self.graph().alloc_var(self.ctx.func, origin, annotation)
     }
 
     fn assign(&self, var: VarId, value: Expr) {

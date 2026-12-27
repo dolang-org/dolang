@@ -31,7 +31,7 @@ use rustc_hash::FxHashSet;
 
 use super::{Flow, Layout, Results, sort};
 use crate::typeck::{
-    cfg::{FuncId, Ir, Origin, Owner, Region, Run, Step, VarFlags, VarId},
+    cfg::{Expect, FuncId, Ir, Origin, Owner, Region, Run, Step, VarFlags, VarId},
     elab::{
         Tables,
         quote::{self, Unquotable},
@@ -289,10 +289,29 @@ impl Flow<'_, '_> {
     /// settled to, once they have
     pub(super) fn annotation(&self, var: VarId) -> Option<TypeId> {
         let data = self.ir.var(var);
-        if data.origin == Origin::Expect {
+        if matches!(data.origin, Origin::Expect { .. }) {
             return None;
         }
         data.annotation
             .or_else(|| self.settled_decl(self.ir.settled_var(var)?))
+    }
+
+    /// The expectation a variable gives a value assigned or bound to it: its
+    /// annotation as `Exact`, or for an `Origin::Expect` temporary, its carried
+    /// expectation (`Exact` or `Hint`)
+    pub(super) fn var_expectation(&self, var: VarId) -> Option<Expect> {
+        if let Some(annotation) = self.annotation(var) {
+            return Some(Expect::Exact(annotation));
+        }
+        let data = self.ir.var(var);
+        if let Origin::Expect { hint } = data.origin {
+            let ty = data.annotation?;
+            return Some(if hint {
+                Expect::Hint(ty)
+            } else {
+                Expect::Exact(ty)
+            });
+        }
+        None
     }
 }

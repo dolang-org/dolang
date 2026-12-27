@@ -72,10 +72,10 @@ use super::{
 use crate::{
     diag::{INVALID_SPAN, Span},
     typeck::{
-        cfg::VarId,
+        cfg::{Expect, VarId},
         solver::{
-            ConstraintId, Gas, InferVarId, ObligationId, Origin, OriginKind, Outcome, Provenance,
-            Residual, Solver, Status, Term,
+            Gas, InferVarId, ObligationId, Origin, OriginKind, Outcome, Provenance, Residual,
+            Solver, Status, Term,
         },
         types::{
             Argument, BoundRef, Database, DeclId, Element, Kind, Multiplicity, Rest, SchemaItem,
@@ -125,6 +125,9 @@ struct RuleState {
     /// [`Flow::sub_rule`]): what derives from them is the argument's to report,
     /// not the check's
     isolated: FxHashMap<ObligationId, Vec<ObligationId>>,
+    /// The obligations of expectation roots in this rule (see [`Solver::expect`]),
+    /// whose derived contradictions are left to whatever expects the value
+    expectations: Vec<ObligationId>,
     /// The running `do` block's output, when its writes infer its items
     output: Option<Shared>,
 }
@@ -150,6 +153,9 @@ struct Rule<'s, 'a, 'p> {
     /// Whether a `do` block's result is left to a variable even once it's known,
     /// so that choosing a fresh dict's schema doesn't depend on it
     blind: bool,
+    /// Whether this rule's expectation is a soft hint synthesized from a pattern
+    /// rather than an explicit annotation
+    soft: bool,
     /// Each variable standing for the output of a `do` block it's given whose
     /// template joins several expectations, with each of the template's sinks
     /// applied to the block's items (see [`Rule::relate_written`])
@@ -222,12 +228,24 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
             repeated: false,
             defaulting: false,
             blind: false,
+            soft: false,
             opened: Vec::new(),
         }
     }
 
     fn constrain(&mut self, actual: Term, expected: Term, provenance: Provenance) {
         self.solver.constrain(actual, expected, provenance);
+    }
+
+    /// Bound `actual` above by an expectation `expected`, recording its
+    /// obligation so contradictions derived from it are never blamed on this rule
+    fn expect(&mut self, actual: Term, expected: Term, span: Span) {
+        let provenance = Provenance {
+            actual: None,
+            expected: Some(Origin::local(OriginKind::ExpectedResult, span)),
+        };
+        let id = self.solver.expect(actual, expected, provenance);
+        self.state.expectations.push(self.solver.obligation(id));
     }
 
     /// Constrain `schema` to admit the empty schema, once it's solved
@@ -433,8 +451,6 @@ struct Run<'g> {
     results: Vec<Term>,
     state: RuleState,
     outcomes: Vec<Outcome>,
-    /// The constraint bounding its result by what's expected of it
-    expectation: Option<ConstraintId>,
     /// The results waited on that are expected something mentioning what only
     /// they would give, which is taken to be bottom until they're known, and
     /// so isn't expected of them
@@ -518,7 +534,30 @@ impl<'a> Flow<'a, '_> {
         expected: Option<TypeId>,
         build: impl Fn(&Self, &mut Rule<'_, '_, 'p>) -> Vec<Term>,
     ) -> Vec<TypeId> {
-        self.decide(at, span, expected, &build).values
+        self.decide_with(at, span, expected.map(Expect::Exact), &build)
+            .values
+    }
+
+    /// Run a rule as [`Flow::conclude`] does, carrying whether `expected` is an
+    /// exact annotation or a soft pattern hint
+    fn conclude_expect<'p>(
+        &mut self,
+        at: At,
+        span: Span,
+        expected: Option<Expect>,
+        build: impl Fn(&Self, &mut Rule<'_, '_, 'p>) -> Vec<Term>,
+    ) -> Vec<TypeId> {
+        self.decide_with(at, span, expected, &build).values
+    }
+
+    fn decide<'p>(
+        &mut self,
+        at: At,
+        span: Span,
+        expected: Option<TypeId>,
+        build: &dyn Fn(&Self, &mut Rule<'_, '_, 'p>) -> Vec<Term>,
+    ) -> Decision {
+        self.decide_with(at, span, expected.map(Expect::Exact), build)
     }
 
     /// Run a rule as [`Flow::conclude`] does, also saying whether its results are
@@ -542,11 +581,11 @@ impl<'a> Flow<'a, '_> {
     /// reported where it's checked against that, rather than taking it as its
     /// type. A call held back whose result is bottom ends the path, and means
     /// the whole isn't produced unless it's in a `for`.
-    fn decide<'p>(
+    fn decide_with<'p>(
         &mut self,
         at: At,
         span: Span,
-        expected: Option<TypeId>,
+        expected: Option<Expect>,
         build: &dyn Fn(&Self, &mut Rule<'_, '_, 'p>) -> Vec<Term>,
     ) -> Decision {
         let gas = Gas::default();
@@ -582,7 +621,7 @@ impl<'a> Flow<'a, '_> {
         &self,
         gas: &'g Gas,
         span: Span,
-        expected: Option<TypeId>,
+        expected: Option<Expect>,
         default: bool,
         template: Option<&Template>,
         build: &dyn Fn(&Self, &mut Rule<'_, '_, 'p>) -> Vec<Term>,
@@ -608,6 +647,7 @@ impl<'a> Flow<'a, '_> {
         let mut rule = Rule {
             defaulting: default,
             logging: self.logging && self.observing(),
+            soft: expected.is_some_and(Expect::is_hint),
             state: RuleState {
                 output,
                 ..RuleState::default()
@@ -615,14 +655,10 @@ impl<'a> Flow<'a, '_> {
             ..Rule::new(&mut solver, self.db, gas)
         };
         let results = build(self, &mut rule);
-        let expectation = expected.map(|expected| {
-            let expected = rule.closed(expected);
-            let provenance = Provenance {
-                actual: None,
-                expected: Some(Origin::local(OriginKind::ExpectedResult, span)),
-            };
-            rule.solver.expect(results[0], expected, provenance)
-        });
+        if let Some(expected) = expected {
+            let expected = rule.closed(expected.ty());
+            rule.expect(results[0], expected, span);
+        }
         if !rule.held.is_empty() {
             rule.solver.quiesce();
             self.release(&mut rule);
@@ -649,7 +685,6 @@ impl<'a> Flow<'a, '_> {
             results,
             state,
             outcomes,
-            expectation,
             starved,
         }
     }
@@ -781,12 +816,11 @@ impl<'a> Flow<'a, '_> {
         let (values, decided): (Vec<TypeId>, bool) = match reified {
             Some(values) if !default && !contradicted && !unresolved => (values, true),
             _ if default => {
-                apart = match run.expectation {
-                    Some(id) if run.any(run.outcomes.len(), Status::Contradicted) => {
-                        run.solver.derived(run.solver.obligation(id))
+                if contradicted {
+                    for &obligation in &run.state.expectations {
+                        apart.extend(run.solver.derived(obligation));
                     }
-                    _ => FxHashSet::default(),
-                };
+                }
                 // In a contradicted run, what nothing determines is dynamic, as
                 // a `do` block's channels are outside a rule, and the
                 // contradiction is the run's diagnostic. A result keeps the rest
@@ -906,6 +940,7 @@ impl<'a> Flow<'a, '_> {
                     root_call,
                     logged,
                     isolated,
+                    expectations: _,
                     output,
                 },
             outcomes,

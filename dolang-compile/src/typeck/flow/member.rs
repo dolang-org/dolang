@@ -1250,7 +1250,10 @@ impl Eval<'_, '_, '_> {
             .flatten()
             .filter(|&ty| fields.all(|other| other == Some(ty)));
         let value = value.pos();
-        let written = (self.expect(value, expected), value.span);
+        let written = (
+            self.expect(value, expected.map(crate::typeck::cfg::Expect::Exact)),
+            value.span,
+        );
         self.each_alternative(resolved, |eval, (receiver, resolved)| {
             let access = Access {
                 receiver: (receiver, object),

@@ -33,7 +33,9 @@ impl Ir {
                 Some(name) => format!("super {}", db.symbol(name)),
                 None => format!("super decl{}", class.index()),
             },
-            Origin::Synthetic | Origin::Expect | Origin::Signature => format!("t{}", var.index()),
+            Origin::Synthetic | Origin::Expect { .. } | Origin::Signature => {
+                format!("t{}", var.index())
+            }
         }
     }
 }
@@ -169,7 +171,7 @@ impl Dump<'_> {
 
     fn step(&self, out: &mut String, step: &Step) -> fmt::Result {
         match step {
-            Step::Let { pattern, value } => {
+            Step::Let { pattern, value, .. } => {
                 write!(out, "let ")?;
                 self.pattern(out, pattern)?;
                 write!(out, " = ")?;
@@ -286,6 +288,7 @@ impl Dump<'_> {
                 value,
                 then,
                 else_,
+                ..
             } => {
                 write!(out, "unpack ")?;
                 self.pattern(out, pattern)?;

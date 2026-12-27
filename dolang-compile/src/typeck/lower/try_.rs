@@ -141,6 +141,7 @@ impl<'u> Scope<'_, '_, 'u> {
                 self.emit(Step::Let {
                     pattern: Pattern::Bind(var),
                     value: operand,
+                    expected: None,
                 });
             }
             // The clause is called with the exception as its one argument
@@ -158,6 +159,7 @@ impl<'u> Scope<'_, '_, 'u> {
                         group,
                     },
                     value: synthetic(args, self.locate(span)),
+                    expected: None,
                 });
                 self.nested_lets(nested, &frame);
                 self.defaults(params, &frame, false);
