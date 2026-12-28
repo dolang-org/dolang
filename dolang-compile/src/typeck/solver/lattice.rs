@@ -483,27 +483,38 @@ impl Solver<'_> {
             else {
                 return Ok(None);
             };
-            for (binder, (&arg_a, &arg_b)) in binders
-                .iter()
-                .zip(anc_a.arguments.iter().zip(&anc_b.arguments))
-            {
-                if binder.carried == crate::typeck::types::Carried::None {
-                    continue;
-                }
-                let (Ok(arg_a), Ok(arg_b)) = (self.reify(arg_a), self.reify(arg_b)) else {
-                    continue;
-                };
-                let apart = match binder.kind {
-                    Kind::Type => self.disjoint_types_at(arg_a, arg_b, depth + 1),
-                    Kind::Schema => self.disjoint_schemas(arg_a, arg_b, depth + 1),
-                };
-                if apart {
-                    return Ok(Some(()));
-                }
+            if self.disjoint_carried_args(anc_a, &anc_b, depth) {
+                return Ok(Some(()));
             }
             Ok(None)
         });
         matches!(found, Ok(Some(())))
+    }
+
+    /// Whether two applications `a` and `b` of the same declaration are
+    /// disjoint at some carried binder of that declaration.
+    pub(super) fn disjoint_carried_args(&self, a: &Nominal, b: &Nominal, depth: usize) -> bool {
+        debug_assert_eq!(a.declaration, b.declaration);
+        if self.depth(depth).is_err() || self.spend().is_err() {
+            return false;
+        }
+        let binders = self.decl_binders(a.declaration);
+        for (binder, (&arg_a, &arg_b)) in binders.iter().zip(a.arguments.iter().zip(&b.arguments)) {
+            if binder.carried == crate::typeck::types::Carried::None {
+                continue;
+            }
+            let (Ok(arg_a), Ok(arg_b)) = (self.reify(arg_a), self.reify(arg_b)) else {
+                continue;
+            };
+            let apart = match binder.kind {
+                Kind::Type => self.disjoint_types_at(arg_a, arg_b, depth + 1),
+                Kind::Schema => self.disjoint_schemas(arg_a, arg_b, depth + 1),
+            };
+            if apart {
+                return true;
+            }
+        }
+        false
     }
 
     /// Whether a type is a literal or an instance of a class. A class has values

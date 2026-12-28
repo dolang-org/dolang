@@ -1,0 +1,126 @@
+# A class reaching several generic union members is still refuted when its
+# upcast to a rejecting member's class is disjoint from that member at a
+# carried binder, leaving fewer than two overlapping generic members.
+
+@check strict
+
+import std: {@BaseDict}
+
+pub class Cell[T]
+  field value @ T
+
+  pub def (init) self v @ T
+    self.#value = v
+
+pub class SubCell[T]: Cell[T]
+  pub def (init) self v @ T
+    impl(Cell).(init) $self $v
+
+# #1324: `Dict[Sym, Sym]` upcasts to `BaseDict[{*(Sym): Sym}]`, which is
+# disjoint from both `BaseDict[{allow: Str}]` and `BaseDict[{deny: Str}]`
+pub def dict_vs_base_dict d @ Dict[Sym, Sym] -> (BaseDict[{allow: Str}] | BaseDict[{deny: Str}])
+  d
+  # error: `Dict[Sym, Sym]` does not fit the declared result `std.BaseDict[{allow: Str}] | std.BaseDict[{deny: Str}]`
+  #   --> carried.dol:LL:LL
+  #    |
+  # LL |   d
+  #    |   ^
+
+# Missing required keys in a closed schema
+pub def either_int _d @ (Dict[{a: Int, **Int}] | Dict[{b: Int, **Int}]) -> nil
+  nil
+
+pub def dict_closed_c d @ Dict[{c: Int}]
+  either_int $d
+  # error: expected `Dict[{a: Int, **Int}] | Dict[{b: Int, **Int}]`, found `Dict[{c: Int}]`
+  #   --> carried.dol:LL:LL
+  #    |
+  # LL |   either_int $d
+  #    |               ^
+
+# Dict literal `{c: 1}` widens to `Dict[Sym, Int]`, disjoint from Str-valued keys
+pub def either_str _d @ (Dict[{a: Str, **Str}] | Dict[{b: Str, **Str}]) -> nil
+  nil
+
+pub def dict_literal_wrong_value()
+  either_str {c: 1}
+  # error: expected `Dict[{a: Str, **Str}] | Dict[{b: Str, **Str}]`, found `Dict[Sym, Int]`
+  #   --> carried.dol:LL:LL
+  #    |
+  # LL |   either_str {c: 1}
+  #    |              ^^^^^^
+
+# Carried type binders: disjoint on both members, disjoint on one member, and via upcast
+pub def cell_bool c @ Cell[Bool] -> (Cell[Int] | Cell[Str])
+  c
+  # error: `Cell[Bool]` does not fit the declared result `Cell[Int] | Cell[Str]`
+  #   --> carried.dol:LL:LL
+  #    |
+  # LL |   c
+  #    |   ^
+
+pub def cell_int_or_bool c @ Cell[Int | Bool] -> (Cell[Int] | Cell[Str])
+  c
+  # error: `Cell[Bool | Int]` does not fit the declared result `Cell[Int] | Cell[Str]`
+  #   --> carried.dol:LL:LL
+  #    |
+  # LL |   c
+  #    |   ^
+
+pub def sub_cell_bool c @ SubCell[Bool] -> (Cell[Int] | Cell[Str])
+  c
+  # error: `SubCell[Bool]` does not fit the declared result `Cell[Int] | Cell[Str]`
+  #   --> carried.dol:LL:LL
+  #    |
+  # LL |   c
+  #    |   ^
+
+# Carried schema binder on Tuple
+pub def tuple_bool t @ (Bool, Int) -> ((Int, Int) | (Str, Int))
+  t
+  # error: `(Bool, Int)` does not fit the declared result `(Int, Int) | (Str, Int)`
+  #   --> carried.dol:LL:LL
+  #    |
+  # LL |   t
+  #    |   ^
+
+# Negative tests: non-carried or overlapping generic unions stay undecided
+pub def array_non_carried xs @ Array[Bool] -> (Array[Int] | Array[Str])
+  xs
+  # error: the checker can't verify this
+  #   --> carried.dol:LL:LL
+  #    |
+  # LL |   xs
+  #    |   ^^
+  #    |
+  #    = note: it doesn't handle a type that may be inside a union member
+
+pub def iterable_non_carried xs @ Array[Bool] -> (Iterable[Int] | Iterable[Str])
+  xs
+  # error: the checker can't verify this
+  #   --> carried.dol:LL:LL
+  #    |
+  # LL |   xs
+  #    |   ^^
+  #    |
+  #    = note: it doesn't handle a type that may be inside a union member
+
+pub def dict_repeated_overlap d @ Dict[Sym, Bool] -> (Dict[{*(Sym): Int}] | Dict[{*(Sym): Str}])
+  d
+  # error: the checker can't verify this
+  #   --> carried.dol:LL:LL
+  #    |
+  # LL |   d
+  #    |   ^
+  #    |
+  #    = note: it doesn't handle a type that may be inside a union member
+
+pub def cell_overlap c @ Cell[Int | Str] -> (Cell[Int] | Cell[Str])
+  c
+  # error: the checker can't verify this
+  #   --> carried.dol:LL:LL
+  #    |
+  # LL |   c
+  #    |   ^
+  #    |
+  #    = note: it doesn't handle a type that may be inside a union member
