@@ -4,14 +4,15 @@ use dolang::runtime::{
     AllocExt, Args, Error, Instance, Object, Result, Slot, Strand, Type, Value,
     object::{ArrayLike, Mut, Ref, TypeBuilder, fmt},
     unpack,
-    value::fmt::Format,
+    value::{View, fmt::Format},
     with_instance, with_slots,
 };
 
 use crate::{
     dialect::Dialect,
     global::{Tag, parse_dialect, required_str},
-    section::{ITEMS, check_item, create_section},
+    parse::IniValue,
+    section::{ITEMS, check_item, create_section, optional_str},
 };
 
 pub(crate) const PREAMBLE: usize = 0;
@@ -285,10 +286,39 @@ impl<'v> ArrayLike<'v> for DocumentSections {
     }
 }
 
+fn parse_section_key<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+) -> Result<'v, 's, (String, Option<String>)> {
+    match value.view(strand.vm()) {
+        View::Str(s) => Ok((s.pin().to_string(), None)),
+        View::Tuple(tuple) => {
+            if tuple.len() != 2 {
+                return Err(Error::type_error(
+                    strand,
+                    "section key tuple must have exactly 2 elements (section, subsection)",
+                ));
+            }
+            with_slots!(strand, |mut first, mut second| {
+                tuple.get(strand, 0, &mut first)?;
+                tuple.get(strand, 1, &mut second)?;
+                let name = required_str(strand, &first, "section name")?;
+                let sub = required_str(strand, &second, "subsection name")?;
+                Ok((name, Some(sub)))
+            })
+        }
+        _ => Err(Error::type_error(
+            strand,
+            "section key must be a Str or a (Str, Str) tuple",
+        )),
+    }
+}
+
 fn find_last_section<'v, 's>(
     this: Instance<'v, '_, Document>,
     strand: &mut Strand<'v, 's>,
     name: &str,
+    subsection: Option<&str>,
     mut out: Slot<'v, '_>,
 ) -> Result<'v, 's, bool> {
     let global = strand.state::<Tag>();
@@ -301,7 +331,13 @@ fn find_last_section<'v, 's>(
             sections.get(strand, i, &mut item)?;
             let sec = global.section_type.cast(&item).unwrap();
             let matches = with_instance!(strand, sec, |s| {
-                Ok::<bool, Error<'v, 's>>(dialect.sections_equal(&s.borrow(strand)?.name, name))
+                let sb = s.borrow(strand)?;
+                Ok::<bool, Error<'v, 's>>(dialect.section_headers_equal(
+                    &sb.name,
+                    sb.subsection.as_deref(),
+                    name,
+                    subsection,
+                ))
             })?;
             if matches {
                 strand.store(&mut out, &item);
@@ -320,6 +356,7 @@ pub(crate) fn document_to_dict<'v, 's>(
     let global = strand.state::<Tag>();
     let borrow = this.borrow(strand)?;
     let dialect = borrow.dialect;
+    let bool_values = dialect.rules().bool_values;
     let preamble = Ref::slot::<PREAMBLE>(&borrow).as_array(strand).unwrap();
     let sections = Ref::slot::<SECTIONS>(&borrow).as_array(strand).unwrap();
 
@@ -329,26 +366,39 @@ pub(crate) fn document_to_dict<'v, 's>(
     with_slots!(strand, |mut item,
                          mut sec_slot,
                          mut sec_dicts,
-                         mut sec_dict_slot| {
+                         mut sec_dict_slot,
+                         mut key_slot,
+                         mut val_slot| {
         // Preamble entries -> root dict
         for i in 0..preamble.len(strand)? {
             preamble.get(strand, i, &mut item)?;
             if let Some(entry) = global.entry_type.cast(&item) {
                 let (k, v) = with_instance!(strand, entry, |e| {
                     let eb = e.borrow(strand)?;
-                    Ok::<(String, String), Error<'v, 's>>((
+                    Ok::<(String, IniValue), Error<'v, 's>>((
                         dialect.fold_key(&eb.key).into_owned(),
                         eb.value.clone(),
                     ))
                 })?;
-                root_dict.insert(strand, k.as_str(), v.as_str(), false)?;
+                match v {
+                    IniValue::Str(s) => root_dict.insert(strand, k.as_str(), s.as_str(), false)?,
+                    IniValue::Bool(b) => {
+                        if !bool_values {
+                            return Err(Error::value(
+                                strand,
+                                "this INI dialect does not support boolean values",
+                            ));
+                        }
+                        root_dict.insert(strand, k.as_str(), b, false)?;
+                    }
+                }
             }
         }
 
-        // Sections -> merged by folded name into root dict
+        // Sections -> merged by (folded name, exact subsection) into root dict
         strand.new_array(&mut sec_dicts);
         let sec_dicts_arr = sec_dicts.as_array(strand).unwrap();
-        let mut seen_sections: HashMap<String, usize> = HashMap::new();
+        let mut seen_sections: HashMap<(String, Option<String>), usize> = HashMap::new();
 
         for i in 0..sections.len(strand)? {
             sections.get(strand, i, &mut sec_slot)?;
@@ -356,15 +406,21 @@ pub(crate) fn document_to_dict<'v, 's>(
             with_instance!(strand, sec, |s| {
                 let sb = s.borrow(strand)?;
                 let folded_sec = dialect.fold_section(&sb.name).into_owned();
-                let sec_dict = if let Some(&idx) = seen_sections.get(&folded_sec) {
+                let header_key = (folded_sec, sb.subsection.clone());
+                let sec_dict = if let Some(&idx) = seen_sections.get(&header_key) {
                     sec_dicts_arr.get(strand, idx, &mut sec_dict_slot)?;
                     sec_dict_slot.as_dict(strand).unwrap()
                 } else {
                     strand.new_dict(&mut sec_dict_slot);
                     let idx = sec_dicts_arr.len(strand)?;
                     sec_dicts_arr.push(strand, &sec_dict_slot)?;
-                    root_dict.insert(strand, folded_sec.as_str(), &sec_dict_slot, false)?;
-                    seen_sections.insert(folded_sec, idx);
+                    if let Some(ref sub) = header_key.1 {
+                        strand.tuple([header_key.0.as_str(), sub.as_str()], &mut key_slot);
+                        root_dict.insert(strand, &key_slot, &sec_dict_slot, false)?;
+                    } else {
+                        root_dict.insert(strand, header_key.0.as_str(), &sec_dict_slot, false)?;
+                    }
+                    seen_sections.insert(header_key, idx);
                     sec_dict_slot.as_dict(strand).unwrap()
                 };
 
@@ -374,12 +430,24 @@ pub(crate) fn document_to_dict<'v, 's>(
                     if let Some(entry) = global.entry_type.cast(&item) {
                         let (k, v) = with_instance!(strand, entry, |e| {
                             let eb = e.borrow(strand)?;
-                            Ok::<(String, String), Error<'v, 's>>((
+                            Ok::<(String, IniValue), Error<'v, 's>>((
                                 dialect.fold_key(&eb.key).into_owned(),
                                 eb.value.clone(),
                             ))
                         })?;
-                        sec_dict.insert(strand, k.as_str(), v.as_str(), false)?;
+                        match v {
+                            IniValue::Str(s) => strand.store(&mut val_slot, s.as_str()),
+                            IniValue::Bool(b) => {
+                                if !bool_values {
+                                    return Err(Error::value(
+                                        strand,
+                                        "this INI dialect does not support boolean values",
+                                    ));
+                                }
+                                strand.store(&mut val_slot, b);
+                            }
+                        }
+                        sec_dict.insert(strand, k.as_str(), &val_slot, false)?;
                     }
                 }
                 Ok::<(), Error<'v, 's>>(())
@@ -452,8 +520,8 @@ impl<'v> Object<'v> for Document {
         index: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        let name = required_str(strand, index, "section name")?;
-        if find_last_section(this, strand, &name, out)? {
+        let (name, subsection) = parse_section_key(strand, index)?;
+        if find_last_section(this, strand, &name, subsection.as_deref(), out)? {
             Ok(())
         } else {
             Err(Error::index(strand))
@@ -482,15 +550,30 @@ impl<'v> Object<'v> for Document {
                 Ok(())
             })
             .method("get_section", async |this, strand, args, mut out| {
-                unpack!(strand, args => name);
+                let global = strand.state::<Tag>();
+                unpack!(strand, args => name, ?(global.syms.subsection): subsection);
                 let name = required_str(strand, &name, "section name")?;
-                let _ = find_last_section(this, strand, &name, Slot::reborrow(&mut out))?;
+                let subsection = match subsection {
+                    Some(s) => optional_str(strand, &s, "subsection name")?,
+                    None => None,
+                };
+                let _ = find_last_section(
+                    this,
+                    strand,
+                    &name,
+                    subsection.as_deref(),
+                    Slot::reborrow(&mut out),
+                )?;
                 Ok(())
             })
             .method("get_sections", async |this, strand, args, mut out| {
-                unpack!(strand, args => name);
-                let name = required_str(strand, &name, "section name")?;
                 let global = strand.state::<Tag>();
+                unpack!(strand, args => name, ?(global.syms.subsection): subsection);
+                let name = required_str(strand, &name, "section name")?;
+                let subsection = match subsection {
+                    Some(s) => optional_str(strand, &s, "subsection name")?,
+                    None => None,
+                };
                 let borrow = this.borrow(strand)?;
                 let dialect = borrow.dialect;
                 let sections = Ref::slot::<SECTIONS>(&borrow).as_array(strand).unwrap();
@@ -502,9 +585,13 @@ impl<'v> Object<'v> for Document {
                         sections.get(strand, i, &mut item)?;
                         let sec = global.section_type.cast(&item).unwrap();
                         let matches = with_instance!(strand, sec, |s| {
-                            Ok::<bool, Error<'_, '_>>(
-                                dialect.sections_equal(&s.borrow(strand)?.name, &name),
-                            )
+                            let sb = s.borrow(strand)?;
+                            Ok::<bool, Error<'_, '_>>(dialect.section_headers_equal(
+                                &sb.name,
+                                sb.subsection.as_deref(),
+                                &name,
+                                subsection.as_deref(),
+                            ))
                         })?;
                         if matches {
                             result.push(strand, &item)?;
@@ -514,12 +601,22 @@ impl<'v> Object<'v> for Document {
                 })
             })
             .method("ensure_section", async |this, strand, args, mut out| {
-                unpack!(strand, args => name);
+                let global = strand.state::<Tag>();
+                unpack!(strand, args => name, ?(global.syms.subsection): subsection);
                 let name = required_str(strand, &name, "section name")?;
-                if find_last_section(this, strand, &name, Slot::reborrow(&mut out))? {
+                let subsection = match subsection {
+                    Some(s) => optional_str(strand, &s, "subsection name")?,
+                    None => None,
+                };
+                if find_last_section(
+                    this,
+                    strand,
+                    &name,
+                    subsection.as_deref(),
+                    Slot::reborrow(&mut out),
+                )? {
                     return Ok(());
                 }
-                let global = strand.state::<Tag>();
                 let dialect = this.borrow(strand)?.dialect;
                 with_slots!(strand, |mut empty_items| {
                     strand.new_array(&mut empty_items);
@@ -527,6 +624,7 @@ impl<'v> Object<'v> for Document {
                         strand,
                         global.section_type,
                         name,
+                        subsection,
                         dialect,
                         &empty_items,
                         Slot::reborrow(&mut out),
@@ -539,9 +637,13 @@ impl<'v> Object<'v> for Document {
                 })
             })
             .method("delete_section", async |this, strand, args, out| {
-                unpack!(strand, args => name);
-                let name = required_str(strand, &name, "section name")?;
                 let global = strand.state::<Tag>();
+                unpack!(strand, args => name, ?(global.syms.subsection): subsection);
+                let name = required_str(strand, &name, "section name")?;
+                let subsection = match subsection {
+                    Some(s) => optional_str(strand, &s, "subsection name")?,
+                    None => None,
+                };
                 let borrow = this.borrow(strand)?;
                 let dialect = borrow.dialect;
                 let sections = Ref::slot::<SECTIONS>(&borrow).as_array(strand).unwrap();
@@ -552,9 +654,13 @@ impl<'v> Object<'v> for Document {
                         sections.get(strand, i, &mut item)?;
                         let sec = global.section_type.cast(&item).unwrap();
                         let matches = with_instance!(strand, sec, |s| {
-                            Ok::<bool, Error<'_, '_>>(
-                                dialect.sections_equal(&s.borrow(strand)?.name, &name),
-                            )
+                            let sb = s.borrow(strand)?;
+                            Ok::<bool, Error<'_, '_>>(dialect.section_headers_equal(
+                                &sb.name,
+                                sb.subsection.as_deref(),
+                                &name,
+                                subsection.as_deref(),
+                            ))
                         })?;
                         if matches {
                             to_delete.push(i);

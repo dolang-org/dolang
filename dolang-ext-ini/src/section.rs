@@ -7,19 +7,33 @@ use dolang::runtime::{
 };
 
 use crate::{
-    dialect::{Dialect, validate_key, validate_section_name, validate_value},
-    entry::Entry,
+    dialect::{Dialect, validate_key, validate_section_name, validate_subsection_name},
+    entry::{Entry, parse_entry_value, store_entry_value},
     global::{Tag, parse_dialect, required_str},
+    parse::IniValue,
 };
 
 pub(crate) const ITEMS: usize = 0;
 
 pub(crate) struct Section {
     pub(crate) name: String,
+    pub(crate) subsection: Option<String>,
     pub(crate) dialect: Dialect,
 }
 
 struct SectionItems;
+
+pub(crate) fn optional_str<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+    what: &str,
+) -> Result<'v, 's, Option<String>> {
+    if value.is_nil() {
+        Ok(None)
+    } else {
+        required_str(strand, value, what).map(Some)
+    }
+}
 
 pub(crate) fn check_item<'v, 's>(
     strand: &mut Strand<'v, 's>,
@@ -40,12 +54,25 @@ pub(crate) fn create_section<'v, 's>(
     strand: &mut Strand<'v, 's>,
     ty: Type<'v, Section>,
     name: String,
+    subsection: Option<String>,
     dialect: Dialect,
     items: &Value<'v>,
     mut out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
-    validate_section_name(&name, dialect.rules()).map_err(|msg| Error::value(strand, msg))?;
-    ty.create(strand, Section { name, dialect }, &mut out);
+    let rules = dialect.rules();
+    validate_section_name(&name, rules).map_err(|msg| Error::value(strand, msg))?;
+    if let Some(ref sub) = subsection {
+        validate_subsection_name(sub, rules).map_err(|msg| Error::value(strand, msg))?;
+    }
+    ty.create(
+        strand,
+        Section {
+            name,
+            subsection,
+            dialect,
+        },
+        &mut out,
+    );
     with_instance!(strand, ty.cast(&out).unwrap(), |this| {
         strand.store(Mut::slot_mut::<ITEMS>(&mut this.borrow_mut_unwrap()), items);
     });
@@ -174,7 +201,7 @@ fn find_last_entry<'v, 's>(
     this: Instance<'v, '_, Section>,
     strand: &mut Strand<'v, 's>,
     key: &str,
-) -> Result<'v, 's, Option<String>> {
+) -> Result<'v, 's, Option<IniValue>> {
     let global = strand.state::<Tag>();
     let borrow = this.borrow(strand)?;
     let dialect = borrow.dialect;
@@ -188,7 +215,7 @@ fn find_last_entry<'v, 's>(
                 let matches = with_instance!(strand, entry, |e| {
                     let eb = e.borrow(strand)?;
                     if dialect.keys_equal(&eb.key, key) {
-                        Ok::<Option<String>, Error<'v, 's>>(Some(eb.value.clone()))
+                        Ok::<Option<IniValue>, Error<'v, 's>>(Some(eb.value.clone()))
                     } else {
                         Ok(None)
                     }
@@ -218,8 +245,18 @@ impl<'v> Object<'v> for Section {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         let global = strand.state::<Tag>();
-        unpack!(strand, args => name, ?(global.syms.dialect): dialect, *items);
+        unpack!(
+            strand,
+            args => name,
+            ?(global.syms.subsection): subsection,
+            ?(global.syms.dialect): dialect,
+            *items
+        );
         let name = required_str(strand, &name, "section name")?;
+        let subsection = match subsection {
+            Some(s) => optional_str(strand, &s, "subsection name")?,
+            None => None,
+        };
         let dialect = match dialect {
             Some(d) if !d.is_nil() => parse_dialect(strand, &d)?,
             _ => Dialect::Windows,
@@ -231,7 +268,7 @@ impl<'v> Object<'v> for Section {
                 check_item(strand, &item)?;
                 array.push(strand, item)?;
             }
-            create_section(strand, this, name, dialect, &arr, out)
+            create_section(strand, this, name, subsection, dialect, &arr, out)
         })
     }
 
@@ -241,7 +278,11 @@ impl<'v> Object<'v> for Section {
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
         let borrow = this.borrow(strand)?;
-        fmt!(strand, w, "<ini.Section {:?}>", borrow.name)
+        if let Some(ref sub) = borrow.subsection {
+            fmt!(strand, w, "<ini.Section {:?} {:?}>", borrow.name, sub)
+        } else {
+            fmt!(strand, w, "<ini.Section {:?}>", borrow.name)
+        }
     }
 
     fn index<'a, 's>(
@@ -253,7 +294,7 @@ impl<'v> Object<'v> for Section {
         let key = required_str(strand, index, "section key")?;
         match find_last_entry(this, strand, &key)? {
             Some(val) => {
-                strand.store(out, val.as_str());
+                store_entry_value(strand, out, &val);
                 Ok(())
             }
             None => Err(Error::index(strand)),
@@ -267,11 +308,10 @@ impl<'v> Object<'v> for Section {
         value: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
         let key = required_str(strand, &index, "section key")?;
-        let val = required_str(strand, &value, "entry value")?;
         let global = strand.state::<Tag>();
         let dialect = this.borrow(strand)?.dialect;
         validate_key(&key, dialect.rules()).map_err(|msg| Error::value(strand, msg))?;
-        validate_value(&val, dialect.rules()).map_err(|msg| Error::value(strand, msg))?;
+        let val = parse_entry_value(strand, &value, dialect)?;
 
         let borrow = this.borrow(strand)?;
         let items = Ref::slot::<ITEMS>(&borrow).as_array(strand).unwrap();
@@ -304,9 +344,15 @@ impl<'v> Object<'v> for Section {
                     items.delete(strand, idx)?;
                 }
             } else {
-                global
-                    .entry_type
-                    .create(strand, Entry { key, value: val }, &mut item);
+                global.entry_type.create(
+                    strand,
+                    Entry {
+                        key,
+                        value: val,
+                        dialect,
+                    },
+                    &mut item,
+                );
                 items.push(strand, &item)?;
             }
             Ok(())
@@ -344,6 +390,25 @@ impl<'v> Object<'v> for Section {
                 this.borrow_mut(strand)?.name = name;
                 Ok(())
             })
+            .get("subsection", |this, strand, out| {
+                let borrow = this.borrow(strand)?;
+                if let Some(ref sub) = borrow.subsection {
+                    strand.store(out, sub.as_str());
+                } else {
+                    strand.store(out, dolang::runtime::value::Nil);
+                }
+                Ok(())
+            })
+            .set("subsection", |this, strand, value| {
+                let subsection = optional_str(strand, &value, "subsection name")?;
+                let dialect = this.borrow(strand)?.dialect;
+                if let Some(ref sub) = subsection {
+                    validate_subsection_name(sub, dialect.rules())
+                        .map_err(|msg| Error::value(strand, msg))?;
+                }
+                this.borrow_mut(strand)?.subsection = subsection;
+                Ok(())
+            })
             .get("items", |this, strand, out| {
                 strand.array_view(this, SectionItems, out);
                 Ok(())
@@ -353,7 +418,7 @@ impl<'v> Object<'v> for Section {
                 unpack!(strand, args => key, ?(global.syms.default): default);
                 let key = required_str(strand, &key, "section key")?;
                 match find_last_entry(this, strand, &key)? {
-                    Some(val) => strand.store(out, val.as_str()),
+                    Some(val) => store_entry_value(strand, out, &val),
                     None => {
                         if let Some(d) = default {
                             strand.store(out, &d);
@@ -379,13 +444,16 @@ impl<'v> Object<'v> for Section {
                             let val = with_instance!(strand, entry, |e| {
                                 let eb = e.borrow(strand)?;
                                 if dialect.keys_equal(&eb.key, &key) {
-                                    Ok::<Option<String>, Error<'_, '_>>(Some(eb.value.clone()))
+                                    Ok::<Option<IniValue>, Error<'_, '_>>(Some(eb.value.clone()))
                                 } else {
                                     Ok(None)
                                 }
                             })?;
                             if let Some(v) = val {
-                                result.push(strand, v.as_str())?;
+                                match v {
+                                    IniValue::Str(s) => result.push(strand, s.as_str())?,
+                                    IniValue::Bool(b) => result.push(strand, b)?,
+                                }
                             }
                         }
                     }
@@ -395,17 +463,22 @@ impl<'v> Object<'v> for Section {
             .method("insert", async |this, strand, args, _out| {
                 unpack!(strand, args => key, value);
                 let key = required_str(strand, &key, "entry key")?;
-                let value = required_str(strand, &value, "entry value")?;
                 let global = strand.state::<Tag>();
                 let borrow = this.borrow(strand)?;
-                let rules = borrow.dialect.rules();
-                validate_key(&key, rules).map_err(|msg| Error::value(strand, msg))?;
-                validate_value(&value, rules).map_err(|msg| Error::value(strand, msg))?;
+                let dialect = borrow.dialect;
+                validate_key(&key, dialect.rules()).map_err(|msg| Error::value(strand, msg))?;
+                let value = parse_entry_value(strand, &value, dialect)?;
                 let items = Ref::slot::<ITEMS>(&borrow).as_array(strand).unwrap();
                 with_slots!(strand, |mut slot| {
-                    global
-                        .entry_type
-                        .create(strand, Entry { key, value }, &mut slot);
+                    global.entry_type.create(
+                        strand,
+                        Entry {
+                            key,
+                            value,
+                            dialect,
+                        },
+                        &mut slot,
+                    );
                     items.push(strand, &slot)
                 })
             })

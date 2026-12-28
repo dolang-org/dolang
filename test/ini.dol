@@ -3,11 +3,16 @@
 import
   ini:
     - Comment
+    - @ConfigParserEncodeValue
+    - @DesktopEncodeValue
     - Document
     - EmitError
     - Entry
+    - @GitEncodeValue
     - ParseError
     - Section
+    - @SystemdEncodeValue
+    - @WindowsEncodeValue
     - decode
     - emit
     - encode
@@ -16,6 +21,7 @@ import
     - assert
     - assert_catch
     - assert_eq
+    - assert_throws
     - test
   std:
     - DataError
@@ -201,10 +207,11 @@ def parse_and_edit_document_ast()
   assert_eq $doc.preamble.len 2
   assert_eq $doc.sections.len 1
 
-  # Case-insensitive lookup preserves original spelling
+  # Case-insensitive lookup preserves original spelling and stays strictly Str
   let srv = doc["server"]
   assert_eq $srv.name "Server"
-  assert_eq $srv["host"] "localhost"
+  let host @ Str = srv["host"]
+  assert_eq $host "localhost"
   assert_eq (srv.get "missing" default: "fallback") "fallback"
   assert_eq (srv.get_all "tag") ["alpha", "beta"]
 
@@ -280,6 +287,1033 @@ def document_section_helpers_and_validation()
   assert_catch $ValueError do
     Document (Section "A") (Entry "late" "1") dialect: :WINDOWS:
   assert_catch $TypeError do
-    decode "a=1" dialect: ("WINDOWS" !@ std.Unknown)
-  let _ = assert_catch $ValueError do
-    decode "a=1" dialect: (:UNKNOWN: !@ std.Unknown)
+    decode "a=1" dialect: ("WINDOWS" !@ :WINDOWS:)
+  assert_throws $ValueError do
+    decode "a=1" dialect: (:UNKNOWN: !@ :WINDOWS:)
+
+#[test]
+def decode_git_subsections_comments_and_bools()
+  let src = r|
+    # top hash comment
+    ; top semi comment
+    [Core]
+      Bare
+      BareComment # comment after bare key
+      FileMode = false
+      SymLink = TRUE
+      QuotedTrue = "true"
+      QuotedFalse = "FALSE"
+      Empty =
+      Multi = hello \
+        world # trailing comment
+      Escapes = "a\nb\tc\b\\\" # ;" ; after quote
+      Parts = foo "bar  baz" qux
+
+    [Branch]
+      AutoSetupMerge = always
+
+    [BRANCH "Main"]
+      Remote = origin
+
+    [branch "main"]
+      Merge = refs/heads/main
+
+    [Remote "origin"]
+      url = https://example.com/repo.git
+      fetch = +refs/heads/a:refs/remotes/origin/a
+      fetch = +refs/heads/b:refs/remotes/origin/b
+
+    [remote ""]
+      url = empty-sub
+
+    [remote "with\"quote\\slash"]
+      url = escaped-sub
+
+    [foo.bar]
+      baz = 1
+
+  let cfg = decode $src dialect: :GIT:
+  let core = cfg["core"]
+  assert_eq $core["bare"] true
+  assert_eq $core["barecomment"] true
+  assert_eq $core["filemode"] false
+  assert_eq $core["symlink"] true
+  assert_eq $core["quotedtrue"] "true"
+  assert_eq $core["quotedfalse"] "FALSE"
+  assert_eq $core["empty"] ""
+  assert_eq $core["multi"] "hello     world"
+  assert_eq $core["escapes"] "a\nb\tc\u{8}\\\" # ;"
+  assert_eq $core["parts"] "foo bar  baz qux"
+
+  # [branch], [BRANCH "Main"], and [branch "main"] do not collide
+  assert_eq $cfg["branch"]["autosetupmerge"] "always"
+  assert_eq $cfg[("branch", "Main")]["remote"] "origin"
+  assert_eq $cfg[("branch", "main")]["merge"] "refs/heads/main"
+
+  # Repeated keys preserved in order
+  let origin = cfg[("remote", "origin")]
+  assert_eq $origin["url"] "https://example.com/repo.git"
+  assert_eq (origin.get "fetch" 0) "+refs/heads/a:refs/remotes/origin/a"
+  assert_eq (origin.get "fetch" 1) "+refs/heads/b:refs/remotes/origin/b"
+
+  # Empty and escaped subsections
+  assert_eq $cfg[("remote", "")]["url"] "empty-sub"
+  assert_eq $cfg[("remote", "with\"quote\\slash")]["url"] "escaped-sub"
+
+  # Legacy dot in section name stays part of section name
+  assert_eq $cfg["foo.bar"]["baz"] "1"
+
+#[test]
+def decode_git_merging_duplicate_sections()
+  let src = r|
+    [Remote "Origin"]
+      fetch = +refs/heads/main:refs/remotes/origin/main
+    [remote "Origin"]
+      fetch = +refs/tags/*:refs/tags/*
+  let cfg = decode $src dialect: :GIT:
+  let origin = cfg[("remote", "Origin")]
+  assert_eq (origin.get "fetch" 0) "+refs/heads/main:refs/remotes/origin/main"
+  assert_eq (origin.get "fetch" 1) "+refs/tags/*:refs/tags/*"
+
+#[test]
+def encode_git_round_trip_and_bools()
+  let origin = ({} @ Dict[Str, Str | Bool])
+  origin.insert "url" "https://example.com/repo.git"
+  origin.insert "fetch" "+refs/heads/a:refs/remotes/origin/a"
+  origin.insert "fetch" "+refs/heads/b:refs/remotes/origin/b"
+
+  let data = ({} @ Dict[Str | Tuple[Str, Str], Dict[Str, Str | Bool]])
+  data["core"] = {
+    "bare": true,
+    "filemode": false,
+    "str-true": "true",
+    "str-false": "FALSE",
+    "empty": "",
+    "padded": "  hi  ",
+    "comment": "a # b ; c",
+    "multiline": "one\ntwo\tthree\u{8}\\\"",
+  }
+  data[("remote", "ori\"g\\in")] = origin
+
+  let text = encode $data dialect: :GIT:
+  assert (text.contains "bare = true\n")
+  assert (text.contains "filemode = false\n")
+  assert (text.contains "str-true = \"true\"\n")
+  assert (text.contains "str-false = \"FALSE\"\n")
+  assert (text.contains "empty =\n")
+  assert (text.contains "[remote \"ori\\\"g\\\\in\"]\n")
+
+  let decoded = decode $text dialect: :GIT:
+  let core = decoded["core"]
+  assert_eq $core["bare"] true
+  assert_eq $core["filemode"] false
+  assert_eq $core["str-true"] "true"
+  assert_eq $core["str-false"] "FALSE"
+  assert_eq $core["empty"] ""
+  assert_eq $core["padded"] "  hi  "
+  assert_eq $core["comment"] "a # b ; c"
+  assert_eq $core["multiline"] "one\ntwo\tthree\u{8}\\\""
+
+  let dec_origin = decoded[("remote", "ori\"g\\in")]
+  assert_eq (dec_origin.get "fetch" 0) "+refs/heads/a:refs/remotes/origin/a"
+  assert_eq (dec_origin.get "fetch" 1) "+refs/heads/b:refs/remotes/origin/b"
+
+#[test]
+def parse_and_edit_git_document_ast()
+  let src = r|
+    # repo config
+    [core]
+      bare
+      filemode = false
+    [remote "Origin"]
+      url = https://example.com/old.git
+    [remote "origin"]
+      url = https://example.com/lower.git
+
+  let doc = parse $src dialect: :GIT:
+  assert_eq $doc.dialect :GIT:
+
+  # Boolean values are exposed directly from the AST
+  assert_eq $doc["core"]["bare"] true
+  assert_eq $doc["core"]["filemode"] false
+  assert_eq (doc["core"].get "bare") true
+  assert_eq (doc["core"].get_all "bare") [true]
+
+  # Case-sensitive subsection lookup
+  let upper = doc[("remote", "Origin")]
+  assert_eq $upper.name "remote"
+  assert_eq $upper.subsection "Origin"
+  assert_eq $upper["url"] "https://example.com/old.git"
+
+  let lower = doc[("remote", "origin")]
+  assert_eq $lower.subsection "origin"
+  assert_eq $lower["url"] "https://example.com/lower.git"
+
+  # Construct, read, and mutate Bool entries directly
+  let flag = Entry "autocrlf" true dialect: :GIT:
+  assert_eq $flag.value true
+  assert_eq (str flag) "autocrlf=true"
+  flag.value = "true"
+  assert_eq $flag.value "true"
+  flag.value = false
+  assert_eq $flag.value false
+  doc["core"].push $flag
+  doc["core"].insert "symlinks" false
+  assert_eq $doc["core"]["autocrlf"] false
+  assert_eq $doc["core"]["symlinks"] false
+
+  # Ensure and edit section with subsection
+  let sub = doc.ensure_section "branch" subsection: "main"
+  sub["remote"] = "origin"
+  sub.push (Entry "note" "line1\nline2" dialect: :GIT:)
+
+  # Check to_dict preserves bools and tuple keys (returns GitDecodeValue directly)
+  let d = doc.to_dict()
+  assert_eq $d["core"]["bare"] true
+  assert_eq $d["core"]["filemode"] false
+  assert_eq $d["core"]["autocrlf"] false
+  assert_eq $d[("remote", "Origin")]["url"] "https://example.com/old.git"
+  assert_eq $d[("branch", "main")]["note"] "line1\nline2"
+
+  # Editing a bool entry to Str stores Str; assigning Bool restores Bool
+  doc["core"]["bare"] = "true"
+  assert_eq $doc["core"]["bare"] "true"
+  doc["core"]["filemode"] = true
+  assert_eq $doc["core"]["filemode"] true
+  let emitted = emit $doc
+  assert (emitted.contains "bare = \"true\"\n")
+  assert (emitted.contains "filemode = true\n")
+  assert (emitted.contains "autocrlf = false\n")
+  let reparsed = decode $emitted dialect: :GIT:
+  assert_eq $reparsed["core"]["bare"] "true"
+  assert_eq $reparsed["core"]["filemode"] true
+  assert_eq $reparsed["core"]["autocrlf"] false
+
+  # Section helpers with subsection
+  assert_eq ((doc.get_sections "remote" subsection: "Origin").len) 1
+  assert_eq (doc.get_section "remote" subsection: "missing") nil
+  assert (doc.delete_section "branch" subsection: "main")
+  assert (!(doc.delete_section "branch" subsection: "main"))
+
+#[test]
+def git_parse_and_emit_errors()
+  # Parse errors
+  let e1 = assert_catch $ParseError do
+    parse "root = 1\n" dialect: :GIT:
+  assert_eq $e1.kind :SYNTAX:
+
+  let e2 = assert_catch $ParseError do
+    parse "[core]\na = \"unclosed" dialect: :GIT:
+  assert_eq $e2.kind :EOF:
+
+  let e3 = assert_catch $ParseError do
+    parse "[core]\na = \"bad\\q\"" dialect: :GIT:
+  assert_eq $e3.kind :SYNTAX:
+
+  let e4 = assert_catch $ParseError do
+    parse "[core]\na = trail\\" dialect: :GIT:
+  assert_eq $e4.kind :EOF:
+
+  let e5 = assert_catch $ParseError do
+    parse "[remote \"unclosed]\n" dialect: :GIT:
+  assert_eq $e5.kind :SYNTAX:
+
+  let e6 = assert_catch $ParseError do
+    parse "[bad_sec]\n" dialect: :GIT:
+  assert_eq $e6.kind :INVALID_SECTION:
+
+  let e7 = assert_catch $ParseError do
+    parse "[core]\n1bad = val\n" dialect: :GIT:
+  assert_eq $e7.kind :INVALID_KEY:
+
+  # Emit errors
+  let m1 = assert_catch $EmitError do
+    encode ({"root": "1"} !@ GitEncodeValue) dialect: :GIT:
+  assert_eq $m1.kind :INVALID_KEY:
+
+  let m2 = assert_catch $EmitError do
+    encode {"core": {"k": "a\rb"}} dialect: :GIT:
+  assert_eq $m2.kind :INVALID_VALUE:
+
+  let m3 = assert_catch $EmitError do
+    encode {"bad_sec": {"k": "v"}} dialect: :GIT:
+  assert_eq $m3.kind :INVALID_SECTION:
+
+  let m4 = assert_catch $EmitError do
+    encode {"core": {"1bad": "v"}} dialect: :GIT:
+  assert_eq $m4.kind :INVALID_KEY:
+
+  # Subsections and bools rejected under :WINDOWS:
+  let w1 = assert_catch $EmitError do
+    encode ({("remote", "origin"): {"url": "x"}} !@ WindowsEncodeValue) dialect: :WINDOWS:
+  assert_eq $w1.kind :INVALID_SECTION:
+
+  let w2 = assert_catch $EmitError do
+    encode ({"sec": {"flag": true}} !@ WindowsEncodeValue) dialect: :WINDOWS:
+  assert_eq $w2.kind :INVALID_VALUE:
+
+  assert_catch $ValueError do
+    Section "remote" subsection: "origin" dialect: (:WINDOWS: !@ :GIT:)
+
+  assert_catch $ValueError do
+    Entry "flag" (true !@ Str) dialect: :WINDOWS:
+
+  let win_doc = Document dialect: :WINDOWS:
+    - (Section "sec")
+  assert_catch $ValueError do
+    win_doc["sec"]["flag"] = (true !@ Str)
+  assert_catch $ValueError do
+    win_doc["sec"].insert "flag" (true !@ Str)
+
+  let bad_doc = Document dialect: :WINDOWS:
+    - (Section "sec" (Entry "flag" true dialect: :GIT: !@ Entry[:WINDOWS:]))
+  assert_catch $ValueError do
+    bad_doc.to_dict()
+
+  assert_catch $TypeError do
+    Entry "k" (123 !@ Str) dialect: :GIT:
+
+  assert_throws $ValueError do
+    Entry "k" "bad\rval" dialect: :GIT:
+
+#[test]
+def decode_configparser_delimiters_comments_and_quotes()
+  let src = r|
+    # hash comment
+    ; semicolon comment
+    [Main]
+    Host = localhost
+    Endpoint: https://example.com:8443/api
+    Quoted = "hello world"
+    Single = 'keep me'
+    HashVal = #not a comment
+    SemiVal = a ; b
+    EmptyEq =
+    EmptyColon:
+    #indented comment skipped
+
+  let cfg = decode $src dialect: :CONFIGPARSER:
+  let main = cfg["Main"]
+  assert_eq $main["host"] "localhost"
+  assert_eq $main["endpoint"] "https://example.com:8443/api"
+  assert_eq $main["quoted"] "\"hello world\""
+  assert_eq $main["single"] "'keep me'"
+  assert_eq $main["hashval"] "#not a comment"
+  assert_eq $main["semival"] "a ; b"
+  assert_eq $main["emptyeq"] ""
+  assert_eq $main["emptycolon"] ""
+
+#[test]
+def decode_configparser_case_and_merging()
+  let src = r|
+    [Profile Dev]
+    Region = us-east-1
+    Tag = a
+
+    [profile dev]
+    Region = us-west-2
+
+    [Profile Dev]
+    tag = b
+
+  let cfg = decode $src dialect: :CONFIGPARSER:
+  let upper = cfg["Profile Dev"]
+  let lower = cfg["profile dev"]
+  assert_eq $upper["region"] "us-east-1"
+  assert_eq (upper.get "tag" 0) "a"
+  assert_eq (upper.get "tag" 1) "b"
+  assert_eq $lower["region"] "us-west-2"
+
+#[test]
+def decode_configparser_multiline_continuations()
+  let src = |
+    [options]
+    install_requires =
+        requests>=2.0
+        # skipped dependency
+        click>=8.0
+
+    desc = header
+          indented
+
+        base
+
+        [not-a-section]
+
+    [mixed]
+    val =
+        four-spaces
+    \tone-tab
+
+    [indented]
+      key = first
+          second
+      other = third
+
+  let cfg = decode $src dialect: :CONFIGPARSER:
+  let opts = cfg["options"]
+  assert_eq $opts["install_requires"] "requests>=2.0\nclick>=8.0"
+  assert_eq $opts["desc"] "header\n  indented\n\nbase\n\n[not-a-section]"
+  assert_eq $cfg["mixed"]["val"] "    four-spaces\n\tone-tab"
+  assert_eq $cfg["indented"]["key"] "first\nsecond"
+  assert_eq $cfg["indented"]["other"] "third"
+
+#[test]
+def decode_configparser_real_world_samples()
+  let aws = r|
+    [default]
+    region = us-east-1
+    output = json
+
+    [profile staging]
+    region = us-west-2
+    s3 =
+        max_concurrent_requests = 20
+        signature_version = s3v4
+
+  let aws_cfg = decode $aws dialect: :CONFIGPARSER:
+  assert_eq $aws_cfg["default"]["region"] "us-east-1"
+  assert_eq $aws_cfg["profile staging"]["s3"] "max_concurrent_requests = 20\nsignature_version = s3v4"
+
+  let dnf = r|
+    [main]
+    gpgcheck=1
+    installonly_limit=3
+    clean_requirements_on_remove=True
+
+  let dnf_cfg = decode $dnf dialect: :CONFIGPARSER:
+  assert_eq $dnf_cfg["main"]["gpgcheck"] "1"
+  assert_eq $dnf_cfg["main"]["clean_requirements_on_remove"] "True"
+
+  let supervisor = r|
+    [program:web]
+    command=/usr/bin/app --port=8080
+    environment=FOO="1",BAR="2"
+    autostart=true
+
+  let sup_cfg = decode $supervisor dialect: :CONFIGPARSER:
+  assert_eq $sup_cfg["program:web"]["command"] "/usr/bin/app --port=8080"
+  assert_eq $sup_cfg["program:web"]["environment"] "FOO=\"1\",BAR=\"2\""
+  assert_eq $sup_cfg["program:web"]["autostart"] "true"
+
+#[test]
+def encode_configparser_round_trip()
+  let sec = ({} @ Dict[Str, Str])
+  sec.insert "empty" ""
+  sec.insert "quoted" "\"hi\" # keep ; all"
+  sec.insert "deps" "foo>=1.0\n\nbar>=2.0"
+  sec.insert "indented" "  first\nbase"
+  sec.insert "item" "one"
+  sec.insert "item" "two"
+
+  let text = encode {"options": sec} dialect: :CONFIGPARSER:
+  assert (text.contains "empty =\n")
+  assert (text.contains "deps =\n    foo>=1.0\n\n    bar>=2.0\n")
+  assert (text.contains "indented =\n      first\n    base\n")
+
+  let decoded = decode $text dialect: :CONFIGPARSER:
+  let opts = decoded["options"]
+  assert_eq $opts["empty"] ""
+  assert_eq $opts["quoted"] "\"hi\" # keep ; all"
+  assert_eq $opts["deps"] "foo>=1.0\n\nbar>=2.0"
+  assert_eq $opts["indented"] "  first\nbase"
+  assert_eq (opts.get "item" 0) "one"
+  assert_eq (opts.get "item" 1) "two"
+
+#[test]
+def parse_and_edit_configparser_document_ast()
+  let src = r|
+    # setup.cfg
+    [options]
+    Packages: find:
+    install_requires =
+        requests>=2.0
+        # pinned
+        click>=8.0
+    # trailing
+    [Options]
+    Note = distinct case
+
+  let doc = parse $src dialect: :CONFIGPARSER:
+  assert_eq $doc.dialect :CONFIGPARSER:
+  assert_eq $doc.preamble.len 1
+
+  # Case-sensitive sections
+  assert_eq $doc["Options"]["note"] "distinct case"
+  let opts = doc["options"]
+  assert_eq $opts.name "options"
+  assert_eq $opts.subsection nil
+
+  # Indented comment preserved as AST Comment after the Entry
+  let found_comment = false
+  for item = opts.items
+    match item
+      Comment(c) => if (c.text == " pinned") => found_comment = true
+      _ => nil
+  assert $found_comment
+
+  # Case-insensitive key lookup preserves original spelling on update
+  let pkg @ Str = opts["packages"]
+  assert_eq $pkg "find:"
+  opts["packages"] = "find_namespace:"
+  opts["install_requires"] = "httpx>=0.27\nclick>=8.1"
+
+  let extra = doc.ensure_section "flake8"
+  extra["max-line-length"] = "100"
+
+  let emitted = emit $doc
+  assert (emitted.contains "Packages = find_namespace:\n")
+  assert (emitted.contains "install_requires =\n    httpx>=0.27\n    click>=8.1\n")
+  assert (emitted.contains "# pinned\n")
+  assert (emitted.contains "[Options]\nNote = distinct case\n")
+  assert (emitted.contains "[flake8]\nmax-line-length = 100\n")
+
+  let d = doc.to_dict()
+  assert_eq $d (decode emitted dialect: :CONFIGPARSER:)
+  assert (doc.delete_section "flake8")
+  assert (!(doc.delete_section "flake8"))
+
+#[test]
+def configparser_parse_and_emit_errors()
+  # Root-level key disallowed
+  let e1 = assert_catch $ParseError do
+    parse "root = 1\n" dialect: :CONFIGPARSER:
+  assert_eq $e1.kind :SYNTAX:
+
+  # Bare key without '=' or ':' rejected
+  let e2 = assert_catch $ParseError do
+    parse "[sec]\nbare\n" dialect: :CONFIGPARSER:
+  assert_eq $e2.kind :SYNTAX:
+
+  let e3 = assert_catch $ParseError do
+    parse "[sec]\nbare" dialect: :CONFIGPARSER:
+  assert_eq $e3.kind :EOF:
+
+  # Emit errors
+  let m1 = assert_catch $EmitError do
+    encode ({"root": "1"} !@ ConfigParserEncodeValue) dialect: :CONFIGPARSER:
+  assert_eq $m1.kind :INVALID_KEY:
+
+  let m2 = assert_catch $EmitError do
+    encode {"sec": {"a:b": "v"}} dialect: :CONFIGPARSER:
+  assert_eq $m2.kind :INVALID_KEY:
+
+  let m3 = assert_catch $EmitError do
+    encode {"sec": {"k": "bad\rval"}} dialect: :CONFIGPARSER:
+  assert_eq $m3.kind :INVALID_VALUE:
+
+#[test]
+def decode_systemd_comments_quotes_and_resets()
+  let src = r|
+    # hash comment
+    ; semicolon comment
+    [Service]
+    Environment="FOO=a # b; c"
+    Environment='BAR=1'
+    ExecStart=
+    ExecStart=/usr/bin/app --port=8080
+    HashVal=#not a comment
+    SemiVal=a ; b
+    Equals=a=b=c
+
+  let cfg = decode $src dialect: :SYSTEMD:
+  let svc = cfg["Service"]
+  assert_eq (svc.get "Environment" 0) "\"FOO=a # b; c\""
+  assert_eq (svc.get "Environment" 1) "'BAR=1'"
+  assert_eq (svc.get "ExecStart" 0) ""
+  assert_eq (svc.get "ExecStart" 1) "/usr/bin/app --port=8080"
+  assert_eq $svc["HashVal"] "#not a comment"
+  assert_eq $svc["SemiVal"] "a ; b"
+  assert_eq $svc["Equals"] "a=b=c"
+
+#[test]
+def decode_systemd_case_and_merging()
+  let src = r|
+    [Service]
+    Restart=always
+    Wants=a.target
+
+    [service]
+    restart=no
+
+    [Service]
+    Wants=b.target
+
+  let cfg = decode $src dialect: :SYSTEMD:
+  let upper = cfg["Service"]
+  let lower = cfg["service"]
+  assert_eq $upper["Restart"] "always"
+  assert_eq (upper.get "Wants" 0) "a.target"
+  assert_eq (upper.get "Wants" 1) "b.target"
+  assert_eq $lower["restart"] "no"
+
+#[test]
+def decode_systemd_continuations()
+  let src = r|
+    [Unit]
+    Description=value 3\
+    # ignored hash comment
+    ; ignored semi comment
+    value 3 continued.
+
+    [Service]
+    ExecStart=/usr/bin/app \
+        --flag=1 \
+        # skipped mid-continuation
+        [NotASection] \
+        --flag=2
+    EvenSlash=foo\\
+    OddSlash=foo\\\
+    bar
+    TrailingSpace=foo\  
+    BlankStops=first\
+       
+    AfterBlank=ok
+    AtEof=end\
+
+  let cfg = decode $src dialect: :SYSTEMD:
+  assert_eq $cfg["Unit"]["Description"] "value 3 value 3 continued."
+  let svc = cfg["Service"]
+  assert_eq $svc["ExecStart"] "/usr/bin/app      --flag=1      [NotASection]      --flag=2"
+  assert_eq $svc["EvenSlash"] "foo\\\\"
+  assert_eq $svc["OddSlash"] "foo\\\\ bar"
+  assert_eq $svc["TrailingSpace"] "foo\\"
+  assert_eq $svc["BlankStops"] "first"
+  assert_eq $svc["AfterBlank"] "ok"
+  assert_eq $svc["AtEof"] "end"
+
+#[test]
+def decode_systemd_real_world_samples()
+  let net = r|
+    [Match]
+    Name=en*
+
+    [Network]
+    DHCP=yes
+    DNS=1.1.1.1
+    DNS=9.9.9.9
+
+  let net_cfg = decode $net dialect: :SYSTEMD:
+  assert_eq $net_cfg["Match"]["Name"] "en*"
+  assert_eq (net_cfg["Network"].get "DNS" 0) "1.1.1.1"
+  assert_eq (net_cfg["Network"].get "DNS" 1) "9.9.9.9"
+
+  let journald = r|
+    [Journal]
+    #Storage=auto
+    Compress=yes
+    SystemMaxUse=500M
+
+  let j_cfg = decode $journald dialect: :SYSTEMD:
+  assert_eq $j_cfg["Journal"]["Compress"] "yes"
+  assert_eq $j_cfg["Journal"]["SystemMaxUse"] "500M"
+
+  let nm = r|
+    [connection]
+    id=office
+    type=802-3-ethernet
+
+    [802-3-ethernet]
+    auto-negotiate=true
+
+    [ipv4]
+    method=auto
+
+  let nm_cfg = decode $nm dialect: :SYSTEMD:
+  assert_eq $nm_cfg["connection"]["type"] "802-3-ethernet"
+  assert_eq $nm_cfg["802-3-ethernet"]["auto-negotiate"] "true"
+  assert_eq $nm_cfg["ipv4"]["method"] "auto"
+
+  let quadlet = r|
+    [Container]
+    Image=docker.io/library/nginx:latest
+    PublishPort=8080:80
+    PublishPort=8443:443
+
+  let q_cfg = decode $quadlet dialect: :SYSTEMD:
+  assert_eq $q_cfg["Container"]["Image"] "docker.io/library/nginx:latest"
+  assert_eq (q_cfg["Container"].get "PublishPort" 0) "8080:80"
+  assert_eq (q_cfg["Container"].get "PublishPort" 1) "8443:443"
+
+#[test]
+def encode_systemd_round_trip()
+  let svc = ({} @ Dict[Str, Str])
+  svc.insert "ExecStart" ""
+  svc.insert "ExecStart" "/usr/bin/app --flag=1"
+  svc.insert "Environment" "\"FOO=a # b; c\""
+  svc.insert "EvenSlash" "foo\\\\"
+
+  let text = encode {"Service": svc} dialect: :SYSTEMD:
+  let expected = r|
+    [Service]
+    ExecStart=
+    ExecStart=/usr/bin/app --flag=1
+    Environment="FOO=a # b; c"
+    EvenSlash=foo\\
+  assert_eq $text $expected
+
+  let decoded = decode $text dialect: :SYSTEMD:
+  assert_eq (decoded["Service"].get "ExecStart" 0) ""
+  assert_eq (decoded["Service"].get "ExecStart" 1) "/usr/bin/app --flag=1"
+  assert_eq $decoded["Service"]["Environment"] "\"FOO=a # b; c\""
+  assert_eq $decoded["Service"]["EvenSlash"] "foo\\\\"
+
+#[test]
+def parse_and_edit_systemd_document_ast()
+  let src = r|
+    # web.service
+    [Service]
+    ExecStart=/usr/bin/old \
+        # keep me
+        --port=80
+    [service]
+    Note=distinct case
+
+  let doc = parse $src dialect: :SYSTEMD:
+  assert_eq $doc.dialect :SYSTEMD:
+  assert_eq $doc.preamble.len 1
+
+  # Case-sensitive sections
+  assert_eq $doc["service"]["Note"] "distinct case"
+  let svc = doc["Service"]
+  assert_eq $svc.name "Service"
+  assert_eq $svc.subsection nil
+
+  # Deferred comment from continuation preserved after Entry
+  let found_comment = false
+  for item = svc.items
+    match item
+      Comment(c) => if (c.text == " keep me") => found_comment = true
+      _ => nil
+  assert $found_comment
+
+  svc["ExecStart"] = "/usr/bin/new --port=443"
+  let install = doc.ensure_section "Install"
+  install["WantedBy"] = "multi-user.target"
+
+  let emitted = emit $doc
+  assert (emitted.contains "ExecStart=/usr/bin/new --port=443\n")
+  assert (emitted.contains "# keep me\n")
+  assert (emitted.contains "[service]\nNote=distinct case\n")
+  assert (emitted.contains "[Install]\nWantedBy=multi-user.target\n")
+
+  let d = doc.to_dict()
+  assert_eq $d (decode emitted dialect: :SYSTEMD:)
+  assert (doc.delete_section "Install")
+  assert (!(doc.delete_section "Install"))
+
+#[test]
+def systemd_parse_and_emit_errors()
+  let e1 = assert_catch $ParseError do
+    parse "Root=1\n" dialect: :SYSTEMD:
+  assert_eq $e1.kind :SYNTAX:
+
+  let e2 = assert_catch $ParseError do
+    parse "[Service]\nbare\n" dialect: :SYSTEMD:
+  assert_eq $e2.kind :SYNTAX:
+
+  let e3 = assert_catch $ParseError do
+    parse "[Service]\nbare" dialect: :SYSTEMD:
+  assert_eq $e3.kind :EOF:
+
+  let m1 = assert_catch $EmitError do
+    encode ({"Root": "1"} !@ SystemdEncodeValue) dialect: :SYSTEMD:
+  assert_eq $m1.kind :INVALID_KEY:
+
+  let m2 = assert_catch $EmitError do
+    encode {"Service": {"k": "a\nb"}} dialect: :SYSTEMD:
+  assert_eq $m2.kind :INVALID_VALUE:
+
+  let m3 = assert_catch $EmitError do
+    encode {"Service": {"k": "a\rb"}} dialect: :SYSTEMD:
+  assert_eq $m3.kind :INVALID_VALUE:
+
+  let m4 = assert_catch $EmitError do
+    encode {"Service": {"k": "trailing\\"}} dialect: :SYSTEMD:
+  assert_eq $m4.kind :INVALID_VALUE:
+
+  let m5 = assert_catch $EmitError do
+    encode {"Service": {"k": "three\\\\\\"}} dialect: :SYSTEMD:
+  assert_eq $m5.kind :INVALID_VALUE:
+
+  let m4 = assert_catch $EmitError do
+    encode {"sec": {"k": "first\n# comment"}} dialect: :CONFIGPARSER:
+  assert_eq $m4.kind :INVALID_VALUE:
+
+  let m5 = assert_catch $EmitError do
+    encode {"sec": {"k": "first\n  ; comment"}} dialect: :CONFIGPARSER:
+  assert_eq $m5.kind :INVALID_VALUE:
+
+  # Subsections and bools rejected
+  let m6 = assert_catch $EmitError do
+    encode ({("sec", "sub"): {"k": "v"}} !@ ConfigParserEncodeValue) dialect: :CONFIGPARSER:
+  assert_eq $m6.kind :INVALID_SECTION:
+
+  let m7 = assert_catch $EmitError do
+    encode ({"sec": {"flag": true}} !@ ConfigParserEncodeValue) dialect: :CONFIGPARSER:
+  assert_eq $m7.kind :INVALID_VALUE:
+
+  assert_throws $ValueError do
+    Entry "flag" (true !@ Str) dialect: :CONFIGPARSER:
+
+#[test]
+def decode_desktop_comments_quotes_and_locale_keys()
+  let src = r|
+    # desktop entry comment
+    [Desktop Entry]
+    Type=Application
+    Name=My App
+    Name[de_DE]=Meine App
+    Name[sr@latin]=Moja Aplikacija
+    Name[zh_CN.UTF-8]=应用
+    MimeType=text/plain;image/png;
+    Exec=/usr/bin/app --flag="a b" 'c' #hash
+    Empty=
+
+  let cfg = decode $src dialect: :DESKTOP:
+  let entry = cfg["Desktop Entry"]
+  assert_eq $entry["Type"] "Application"
+  assert_eq $entry["Name"] "My App"
+  assert_eq $entry["Name[de_DE]"] "Meine App"
+  assert_eq $entry["Name[sr@latin]"] "Moja Aplikacija"
+  assert_eq $entry["Name[zh_CN.UTF-8]"] "应用"
+  assert_eq $entry["MimeType"] "text/plain;image/png;"
+  assert_eq $entry["Exec"] "/usr/bin/app --flag=\"a b\" 'c' #hash"
+  assert_eq $entry["Empty"] ""
+
+#[test]
+def decode_desktop_escapes_and_whitespace()
+  let src = "[Desktop Entry]\nEsc=\\slead\\s\\n\\t\\r\\\\;a;b\\s   \nTrimmed =   hello world   \n"
+  let cfg = decode $src dialect: :DESKTOP:
+  let entry = cfg["Desktop Entry"]
+  assert_eq $entry["Esc"] " lead \n\t\r\\;a;b "
+  assert_eq $entry["Trimmed"] "hello world"
+
+#[test]
+def decode_desktop_case_sensitivity()
+  let src = r|
+    [Desktop Entry]
+    Name=Upper
+    name=lower
+
+    [desktop entry]
+    Name=OtherGroup
+
+  let cfg = decode $src dialect: :DESKTOP:
+  assert_eq $cfg["Desktop Entry"]["Name"] "Upper"
+  assert_eq $cfg["Desktop Entry"]["name"] "lower"
+  assert_eq $cfg["desktop entry"]["Name"] "OtherGroup"
+
+#[test]
+def decode_desktop_real_world_samples()
+  let app = r|
+    [Desktop Entry]
+    Version=1.5
+    Type=Application
+    Name=Text Editor
+    Comment=Edit text files
+    Exec=editor %F
+    Terminal=false
+    Categories=Utility;TextEditor;
+    Actions=new-window;
+
+    [Desktop Action new-window]
+    Name=New Window
+    Exec=editor --new-window
+
+  let app_cfg = decode $app dialect: :DESKTOP:
+  assert_eq $app_cfg["Desktop Entry"]["Categories"] "Utility;TextEditor;"
+  assert_eq $app_cfg["Desktop Action new-window"]["Name"] "New Window"
+
+  let dir = r|
+    [Desktop Entry]
+    Type=Directory
+    Name=Development
+    Name[fr]=Développement
+    Icon=applications-development
+
+  let dir_cfg = decode $dir dialect: :DESKTOP:
+  assert_eq $dir_cfg["Desktop Entry"]["Type"] "Directory"
+  assert_eq $dir_cfg["Desktop Entry"]["Name[fr]"] "Développement"
+
+  let mime = r|
+    [Default Applications]
+    text/plain=editor.desktop;
+    image/svg+xml=inkscape.desktop;
+    application/vnd.oasis.opendocument.text=writer.desktop;
+    x-scheme-handler/https=browser.desktop;
+
+    [Added Associations]
+    text/plain=vim.desktop;nano.desktop;
+
+  let mime_cfg = decode $mime dialect: :DESKTOP:
+  assert_eq $mime_cfg["Default Applications"]["text/plain"] "editor.desktop;"
+  assert_eq $mime_cfg["Default Applications"]["image/svg+xml"] "inkscape.desktop;"
+  assert_eq $mime_cfg["Added Associations"]["text/plain"] "vim.desktop;nano.desktop;"
+
+#[test]
+def encode_desktop_round_trip()
+  let data = {
+    "Desktop Entry": {
+      "Name": "My App",
+      "Name[de_DE]": "Meine App",
+      "Padded": "  hi  ",
+      "AllSpaces": "   ",
+      "Escaped": "a\nb\tc\rd\\e;f # g \"h\"",
+      "Empty": "",
+    },
+    "Default Applications": {
+      "text/plain": "editor.desktop;",
+    },
+  }
+  let text = encode $data dialect: :DESKTOP:
+  assert (text.contains "Name=My App\n")
+  assert (text.contains "Padded=\\s\\shi\\s\\s\n")
+  assert (text.contains "AllSpaces=\\s\\s\\s\n")
+  assert (text.contains "Escaped=a\\nb\\tc\\rd\\\\e;f # g \"h\"\n")
+  assert (text.contains "Empty=\n")
+  assert (text.contains "[Default Applications]\ntext/plain=editor.desktop;\n")
+
+  let decoded = decode $text dialect: :DESKTOP:
+  let entry = decoded["Desktop Entry"]
+  assert_eq $entry["Name"] "My App"
+  assert_eq $entry["Name[de_DE]"] "Meine App"
+  assert_eq $entry["Padded"] "  hi  "
+  assert_eq $entry["AllSpaces"] "   "
+  assert_eq $entry["Escaped"] "a\nb\tc\rd\\e;f # g \"h\""
+  assert_eq $entry["Empty"] ""
+  assert_eq $decoded["Default Applications"]["text/plain"] "editor.desktop;"
+
+#[test]
+def parse_and_edit_desktop_document_ast()
+  let src = r|
+    # sample.desktop
+    [Desktop Entry]
+    Type=Application
+    Name=Old Name
+    Name[de_DE]=Alter Name
+
+  let doc = parse $src dialect: :DESKTOP:
+  assert_eq $doc.dialect :DESKTOP:
+  assert_eq $doc.preamble.len 1
+
+  let entry = doc["Desktop Entry"]
+  assert_eq $entry.name "Desktop Entry"
+  assert_eq $entry.subsection nil
+  assert_eq $entry["Name"] "Old Name"
+  assert_eq $entry["Name[de_DE]"] "Alter Name"
+
+  entry["Name"] = "New Name"
+  entry["Comment"] = "Line1\nLine2"
+
+  let action = doc.ensure_section "Desktop Action open"
+  action["Name"] = "Open"
+
+  let emitted = emit $doc
+  assert (emitted.contains "# sample.desktop\n")
+  assert (emitted.contains "Name=New Name\n")
+  assert (emitted.contains "Comment=Line1\\nLine2\n")
+  assert (emitted.contains "[Desktop Action open]\nName=Open\n")
+
+  let d = doc.to_dict()
+  assert_eq $d (decode emitted dialect: :DESKTOP:)
+  assert (doc.delete_section "Desktop Action open")
+  assert (!(doc.delete_section "Desktop Action open"))
+
+#[test]
+def desktop_parse_and_emit_errors()
+  let e1 = assert_catch $ParseError do
+    parse "Name=root\n" dialect: :DESKTOP:
+  assert_eq $e1.kind :SYNTAX:
+
+  let e2 = assert_catch $ParseError do
+    parse "; semi comment\n[Desktop Entry]\n" dialect: :DESKTOP:
+  assert_eq $e2.kind :SYNTAX:
+
+  let e3 = assert_catch $ParseError do
+    parse "[Desktop Entry]\n;k=v\n" dialect: :DESKTOP:
+  assert_eq $e3.kind :INVALID_KEY:
+
+  let e4 = assert_catch $ParseError do
+    parse "[Desktop Entry]\n[Desktop Entry]\n" dialect: :DESKTOP:
+  assert_eq $e4.kind :DUPLICATE_SECTION:
+
+  let e5 = assert_catch $ParseError do
+    parse "[Desktop Entry]\nName=a\nName=b\n" dialect: :DESKTOP:
+  assert_eq $e5.kind :DUPLICATE_KEY:
+
+  let e6 = assert_catch $ParseError do
+    parse "[Desktop Entry]\nName[de_DE]=a\nName[de_DE]=b\n" dialect: :DESKTOP:
+  assert_eq $e6.kind :DUPLICATE_KEY:
+
+  let e7 = assert_catch $ParseError do
+    parse "[Bad[Name]\n" dialect: :DESKTOP:
+  assert_eq $e7.kind :INVALID_SECTION:
+
+  let e8 = assert_catch $ParseError do
+    parse "[Desktop Entry]\nBad_Key=v\n" dialect: :DESKTOP:
+  assert_eq $e8.kind :INVALID_KEY:
+
+  let e9 = assert_catch $ParseError do
+    parse "[Desktop Entry]\nExec=a\\\nb\n" dialect: :DESKTOP:
+  assert_eq $e9.kind :SYNTAX:
+
+  let e10 = assert_catch $ParseError do
+    parse "[Desktop Entry]\nExec=a\\x\n" dialect: :DESKTOP:
+  assert_eq $e10.kind :SYNTAX:
+
+  let e11 = assert_catch $ParseError do
+    parse "[Desktop Entry]\nExec=a\\" dialect: :DESKTOP:
+  assert_eq $e11.kind :EOF:
+
+  # Encode errors: root key, duplicate key, invalid section, invalid key
+  let m1 = assert_catch $EmitError do
+    encode ({"Name": "root"} !@ DesktopEncodeValue) dialect: :DESKTOP:
+  assert_eq $m1.kind :INVALID_KEY:
+
+  let dup_sec_dict = ({} @ Dict[Str, Str])
+  dup_sec_dict.insert "Name" "a"
+  dup_sec_dict.insert "Name" "b"
+  let m2 = assert_catch $EmitError do
+    encode {"Desktop Entry": dup_sec_dict} dialect: :DESKTOP:
+  assert_eq $m2.kind :DUPLICATE_KEY:
+  assert_eq $m2.path ("Desktop Entry", "Name")
+
+  let m3 = assert_catch $EmitError do
+    encode {"Bad[Group": {"Name": "a"}} dialect: :DESKTOP:
+  assert_eq $m3.kind :INVALID_SECTION:
+
+  let m4 = assert_catch $EmitError do
+    encode {"Desktop Entry": {"Bad_Key": "a"}} dialect: :DESKTOP:
+  assert_eq $m4.kind :INVALID_KEY:
+
+  # Emit errors on mutated Document: duplicate section, duplicate key, preamble entry
+  let dup_doc = Document dialect: :DESKTOP:
+    - (Section "Desktop Entry" dialect: :DESKTOP:)
+    - (Section "Desktop Entry" dialect: :DESKTOP:)
+  let d1 = assert_catch $EmitError do
+    emit $dup_doc
+  assert_eq $d1.kind :DUPLICATE_SECTION:
+
+  let dup_key_doc = Document dialect: :DESKTOP:
+    - (Section "Desktop Entry" dialect: :DESKTOP: (Entry "Name" "a" dialect: :DESKTOP:) (Entry "Name" "b" dialect: :DESKTOP:))
+  let d2 = assert_catch $EmitError do
+    emit $dup_key_doc
+  assert_eq $d2.kind :DUPLICATE_KEY:
+
+  let git_pre = Document (Entry "k" "v" dialect: :GIT:) dialect: :GIT:
+  let cp_pre = Document (Entry "k" "v" dialect: :CONFIGPARSER:) dialect: :CONFIGPARSER:
+  let sys_pre = Document (Entry "k" "v" dialect: :SYSTEMD:) dialect: :SYSTEMD:
+  let desktop_pre = Document (Entry "k" "v" dialect: :DESKTOP:) dialect: :DESKTOP:
+  let p1 = assert_catch $EmitError do
+    emit $git_pre
+  assert_eq $p1.kind :INVALID_KEY:
+  let p2 = assert_catch $EmitError do
+    emit $cp_pre
+  assert_eq $p2.kind :INVALID_KEY:
+  let p3 = assert_catch $EmitError do
+    emit $sys_pre
+  assert_eq $p3.kind :INVALID_KEY:
+  let p4 = assert_catch $EmitError do
+    emit $desktop_pre
+  assert_eq $p4.kind :INVALID_KEY:

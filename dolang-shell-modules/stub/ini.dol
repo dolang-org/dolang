@@ -2,10 +2,10 @@
 
 @check strict
 
-import std: {@BaseStruct, @IndexItem}
+import std: {@BaseStruct, @Carried, @Phantom}
 
 # Supported INI dialects.
-pub @let Dialect = :WINDOWS:
+pub @let Dialect = (:WINDOWS: | :GIT: | :CONFIGPARSER: | :SYSTEMD: | :DESKTOP:)
 
 # What is wrong with INI input; see [`ParseError.kind`](ini.ParseError.kind).
 pub @let ParseErrorKind = $
@@ -17,6 +17,10 @@ pub @let ParseErrorKind = $
   | :INVALID_SECTION:
   # A key is empty or invalid
   | :INVALID_KEY:
+  # A section header has already appeared in the document
+  | :DUPLICATE_SECTION:
+  # A key has already appeared in the same section
+  | :DUPLICATE_KEY:
 
 # Thrown when [`parse`](ini.parse) or [`decode`](ini.decode) is given malformed
 # INI input.
@@ -59,6 +63,10 @@ pub @let EmitErrorKind = $
   | :INVALID_KEY:
   # A value is not representable in the dialect
   | :INVALID_VALUE:
+  # A section name appears more than once
+  | :DUPLICATE_SECTION:
+  # A key appears more than once in the same section
+  | :DUPLICATE_KEY:
 
 # Thrown when [`emit`](ini.emit) or [`encode`](ini.encode) cannot serialize a
 # document or mapping.
@@ -70,12 +78,12 @@ pub class EmitError: std.ValueError
 
   # Keys leading from the encoded value to the fault.
   #[getter]
-  pub def path self -> Tuple[*(Str | Sym)]
+  pub def path self -> Tuple[*(Str | Sym | Tuple[Str | Sym, Str])]
     ...
 
 # An item in a document preamble or section: either a key-value entry or a
 # comment.
-pub @let Item = (Entry | Comment)
+pub @let Item[D @ Dialect] = (Entry[D] | Comment)
 
 # A comment line in an INI document.
 pub class Comment
@@ -91,55 +99,120 @@ pub class Comment
   pub field text @ Str = ""
 
 # A key-value entry in an INI document.
-pub class Entry
+pub class Entry[D @ Dialect]
+  field _dialect @ Carried[D]
+  field _invariant @ Phantom[D, (D -> nil)]
+
   # Creates an entry with `key` and `value`.
+  #
+  # For `:GIT:`, `value` may be a `Str` or `Bool`. For `:WINDOWS:` (the default),
+  # `:CONFIGPARSER:`, `:SYSTEMD:`, and `:DESKTOP:`, `value` must be a `Str`.
   #
   # ## Errors
   #
   # [`ValueError`](std.ValueError) if `key` or `value` is invalid.
-  pub def (init) self key@Str value@Str
+  @def (init) self @ Entry[:WINDOWS:] key@Str value@Str :dialect@(:WINDOWS: | nil) = nil
+  @def (init) self @ Entry[:GIT:] key@Str value@(Str | Bool) :dialect@:GIT:
+  @def (init) self @ Entry[:CONFIGPARSER:] key@Str value@Str :dialect@:CONFIGPARSER:
+  @def (init) self @ Entry[:SYSTEMD:] key@Str value@Str :dialect@:SYSTEMD:
+  @def (init) self @ Entry[:DESKTOP:] key@Str value@Str :dialect@:DESKTOP:
+  pub def (init) self key value :dialect = nil
     ...
 
   # Entry key, preserving original spelling.
   pub field key @ Str = ""
 
   # Entry value.
-  pub field value @ Str = ""
+  @def value self @ Entry[:WINDOWS:] -> Str
+  @def value self @ Entry[:GIT:] -> (Str | Bool)
+  @def value self @ Entry[:CONFIGPARSER:] -> Str
+  @def value self @ Entry[:SYSTEMD:] -> Str
+  @def value self @ Entry[:DESKTOP:] -> Str
+  #[getter]
+  pub def value self
+    ...
+
+  @def value self @ Entry[:WINDOWS:] value@Str
+  @def value self @ Entry[:GIT:] value@(Str | Bool)
+  @def value self @ Entry[:CONFIGPARSER:] value@Str
+  @def value self @ Entry[:SYSTEMD:] value@Str
+  @def value self @ Entry[:DESKTOP:] value@Str
+  #[setter]
+  pub def value self value
+    ...
 
 # A named section in an INI document.
 #
 # Indexing (`section[key]`) and assignment (`section[key] = value`) follow the
 # section's dialect case-sensitivity rules while preserving original key
 # spelling on in-place updates.
-pub class Section: @Index[{*(Str): Str}] @Assign[Str, Str] @Spread[Item]
-  # Creates a section with `name` and optional initial `items`.
+pub class Section[D @ Dialect]: @Spread[Item[D]]
+  field _dialect @ Carried[D]
+
+  # Creates a section with `name`, optional `subsection` (`:GIT:` only), and
+  # optional initial `items`.
   #
   # ## Errors
   #
-  # [`ValueError`](std.ValueError) if `name` is invalid.
-  pub def (init) self name@Str :dialect@(Dialect | nil) = nil *items@Item
+  # [`ValueError`](std.ValueError) if `name` or `subsection` is invalid.
+  @def (init) self @ Section[:WINDOWS:] name@Str :dialect@(:WINDOWS: | nil) = nil *items@Item[:WINDOWS:]
+  @def (init) self @ Section[:GIT:] name@Str :subsection@(Str | nil) = nil :dialect@:GIT: *items@Item[:GIT:]
+  @def (init) self @ Section[:CONFIGPARSER:] name@Str :dialect@:CONFIGPARSER: *items@Item[:CONFIGPARSER:]
+  @def (init) self @ Section[:SYSTEMD:] name@Str :dialect@:SYSTEMD: *items@Item[:SYSTEMD:]
+  @def (init) self @ Section[:DESKTOP:] name@Str :dialect@:DESKTOP: *items@Item[:DESKTOP:]
+  pub def (init) self name :subsection = nil :dialect = nil *items
     ...
 
   # Section name, preserving original spelling.
   pub field name @ Str = ""
 
+  # Optional subsection name (e.g. `"origin"` in `[remote "origin"]`).
+  @def subsection self @ Section[:WINDOWS:] -> nil
+  @def subsection self @ Section[:GIT:] -> (Str | nil)
+  @def subsection self @ Section[:CONFIGPARSER:] -> nil
+  @def subsection self @ Section[:SYSTEMD:] -> nil
+  @def subsection self @ Section[:DESKTOP:] -> nil
+  #[getter]
+  pub def subsection self
+    ...
+
+  @def subsection self @ Section[:GIT:] value@(Str | nil)
+  #[setter]
+  pub def subsection self value
+    ...
+
   # Ordered mutable list of [`Entry`](ini.Entry) and [`Comment`](ini.Comment)
   # items in this section.
   #[getter]
-  pub def items self -> MutSeq[Item]
+  pub def items self -> MutSeq[Item[D]]
     ...
 
   # Returns the last value matching `key`, or `default` if absent.
-  pub def get[T = nil] self key@Str :default@T = nil -> (Str | T)
+  @def get[T = nil] self @ Section[:WINDOWS:] key@Str :default@T = nil -> (Str | T)
+  @def get[T = nil] self @ Section[:GIT:] key@Str :default@T = nil -> (Str | Bool | T)
+  @def get[T = nil] self @ Section[:CONFIGPARSER:] key@Str :default@T = nil -> (Str | T)
+  @def get[T = nil] self @ Section[:SYSTEMD:] key@Str :default@T = nil -> (Str | T)
+  @def get[T = nil] self @ Section[:DESKTOP:] key@Str :default@T = nil -> (Str | T)
+  pub def get self key :default = nil
     ...
 
   # Returns all values matching `key` in order.
-  pub def get_all self key@Str -> Array[Str]
+  @def get_all self @ Section[:WINDOWS:] key@Str -> Array[Str]
+  @def get_all self @ Section[:GIT:] key@Str -> Array[Str | Bool]
+  @def get_all self @ Section[:CONFIGPARSER:] key@Str -> Array[Str]
+  @def get_all self @ Section[:SYSTEMD:] key@Str -> Array[Str]
+  @def get_all self @ Section[:DESKTOP:] key@Str -> Array[Str]
+  pub def get_all self key
     ...
 
   # Appends a new `Entry(key, value)` without removing existing entries for
   # `key`.
-  pub def insert self key@Str value@Str
+  @def insert self @ Section[:WINDOWS:] key@Str value@Str
+  @def insert self @ Section[:GIT:] key@Str value@(Str | Bool)
+  @def insert self @ Section[:CONFIGPARSER:] key@Str value@Str
+  @def insert self @ Section[:SYSTEMD:] key@Str value@Str
+  @def insert self @ Section[:DESKTOP:] key@Str value@Str
+  pub def insert self key value
     ...
 
   # Removes all entries matching `key`. Returns whether any were removed.
@@ -147,76 +220,130 @@ pub class Section: @Index[{*(Str): Str}] @Assign[Str, Str] @Spread[Item]
     ...
 
   # Appends an [`Entry`](ini.Entry) or [`Comment`](ini.Comment) to the section.
-  pub def push self item@Item
+  pub def push self item@Item[D]
     ...
 
   # Iterates over [`items`](ini.Section.items).
-  pub def (iter) self -> Iter[Item]
+  pub def (iter) self -> Iter[Item[D]]
     ...
 
   # Spreads [`items`](ini.Section.items).
-  pub def (spread) self -> Spread[Item]
+  pub def (spread) self -> Spread[Item[D]]
     ...
 
   # Returns the last value matching `key`, or throws [`IndexError`](std.IndexError).
-  pub def (index)[K] self key@K -> IndexItem[{*(Str): Str}, K]
+  @def (index) self @ Section[:WINDOWS:] key@Str -> Str
+  @def (index) self @ Section[:GIT:] key@Str -> (Str | Bool)
+  @def (index) self @ Section[:CONFIGPARSER:] key@Str -> Str
+  @def (index) self @ Section[:SYSTEMD:] key@Str -> Str
+  @def (index) self @ Section[:DESKTOP:] key@Str -> Str
+  pub def (index) self key
     ...
 
   # Updates the matching entry in place (preserving original key spelling) or
   # appends a new entry.
-  pub def (assign) self key@Str value@Str
+  @def (assign) self @ Section[:WINDOWS:] key@Str value@Str
+  @def (assign) self @ Section[:GIT:] key@Str value@(Str | Bool)
+  @def (assign) self @ Section[:CONFIGPARSER:] key@Str value@Str
+  @def (assign) self @ Section[:SYSTEMD:] key@Str value@Str
+  @def (assign) self @ Section[:DESKTOP:] key@Str value@Str
+  pub def (assign) self key value
     ...
 
 # An INI document AST preserving preamble items, section ordering, original
 # key/section spelling, and comments.
-pub class Document: @Index[{*(Str): Section}]
+pub class Document[D @ Dialect]
+  field _dialect @ Carried[D]
+
   # Creates a document for `dialect` with optional leading preamble items and
   # sections.
   #
   # ## Errors
   #
   # [`ValueError`](std.ValueError) if preamble items appear after a section.
-  pub def (init) self :dialect@Dialect *items@(Item | Section)
+  @def (init) self @ Document[:WINDOWS:] :dialect@:WINDOWS: *items@(Item[:WINDOWS:] | Section[:WINDOWS:])
+  @def (init) self @ Document[:GIT:] :dialect@:GIT: *items@(Item[:GIT:] | Section[:GIT:])
+  @def (init) self @ Document[:CONFIGPARSER:] :dialect@:CONFIGPARSER: *items@(Item[:CONFIGPARSER:] | Section[:CONFIGPARSER:])
+  @def (init) self @ Document[:SYSTEMD:] :dialect@:SYSTEMD: *items@(Item[:SYSTEMD:] | Section[:SYSTEMD:])
+  @def (init) self @ Document[:DESKTOP:] :dialect@:DESKTOP: *items@(Item[:DESKTOP:] | Section[:DESKTOP:])
+  pub def (init) self :dialect *items
     ...
 
   # Dialect used for lookups and as the default for [`emit`](ini.emit).
-  pub field dialect @ Dialect = :WINDOWS:
+  pub field dialect @ D = ...
 
   # Ordered mutable list of items appearing before the first section.
   #[getter]
-  pub def preamble self -> MutSeq[Item]
+  pub def preamble self -> MutSeq[Item[D]]
     ...
 
   # Ordered mutable list of sections in the document.
   #[getter]
-  pub def sections self -> MutSeq[Section]
+  pub def sections self -> MutSeq[Section[D]]
     ...
 
-  # Returns the last section matching `name`, or `nil` if absent.
-  pub def get_section self name@Str -> (Section | nil)
+  # Returns the last section matching `name` (and optional `subsection` for
+  # `:GIT:`), or `nil` if absent.
+  @def get_section self @ Document[:WINDOWS:] name@Str -> (Section[:WINDOWS:] | nil)
+  @def get_section self @ Document[:GIT:] name@Str :subsection@(Str | nil) = nil -> (Section[:GIT:] | nil)
+  @def get_section self @ Document[:CONFIGPARSER:] name@Str -> (Section[:CONFIGPARSER:] | nil)
+  @def get_section self @ Document[:SYSTEMD:] name@Str -> (Section[:SYSTEMD:] | nil)
+  @def get_section self @ Document[:DESKTOP:] name@Str -> (Section[:DESKTOP:] | nil)
+  pub def get_section self name :subsection = nil
     ...
 
-  # Returns all sections matching `name` in order.
-  pub def get_sections self name@Str -> Array[Section]
+  # Returns all sections matching `name` (and optional `subsection` for `:GIT:`)
+  # in order.
+  @def get_sections self @ Document[:WINDOWS:] name@Str -> Array[Section[:WINDOWS:]]
+  @def get_sections self @ Document[:GIT:] name@Str :subsection@(Str | nil) = nil -> Array[Section[:GIT:]]
+  @def get_sections self @ Document[:CONFIGPARSER:] name@Str -> Array[Section[:CONFIGPARSER:]]
+  @def get_sections self @ Document[:SYSTEMD:] name@Str -> Array[Section[:SYSTEMD:]]
+  @def get_sections self @ Document[:DESKTOP:] name@Str -> Array[Section[:DESKTOP:]]
+  pub def get_sections self name :subsection = nil
     ...
 
-  # Returns the last section matching `name`, or appends and returns a new empty
-  # section if absent.
-  pub def ensure_section self name@Str -> Section
+  # Returns the last section matching `name` (and optional `subsection` for
+  # `:GIT:`), or appends and returns a new empty section if absent.
+  @def ensure_section self @ Document[:WINDOWS:] name@Str -> Section[:WINDOWS:]
+  @def ensure_section self @ Document[:GIT:] name@Str :subsection@(Str | nil) = nil -> Section[:GIT:]
+  @def ensure_section self @ Document[:CONFIGPARSER:] name@Str -> Section[:CONFIGPARSER:]
+  @def ensure_section self @ Document[:SYSTEMD:] name@Str -> Section[:SYSTEMD:]
+  @def ensure_section self @ Document[:DESKTOP:] name@Str -> Section[:DESKTOP:]
+  pub def ensure_section self name :subsection = nil
     ...
 
-  # Removes all sections matching `name`. Returns whether any were removed.
-  pub def delete_section self name@Str -> Bool
+  # Removes all sections matching `name` (and optional `subsection` for `:GIT:`).
+  # Returns whether any were removed.
+  @def delete_section self @ Document[:WINDOWS:] name@Str -> Bool
+  @def delete_section self @ Document[:GIT:] name@Str :subsection@(Str | nil) = nil -> Bool
+  @def delete_section self @ Document[:CONFIGPARSER:] name@Str -> Bool
+  @def delete_section self @ Document[:SYSTEMD:] name@Str -> Bool
+  @def delete_section self @ Document[:DESKTOP:] name@Str -> Bool
+  pub def delete_section self name :subsection = nil
     ...
 
-  # Converts this document to the data-oriented [`Dict`](std.Dict)
-  # representation of its dialect.
-  pub def to_dict self -> WindowsDecodeValue
+  # Converts this document to a data-oriented [`Dict`](std.Dict).
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if a boolean entry appears in a dialect that
+  # does not support booleans.
+  @def to_dict self @ Document[:WINDOWS:] -> WindowsDecodeValue
+  @def to_dict self @ Document[:GIT:] -> GitDecodeValue
+  @def to_dict self @ Document[:CONFIGPARSER:] -> ConfigParserDecodeValue
+  @def to_dict self @ Document[:SYSTEMD:] -> SystemdDecodeValue
+  @def to_dict self @ Document[:DESKTOP:] -> DesktopDecodeValue
+  pub def to_dict self
     ...
 
-  # Returns the last section matching `name`, or throws
-  # [`IndexError`](std.IndexError).
-  pub def (index)[K] self name@K -> IndexItem[{*(Str): Section}, K]
+  # Returns the last section matching `name` (or `(name, subsection)` tuple for
+  # `:GIT:`), or throws [`IndexError`](std.IndexError).
+  @def (index) self @ Document[:WINDOWS:] name@Str -> Section[:WINDOWS:]
+  @def (index) self @ Document[:GIT:] name@(Str | Tuple[Str, Str]) -> Section[:GIT:]
+  @def (index) self @ Document[:CONFIGPARSER:] name@Str -> Section[:CONFIGPARSER:]
+  @def (index) self @ Document[:SYSTEMD:] name@Str -> Section[:SYSTEMD:]
+  @def (index) self @ Document[:DESKTOP:] name@Str -> Section[:DESKTOP:]
+  pub def (index) self name
     ...
 
 # Decoded representation for `:WINDOWS:` INI documents.
@@ -230,11 +357,87 @@ pub @let WindowsEncodeValue = $
   | BaseDict[Str | Sym, Str | BaseDict[Str | Sym, Str] | BaseStruct[**Str]]
   | BaseStruct[**(Str | BaseDict[Str | Sym, Str] | BaseStruct[**Str])]
 
+# Decoded representation for `:GIT:` config documents.
+#
+# Section names and keys are folded to lowercase, while subsection names keep
+# their original case. Sections with a subsection are keyed by
+# `(section, subsection)` tuples. Bare keys and unquoted `true`/`false` values
+# decode to `Bool`; quoted `"true"`/`"false"` remain `Str`.
+pub @let GitDecodeValue = Dict[Str | Tuple[Str, Str], Dict[Str, Str | Bool]]
+
+# Value accepted by [`encode`](ini.encode) for `:GIT:`.
+pub @let GitEncodeValue = $
+  | BaseDict[Str | Sym | Tuple[Str | Sym, Str], BaseDict[Str | Sym, Str | Bool] | BaseStruct[**(Str | Bool)]]
+  | BaseStruct[**(BaseDict[Str | Sym, Str | Bool] | BaseStruct[**(Str | Bool)])]
+
+# Decoded representation for `:CONFIGPARSER:` config documents.
+#
+# Section names preserve case, keys are folded to lowercase, duplicate
+# exact-case sections are merged, and repeated keys are preserved in Do's
+# multimap `Dict`.
+pub @let ConfigParserDecodeValue = Dict[Str, Dict[Str, Str]]
+
+# Value accepted by [`encode`](ini.encode) for `:CONFIGPARSER:`.
+pub @let ConfigParserEncodeValue = $
+  | BaseDict[Str | Sym, BaseDict[Str | Sym, Str] | BaseStruct[**Str]]
+  | BaseStruct[**(BaseDict[Str | Sym, Str] | BaseStruct[**Str])]
+
+# Decoded representation for `:SYSTEMD:` unit and configuration files.
+#
+# Section names and keys preserve case, duplicate exact-case sections are
+# merged, and repeated keys (including empty reset assignments) are preserved in
+# insertion order in Do's multimap `Dict`.
+pub @let SystemdDecodeValue = Dict[Str, Dict[Str, Str]]
+
+# Value accepted by [`encode`](ini.encode) for `:SYSTEMD:`.
+pub @let SystemdEncodeValue = $
+  | BaseDict[Str | Sym, BaseDict[Str | Sym, Str] | BaseStruct[**Str]]
+  | BaseStruct[**(BaseDict[Str | Sym, Str] | BaseStruct[**Str])]
+
+# Decoded representation for `:DESKTOP:` freedesktop.org Desktop Entry files.
+#
+# Group and key names are case-sensitive, duplicate groups and duplicate keys
+# within a group are rejected, and locale-suffixed keys (`Name[de_DE]`) are kept
+# as ordinary keys.
+pub @let DesktopDecodeValue = Dict[Str, Dict[Str, Str]]
+
+# Value accepted by [`encode`](ini.encode) for `:DESKTOP:`.
+pub @let DesktopEncodeValue = $
+  | BaseDict[Str | Sym, BaseDict[Str | Sym, Str] | BaseStruct[**Str]]
+  | BaseStruct[**(BaseDict[Str | Sym, Str] | BaseStruct[**Str])]
+
 # Decodes an INI string into a data-oriented `Dict` according to `dialect`.
 #
 # For `:WINDOWS:`, section names and keys are folded to lowercase, duplicate
 # sections are merged, and repeated keys are kept in insertion order in the
 # section `Dict`.
+#
+# For `:GIT:`, sections with a subsection are keyed by `(section, subsection)`
+# tuples (subsection case preserved), bare keys and unquoted `true`/`false`
+# decode to `Bool`, and quoted `"true"`/`"false"` remain `Str`.
+#
+# For `:CONFIGPARSER:`, section names are case-sensitive, keys are folded to
+# lowercase, both `=` and `:` separate keys and values, full-line `#` and `;`
+# comments are ignored, and indented continuation lines are normalized by
+# stripping their common leading indentation (preserving internal blank lines
+# and dropping leading/trailing blank lines). Quotes and backslashes are
+# literal. `[DEFAULT]` inheritance and interpolation are not performed.
+#
+# For `:SYSTEMD:`, section names and keys are case-sensitive, root-level keys
+# are disallowed, full-line `#` and `;` comments are ignored (no inline
+# comments), repeated keys and empty assignments are preserved in order, and
+# values are kept raw/trimmed without unquoting. Trailing unescaped `\`
+# continues a line by replacing `\` with a space while skipping comment lines
+# inside the continuation (per systemd's `config_parse`).
+#
+# For `:DESKTOP:`, group and key names are case-sensitive, root-level keys are
+# disallowed, duplicate groups and duplicate keys within a group are rejected,
+# only full-line `#` comments are recognized (`;` is a literal value delimiter),
+# and line continuations are disallowed. Group names must be printable ASCII
+# without `[` or `]`; keys must be `[A-Za-z0-9-]+` with an optional `[locale]`
+# suffix, or a `type/subtype` MIME type for `mimeapps.list`. String escape
+# sequences `\s`, `\n`, `\t`, `\r`, and `\\` are unescaped (`\;` is left intact
+# for `;`-list helpers).
 #
 # ## Example
 #
@@ -248,19 +451,42 @@ pub @let WindowsEncodeValue = $
 #
 # [`ParseError`](ini.ParseError) if `text` is not valid INI for `dialect`.
 @def decode text@Str :dialect@:WINDOWS: -> WindowsDecodeValue
+@def decode text@Str :dialect@:GIT: -> GitDecodeValue
+@def decode text@Str :dialect@:CONFIGPARSER: -> ConfigParserDecodeValue
+@def decode text@Str :dialect@:SYSTEMD: -> SystemdDecodeValue
+@def decode text@Str :dialect@:DESKTOP: -> DesktopDecodeValue
 pub def decode text :dialect
   ...
 
 # Encodes a `Dict` or `Struct` into an INI string according to `dialect`.
 #
-# Root-level `Str` entries are written before any sections; mapping entries are
-# written as `[section]` blocks.
+# Root-level `Str` entries are written before any sections (when allowed by the
+# dialect); mapping entries are written as `[section]` (or
+# `[section "subsection"]` for `:GIT:` tuple keys).
+#
+# For `:CONFIGPARSER:`, multi-line values are written starting on the line
+# after `key =` with a 4-space indent; values containing `\r` or continuation
+# lines beginning with `#` or `;` are rejected. Leading/trailing horizontal
+# whitespace on single-line values and leading/trailing empty lines on
+# multi-line values normalize on parse.
+#
+# For `:SYSTEMD:`, entries are written as `key=value` with no spaces around
+# `=`; values containing newlines or ending with an unescaped backslash are
+# rejected.
+#
+# For `:DESKTOP:`, entries are written as `Key=value` with no spaces around `=`;
+# `\`, `\n`, `\t`, `\r`, and leading/trailing ASCII spaces (`\s`) are escaped,
+# and duplicate group or key names are rejected.
 #
 # ## Errors
 #
 # [`EmitError`](ini.EmitError) if a section name, key, or value is invalid or a
 # container references itself.
 @def encode value@WindowsEncodeValue :dialect@:WINDOWS: -> Str
+@def encode value@GitEncodeValue :dialect@:GIT: -> Str
+@def encode value@ConfigParserEncodeValue :dialect@:CONFIGPARSER: -> Str
+@def encode value@SystemdEncodeValue :dialect@:SYSTEMD: -> Str
+@def encode value@DesktopEncodeValue :dialect@:DESKTOP: -> Str
 pub def encode value :dialect
   ...
 
@@ -279,7 +505,12 @@ pub def encode value :dialect
 # ## Errors
 #
 # [`ParseError`](ini.ParseError) if `text` is not valid INI for `dialect`.
-pub def parse text@Str :dialect@Dialect -> Document
+@def parse text@Str :dialect@:WINDOWS: -> Document[:WINDOWS:]
+@def parse text@Str :dialect@:GIT: -> Document[:GIT:]
+@def parse text@Str :dialect@:CONFIGPARSER: -> Document[:CONFIGPARSER:]
+@def parse text@Str :dialect@:SYSTEMD: -> Document[:SYSTEMD:]
+@def parse text@Str :dialect@:DESKTOP: -> Document[:DESKTOP:]
+pub def parse text :dialect
   ...
 
 # Serializes a [`Document`](ini.Document) AST back to an INI string.
@@ -290,5 +521,5 @@ pub def parse text@Str :dialect@Dialect -> Document
 #
 # [`EmitError`](ini.EmitError) if any section name, key, value, or comment is
 # invalid for the target dialect.
-pub def emit document@Document :dialect@(Dialect | nil) = nil -> Str
+pub def emit[D @ Dialect] document@Document[D] :dialect@(Dialect | nil) = nil -> Str
   ...
