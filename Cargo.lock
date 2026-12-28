@@ -895,6 +895,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dolang-ext-ini"
+version = "0.1.0"
+dependencies = [
+ "dolang",
+]
+
+[[package]]
 name = "dolang-ext-json"
 version = "0.1.1"
 dependencies = [
@@ -1284,6 +1291,7 @@ dependencies = [
  "dolang-ext-http",
  "dolang-ext-http-mock",
  "dolang-ext-http-server",
+ "dolang-ext-ini",
  "dolang-ext-json",
  "dolang-ext-load",
  "dolang-ext-net",
@@ -1436,6 +1444,7 @@ dependencies = [
  "dolang-ext-digest",
  "dolang-ext-glob",
  "dolang-ext-http",
+ "dolang-ext-ini",
  "dolang-ext-json",
  "dolang-ext-load",
  "dolang-ext-net",

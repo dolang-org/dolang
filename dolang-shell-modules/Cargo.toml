@@ -30,6 +30,7 @@ glob = []
 http = []
 http_mock = []
 http_server = []
+ini = []
 json = []
 patch = []
 # The shell extension's modules. `lib/` compiles under the shell's prelude.

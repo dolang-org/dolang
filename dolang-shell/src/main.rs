@@ -26,6 +26,8 @@ extern crate dolang_ext_http;
 extern crate dolang_ext_http_mock;
 #[cfg(feature = "http_server")]
 extern crate dolang_ext_http_server;
+#[cfg(feature = "ini")]
+extern crate dolang_ext_ini;
 #[cfg(feature = "json")]
 extern crate dolang_ext_json;
 extern crate dolang_ext_net;
