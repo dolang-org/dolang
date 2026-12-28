@@ -243,18 +243,38 @@ impl<'v> Encoder<'v, '_> {
         })?;
 
         // Pass 2: emit sections.
+        let mut seen_sections = HashSet::new();
         self.each_pair(strand, root, |this, strand, key, val| {
             if !matches!(val.view(strand.vm()), View::Dict(_) | View::Struct(_)) {
                 return Ok(());
             }
             let (sec_name, subsection) = this.section_key(strand, key)?;
+            if !rules.allow_duplicates {
+                let folded = this.dialect.fold_section(&sec_name).into_owned();
+                if !seen_sections.insert(folded) {
+                    return Err(EncodeFault::Emit(EmitFault {
+                        kind: EmitErrorKind::DuplicateSection,
+                        message: format!("duplicate section {sec_name:?}"),
+                    }));
+                }
+            }
             let sec_id = this.enter(strand, val)?;
             if wrote_anything {
                 this.out.push('\n');
             }
             write_section_header(&mut this.out, &sec_name, subsection.as_deref(), rules)?;
+            let mut seen_keys = HashSet::new();
             let res = this.each_pair(strand, val, |this, strand, k, v| {
                 let k_str = this.key_text(strand, k)?;
+                if !rules.allow_duplicates {
+                    let folded = this.dialect.fold_key(&k_str).into_owned();
+                    if !seen_keys.insert(folded) {
+                        return Err(EncodeFault::Emit(EmitFault {
+                            kind: EmitErrorKind::DuplicateKey,
+                            message: format!("duplicate key {k_str:?} in section {sec_name:?}"),
+                        }));
+                    }
+                }
                 match v.view(strand.vm()) {
                     View::Str(s) => {
                         let val_ir = IniValue::Str(s.pin().to_string());
@@ -646,6 +666,8 @@ impl<'v> Object<'v> for ParseError {
         let eof = builder.sym("EOF");
         let invalid_section = builder.sym("INVALID_SECTION");
         let invalid_key = builder.sym("INVALID_KEY");
+        let duplicate_section = builder.sym("DUPLICATE_SECTION");
+        let duplicate_key = builder.sym("DUPLICATE_KEY");
         builder
             .nominal_supertype(TypeObject::DataError)
             .get("kind", move |this, strand, out| {
@@ -654,6 +676,8 @@ impl<'v> Object<'v> for ParseError {
                     ParseErrorKind::Eof => eof,
                     ParseErrorKind::InvalidSection => invalid_section,
                     ParseErrorKind::InvalidKey => invalid_key,
+                    ParseErrorKind::DuplicateSection => duplicate_section,
+                    ParseErrorKind::DuplicateKey => duplicate_key,
                 };
                 strand.store(out, kind);
                 Ok(())
@@ -701,6 +725,8 @@ impl<'v> Object<'v> for EmitError {
         let invalid_section = builder.sym("INVALID_SECTION");
         let invalid_key = builder.sym("INVALID_KEY");
         let invalid_value = builder.sym("INVALID_VALUE");
+        let duplicate_section = builder.sym("DUPLICATE_SECTION");
+        let duplicate_key = builder.sym("DUPLICATE_KEY");
         builder
             .nominal_supertype(TypeObject::ValueError)
             .get("kind", move |this, strand, out| {
@@ -709,6 +735,8 @@ impl<'v> Object<'v> for EmitError {
                     EmitErrorKind::InvalidSection => invalid_section,
                     EmitErrorKind::InvalidKey => invalid_key,
                     EmitErrorKind::InvalidValue => invalid_value,
+                    EmitErrorKind::DuplicateSection => duplicate_section,
+                    EmitErrorKind::DuplicateKey => duplicate_key,
                 };
                 strand.store(out, kind);
                 Ok(())

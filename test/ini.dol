@@ -4,6 +4,7 @@ import
   ini:
     - Comment
     - @ConfigParserEncodeValue
+    - @DesktopEncodeValue
     - Document
     - EmitError
     - Entry
@@ -1053,3 +1054,258 @@ def systemd_parse_and_emit_errors()
 
   assert_catch $ValueError do
     Entry "flag" (true !@ Str) dialect: :CONFIGPARSER:
+
+#[test]
+def decode_desktop_comments_quotes_and_locale_keys()
+  let src = r|
+    # desktop entry comment
+    [Desktop Entry]
+    Type=Application
+    Name=My App
+    Name[de_DE]=Meine App
+    Name[sr@latin]=Moja Aplikacija
+    Name[zh_CN.UTF-8]=应用
+    MimeType=text/plain;image/png;
+    Exec=/usr/bin/app --flag="a b" 'c' #hash
+    Empty=
+
+  let cfg = decode $src dialect: :DESKTOP:
+  let entry = cfg["Desktop Entry"]
+  assert_eq $entry["Type"] "Application"
+  assert_eq $entry["Name"] "My App"
+  assert_eq $entry["Name[de_DE]"] "Meine App"
+  assert_eq $entry["Name[sr@latin]"] "Moja Aplikacija"
+  assert_eq $entry["Name[zh_CN.UTF-8]"] "应用"
+  assert_eq $entry["MimeType"] "text/plain;image/png;"
+  assert_eq $entry["Exec"] "/usr/bin/app --flag=\"a b\" 'c' #hash"
+  assert_eq $entry["Empty"] ""
+
+#[test]
+def decode_desktop_escapes_and_whitespace()
+  let src = "[Desktop Entry]\nEsc=\\slead\\s\\n\\t\\r\\\\;a;b\\s   \nTrimmed =   hello world   \n"
+  let cfg = decode $src dialect: :DESKTOP:
+  let entry = cfg["Desktop Entry"]
+  assert_eq $entry["Esc"] " lead \n\t\r\\;a;b "
+  assert_eq $entry["Trimmed"] "hello world"
+
+#[test]
+def decode_desktop_case_sensitivity()
+  let src = r|
+    [Desktop Entry]
+    Name=Upper
+    name=lower
+
+    [desktop entry]
+    Name=OtherGroup
+
+  let cfg = decode $src dialect: :DESKTOP:
+  assert_eq $cfg["Desktop Entry"]["Name"] "Upper"
+  assert_eq $cfg["Desktop Entry"]["name"] "lower"
+  assert_eq $cfg["desktop entry"]["Name"] "OtherGroup"
+
+#[test]
+def decode_desktop_real_world_samples()
+  let app = r|
+    [Desktop Entry]
+    Version=1.5
+    Type=Application
+    Name=Text Editor
+    Comment=Edit text files
+    Exec=editor %F
+    Terminal=false
+    Categories=Utility;TextEditor;
+    Actions=new-window;
+
+    [Desktop Action new-window]
+    Name=New Window
+    Exec=editor --new-window
+
+  let app_cfg = decode $app dialect: :DESKTOP:
+  assert_eq $app_cfg["Desktop Entry"]["Categories"] "Utility;TextEditor;"
+  assert_eq $app_cfg["Desktop Action new-window"]["Name"] "New Window"
+
+  let dir = r|
+    [Desktop Entry]
+    Type=Directory
+    Name=Development
+    Name[fr]=Développement
+    Icon=applications-development
+
+  let dir_cfg = decode $dir dialect: :DESKTOP:
+  assert_eq $dir_cfg["Desktop Entry"]["Type"] "Directory"
+  assert_eq $dir_cfg["Desktop Entry"]["Name[fr]"] "Développement"
+
+  let mime = r|
+    [Default Applications]
+    text/plain=editor.desktop;
+    image/svg+xml=inkscape.desktop;
+    application/vnd.oasis.opendocument.text=writer.desktop;
+    x-scheme-handler/https=browser.desktop;
+
+    [Added Associations]
+    text/plain=vim.desktop;nano.desktop;
+
+  let mime_cfg = decode $mime dialect: :DESKTOP:
+  assert_eq $mime_cfg["Default Applications"]["text/plain"] "editor.desktop;"
+  assert_eq $mime_cfg["Default Applications"]["image/svg+xml"] "inkscape.desktop;"
+  assert_eq $mime_cfg["Added Associations"]["text/plain"] "vim.desktop;nano.desktop;"
+
+#[test]
+def encode_desktop_round_trip()
+  let data = {
+    "Desktop Entry": {
+      "Name": "My App",
+      "Name[de_DE]": "Meine App",
+      "Padded": "  hi  ",
+      "AllSpaces": "   ",
+      "Escaped": "a\nb\tc\rd\\e;f # g \"h\"",
+      "Empty": "",
+    },
+    "Default Applications": {
+      "text/plain": "editor.desktop;",
+    },
+  }
+  let text = encode $data dialect: :DESKTOP:
+  assert (text.contains "Name=My App\n")
+  assert (text.contains "Padded=\\s\\shi\\s\\s\n")
+  assert (text.contains "AllSpaces=\\s\\s\\s\n")
+  assert (text.contains "Escaped=a\\nb\\tc\\rd\\\\e;f # g \"h\"\n")
+  assert (text.contains "Empty=\n")
+  assert (text.contains "[Default Applications]\ntext/plain=editor.desktop;\n")
+
+  let decoded = decode $text dialect: :DESKTOP:
+  let entry = decoded["Desktop Entry"]
+  assert_eq $entry["Name"] "My App"
+  assert_eq $entry["Name[de_DE]"] "Meine App"
+  assert_eq $entry["Padded"] "  hi  "
+  assert_eq $entry["AllSpaces"] "   "
+  assert_eq $entry["Escaped"] "a\nb\tc\rd\\e;f # g \"h\""
+  assert_eq $entry["Empty"] ""
+  assert_eq $decoded["Default Applications"]["text/plain"] "editor.desktop;"
+
+#[test]
+def parse_and_edit_desktop_document_ast()
+  let src = r|
+    # sample.desktop
+    [Desktop Entry]
+    Type=Application
+    Name=Old Name
+    Name[de_DE]=Alter Name
+
+  let doc = parse $src dialect: :DESKTOP:
+  assert_eq $doc.dialect :DESKTOP:
+  assert_eq $doc.preamble.len 1
+
+  let entry = doc["Desktop Entry"]
+  assert_eq $entry.name "Desktop Entry"
+  assert_eq $entry.subsection nil
+  assert_eq $entry["Name"] "Old Name"
+  assert_eq $entry["Name[de_DE]"] "Alter Name"
+
+  entry["Name"] = "New Name"
+  entry["Comment"] = "Line1\nLine2"
+
+  let action = doc.ensure_section "Desktop Action open"
+  action["Name"] = "Open"
+
+  let emitted = emit $doc
+  assert (emitted.contains "# sample.desktop\n")
+  assert (emitted.contains "Name=New Name\n")
+  assert (emitted.contains "Comment=Line1\\nLine2\n")
+  assert (emitted.contains "[Desktop Action open]\nName=Open\n")
+
+  let d = doc.to_dict()
+  assert_eq $d (decode emitted dialect: :DESKTOP:)
+  assert (doc.delete_section "Desktop Action open")
+  assert (!(doc.delete_section "Desktop Action open"))
+
+#[test]
+def desktop_parse_and_emit_errors()
+  let e1 = assert_catch $ParseError do
+    parse "Name=root\n" dialect: :DESKTOP:
+  assert_eq $e1.kind :SYNTAX:
+
+  let e2 = assert_catch $ParseError do
+    parse "; semi comment\n[Desktop Entry]\n" dialect: :DESKTOP:
+  assert_eq $e2.kind :SYNTAX:
+
+  let e3 = assert_catch $ParseError do
+    parse "[Desktop Entry]\n;k=v\n" dialect: :DESKTOP:
+  assert_eq $e3.kind :INVALID_KEY:
+
+  let e4 = assert_catch $ParseError do
+    parse "[Desktop Entry]\n[Desktop Entry]\n" dialect: :DESKTOP:
+  assert_eq $e4.kind :DUPLICATE_SECTION:
+
+  let e5 = assert_catch $ParseError do
+    parse "[Desktop Entry]\nName=a\nName=b\n" dialect: :DESKTOP:
+  assert_eq $e5.kind :DUPLICATE_KEY:
+
+  let e6 = assert_catch $ParseError do
+    parse "[Desktop Entry]\nName[de_DE]=a\nName[de_DE]=b\n" dialect: :DESKTOP:
+  assert_eq $e6.kind :DUPLICATE_KEY:
+
+  let e7 = assert_catch $ParseError do
+    parse "[Bad[Name]\n" dialect: :DESKTOP:
+  assert_eq $e7.kind :INVALID_SECTION:
+
+  let e8 = assert_catch $ParseError do
+    parse "[Desktop Entry]\nBad_Key=v\n" dialect: :DESKTOP:
+  assert_eq $e8.kind :INVALID_KEY:
+
+  let e9 = assert_catch $ParseError do
+    parse "[Desktop Entry]\nExec=a\\\nb\n" dialect: :DESKTOP:
+  assert_eq $e9.kind :SYNTAX:
+
+  let e10 = assert_catch $ParseError do
+    parse "[Desktop Entry]\nExec=a\\x\n" dialect: :DESKTOP:
+  assert_eq $e10.kind :SYNTAX:
+
+  let e11 = assert_catch $ParseError do
+    parse "[Desktop Entry]\nExec=a\\" dialect: :DESKTOP:
+  assert_eq $e11.kind :EOF:
+
+  # Encode errors: root key, duplicate key, invalid section, invalid key
+  let m1 = assert_catch $EmitError do
+    encode ({"Name": "root"} !@ DesktopEncodeValue) dialect: :DESKTOP:
+  assert_eq $m1.kind :INVALID_KEY:
+
+  let dup_sec_dict = ({} @ Dict[Str, Str])
+  dup_sec_dict.insert "Name" "a"
+  dup_sec_dict.insert "Name" "b"
+  let m2 = assert_catch $EmitError do
+    encode {"Desktop Entry": dup_sec_dict} dialect: :DESKTOP:
+  assert_eq $m2.kind :DUPLICATE_KEY:
+  assert_eq $m2.path ("Desktop Entry", "Name")
+
+  let m3 = assert_catch $EmitError do
+    encode {"Bad[Group": {"Name": "a"}} dialect: :DESKTOP:
+  assert_eq $m3.kind :INVALID_SECTION:
+
+  let m4 = assert_catch $EmitError do
+    encode {"Desktop Entry": {"Bad_Key": "a"}} dialect: :DESKTOP:
+  assert_eq $m4.kind :INVALID_KEY:
+
+  # Emit errors on mutated Document: duplicate section, duplicate key, preamble entry
+  let dup_doc = Document dialect: :DESKTOP:
+    - (Section "Desktop Entry" dialect: :DESKTOP:)
+    - (Section "Desktop Entry" dialect: :DESKTOP:)
+  let d1 = assert_catch $EmitError do
+    emit $dup_doc
+  assert_eq $d1.kind :DUPLICATE_SECTION:
+
+  let dup_key_doc = Document dialect: :DESKTOP:
+    - (Section "Desktop Entry" dialect: :DESKTOP: (Entry "Name" "a" dialect: :DESKTOP:) (Entry "Name" "b" dialect: :DESKTOP:))
+  let d2 = assert_catch $EmitError do
+    emit $dup_key_doc
+  assert_eq $d2.kind :DUPLICATE_KEY:
+
+  for d = [:GIT:, :CONFIGPARSER:, :SYSTEMD:, :DESKTOP:]
+    let pre_doc = match d
+      :GIT: => Document (Entry "k" "v" dialect: :GIT:) dialect: :GIT:
+      :CONFIGPARSER: => Document (Entry "k" "v" dialect: :CONFIGPARSER:) dialect: :CONFIGPARSER:
+      :SYSTEMD: => Document (Entry "k" "v" dialect: :SYSTEMD:) dialect: :SYSTEMD:
+      :DESKTOP: => Document (Entry "k" "v" dialect: :DESKTOP:) dialect: :DESKTOP:
+    let de = assert_catch $EmitError do
+      emit $pre_doc
+    assert_eq $de.kind :INVALID_KEY:

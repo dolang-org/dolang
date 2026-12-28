@@ -1,4 +1,4 @@
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::HashSet};
 
 use crate::{
     dialect::{
@@ -44,6 +44,8 @@ pub(crate) enum ParseErrorKind {
     Eof,
     InvalidSection,
     InvalidKey,
+    DuplicateSection,
+    DuplicateKey,
 }
 
 /// Parse failure with 1-based line and character column.
@@ -74,7 +76,10 @@ impl From<LexError> for ParseFault {
 struct Parser<'a> {
     lexer: Lexer<'a>,
     peek: Option<Token<'a>>,
+    dialect: Dialect,
     rules: &'static DialectRules,
+    seen_sections: HashSet<String>,
+    seen_keys: HashSet<String>,
 }
 
 impl<'a> Parser<'a> {
@@ -83,7 +88,10 @@ impl<'a> Parser<'a> {
         Self {
             lexer: Lexer::new(src, rules),
             peek: None,
+            dialect,
             rules,
+            seen_sections: HashSet::new(),
+            seen_keys: HashSet::new(),
         }
     }
 
@@ -140,7 +148,8 @@ impl<'a> Parser<'a> {
                     doc.sections.push(section);
                 }
                 TokenKind::Key(_) => {
-                    let (entry, deferred_comments) = self.parse_entry(!doc.sections.is_empty())?;
+                    let current_section = doc.sections.last().map(|s| s.name.as_str());
+                    let (entry, deferred_comments) = self.parse_entry(current_section)?;
                     push_item(&mut doc, entry);
                     for comment in deferred_comments {
                         push_item(&mut doc, comment);
@@ -214,6 +223,19 @@ impl<'a> Parser<'a> {
             });
         }
 
+        if !self.rules.allow_duplicates {
+            let folded = self.dialect.fold_section(name).into_owned();
+            if !self.seen_sections.insert(folded) {
+                return Err(ParseFault {
+                    kind: ParseErrorKind::DuplicateSection,
+                    line: name_tok.line,
+                    col: name_tok.col,
+                    message: format!("duplicate section {name:?}"),
+                });
+            }
+            self.seen_keys.clear();
+        }
+
         // Expect end of line (or optional inline comment if enabled) after `]`.
         let after = self.next()?;
         match after.kind {
@@ -239,14 +261,17 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_entry(&mut self, in_section: bool) -> Result<(IniItem, Vec<IniItem>), ParseFault> {
+    fn parse_entry(
+        &mut self,
+        current_section: Option<&str>,
+    ) -> Result<(IniItem, Vec<IniItem>), ParseFault> {
         let key_tok = self.next()?;
         let key_indent = self.lexer.last_indent();
         let TokenKind::Key(key) = key_tok.kind else {
             unreachable!("parse_entry called without Key token");
         };
 
-        if !in_section && !self.rules.allow_root_keys {
+        if current_section.is_none() && !self.rules.allow_root_keys {
             return Err(ParseFault {
                 kind: ParseErrorKind::Syntax,
                 line: key_tok.line,
@@ -262,6 +287,22 @@ impl<'a> Parser<'a> {
                 col: key_tok.col,
                 message,
             });
+        }
+
+        if !self.rules.allow_duplicates {
+            let folded = self.dialect.fold_key(key).into_owned();
+            if !self.seen_keys.insert(folded) {
+                let message = match current_section {
+                    Some(sec) => format!("duplicate key {key:?} in section {sec:?}"),
+                    None => format!("duplicate key {key:?}"),
+                };
+                return Err(ParseFault {
+                    kind: ParseErrorKind::DuplicateKey,
+                    line: key_tok.line,
+                    col: key_tok.col,
+                    message,
+                });
+            }
         }
 
         self.set_mode(Mode::AfterKey);
@@ -501,7 +542,7 @@ fn apply_quoting(raw: Cow<'_, str>, quoting: Quoting) -> String {
                 raw.into_owned()
             }
         }
-        Quoting::None | Quoting::Git => raw.into_owned(),
+        Quoting::None | Quoting::Git | Quoting::Desktop => raw.into_owned(),
     }
 }
 
@@ -943,6 +984,199 @@ AtEof=end\\";
         );
         assert_eq!(
             parse_ini("[Service]\nbare", Dialect::Systemd)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Eof
+        );
+    }
+
+    #[test]
+    fn parses_desktop_entry() {
+        let src = "\
+# desktop file
+[Desktop Entry]
+Type=Application
+Name=My App
+Name[de_DE]=Meine App
+Name[sr@latin]=Moja Aplikacija
+Name[zh_CN.UTF-8]=应用
+Comment=Line1\\nLine2\\t#hash
+MimeType=text/plain;image/png;
+Exec=/usr/bin/app --flag=\"a b\"
+Padded=\\slead and trail\\s
+
+[Desktop Action new-window]
+Name=New Window
+";
+        let doc = parse_ini(src, Dialect::Desktop).unwrap();
+        assert_eq!(doc.preamble.len(), 1);
+        assert_eq!(doc.sections.len(), 2);
+        assert_eq!(doc.sections[0].name, "Desktop Entry");
+        assert_eq!(
+            doc.sections[0].items,
+            vec![
+                IniItem::Entry {
+                    key: "Type".into(),
+                    value: IniValue::Str("Application".into()),
+                },
+                IniItem::Entry {
+                    key: "Name".into(),
+                    value: IniValue::Str("My App".into()),
+                },
+                IniItem::Entry {
+                    key: "Name[de_DE]".into(),
+                    value: IniValue::Str("Meine App".into()),
+                },
+                IniItem::Entry {
+                    key: "Name[sr@latin]".into(),
+                    value: IniValue::Str("Moja Aplikacija".into()),
+                },
+                IniItem::Entry {
+                    key: "Name[zh_CN.UTF-8]".into(),
+                    value: IniValue::Str("应用".into()),
+                },
+                IniItem::Entry {
+                    key: "Comment".into(),
+                    value: IniValue::Str("Line1\nLine2\t#hash".into()),
+                },
+                IniItem::Entry {
+                    key: "MimeType".into(),
+                    value: IniValue::Str("text/plain;image/png;".into()),
+                },
+                IniItem::Entry {
+                    key: "Exec".into(),
+                    value: IniValue::Str("/usr/bin/app --flag=\"a b\"".into()),
+                },
+                IniItem::Entry {
+                    key: "Padded".into(),
+                    value: IniValue::Str(" lead and trail ".into()),
+                },
+            ]
+        );
+        assert_eq!(doc.sections[1].name, "Desktop Action new-window");
+        assert_eq!(
+            doc.sections[1].items,
+            vec![IniItem::Entry {
+                key: "Name".into(),
+                value: IniValue::Str("New Window".into()),
+            }]
+        );
+    }
+
+    #[test]
+    fn parses_desktop_mimeapps_and_case_sensitivity() {
+        let src = "\
+[Default Applications]
+text/plain=editor.desktop;
+image/svg+xml=inkscape.desktop;
+application/vnd.oasis.opendocument.text=writer.desktop;
+
+[default applications]
+x-scheme-handler/http=browser.desktop;
+";
+        let doc = parse_ini(src, Dialect::Desktop).unwrap();
+        assert_eq!(doc.sections.len(), 2);
+        assert_eq!(doc.sections[0].name, "Default Applications");
+        assert_eq!(doc.sections[1].name, "default applications");
+    }
+
+    #[test]
+    fn desktop_errors() {
+        assert_eq!(
+            parse_ini("Name=root\n", Dialect::Desktop).unwrap_err().kind,
+            ParseErrorKind::Syntax
+        );
+        assert_eq!(
+            parse_ini("; semi comment\n[Desktop Entry]\n", Dialect::Desktop)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Syntax
+        );
+        assert_eq!(
+            parse_ini("[Desktop Entry]\n;k=v\n", Dialect::Desktop)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::InvalidKey
+        );
+        assert_eq!(
+            parse_ini("[Desktop Entry]\n[Desktop Entry]\n", Dialect::Desktop)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::DuplicateSection
+        );
+        assert_eq!(
+            parse_ini("[Desktop Entry]\nName=a\nName=b\n", Dialect::Desktop)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::DuplicateKey
+        );
+        assert_eq!(
+            parse_ini(
+                "[Desktop Entry]\nName[de_DE]=a\nName[de_DE]=b\n",
+                Dialect::Desktop
+            )
+            .unwrap_err()
+            .kind,
+            ParseErrorKind::DuplicateKey
+        );
+        // Strict group name validation
+        assert_eq!(
+            parse_ini("[Bad[Name]\n", Dialect::Desktop)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::InvalidSection
+        );
+        assert_eq!(
+            parse_ini("[Caf\u{00E9}]\n", Dialect::Desktop)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::InvalidSection
+        );
+        assert_eq!(
+            parse_ini("[Bad\tName]\n", Dialect::Desktop)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::InvalidSection
+        );
+        // Strict key name validation
+        for bad_key in [
+            "Bad Key=v",
+            "Bad_Key=v",
+            "Bad:Key=v",
+            "Name[]=v",
+            "Name[de=v",
+            "Name]de=v",
+            "Name[de]x=v",
+            "Name[a][b]=v",
+            "Name[de DE]=v",
+            "text/plain[de]=v",
+            "text/a/b=v",
+            "/plain=v",
+            "text/=v",
+            "a.b=v",
+        ] {
+            let src = format!("[Desktop Entry]\n{bad_key}\n");
+            assert_eq!(
+                parse_ini(&src, Dialect::Desktop).unwrap_err().kind,
+                ParseErrorKind::InvalidKey,
+                "expected InvalidKey for {bad_key:?}"
+            );
+        }
+        // Continuation and escape errors
+        assert_eq!(
+            parse_ini("[Desktop Entry]\nExec=a\\\nb\n", Dialect::Desktop)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Syntax
+        );
+        assert_eq!(
+            parse_ini("[Desktop Entry]\nExec=a\\q\n", Dialect::Desktop)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Syntax
+        );
+        assert_eq!(
+            parse_ini("[Desktop Entry]\nExec=a\\", Dialect::Desktop)
                 .unwrap_err()
                 .kind,
             ParseErrorKind::Eof

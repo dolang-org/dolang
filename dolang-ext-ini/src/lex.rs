@@ -500,6 +500,7 @@ impl<'a> Lexer<'a> {
             }
             Quoting::None | Quoting::Win32Outer => self.lex_value_trimmed(),
             Quoting::Git => self.lex_value_git(),
+            Quoting::Desktop => self.lex_value_desktop(),
         }
     }
 
@@ -650,6 +651,90 @@ impl<'a> Lexer<'a> {
                 emit!(line, col, TokenKind::BoolValue(false));
             }
         }
+        emit!(line, col, TokenKind::Value(Cow::Owned(out)));
+    }
+
+    fn lex_value_desktop(&mut self) -> Result<Token<'a>, LexError> {
+        self.skip_hspace();
+        let line = self.line;
+        let col = self.col;
+
+        let mut out = String::new();
+        let mut trimmed_len = 0;
+
+        while let Some(b) = self.peek_byte() {
+            match b {
+                b'\\' => {
+                    let esc_line = self.line;
+                    let esc_col = self.col;
+                    self.bump_ascii();
+                    let Some(next) = self.peek_byte() else {
+                        return Err(LexError {
+                            line: self.line,
+                            col: self.col,
+                            is_eof: true,
+                            message: "trailing backslash at end of file".into(),
+                        });
+                    };
+                    match next {
+                        b'\n' | b'\r' => {
+                            return Err(LexError {
+                                line: esc_line,
+                                col: esc_col,
+                                is_eof: false,
+                                message:
+                                    "line continuations are not supported in Desktop Entry values"
+                                        .into(),
+                            });
+                        }
+                        b's' => {
+                            self.bump_ascii();
+                            out.push(' ');
+                            trimmed_len = out.len();
+                        }
+                        b'n' => {
+                            self.bump_ascii();
+                            out.push('\n');
+                            trimmed_len = out.len();
+                        }
+                        b't' => {
+                            self.bump_ascii();
+                            out.push('\t');
+                            trimmed_len = out.len();
+                        }
+                        b'r' => {
+                            self.bump_ascii();
+                            out.push('\r');
+                            trimmed_len = out.len();
+                        }
+                        b'\\' => {
+                            self.bump_ascii();
+                            out.push('\\');
+                            trimmed_len = out.len();
+                        }
+                        _ => {
+                            let ch = self.bump_char();
+                            return Err(LexError {
+                                line: esc_line,
+                                col: esc_col,
+                                is_eof: false,
+                                message: format!("unknown escape sequence '\\{ch}'"),
+                            });
+                        }
+                    }
+                }
+                b'\r' | b'\n' => break,
+                _ => {
+                    let ch = self.bump_char();
+                    out.push(ch);
+                    if ch != ' ' && ch != '\t' {
+                        trimmed_len = out.len();
+                    }
+                }
+            }
+        }
+
+        out.truncate(trimmed_len);
         emit!(line, col, TokenKind::Value(Cow::Owned(out)));
     }
 }
@@ -947,5 +1032,44 @@ Next=val
 
         lex.set_mode(Mode::LineStart);
         assert_eq!(lex.next_token().unwrap().kind, TokenKind::Key("Next"));
+    }
+
+    #[test]
+    fn lexes_desktop_escapes_and_errors() {
+        let mut lex = Lexer::new(
+            r#"\slead\s\n\t\r\\;a;b # c "q"  "#,
+            Dialect::Desktop.rules(),
+        );
+        lex.set_mode(Mode::Value);
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Value(Cow::Owned(" lead \n\t\r\\;a;b # c \"q\"".into()))
+        );
+
+        let mut lex = Lexer::new("foo\\s  ", Dialect::Desktop.rules());
+        lex.set_mode(Mode::Value);
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Value(Cow::Owned("foo ".into()))
+        );
+
+        let mut lex = Lexer::new("cont\\\nnext", Dialect::Desktop.rules());
+        lex.set_mode(Mode::Value);
+        let err = lex.next_token().unwrap_err();
+        assert!(!err.is_eof);
+
+        let mut lex = Lexer::new("bad\\x", Dialect::Desktop.rules());
+        lex.set_mode(Mode::Value);
+        let err = lex.next_token().unwrap_err();
+        assert!(!err.is_eof);
+
+        let mut lex = Lexer::new("bad\\;", Dialect::Desktop.rules());
+        lex.set_mode(Mode::Value);
+        let err = lex.next_token().unwrap_err();
+        assert!(!err.is_eof);
+
+        let mut lex = Lexer::new("eof\\", Dialect::Desktop.rules());
+        lex.set_mode(Mode::Value);
+        assert!(lex.next_token().unwrap_err().is_eof);
     }
 }

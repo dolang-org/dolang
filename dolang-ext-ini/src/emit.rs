@@ -1,4 +1,4 @@
-use std::fmt::Write;
+use std::{collections::HashSet, fmt::Write};
 
 use crate::{
     dialect::{
@@ -15,6 +15,8 @@ pub(crate) enum EmitErrorKind {
     InvalidSection,
     InvalidKey,
     InvalidValue,
+    DuplicateSection,
+    DuplicateKey,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -69,6 +71,25 @@ pub(crate) fn format_value(value: &str, rules: &DialectRules) -> Result<String, 
             }
             if needs_quotes {
                 out.push('"');
+            }
+            Ok(out)
+        }
+        Quoting::Desktop => {
+            let lead_end = value.len() - value.trim_start_matches(' ').len();
+            let trail_start = value.trim_end_matches(' ').len();
+            let mut out = String::with_capacity(value.len());
+            for (idx, ch) in value.char_indices() {
+                if ch == ' ' && (idx < lead_end || idx >= trail_start) {
+                    out.push_str("\\s");
+                } else {
+                    match ch {
+                        '\\' => out.push_str("\\\\"),
+                        '\n' => out.push_str("\\n"),
+                        '\t' => out.push_str("\\t"),
+                        '\r' => out.push_str("\\r"),
+                        _ => out.push(ch),
+                    }
+                }
             }
             Ok(out)
         }
@@ -166,15 +187,45 @@ pub(crate) fn emit_ini(doc: &IniDoc, dialect: Dialect) -> Result<String, EmitFau
     let mut out = String::new();
     let mut wrote_anything = false;
 
+    let mut seen = HashSet::new();
     for item in &doc.preamble {
         match item {
-            IniItem::Entry { key, value } => write_entry(&mut out, key, value, rules)?,
+            IniItem::Entry { key, value } => {
+                if !rules.allow_root_keys {
+                    return Err(EmitFault {
+                        kind: EmitErrorKind::InvalidKey,
+                        message: "this INI dialect does not allow root-level keys".into(),
+                    });
+                }
+                if !rules.allow_duplicates {
+                    let folded = dialect.fold_key(key).into_owned();
+                    if !seen.insert(folded) {
+                        return Err(EmitFault {
+                            kind: EmitErrorKind::DuplicateKey,
+                            message: format!("duplicate key {key:?}"),
+                        });
+                    }
+                }
+                write_entry(&mut out, key, value, rules)?;
+            }
             IniItem::Comment(text) => write_comment(&mut out, text, rules)?,
         }
         wrote_anything = true;
     }
 
+    seen.clear();
+    let mut seen_keys = HashSet::new();
     for section in &doc.sections {
+        if !rules.allow_duplicates {
+            let folded = dialect.fold_section(&section.name).into_owned();
+            if !seen.insert(folded) {
+                return Err(EmitFault {
+                    kind: EmitErrorKind::DuplicateSection,
+                    message: format!("duplicate section {:?}", section.name),
+                });
+            }
+            seen_keys.clear();
+        }
         if wrote_anything {
             out.push('\n');
         }
@@ -186,7 +237,21 @@ pub(crate) fn emit_ini(doc: &IniDoc, dialect: Dialect) -> Result<String, EmitFau
         )?;
         for item in &section.items {
             match item {
-                IniItem::Entry { key, value } => write_entry(&mut out, key, value, rules)?,
+                IniItem::Entry { key, value } => {
+                    if !rules.allow_duplicates {
+                        let folded = dialect.fold_key(key).into_owned();
+                        if !seen_keys.insert(folded) {
+                            return Err(EmitFault {
+                                kind: EmitErrorKind::DuplicateKey,
+                                message: format!(
+                                    "duplicate key {key:?} in section {:?}",
+                                    section.name
+                                ),
+                            });
+                        }
+                    }
+                    write_entry(&mut out, key, value, rules)?;
+                }
                 IniItem::Comment(text) => write_comment(&mut out, text, rules)?,
             }
         }
@@ -529,5 +594,125 @@ mod tests {
             .kind,
             EmitErrorKind::InvalidValue
         );
+    }
+
+    #[test]
+    fn round_trips_desktop_values_and_rejects_invalid() {
+        let doc = IniDoc {
+            preamble: vec![IniItem::Comment(" desktop entry".into())],
+            sections: vec![
+                IniSection {
+                    name: "Desktop Entry".into(),
+                    subsection: None,
+                    items: vec![
+                        IniItem::Entry {
+                            key: "Name".into(),
+                            value: IniValue::Str("My App".into()),
+                        },
+                        IniItem::Entry {
+                            key: "Name[de_DE]".into(),
+                            value: IniValue::Str("Meine App".into()),
+                        },
+                        IniItem::Entry {
+                            key: "Padded".into(),
+                            value: IniValue::Str("  hi  ".into()),
+                        },
+                        IniItem::Entry {
+                            key: "AllSpaces".into(),
+                            value: IniValue::Str("   ".into()),
+                        },
+                        IniItem::Entry {
+                            key: "Escaped".into(),
+                            value: IniValue::Str("a\nb\tc\rd\\e;f # g \"h\"".into()),
+                        },
+                        IniItem::Entry {
+                            key: "Empty".into(),
+                            value: IniValue::Str("".into()),
+                        },
+                    ],
+                },
+                IniSection {
+                    name: "Default Applications".into(),
+                    subsection: None,
+                    items: vec![IniItem::Entry {
+                        key: "text/plain".into(),
+                        value: IniValue::Str("editor.desktop;".into()),
+                    }],
+                },
+            ],
+        };
+
+        let emitted = emit_ini(&doc, Dialect::Desktop).unwrap();
+        assert_eq!(
+            emitted,
+            "# desktop entry\n\n[Desktop Entry]\nName=My App\nName[de_DE]=Meine App\nPadded=\\s\\shi\\s\\s\nAllSpaces=\\s\\s\\s\nEscaped=a\\nb\\tc\\rd\\\\e;f # g \"h\"\nEmpty=\n\n[Default Applications]\ntext/plain=editor.desktop;\n"
+        );
+        let reparsed = parse_ini(&emitted, Dialect::Desktop).unwrap();
+        assert_eq!(reparsed, doc);
+
+        // Reject duplicate group
+        let dup_sec = IniDoc {
+            preamble: vec![],
+            sections: vec![
+                IniSection {
+                    name: "Desktop Entry".into(),
+                    subsection: None,
+                    items: vec![],
+                },
+                IniSection {
+                    name: "Desktop Entry".into(),
+                    subsection: None,
+                    items: vec![],
+                },
+            ],
+        };
+        assert_eq!(
+            emit_ini(&dup_sec, Dialect::Desktop).unwrap_err().kind,
+            EmitErrorKind::DuplicateSection
+        );
+
+        // Reject duplicate key
+        let dup_key = IniDoc {
+            preamble: vec![],
+            sections: vec![IniSection {
+                name: "Desktop Entry".into(),
+                subsection: None,
+                items: vec![
+                    IniItem::Entry {
+                        key: "Name".into(),
+                        value: IniValue::Str("a".into()),
+                    },
+                    IniItem::Entry {
+                        key: "Name".into(),
+                        value: IniValue::Str("b".into()),
+                    },
+                ],
+            }],
+        };
+        assert_eq!(
+            emit_ini(&dup_key, Dialect::Desktop).unwrap_err().kind,
+            EmitErrorKind::DuplicateKey
+        );
+
+        // Reject root-level preamble entry for every dialect where allow_root_keys == false
+        let with_preamble_entry = IniDoc {
+            preamble: vec![IniItem::Entry {
+                key: "Root".into(),
+                value: IniValue::Str("val".into()),
+            }],
+            sections: vec![],
+        };
+        for d in [
+            Dialect::Git,
+            Dialect::ConfigParser,
+            Dialect::Systemd,
+            Dialect::Desktop,
+        ] {
+            assert_eq!(
+                emit_ini(&with_preamble_entry, d).unwrap_err().kind,
+                EmitErrorKind::InvalidKey,
+                "expected InvalidKey for preamble entry in {d:?}"
+            );
+        }
     }
 }

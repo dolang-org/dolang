@@ -11,6 +11,8 @@ pub(crate) enum Dialect {
     ConfigParser,
     /// systemd unit and configuration files (`systemd.syntax(7)`).
     Systemd,
+    /// freedesktop.org Desktop Entry files (`.desktop`, `.directory`, `mimeapps.list`).
+    Desktop,
 }
 
 /// Line-continuation behavior for a dialect.
@@ -38,6 +40,9 @@ pub(crate) enum Quoting {
     /// Git double-quoted segments with C-style escapes (`\\`, `\"`, `\n`, `\t`,
     /// `\b`) and inline comments outside quotes.
     Git,
+    /// freedesktop.org Desktop Entry string escapes (`\s`, `\n`, `\t`, `\r`,
+    /// `\\`) with no quote stripping or inline comments.
+    Desktop,
 }
 
 /// Static lexer, parser, and emitter rules for a dialect.
@@ -53,6 +58,8 @@ pub(crate) struct DialectRules {
     pub(crate) bool_values: bool,
     pub(crate) subsections: bool,
     pub(crate) git_identifiers: bool,
+    pub(crate) desktop_identifiers: bool,
+    pub(crate) allow_duplicates: bool,
     pub(crate) continuation: Continuation,
     pub(crate) quoting: Quoting,
     pub(crate) emit_comment_char: char,
@@ -70,6 +77,8 @@ const WINDOWS_RULES: DialectRules = DialectRules {
     bool_values: false,
     subsections: false,
     git_identifiers: false,
+    desktop_identifiers: false,
+    allow_duplicates: true,
     continuation: Continuation::None,
     quoting: Quoting::Win32Outer,
     emit_comment_char: ';',
@@ -87,6 +96,8 @@ const GIT_RULES: DialectRules = DialectRules {
     bool_values: true,
     subsections: true,
     git_identifiers: true,
+    desktop_identifiers: false,
+    allow_duplicates: true,
     continuation: Continuation::Backslash,
     quoting: Quoting::Git,
     emit_comment_char: '#',
@@ -104,6 +115,8 @@ const CONFIGPARSER_RULES: DialectRules = DialectRules {
     bool_values: false,
     subsections: false,
     git_identifiers: false,
+    desktop_identifiers: false,
+    allow_duplicates: true,
     continuation: Continuation::Indented,
     quoting: Quoting::None,
     emit_comment_char: '#',
@@ -121,8 +134,29 @@ const SYSTEMD_RULES: DialectRules = DialectRules {
     bool_values: false,
     subsections: false,
     git_identifiers: false,
+    desktop_identifiers: false,
+    allow_duplicates: true,
     continuation: Continuation::BackslashSkipComments,
     quoting: Quoting::None,
+    emit_comment_char: '#',
+    emit_spaced_delimiter: false,
+};
+
+const DESKTOP_RULES: DialectRules = DialectRules {
+    comment_semicolon: false,
+    comment_hash: true,
+    inline_comments: false,
+    colon_delimiter: false,
+    case_insensitive_sections: false,
+    case_insensitive_keys: false,
+    allow_root_keys: false,
+    bool_values: false,
+    subsections: false,
+    git_identifiers: false,
+    desktop_identifiers: true,
+    allow_duplicates: false,
+    continuation: Continuation::None,
+    quoting: Quoting::Desktop,
     emit_comment_char: '#',
     emit_spaced_delimiter: false,
 };
@@ -134,6 +168,7 @@ impl Dialect {
             Self::Git => &GIT_RULES,
             Self::ConfigParser => &CONFIGPARSER_RULES,
             Self::Systemd => &SYSTEMD_RULES,
+            Self::Desktop => &DESKTOP_RULES,
         }
     }
 
@@ -143,6 +178,7 @@ impl Dialect {
             "GIT" => Some(Self::Git),
             "CONFIGPARSER" => Some(Self::ConfigParser),
             "SYSTEMD" => Some(Self::Systemd),
+            "DESKTOP" => Some(Self::Desktop),
             _ => None,
         }
     }
@@ -153,6 +189,7 @@ impl Dialect {
             Self::Git => "GIT",
             Self::ConfigParser => "CONFIGPARSER",
             Self::Systemd => "SYSTEMD",
+            Self::Desktop => "DESKTOP",
         }
     }
 
@@ -239,6 +276,22 @@ pub(crate) fn validate_section_name(name: &str, rules: &DialectRules) -> Result<
         }
         return Ok(());
     }
+    if rules.desktop_identifiers {
+        if name.starts_with(is_hspace) || name.ends_with(is_hspace) {
+            return Err(format!(
+                "Desktop Entry group name {name:?} cannot have leading or trailing whitespace"
+            ));
+        }
+        if !name
+            .chars()
+            .all(|c| matches!(c, ' '..='~') && c != '[' && c != ']')
+        {
+            return Err(format!(
+                "Desktop Entry group name {name:?} may only contain printable ASCII characters except '[' and ']'"
+            ));
+        }
+        return Ok(());
+    }
     if name.starts_with(is_hspace) || name.ends_with(is_hspace) {
         return Err(format!(
             "INI section name {name:?} cannot have leading or trailing whitespace"
@@ -286,6 +339,52 @@ pub(crate) fn validate_key(key: &str, rules: &DialectRules) -> Result<(), String
         }
         return Ok(());
     }
+    if rules.desktop_identifiers {
+        if let Some((base, rest)) = key.split_once('[') {
+            let Some(locale) = rest.strip_suffix(']') else {
+                return Err(format!(
+                    "Desktop Entry key {key:?} has malformed locale suffix"
+                ));
+            };
+            if base.is_empty() || !base.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                return Err(format!(
+                    "Desktop Entry key {key:?} base name may only contain ASCII letters, digits, and '-'"
+                ));
+            }
+            if locale.is_empty()
+                || !locale
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '@' | '-'))
+            {
+                return Err(format!(
+                    "Desktop Entry key {key:?} has invalid locale suffix {locale:?}"
+                ));
+            }
+            return Ok(());
+        }
+        if key.contains(']') {
+            return Err(format!("Desktop Entry key {key:?} contains unmatched ']'"));
+        }
+        if let Some((media_type, subtype)) = key.split_once('/') {
+            let is_mime_part = |s: &str| {
+                !s.is_empty()
+                    && s.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '+' | '_'))
+            };
+            if !is_mime_part(media_type) || !is_mime_part(subtype) {
+                return Err(format!(
+                    "Desktop Entry MIME key {key:?} must be of the form type/subtype"
+                ));
+            }
+            return Ok(());
+        }
+        if !key.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err(format!(
+                "Desktop Entry key {key:?} may only contain ASCII letters, digits, and '-'"
+            ));
+        }
+        return Ok(());
+    }
     if key.starts_with(is_hspace) || key.ends_with(is_hspace) {
         return Err(format!(
             "INI key {key:?} cannot have leading or trailing whitespace"
@@ -312,7 +411,7 @@ pub(crate) fn validate_key(key: &str, rules: &DialectRules) -> Result<(), String
 pub(crate) fn validate_value(value: &str, rules: &DialectRules) -> Result<(), String> {
     match rules.continuation {
         Continuation::None => {
-            if value.contains(['\r', '\n']) {
+            if rules.quoting != Quoting::Desktop && value.contains(['\r', '\n']) {
                 return Err("INI value cannot contain newlines".into());
             }
         }
