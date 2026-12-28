@@ -5,9 +5,9 @@ facilities:
 
 - Request/response framing and correlation over any asynchronous byte stream:
   separate stdio pipes, TCP, or a local socket.
-- Direct transfer of native OS handles ([`OsHandle`](#direct-native-handles))
-  when the transport supports it. Remote protocols use
-  [opaque objects](#opaque-objects) instead.
+- Direct transfer of native OS handles and sockets
+  ([`OsHandle` / `OsSocket`](#direct-native-handles)) when the transport
+  supports it. Remote protocols use [opaque objects](#opaque-objects) instead.
 
 The API, the limits and their defaults are documented in rustdoc; `Limits` in
 `src/lib.rs` explains what each limit bounds.
@@ -246,20 +246,21 @@ ancillary-data limit). The reassembler accumulates them per message across
 interleaved fragments. If the postcard bytes run out first, the scheduler sends
 empty postcard fragments until all descriptors are out, and only then
 completes the message or starts its trailer. Every accumulated descriptor must
-be consumed by an `OsHandle` field; leftovers are a protocol error and are
-closed with the message.
+be consumed by an `OsHandle` or `OsSocket` field; leftovers are a protocol
+error and are closed with the message.
 
 `WANT_ACK` marks the last non-trailer fragment of a message. The receiver
 queues an `Ack` as soon as reassembly accepts that boundary, before it reads
-any trailer (and on Windows, after decoding the message's handles). One
-acknowledgement per message at most; `Ack` cannot request one; an unsolicited
-or duplicate `Ack` is a protocol error. On macOS, messages carrying
-descriptors request one because XNU can collect reachable sockets while
-processing `SCM_RIGHTS`: the scheduler escrows every transmitted `OwnedFd`
-until the `Ack` arrives. On Windows, the client requests one on any message
-carrying handles (forward request or reverse response) so the server's
-post-decode `Ack` releases the client's handle escrow even when no further RPC
-reply follows.
+any trailer (and on Windows, after decoding the message's handles and
+sockets). One acknowledgement per message at most; `Ack` cannot request one;
+an unsolicited or duplicate `Ack` is a protocol error. On macOS, messages
+carrying descriptors request one because XNU can collect reachable sockets
+while processing `SCM_RIGHTS`: the scheduler escrows every transmitted
+`OwnedFd` until the `Ack` arrives. On Windows, the client requests one on any
+message carrying `OsHandle` attachments (forward request or reverse response),
+and either endpoint requests one on any message carrying `OsSocket`
+attachments, so the receiver's post-decode `Ack` releases the sender's escrow
+even when no further RPC reply follows.
 
 ## Trailer Flow Control
 
@@ -559,27 +560,31 @@ index taken and closes anything unconsumed in it.
 ## Direct Native Handles
 
 `OsHandle<T>` defaults to the platform's owned handle type (`OwnedFd`,
-`OwnedHandle`). The name is descriptive rather than capability-flavoured: it is
-a local resource, not an authorization scheme. It serializes only on a
-direct-handle transport; on a byte stream it is API misuse and panics.
+`OwnedHandle`), and `OsSocket<T>` defaults to the platform's owned socket type
+(`OwnedFd`, `OwnedSocket`). The names are descriptive rather than
+capability-flavoured: they represent local resources, not an authorization
+scheme. Both serialize only on a direct-handle transport; on a byte stream
+they fail the call with `Error::UnsupportedCapability`.
 
-**Unix**: a Unix-domain socket carries descriptors with `SCM_RIGHTS`. How the
-kernel associates ancillary data with stream bytes varies by OS, so once a
-frame is complete all of its descriptors are assumed present. Received
-descriptors are close-on-exec atomically where the OS allows. macOS cannot, so
+**Unix**: a Unix-domain socket carries both `OsHandle` and `OsSocket`
+descriptors with `SCM_RIGHTS`, sharing the same descriptor queue and
+`max_handles_per_message` / `max_handles_per_fragment` limits. How the kernel
+associates ancillary data with stream bytes varies by OS, so once a frame is
+complete all of its descriptors are assumed present. Received descriptors are
+close-on-exec atomically where the OS allows. macOS cannot, so
 `transport/macos.rs` serializes receipt against every fork and spawn in the
 process (issue #384).
 
-**Windows**: transfer is role-directed and synchronous with serde. The server
-duplicates a client handle into itself while decoding, and duplicates its own
-handles into the client while encoding, writing the client-local value. The
-server holds the process rights for both directions, which supports
-privilege-separated deployments where the client cannot open the server with
-`PROCESS_DUP_HANDLE`. The named-pipe role is independent of the RPC role and
-only identifies the peer process. The `unsafe` named-pipe client constructors
-take a trusted peer process handle, verify its pid against the pipe's, and
-keep it for the session, with synchronization access so a future reclamation
-scheme can fence on peer exit.
+**Windows (`OsHandle`)**: transfer is role-directed and synchronous with
+serde. The server duplicates a client handle into itself while decoding, and
+duplicates its own handles into the client while encoding, writing the
+client-local value. The server holds the process rights for both directions,
+which supports privilege-separated deployments where the client cannot open
+the server with `PROCESS_DUP_HANDLE`. The named-pipe role is independent of
+the RPC role and only identifies the peer process. The `unsafe` named-pipe
+client constructors take a trusted peer process handle, verify its pid against
+the pipe's, and keep it for the session, with synchronization access so a
+future reclamation scheme can fence on peer exit.
 
 The Windows client escrows the handles stolen from each outgoing message
 (forward request or reverse response) and marks the message `WANT_ACK`, so the
@@ -592,9 +597,31 @@ delivered handle whose slot may have been reused. An acknowledgement over the
 same fallible connection would not help: a lost ack either leaks or closes a
 reused slot.
 
-Closing that gap needs a channel outside the connection: a shared-memory ring
-of handle slots, fenced on peer process exit (#2302). Winsock sockets cannot
-travel as an `OsHandle` at all and need their own `OsSocket` type (#2303).
+Closing that gap for `OsHandle` needs a channel outside the connection: a
+shared-memory ring of handle slots, fenced on peer process exit (#2302).
+
+**Windows (`OsSocket`)**: Winsock sockets cannot travel through
+`DuplicateHandle` without losing provider state. Instead, the sender calls
+`WSADuplicateSocketW` with the peer's process id and serializes the resulting
+`WSAPROTOCOL_INFOW` bytes inline in the postcard payload (counted against
+`max_handles_per_message`), and the receiver reconstructs the socket with
+`WSASocketW(FROM_PROTOCOL_INFO, ..., WSA_FLAG_OVERLAPPED |
+WSA_FLAG_NO_HANDLE_INHERIT)`. Both ends retain the peer's pid from the named
+pipe and initialize Winsock 2.2 lazily on first use.
+
+Because `WSADuplicateSocketW` must be called by the socket's owner and
+internally opens the peer process with `PROCESS_DUP_HANDLE`, server-to-client
+transfer works in privilege-separated deployments, while client-to-server
+transfer is best-effort and fails with an access error if the client cannot
+open the server with `PROCESS_DUP_HANDLE`. Both endpoints escrow the source
+`OwnedSocket` until `WANT_ACK` so the source descriptor stays open until the
+receiver calls `WSASocketW`. There is no `WSACancelDuplicateSocket` and the
+remote handle embedded in `WSAPROTOCOL_INFOW` is opaque, so a mid-message
+serialization failure or lost message leaks the duplicated handle in the
+target process until target exit and cannot be reclaimed via
+`DUPLICATE_CLOSE_SOURCE` in #2302. Callers should transfer sockets before
+registering them with an IOCP (such as Tokio's reactor), or with no overlapped
+I/O in flight.
 
 ## Opaque Objects
 
@@ -647,11 +674,11 @@ index origin. Closed enums dispatch to the byte-stream, Unix-socket and
 Windows-named-pipe backends without making the buffer methods object-safe.
 Every frame kind goes through the same path.
 
-| Transport                              | RPC and opaques | `OsHandle`            |
-| -------------------------------------- | --------------- | --------------------- |
-| Separate stdio pipes, TCP, any stream  | yes             | no                    |
-| Unix-domain socket                     | yes             | yes, via `SCM_RIGHTS` |
-| Windows named pipe with peer process   | yes             | yes, via duplication  |
+| Transport                             | RPC and opaques | `OsHandle` / `OsSocket`                            |
+| ------------------------------------- | --------------- | -------------------------------------------------- |
+| Separate stdio pipes, TCP, any stream | yes             | no                                                 |
+| Unix-domain socket                    | yes             | yes, via `SCM_RIGHTS`                              |
+| Windows named pipe with peer process  | yes             | yes, via `DuplicateHandle` / `WSADuplicateSocketW` |
 
 ## Out Of Scope
 

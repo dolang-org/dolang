@@ -1375,6 +1375,123 @@ mod unix_handles {
             Err(Error::Serialize(_))
         ));
     }
+
+    #[tokio::test]
+    async fn transfers_sockets_and_mixes_with_handles() {
+        use std::io::Write;
+        use std::net::{TcpListener, TcpStream};
+
+        use crate::handle::OsSocket;
+
+        #[derive(Serialize, Deserialize)]
+        struct MixedRequest {
+            handle: OsHandle,
+            socket: OsSocket<TcpStream>,
+        }
+
+        #[derive(Serialize, Deserialize)]
+        struct MixedResponse {
+            handle: OsHandle,
+            socket: OsSocket<TcpStream>,
+        }
+
+        struct MixedProtocol;
+        impl Protocol for MixedProtocol {
+            type Request = MixedRequest;
+            type Response = MixedResponse;
+            type CallbackRequest = crate::Never;
+            type CallbackResponse = crate::Never;
+        }
+
+        let (client_stream, server_stream) = std::os::unix::net::UnixStream::pair().unwrap();
+        let _server = tokio::spawn(async move {
+            builder()
+                .max_handles_per_message(2)
+                .server_unix(server_stream)
+                .await
+                .unwrap()
+                .bind::<MixedProtocol>()
+                .serve(async |context, request| {
+                    context.respond(MixedResponse {
+                        handle: request.handle,
+                        socket: request.socket,
+                    });
+                })
+                .await
+        });
+        let client = unbound_client_unix::<MixedProtocol>(client_stream).await;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut peer = TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        let (read_fd, write_fd) = pipe().unwrap();
+
+        let response = client
+            .call(MixedRequest {
+                handle: OsHandle::new(read_fd),
+                socket: OsSocket::new(accepted),
+            })
+            .await
+            .unwrap()
+            .into_response();
+
+        write(&write_fd, b"hi").unwrap();
+        let mut pipe_buf = [0u8; 2];
+        std::fs::File::from(response.handle.into_inner())
+            .read_exact(&mut pipe_buf)
+            .unwrap();
+        assert_eq!(&pipe_buf, b"hi");
+
+        peer.write_all(b"sock").unwrap();
+        let mut sock_buf = [0u8; 4];
+        response
+            .socket
+            .into_inner()
+            .read_exact(&mut sock_buf)
+            .unwrap();
+        assert_eq!(&sock_buf, b"sock");
+    }
+
+    #[tokio::test]
+    async fn rejects_sockets_on_generic_byte_stream() {
+        use crate::handle::OsSocket;
+
+        #[derive(Serialize, Deserialize)]
+        struct SocketRequest {
+            socket: OsSocket,
+        }
+
+        struct SocketProtocol;
+        impl Protocol for SocketProtocol {
+            type Request = SocketRequest;
+            type Response = ();
+            type CallbackRequest = crate::Never;
+            type CallbackResponse = crate::Never;
+        }
+
+        let (client_io, server_io) = crate::tests::duplex(1024);
+        let (client, server) =
+            tokio::try_join!(builder().client(client_io), builder().server(server_io),).unwrap();
+        let _server = tokio::spawn(async move {
+            server
+                .bind::<SocketProtocol>()
+                .serve(async |context, _request| {
+                    context.respond(());
+                })
+                .await
+        });
+        let client = client.bind::<SocketProtocol>();
+        let (left, _right) = std::os::unix::net::UnixStream::pair().unwrap();
+        assert!(matches!(
+            client
+                .call(SocketRequest {
+                    socket: OsSocket::new(left.into()),
+                })
+                .await,
+            Err(Error::UnsupportedCapability)
+        ));
+    }
 }
 
 #[cfg(windows)]
@@ -1485,6 +1602,140 @@ mod windows_handles {
         let mut received = std::fs::File::from(response.handle.into_inner());
         let mut byte = [0];
         received.read_exact(&mut byte).unwrap();
+    }
+
+    #[tokio::test]
+    async fn transfers_sockets_in_requests_and_responses() {
+        use std::io::Write;
+        use std::net::{TcpListener, TcpStream};
+        use std::os::windows::io::AsSocket;
+
+        use crate::handle::OsSocket;
+        use tokio::io::AsyncReadExt;
+
+        #[derive(Serialize, Deserialize)]
+        struct SocketRequest {
+            socket: OsSocket<TcpStream>,
+        }
+
+        #[derive(Serialize, Deserialize)]
+        struct SocketResponse {
+            socket: OsSocket<TcpStream>,
+        }
+
+        struct SocketsProtocol;
+        impl Protocol for SocketsProtocol {
+            type Request = SocketRequest;
+            type Response = SocketResponse;
+            type CallbackRequest = crate::Never;
+            type CallbackResponse = crate::Never;
+        }
+
+        let (client_pipe, server_pipe) = pipe_pair().await;
+        let server = tokio::spawn(async move {
+            builder()
+                .server_named_pipe_client(server_pipe)
+                .await
+                .unwrap()
+                .bind::<SocketsProtocol>()
+                .serve(async |context, request| {
+                    context.respond(SocketResponse {
+                        socket: request.socket,
+                    });
+                })
+                .await
+        });
+        // SAFETY: this test owns and controls the connected server endpoint.
+        let client =
+            unsafe { builder().client_named_pipe_server(client_pipe, current_process_handle()) }
+                .await
+                .unwrap()
+                .bind::<SocketsProtocol>();
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let mut peer = TcpStream::connect(addr).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        let _ = accepted.as_socket();
+
+        let response = client
+            .call(SocketRequest {
+                socket: OsSocket::new(accepted),
+            })
+            .await;
+        let response = match response {
+            Ok(response) => response.into_response(),
+            Err(error) => panic!(
+                "client failed with {error}; server returned {:?}",
+                server.await
+            ),
+        };
+
+        // Verify the reconstructed socket has WSA_FLAG_OVERLAPPED by adopting
+        // it into Tokio's reactor and reading data written by the peer.
+        let std_sock = response.socket.into_inner();
+        std_sock.set_nonblocking(true).unwrap();
+        let mut tokio_sock = tokio::net::TcpStream::from_std(std_sock).unwrap();
+        peer.write_all(b"winsock").unwrap();
+        let mut buf = [0u8; 7];
+        tokio_sock.read_exact(&mut buf).await.unwrap();
+        assert_eq!(&buf, b"winsock");
+    }
+
+    #[tokio::test]
+    async fn mixes_handles_and_sockets_against_max_handles_limit() {
+        use std::net::TcpListener;
+
+        use crate::handle::OsSocket;
+
+        #[derive(Serialize, Deserialize)]
+        struct MixedRequest {
+            handle: OsHandle,
+            socket: OsSocket,
+        }
+
+        struct MixedProtocol;
+        impl Protocol for MixedProtocol {
+            type Request = MixedRequest;
+            type Response = ();
+            type CallbackRequest = crate::Never;
+            type CallbackResponse = crate::Never;
+        }
+
+        let (client_pipe, server_pipe) = pipe_pair().await;
+        let _server = tokio::spawn(async move {
+            builder()
+                .max_handles_per_message(1)
+                .server_named_pipe_client(server_pipe)
+                .await
+                .unwrap()
+                .bind::<MixedProtocol>()
+                .serve(async |context, _request| {
+                    context.respond(());
+                })
+                .await
+        });
+        // SAFETY: this test owns and controls the connected server endpoint.
+        let client = unsafe {
+            builder()
+                .max_handles_per_message(1)
+                .client_named_pipe_server(client_pipe, current_process_handle())
+        }
+        .await
+        .unwrap()
+        .bind::<MixedProtocol>();
+
+        let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        assert!(matches!(
+            client
+                .call(MixedRequest {
+                    handle: OsHandle::new(OwnedHandle::from(file)),
+                    socket: OsSocket::new(listener.into()),
+                })
+                .await,
+            Err(Error::Serialize(_))
+        ));
     }
 }
 
