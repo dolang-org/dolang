@@ -83,4 +83,127 @@ catch _
   nil
 assert_eq (one.with do 7) 7
 
+# `without` releases the reservation for the block and reacquires it on exit.
+let other_ran = false
+let w_enter_send w_enter_recv = channel()
+let w_go_send w_go_recv = channel()
+let w_done_send w_done_recv = channel()
+let w_other = spawn do
+  w_enter_recv.next()
+  one.with do
+    other_ran = true
+    w_go_send.put ok
+    w_done_recv.next()
+let w_res = one.with do
+  let r = one.without do
+    w_enter_send.put ok
+    w_go_recv.next()
+    w_done_send.put ok
+    :FROM_WITHOUT:
+  assert $other_ran
+  r
+w_other.join()
+assert_eq $w_res :FROM_WITHOUT:
+
+# Nested `with` inside `without` acquires a fresh reservation.
+let nested_res = one.with do
+  one.without do
+    one.with do 99
+assert_eq $nested_res 99
+
+# Scoped children inside `without` do not inherit the released reservation.
+let scoped_waited = false
+let s_enter_send s_enter_recv = channel()
+let s_held_send s_held_recv = channel()
+let s_release_send s_release_recv = channel()
+let s_holder = spawn do
+  s_enter_recv.next()
+  one.with do
+    s_held_send.put ok
+    s_release_recv.next()
+    scoped_waited = true
+one.with do
+  one.without do
+    s_enter_send.put ok
+    s_held_recv.next()
+    fork
+      - do
+          s_release_send.put ok
+      - do
+          one.with do
+            assert $scoped_waited
+s_holder.join()
+
+# `without` reacquires on a normal error caught inside `with`.
+let err_blocked = false
+let e_enter_send e_enter_recv = channel()
+let e_other = spawn do
+  e_enter_recv.next()
+  one.with do
+    assert $err_blocked
+one.with do
+  try
+    one.without do
+      throw "oops"
+  catch _
+    e_enter_send.put ok
+    # Still holding `one` here because `without` reacquired it.
+    err_blocked = true
+e_other.join()
+
+# `without` is a no-op when not held or when only inherited.
+assert_eq (one.without do 11) 11
+let inh_res = one.with do
+  fork
+    - do one.without do 22
+assert_eq $inh_res (Tuple([22]))
+
+# Canceling while inside `without` unwinds cleanly without reacquiring.
+let c_hold_send c_hold_recv = channel()
+let c_in_without_send c_in_without_recv = channel()
+let _c_block_send c_block_recv = channel()
+let c_release_send c_release_recv = channel()
+let c_task = spawn do
+  one.with do
+    one.without do
+      c_in_without_send.put ok
+      c_block_recv.next()
+c_in_without_recv.next()
+let c_holder = spawn do
+  one.with do
+    c_hold_send.put ok
+    c_release_recv.next()
+c_hold_recv.next()
+# Cancel while another strand holds the sole permit; c_task must exit without
+# blocking on reacquisition.
+c_task.cancel()
+assert_throws $std.CanceledError do c_task.join()
+c_release_send.put ok
+c_holder.join()
+assert_eq (one.with do 123) 123
+
+# Canceling while waiting to reacquire unwinds cleanly and leaves permit count intact.
+let a_in_send a_in_recv = channel()
+let a_held_send a_held_recv = channel()
+let a_resume_send a_resume_recv = channel()
+let a_release_send a_release_recv = channel()
+let a_task = spawn do
+  one.with do
+    one.without do
+      a_in_send.put ok
+      a_resume_recv.next()
+a_in_recv.next()
+let a_holder = spawn do
+  one.with do
+    a_held_send.put ok
+    a_release_recv.next()
+a_held_recv.next()
+# Let a_task exit `without` and block waiting to reacquire `one`.
+a_resume_send.put ok
+a_task.cancel()
+assert_throws $std.CanceledError do a_task.join()
+a_release_send.put ok
+a_holder.join()
+assert_eq (one.with do 456) 456
+
 assert_throws $ValueError do Resource 0

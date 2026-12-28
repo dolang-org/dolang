@@ -23,9 +23,33 @@ import json proc shell term
     list: list_tests
 
 #[test]
-def registration_requires_active_collection()
+def registration_requires_active_collection <ScriptIn >ScriptOut
   assert_throws $std.StateError do register_tags "orphan"
   assert_throws $std.StateError do test do nil
+  # Calling `teardown` during module load (outside a test run) throws StateError.
+  with_temp_dir do |dir|
+    let path = (dir / "bad_teardown.dol")
+    path.write r|
+      import test: {teardown, test}
+      teardown do nil
+      #[test]
+      def unused()
+        nil
+    let output = BinBuf()
+    let rc = term.capture $output do
+      run_tests jobs: 1 module_jobs: 1 capture: true $path
+    assert_eq $rc 1
+    assert $output.freeze_str().contains("teardown registration outside a test run")
+  # `without_job` and `shared` also work cleanly outside a test run.
+  with_temp_dir do |dir|
+    let script = (dir / "standalone.dol")
+    script.write r|
+      import test: {assert_eq, assert_throws, shared, teardown, without_job}
+      assert_eq (without_job do 42) 42
+      let f = shared (do |x @ Int| (x + 1)) teardown: (do |_v @ Int| nil)
+      assert_eq (f 10) 11
+      assert_throws $std.StateError do teardown do nil
+    run $shell.exe --no-cache $script
 
 #[test]
 def ignored_tests_are_omitted_from_report <ScriptIn >ScriptOut
@@ -977,3 +1001,231 @@ def cli_jsonl_writes_to_output_file <ScriptIn >ScriptOut
     assert_eq $last["event"] "run-end"
     assert_eq $last["passed"] 1
     assert_eq $last["status"] 0
+
+#[test]
+def teardown_runs_lifo_after_tests_and_on_test_failure <ScriptIn >ScriptOut
+  with_temp_dir do |dir|
+    let log = (dir / "log.txt")
+    let path = (dir / "teardown_lifo.dol")
+    path.write r|
+      import fs: {Path}
+      import shell: {env}
+      import test: {fail, teardown, test}
+
+      let log = Path $env["DOLANG_TEST_LOG"]
+
+      def record line
+        log.append "$line\n"
+
+      #[test]
+      def first()
+        record test-first
+        teardown do record cleanup-1
+        teardown do record cleanup-2
+
+      #[test]
+      def second()
+        record test-second
+        teardown do record cleanup-3
+        fail "intentional"
+
+    let rc = env DOLANG_TEST_LOG: $log do
+      term.capture $BinBuf() do
+        run_tests jobs: 1 module_jobs: 1 capture: true $path
+    assert_eq $rc 1
+    let lines = [...log.read_str().trim_end("\n").split("\n")]
+    assert_eq $lines ["test-first", "test-second", "cleanup-3", "cleanup-2", "cleanup-1"]
+
+#[test]
+def teardown_failure_reports_and_runs_remaining <ScriptIn >ScriptOut
+  with_temp_dir do |dir|
+    let log = (dir / "log.txt")
+    let path = (dir / "teardown_fail.dol")
+    path.write r|
+      import fs: {Path}
+      import shell: {env}
+      import test: {teardown, test}
+
+      let log = Path $env["DOLANG_TEST_LOG"]
+
+      #[test]
+      def passes()
+        teardown do log.append "first-ran\n"
+        teardown do
+          echo teardown-output
+          throw std.ValueError "teardown boom"
+
+    let output = BinBuf()
+    let rc = env DOLANG_TEST_LOG: $log do
+      term.capture $output do
+        run_tests jobs: 1 module_jobs: 1 capture: true $path
+    let report = output.freeze_str()
+    assert_eq $rc 1
+    assert_eq $log.read_str() "first-ran\n"
+    assert $report.contains("teardown boom")
+    assert $report.contains("teardown-output")
+    assert $report.contains("passed: 1/1")
+
+#[test]
+def shared_lazy_skipped_during_list_and_when_filtered_out <ScriptIn >ScriptOut
+  with_temp_dir do |dir|
+    let log = (dir / "log.txt")
+    let path = (dir / "lazy_skip.dol")
+    path.write r|
+      import fs: {Path}
+      import shell: {env}
+      import test: {shared, test}
+
+      let log = Path $env["DOLANG_TEST_LOG"]
+
+      #[shared teardown: (do |_| log.append "teardown\n")]
+      def resource()
+        log.append "setup\n"
+        :READY:
+
+      #[test]
+      def needs_resource()
+        resource()
+
+      #[test]
+      def independent()
+        nil
+
+    let rc = env DOLANG_TEST_LOG: $log do
+      term.capture $BinBuf() do
+        list_tests $path
+    assert_eq $rc 0
+    assert_not $log.exists()
+
+    let rc = env DOLANG_TEST_LOG: $log do
+      term.capture $BinBuf() do
+        run_tests jobs: 1 module_jobs: 1 capture: true $path
+          filter: (do |info| info.name == "independent")
+    assert_eq $rc 0
+    assert_not $log.exists()
+
+#[test]
+def shared_memoizes_and_yields_job_slot_for_waiters <ScriptIn >ScriptOut
+  with_temp_dir do |dir|
+    let log = (dir / "log.txt")
+    let path = (dir / "shared_jobs.dol")
+    path.write r|
+      import fs: {Path}
+      import shell: {env}
+      import strand: {channel}
+      import test: {assert_eq, shared, test}
+
+      let log = Path $env["DOLANG_TEST_LOG"]
+      let setup_started_send setup_started_recv = channel 4
+      let release_setup_send release_setup_recv = channel 4
+      let setup_count = 0
+
+      #[shared teardown: (do |val| log.append "teardown:$val\n")]
+      def expensive()
+        setup_count = (setup_count + 1)
+        log.append "setup:$setup_count\n"
+        setup_started_send.put ok
+        release_setup_recv.next()
+        "shared-value"
+
+      #[test]
+      def starter()
+        assert_eq $expensive() "shared-value"
+
+      #[test]
+      def waiter()
+        # Wait until starter has entered `expensive`, then call it while it is
+        # :RUNNING:. With jobs: 2, waiter must release its job slot so
+        # `independent` can run and unblock `expensive`.
+        setup_started_recv.next()
+        assert_eq $expensive() "shared-value"
+
+      #[test]
+      def independent()
+        log.append "independent\n"
+        release_setup_send.put ok
+
+    let output = BinBuf()
+    let rc = env DOLANG_TEST_LOG: $log do
+      term.capture $output do
+        run_tests jobs: 2 module_jobs: 1 timeout: 10 capture: true $path
+    let report = output.freeze_str()
+    assert_eq $rc 0 $report
+    let lines = [...log.read_str().trim_end("\n").split("\n")]
+    assert_eq $lines ["setup:1", "independent", "teardown:shared-value"]
+
+#[test]
+def shared_with_matrix_and_fixture <ScriptIn >ScriptOut
+  with_temp_dir do |dir|
+    let log = (dir / "log.txt")
+    let path = (dir / "shared_matrix.dol")
+    path.write r|
+      import fs: {Path}
+      import shell: {env}
+      import test: {assert_eq, fixture, matrix, shared, test}
+
+      let log = Path $env["DOLANG_TEST_LOG"]
+
+      #[shared teardown: (do |db| log.append "stop:$db\n")]
+      def database :backend
+        log.append "start:$backend\n"
+        "db-$backend"
+
+      #[fixture]
+      def with_db block :backend ...rest
+        block db: $(database :backend) ...rest
+
+      #[test]
+      #[matrix backend: ["sqlite", "postgres"]]
+      #[with_db]
+      def first :db
+        assert_eq (db.starts_with "db-") true
+
+      #[test]
+      #[matrix backend: ["sqlite", "postgres"]]
+      #[with_db]
+      def second :db
+        assert_eq (db.starts_with "db-") true
+
+    let output = BinBuf()
+    let rc = env DOLANG_TEST_LOG: $log do
+      term.capture $output do
+        run_tests jobs: 4 module_jobs: 1 capture: true $path
+    let report = output.freeze_str()
+    assert_eq $rc 0 $report
+    let lines = [...log.read_str().trim_end("\n").split("\n")]
+    assert_eq ([...lines.filter(do |l| l == "start:sqlite")].len) 1
+    assert_eq ([...lines.filter(do |l| l == "start:postgres")].len) 1
+    assert_eq ([...lines.filter(do |l| l == "stop:db-sqlite")].len) 1
+    assert_eq ([...lines.filter(do |l| l == "stop:db-postgres")].len) 1
+
+#[test]
+def shared_propagates_error_without_teardown <ScriptIn >ScriptOut
+  with_temp_dir do |dir|
+    let log = (dir / "log.txt")
+    let path = (dir / "shared_err.dol")
+    path.write r|
+      import fs: {Path}
+      import shell: {env}
+      import test: {assert_throws, shared, test}
+
+      let log = Path $env["DOLANG_TEST_LOG"]
+      let calls = 0
+
+      let broken = shared teardown: (do |_| log.append "teardown\n") do
+        calls = (calls + 1)
+        throw std.ValueError "setup failed"
+
+      #[test]
+      def first()
+        assert_throws $std.ValueError do broken()
+
+      #[test]
+      def second()
+        assert_throws $std.ValueError do broken()
+
+    let rc = env DOLANG_TEST_LOG: $log do
+      term.capture $BinBuf() do
+        run_tests jobs: 2 module_jobs: 1 capture: true $path
+    assert_eq $rc 0
+    assert_not $log.exists()

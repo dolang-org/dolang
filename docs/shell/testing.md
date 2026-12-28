@@ -151,6 +151,40 @@ def round_trips()
   check_round_trip()
 ```
 
+## Shared Setup and Teardown
+
+[`shared`](test.shared) memoizes a setup function across the tests in a module,
+keyed by its arguments. The first test that calls it runs the setup once; other
+tests calling it with the same arguments wait for that setup to finish without
+holding their `--jobs` slot idle, then receive the same value. Passing
+`teardown:` registers a cleanup to run once all tests in the module finish:
+
+```
+import test: {assert_eq, fixture, matrix, shared, test}
+
+#[shared teardown: (do |db| db.stop())]
+def database :backend
+  start_db $backend
+
+#[fixture]
+def with_db block :backend ...rest
+  block db: $(database :backend) ...rest
+
+#[test]
+#[matrix backend: ["sqlite", "postgres"]]
+#[with_db]
+def queries :db
+  assert_eq $db.ping() ok
+```
+
+Because setup runs lazily on first use, filtering out tests (or running
+`--list`) avoids starting resources that no selected test needs.
+
+For custom lazy setups or ad-hoc cleanup, [`teardown`](test.teardown) registers
+a function to run in reverse (LIFO) order after all tests in the module finish,
+and [`without_job`](test.without_job) temporarily releases the current test's
+`--jobs` slot around a wait.
+
 ## Running Tests
 
 `dolang -m test`, or its alias `dolang-test`, runs the tests in the given files

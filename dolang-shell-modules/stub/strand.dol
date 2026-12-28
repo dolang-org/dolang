@@ -382,6 +382,20 @@ pub class Resource
   do -> R
     ...
 
+  # Runs `block` after temporarily releasing this strand's reservation,
+  # reacquiring one before returning.
+  #
+  # Has no effect if this strand does not hold a reservation (including when it
+  # only inherited one from a scoped parent). If the strand is aborted or
+  # canceled while running `block` or while reacquiring, `without` exits
+  # without reacquiring.
+  pub def without[R]
+    self
+    # Work to run without holding the reservation.
+    block @ (() -> R)
+  do -> R
+    ...
+
 # Adds strands to a [`scope`](strand.scope) and yields their tasks as they
 # complete.
 #

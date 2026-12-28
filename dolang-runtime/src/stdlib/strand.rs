@@ -227,7 +227,7 @@ fn acquire_resource(resource: Rc<ResourceInner>) -> AcquireResource {
 struct HeldResource {
     resource: Rc<ResourceInner>,
     depth: usize,
-    _permit: ResourcePermit,
+    permit: Option<ResourcePermit>,
 }
 
 #[derive(Default)]
@@ -245,7 +245,13 @@ impl<'v> Local<'v> for ResourceLocal {
         match kind {
             InheritKind::Scoped => {
                 let mut inherited = self.inherited.clone();
-                inherited.extend(self.held.borrow().iter().map(|entry| entry.resource.id));
+                inherited.extend(
+                    self.held
+                        .borrow()
+                        .iter()
+                        .filter(|entry| entry.permit.is_some())
+                        .map(|entry| entry.resource.id),
+                );
                 Self {
                     held: RefCell::default(),
                     inherited,
@@ -344,10 +350,15 @@ impl<'v> Object<'v> for Resource {
     }
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
-        builder.method("with", async move |this, strand, args, out| {
-            unpack!(strand, args => block);
-            resource_with(strand, this.annex().inner.clone(), block, out).await
-        })
+        builder
+            .method("with", async move |this, strand, args, out| {
+                unpack!(strand, args => block);
+                resource_with(strand, this.annex().inner.clone(), block, out).await
+            })
+            .method("without", async move |this, strand, args, out| {
+                unpack!(strand, args => block);
+                resource_without(strand, this.annex().inner.clone(), block, out).await
+            })
     }
 }
 
@@ -496,7 +507,7 @@ async fn resource_with<'v, 's>(
         let mut held = state.resource.get(strand).held.borrow_mut();
         if let Some(entry) = held
             .iter_mut()
-            .find(|entry| entry.resource.id == resource.id)
+            .find(|entry| entry.resource.id == resource.id && entry.permit.is_some())
         {
             entry.depth += 1;
             true
@@ -510,16 +521,20 @@ async fn resource_with<'v, 's>(
         let permit = strand
             .interrupt_guard(async move |_strand| Ok(acquire_resource(acquire).await))
             .await?;
-        state
-            .resource
-            .get(strand)
-            .held
-            .borrow_mut()
-            .push(HeldResource {
+        let mut held = state.resource.get(strand).held.borrow_mut();
+        if let Some(entry) = held
+            .iter_mut()
+            .find(|entry| entry.resource.id == resource.id)
+        {
+            entry.depth += 1;
+            entry.permit = Some(permit);
+        } else {
+            held.push(HeldResource {
                 resource: resource.clone(),
                 depth: 1,
-                _permit: permit,
+                permit: Some(permit),
             });
+        }
     }
 
     let result = strand
@@ -537,6 +552,83 @@ async fn resource_with<'v, 's>(
         held[index].depth -= 1;
     }
     result
+}
+
+async fn resource_without<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    resource: Rc<ResourceInner>,
+    block: Slot<'v, '_>,
+    out: Slot<'v, '_>,
+) -> Result<'v, 's, ()> {
+    let state = strand.state::<StrandStateTag>();
+
+    let saved_depth = {
+        let mut held = state.resource.get(strand).held.borrow_mut();
+        held.iter()
+            .position(|entry| entry.resource.id == resource.id && entry.permit.is_some())
+            .map(|index| held.remove(index).depth)
+    };
+
+    let Some(depth) = saved_depth else {
+        return strand
+            .interrupt_guard(async move |strand| call!(strand, block, out))
+            .await;
+    };
+
+    let result = strand
+        .interrupt_guard(async move |strand| call!(strand, block, out))
+        .await;
+
+    let skip_reacquire = matches!(
+        &result,
+        Err(e) if matches!(e.kind(), ErrorKind::Abort | ErrorKind::Canceled)
+    );
+    if skip_reacquire {
+        state
+            .resource
+            .get(strand)
+            .held
+            .borrow_mut()
+            .push(HeldResource {
+                resource,
+                depth,
+                permit: None,
+            });
+        return result;
+    }
+
+    let acquire = resource.clone();
+    match strand
+        .interrupt_guard(async move |_strand| Ok(acquire_resource(acquire).await))
+        .await
+    {
+        Ok(permit) => {
+            state
+                .resource
+                .get(strand)
+                .held
+                .borrow_mut()
+                .push(HeldResource {
+                    resource,
+                    depth,
+                    permit: Some(permit),
+                });
+            result
+        }
+        Err(err) => {
+            state
+                .resource
+                .get(strand)
+                .held
+                .borrow_mut()
+                .push(HeldResource {
+                    resource,
+                    depth,
+                    permit: None,
+                });
+            Err(err)
+        }
+    }
 }
 
 /// Runs `count` workers that each take values from `input`, call `block` on
