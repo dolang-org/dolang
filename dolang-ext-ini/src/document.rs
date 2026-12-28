@@ -11,6 +11,7 @@ use dolang::runtime::{
 use crate::{
     dialect::Dialect,
     global::{Tag, parse_dialect, required_str},
+    parse::IniValue,
     section::{ITEMS, check_item, create_section, optional_str},
 };
 
@@ -372,18 +373,24 @@ pub(crate) fn document_to_dict<'v, 's>(
         for i in 0..preamble.len(strand)? {
             preamble.get(strand, i, &mut item)?;
             if let Some(entry) = global.entry_type.cast(&item) {
-                let (k, v, is_bool) = with_instance!(strand, entry, |e| {
+                let (k, v) = with_instance!(strand, entry, |e| {
                     let eb = e.borrow(strand)?;
-                    Ok::<(String, String, bool), Error<'v, 's>>((
+                    Ok::<(String, IniValue), Error<'v, 's>>((
                         dialect.fold_key(&eb.key).into_owned(),
                         eb.value.clone(),
-                        eb.is_bool,
                     ))
                 })?;
-                if bool_values && is_bool {
-                    root_dict.insert(strand, k.as_str(), v == "true", false)?;
-                } else {
-                    root_dict.insert(strand, k.as_str(), v.as_str(), false)?;
+                match v {
+                    IniValue::Str(s) => root_dict.insert(strand, k.as_str(), s.as_str(), false)?,
+                    IniValue::Bool(b) => {
+                        if !bool_values {
+                            return Err(Error::value(
+                                strand,
+                                "this INI dialect does not support boolean values",
+                            ));
+                        }
+                        root_dict.insert(strand, k.as_str(), b, false)?;
+                    }
                 }
             }
         }
@@ -421,18 +428,24 @@ pub(crate) fn document_to_dict<'v, 's>(
                 for j in 0..sec_items.len(strand)? {
                     sec_items.get(strand, j, &mut item)?;
                     if let Some(entry) = global.entry_type.cast(&item) {
-                        let (k, v, is_bool) = with_instance!(strand, entry, |e| {
+                        let (k, v) = with_instance!(strand, entry, |e| {
                             let eb = e.borrow(strand)?;
-                            Ok::<(String, String, bool), Error<'v, 's>>((
+                            Ok::<(String, IniValue), Error<'v, 's>>((
                                 dialect.fold_key(&eb.key).into_owned(),
                                 eb.value.clone(),
-                                eb.is_bool,
                             ))
                         })?;
-                        if bool_values && is_bool {
-                            strand.store(&mut val_slot, v == "true");
-                        } else {
-                            strand.store(&mut val_slot, v.as_str());
+                        match v {
+                            IniValue::Str(s) => strand.store(&mut val_slot, s.as_str()),
+                            IniValue::Bool(b) => {
+                                if !bool_values {
+                                    return Err(Error::value(
+                                        strand,
+                                        "this INI dialect does not support boolean values",
+                                    ));
+                                }
+                                strand.store(&mut val_slot, b);
+                            }
                         }
                         sec_dict.insert(strand, k.as_str(), &val_slot, false)?;
                     }

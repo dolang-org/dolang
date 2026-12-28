@@ -312,14 +312,9 @@ mod tests {
             EmitErrorKind::InvalidSection
         );
         assert_eq!(
-            write_entry(
-                &mut String::new(),
-                "a=b",
-                &IniValue::Str("v".into()),
-                rules
-            )
-            .unwrap_err()
-            .kind,
+            write_entry(&mut String::new(), "a=b", &IniValue::Str("v".into()), rules)
+                .unwrap_err()
+                .kind,
             EmitErrorKind::InvalidKey
         );
         assert_eq!(
@@ -353,14 +348,9 @@ mod tests {
             EmitErrorKind::InvalidValue
         );
         assert_eq!(
-            write_entry(
-                &mut String::new(),
-                "1bad",
-                &IniValue::Str("v".into()),
-                git
-            )
-            .unwrap_err()
-            .kind,
+            write_entry(&mut String::new(), "1bad", &IniValue::Str("v".into()), git)
+                .unwrap_err()
+                .kind,
             EmitErrorKind::InvalidKey
         );
         assert_eq!(

@@ -6,7 +6,6 @@ import
     - Document
     - EmitError
     - Entry
-    - @GitDecodeValue
     - @GitEncodeValue
     - ParseError
     - Section
@@ -204,10 +203,11 @@ def parse_and_edit_document_ast()
   assert_eq $doc.preamble.len 2
   assert_eq $doc.sections.len 1
 
-  # Case-insensitive lookup preserves original spelling
+  # Case-insensitive lookup preserves original spelling and stays strictly Str
   let srv = doc["server"]
   assert_eq $srv.name "Server"
-  assert_eq $srv["host"] "localhost"
+  let host @ Str = srv["host"]
+  assert_eq $host "localhost"
   assert_eq (srv.get "missing" default: "fallback") "fallback"
   assert_eq (srv.get_all "tag") ["alpha", "beta"]
 
@@ -429,6 +429,12 @@ def parse_and_edit_git_document_ast()
   let doc = parse $src dialect: :GIT:
   assert_eq $doc.dialect :GIT:
 
+  # Boolean values are exposed directly from the AST
+  assert_eq $doc["core"]["bare"] true
+  assert_eq $doc["core"]["filemode"] false
+  assert_eq (doc["core"].get "bare") true
+  assert_eq (doc["core"].get_all "bare") [true]
+
   # Case-sensitive subsection lookup
   let upper = doc[("remote", "Origin")]
   assert_eq $upper.name "remote"
@@ -439,25 +445,45 @@ def parse_and_edit_git_document_ast()
   assert_eq $lower.subsection "origin"
   assert_eq $lower["url"] "https://example.com/lower.git"
 
+  # Construct, read, and mutate Bool entries directly
+  let flag = Entry "autocrlf" true dialect: :GIT:
+  assert_eq $flag.value true
+  assert_eq (str flag) "autocrlf=true"
+  flag.value = "true"
+  assert_eq $flag.value "true"
+  flag.value = false
+  assert_eq $flag.value false
+  doc["core"].push $flag
+  doc["core"].insert "symlinks" false
+  assert_eq $doc["core"]["autocrlf"] false
+  assert_eq $doc["core"]["symlinks"] false
+
   # Ensure and edit section with subsection
   let sub = doc.ensure_section "branch" subsection: "main"
   sub["remote"] = "origin"
   sub.push (Entry "note" "line1\nline2" dialect: :GIT:)
 
-  # Check to_dict preserves bools and tuple keys
-  let d = (doc.to_dict() !@ GitDecodeValue)
+  # Check to_dict preserves bools and tuple keys (returns GitDecodeValue directly)
+  let d = doc.to_dict()
   assert_eq $d["core"]["bare"] true
   assert_eq $d["core"]["filemode"] false
+  assert_eq $d["core"]["autocrlf"] false
   assert_eq $d[("remote", "Origin")]["url"] "https://example.com/old.git"
   assert_eq $d[("branch", "main")]["note"] "line1\nline2"
 
-  # Editing a bool entry to Str clears its bool flag
+  # Editing a bool entry to Str stores Str; assigning Bool restores Bool
   doc["core"]["bare"] = "true"
+  assert_eq $doc["core"]["bare"] "true"
+  doc["core"]["filemode"] = true
+  assert_eq $doc["core"]["filemode"] true
   let emitted = emit $doc
   assert (emitted.contains "bare = \"true\"\n")
+  assert (emitted.contains "filemode = true\n")
+  assert (emitted.contains "autocrlf = false\n")
   let reparsed = decode $emitted dialect: :GIT:
   assert_eq $reparsed["core"]["bare"] "true"
-  assert_eq $reparsed["core"]["filemode"] false
+  assert_eq $reparsed["core"]["filemode"] true
+  assert_eq $reparsed["core"]["autocrlf"] false
 
   # Section helpers with subsection
   assert_eq ((doc.get_sections "remote" subsection: "Origin").len) 1
@@ -523,7 +549,25 @@ def git_parse_and_emit_errors()
   assert_eq $w2.kind :INVALID_VALUE:
 
   assert_catch $ValueError do
-    Section "remote" subsection: "origin" dialect: :WINDOWS:
+    Section "remote" subsection: "origin" dialect: (:WINDOWS: !@ :GIT:)
+
+  assert_catch $ValueError do
+    Entry "flag" (true !@ Str) dialect: :WINDOWS:
+
+  let win_doc = Document dialect: :WINDOWS:
+    - (Section "sec")
+  assert_catch $ValueError do
+    win_doc["sec"]["flag"] = (true !@ Str)
+  assert_catch $ValueError do
+    win_doc["sec"].insert "flag" (true !@ Str)
+
+  let bad_doc = Document dialect: :WINDOWS:
+    - (Section "sec" (Entry "flag" true dialect: :GIT: !@ Entry[:WINDOWS:]))
+  assert_catch $ValueError do
+    bad_doc.to_dict()
+
+  assert_catch $TypeError do
+    Entry "k" (123 !@ Str) dialect: :GIT:
 
   let _ = assert_catch $ValueError do
     Entry "k" "bad\rval" dialect: :GIT:

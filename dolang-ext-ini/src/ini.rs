@@ -425,17 +425,12 @@ fn push_parsed_item<'v, 's>(
 ) -> Result<'v, 's, ()> {
     match item {
         IniItem::Entry { key, value } => {
-            let (value, is_bool) = match value {
-                IniValue::Str(s) => (s, false),
-                IniValue::Bool(b) => (if b { "true" } else { "false" }.to_owned(), true),
-            };
             state.entry_type.create(
                 strand,
                 Entry {
                     key,
                     value,
                     dialect,
-                    is_bool,
                 },
                 Slot::reborrow(item_slot),
             );
@@ -552,14 +547,9 @@ fn extract_item<'v, 's>(
     if let Some(entry) = state.entry_type.cast(slot) {
         with_instance!(strand, entry, |e| {
             let eb = e.borrow(strand)?;
-            let value = if eb.is_bool {
-                IniValue::Bool(eb.value == "true")
-            } else {
-                IniValue::Str(eb.value.clone())
-            };
             Ok(IniItem::Entry {
                 key: eb.key.clone(),
-                value,
+                value: eb.value.clone(),
             })
         })
     } else if let Some(comment) = state.comment_type.cast(slot) {

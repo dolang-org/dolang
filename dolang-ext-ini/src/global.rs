@@ -67,9 +67,9 @@ pub(crate) fn parse_dialect<'v, 's>(
     strand: &mut Strand<'v, 's>,
     value: &Value<'v>,
 ) -> Result<'v, 's, Dialect> {
-    let sym = value
-        .as_sym(strand.vm())
-        .ok_or_else(|| Error::type_error(strand, "expected dialect Sym (e.g. :WINDOWS: or :GIT:)"))?;
+    let sym = value.as_sym(strand.vm()).ok_or_else(|| {
+        Error::type_error(strand, "expected dialect Sym (e.g. :WINDOWS: or :GIT:)")
+    })?;
     let name = sym.as_str(strand.vm());
     Dialect::from_sym_name(name)
         .ok_or_else(|| Error::value(strand, format!("unsupported INI dialect :{name}:")))

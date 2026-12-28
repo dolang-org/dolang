@@ -7,9 +7,10 @@ use dolang::runtime::{
 };
 
 use crate::{
-    dialect::{Dialect, validate_key, validate_section_name, validate_subsection_name, validate_value},
-    entry::Entry,
+    dialect::{Dialect, validate_key, validate_section_name, validate_subsection_name},
+    entry::{Entry, parse_entry_value, store_entry_value},
     global::{Tag, parse_dialect, required_str},
+    parse::IniValue,
 };
 
 pub(crate) const ITEMS: usize = 0;
@@ -200,7 +201,7 @@ fn find_last_entry<'v, 's>(
     this: Instance<'v, '_, Section>,
     strand: &mut Strand<'v, 's>,
     key: &str,
-) -> Result<'v, 's, Option<String>> {
+) -> Result<'v, 's, Option<IniValue>> {
     let global = strand.state::<Tag>();
     let borrow = this.borrow(strand)?;
     let dialect = borrow.dialect;
@@ -214,7 +215,7 @@ fn find_last_entry<'v, 's>(
                 let matches = with_instance!(strand, entry, |e| {
                     let eb = e.borrow(strand)?;
                     if dialect.keys_equal(&eb.key, key) {
-                        Ok::<Option<String>, Error<'v, 's>>(Some(eb.value.clone()))
+                        Ok::<Option<IniValue>, Error<'v, 's>>(Some(eb.value.clone()))
                     } else {
                         Ok(None)
                     }
@@ -293,7 +294,7 @@ impl<'v> Object<'v> for Section {
         let key = required_str(strand, index, "section key")?;
         match find_last_entry(this, strand, &key)? {
             Some(val) => {
-                strand.store(out, val.as_str());
+                store_entry_value(strand, out, &val);
                 Ok(())
             }
             None => Err(Error::index(strand)),
@@ -307,11 +308,10 @@ impl<'v> Object<'v> for Section {
         value: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
         let key = required_str(strand, &index, "section key")?;
-        let val = required_str(strand, &value, "entry value")?;
         let global = strand.state::<Tag>();
         let dialect = this.borrow(strand)?.dialect;
         validate_key(&key, dialect.rules()).map_err(|msg| Error::value(strand, msg))?;
-        validate_value(&val, dialect.rules()).map_err(|msg| Error::value(strand, msg))?;
+        let val = parse_entry_value(strand, &value, dialect)?;
 
         let borrow = this.borrow(strand)?;
         let items = Ref::slot::<ITEMS>(&borrow).as_array(strand).unwrap();
@@ -336,9 +336,7 @@ impl<'v> Object<'v> for Section {
                 items.get(strand, first, &mut item)?;
                 let entry = global.entry_type.cast(&item).unwrap();
                 with_instance!(strand, entry, |e| {
-                    let mut eb = e.borrow_mut(strand)?;
-                    eb.value = val;
-                    eb.is_bool = false;
+                    e.borrow_mut(strand)?.value = val;
                     Ok::<(), Error<'v, 's>>(())
                 })?;
                 // Remove any extra duplicate entries in reverse order.
@@ -352,7 +350,6 @@ impl<'v> Object<'v> for Section {
                         key,
                         value: val,
                         dialect,
-                        is_bool: false,
                     },
                     &mut item,
                 );
@@ -421,7 +418,7 @@ impl<'v> Object<'v> for Section {
                 unpack!(strand, args => key, ?(global.syms.default): default);
                 let key = required_str(strand, &key, "section key")?;
                 match find_last_entry(this, strand, &key)? {
-                    Some(val) => strand.store(out, val.as_str()),
+                    Some(val) => store_entry_value(strand, out, &val),
                     None => {
                         if let Some(d) = default {
                             strand.store(out, &d);
@@ -447,13 +444,16 @@ impl<'v> Object<'v> for Section {
                             let val = with_instance!(strand, entry, |e| {
                                 let eb = e.borrow(strand)?;
                                 if dialect.keys_equal(&eb.key, &key) {
-                                    Ok::<Option<String>, Error<'_, '_>>(Some(eb.value.clone()))
+                                    Ok::<Option<IniValue>, Error<'_, '_>>(Some(eb.value.clone()))
                                 } else {
                                     Ok(None)
                                 }
                             })?;
                             if let Some(v) = val {
-                                result.push(strand, v.as_str())?;
+                                match v {
+                                    IniValue::Str(s) => result.push(strand, s.as_str())?,
+                                    IniValue::Bool(b) => result.push(strand, b)?,
+                                }
                             }
                         }
                     }
@@ -463,13 +463,11 @@ impl<'v> Object<'v> for Section {
             .method("insert", async |this, strand, args, _out| {
                 unpack!(strand, args => key, value);
                 let key = required_str(strand, &key, "entry key")?;
-                let value = required_str(strand, &value, "entry value")?;
                 let global = strand.state::<Tag>();
                 let borrow = this.borrow(strand)?;
                 let dialect = borrow.dialect;
-                let rules = dialect.rules();
-                validate_key(&key, rules).map_err(|msg| Error::value(strand, msg))?;
-                validate_value(&value, rules).map_err(|msg| Error::value(strand, msg))?;
+                validate_key(&key, dialect.rules()).map_err(|msg| Error::value(strand, msg))?;
+                let value = parse_entry_value(strand, &value, dialect)?;
                 let items = Ref::slot::<ITEMS>(&borrow).as_array(strand).unwrap();
                 with_slots!(strand, |mut slot| {
                     global.entry_type.create(
@@ -478,7 +476,6 @@ impl<'v> Object<'v> for Section {
                             key,
                             value,
                             dialect,
-                            is_bool: false,
                         },
                         &mut slot,
                     );
