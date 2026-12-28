@@ -430,7 +430,7 @@ impl<'t> Collect<'t, '_> {
         // `Intrinsic::info` (and `Phantom` takes every binder covariantly).
         if let Some(designated) = tables.designated.get(&id) {
             let variances = match *designated {
-                Designated::Phantom => Some(&[][..]),
+                Designated::Phantom | Designated::Carried | Designated::MutCarried => Some(&[][..]),
                 Designated::Intrinsic(intrinsic)
                     if intrinsic.info().decl_kind == DeclKind::OpaqueAlias =>
                 {
@@ -520,7 +520,7 @@ impl<'t> Collect<'t, '_> {
 
     /// Whether a field's type is an application of `std.Phantom`
     fn phantom(&self, ty: &TypeExpr) -> bool {
-        self.tables.is_phantom(ty)
+        self.tables.is_variance_phantom(ty)
     }
 
     /// Record a use of a binder at the current position.

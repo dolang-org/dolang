@@ -36,10 +36,10 @@ use crate::{
     diag::Span,
     typeck::report::Report,
     typeck::types::{
-        Argument, Binder, BinderOrigin, BinderSource, Binding, BoundRef, Case, Database, DeclId,
-        DeclKind, DeclSource, Declaration, Element, Function, Heirs, INPUT_CHANNEL, Intrinsic,
-        Kind, Literal, Mapping, Member, MemberKey, Multiplicity, OUTPUT_CHANNEL, Rest, SchemaItem,
-        Scope, Supertype, Type, TypeId, UnionMember, UnitId, UnitSpan, Variance,
+        Argument, Binder, BinderOrigin, BinderSource, Binding, BoundRef, Carried, Case, Database,
+        DeclId, DeclKind, DeclSource, Declaration, Element, Function, Heirs, INPUT_CHANNEL,
+        Intrinsic, Kind, Literal, Mapping, Member, MemberKey, Multiplicity, OUTPUT_CHANNEL, Rest,
+        SchemaItem, Scope, Supertype, Type, TypeId, UnionMember, UnitId, UnitSpan, Variance,
     },
 };
 
@@ -913,12 +913,21 @@ impl<'t, 'u> Populate<'t, 'u> {
                     .variance(binder)
                     .expect("every binder has a variance"),
             };
+            let carried = match origin {
+                BinderOrigin::Written
+                    if matches!(tables.decl(key.0).kind, DeclKind::Class | DeclKind::Alias) =>
+                {
+                    tables.carried(binder)
+                }
+                _ => Carried::None,
+            };
             binders.push(Binder {
                 kind,
                 binding,
                 bound,
                 default,
                 variance,
+                carried,
             });
             sources.push(BinderSource {
                 name,

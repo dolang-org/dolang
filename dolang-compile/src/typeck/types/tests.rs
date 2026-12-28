@@ -39,6 +39,7 @@ fn binder(kind: Kind) -> Binder {
         bound: None,
         default: None,
         variance: Variance::Invariant,
+        carried: Carried::None,
     }
 }
 
@@ -1320,6 +1321,7 @@ fn binder_semantics_participate_in_identity() {
                     bound,
                     default: None,
                     variance: Variance::Invariant,
+                    carried: Carried::None,
                 }],
                 top,
             ));

@@ -33,9 +33,9 @@ use crate::{
             bound_method,
         },
         types::{
-            Argument, Binder, Binding, BoundRef, DeclId, Element, FieldAccess, Function, Intrinsic,
-            Kind, Literal, MemberKey, Multiplicity, SchemaItem, Scope, Type, TypeId, UnionMember,
-            Variance,
+            Argument, Binder, Binding, BoundRef, Carried, DeclId, Element, FieldAccess, Function,
+            Intrinsic, Kind, Literal, MemberKey, Multiplicity, SchemaItem, Scope, Type, TypeId,
+            UnionMember, Variance,
         },
     },
 };
@@ -603,6 +603,7 @@ impl Flow<'_, '_> {
                 bound: Some(sym),
                 default: None,
                 variance: Variance::Invariant,
+                carried: Carried::None,
             }]
             .into(),
             body,

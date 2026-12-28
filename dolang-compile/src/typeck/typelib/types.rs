@@ -16,7 +16,7 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::typeck::types::{
-    Argument, Binder, Binding, BoundRef, Database, DeclId, DeclKind, Element, FieldAccess,
+    Argument, Binder, Binding, BoundRef, Carried, Database, DeclId, DeclKind, Element, FieldAccess,
     Function, Kind, Literal, Mapping, Multiplicity, Rest, Restriction, SchemaItem, SettledMember,
     Type, TypeId, UnionMember, Variance,
 };
@@ -249,6 +249,7 @@ pub(super) struct WireBinder {
     pub(super) bound: Option<u32>,
     pub(super) default: Option<u32>,
     pub(super) variance: Variance,
+    pub(super) carried: Carried,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -851,6 +852,7 @@ impl Table {
                             bound: binder.bound.map(at),
                             default: binder.default.map(at),
                             variance: binder.variance,
+                            carried: binder.carried,
                         })
                         .collect(),
                     body: at(*body),
@@ -1073,6 +1075,7 @@ impl<'a> Encode<'a> {
                             bound: self.opt_ty(binder.bound)?,
                             default: self.opt_ty(binder.default)?,
                             variance: binder.variance,
+                            carried: binder.carried,
                         })
                     })
                     .collect::<Option<_>>()?,
@@ -1209,6 +1212,7 @@ mod tests {
             bound: None,
             default: None,
             variance: Variance::Invariant,
+            carried: Carried::None,
         }
     }
 

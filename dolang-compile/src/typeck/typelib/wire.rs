@@ -33,8 +33,8 @@ use crate::{
             surface::{BinderKind, ModuleId, Name, ParamKind, StrId},
         },
         types::{
-            BinderOrigin, Case, DeclId, DeclKind, Declaration, Heirs, Kind, Member, MemberKey,
-            Rest, Scope, Supertype, UnitId,
+            BinderOrigin, Carried, Case, DeclId, DeclKind, Declaration, Heirs, Kind, Member,
+            MemberKey, Rest, Scope, Supertype, UnitId,
         },
     },
 };
@@ -1134,6 +1134,9 @@ fn decode_binders<S: AsRef<str>>(
                     },
                 );
                 facts.variance.insert(binder_ref, binder.variance);
+                if binder.carried != Carried::None {
+                    facts.carried.insert(binder_ref, binder.carried);
+                }
                 if origin == BinderOrigin::Written {
                     written.push(WrittenBinder {
                         kind: binder_kind,

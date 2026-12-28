@@ -2,7 +2,7 @@ use super::*;
 use crate::diag;
 use crate::typeck::settings::GRADUAL;
 use crate::typeck::types::{
-    BinderOrigin, BinderSource, BoundRef, DeclKind, DeclSource, Declaration, Heirs, Rest,
+    BinderOrigin, BinderSource, BoundRef, Carried, DeclKind, DeclSource, Declaration, Heirs, Rest,
     SchemaItem, Supertype, UnionMember, UnitSpan,
 };
 use dolang_util::alias;
@@ -62,6 +62,7 @@ fn binder(variance: Variance) -> Binder {
         bound: None,
         default: None,
         variance,
+        carried: Carried::None,
     }
 }
 
@@ -227,6 +228,7 @@ fn bounded(kind: Kind, binding: Binding, bound: Option<TypeId>) -> Binder {
         bound,
         default: None,
         variance: Variance::Invariant,
+        carried: Carried::None,
     }
 }
 

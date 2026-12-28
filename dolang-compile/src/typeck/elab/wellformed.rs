@@ -413,9 +413,12 @@ impl Check<'_, '_> {
         let Type::Decl(decl) = *self.db.ty(*base) else {
             return false;
         };
-        // `Phantom` marks variance with any types or schemas, so its pack has no
-        // shape to satisfy
-        if self.tables.designated.get(&decl) == Some(&Designated::Phantom) {
+        // `Phantom`, `Carried` and `MutCarried` mark variance or carriage with
+        // any types or schemas, so their pack has no shape to satisfy
+        if matches!(
+            self.tables.designated.get(&decl),
+            Some(Designated::Phantom | Designated::Carried | Designated::MutCarried)
+        ) {
             return true;
         }
         // An application of `Meta` or `Impl` to a class is its metatype or

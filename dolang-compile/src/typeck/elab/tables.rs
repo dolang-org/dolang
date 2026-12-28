@@ -11,7 +11,7 @@ use super::{
     link::Link,
     surface::{
         Alias, Binder, BinderKind, Class, Closure, Def, Family, Interned, LinkId, Method, ModuleId,
-        Name, ParamKind, Quantifier, Ref, Signature, SiteId, StrId, TypeExpr,
+        Name, ParamKind, Quantifier, Ref, Signature, SiteId, StrId, TypeExpr, TypeParam,
     },
 };
 use crate::{
@@ -23,8 +23,8 @@ use crate::{
         solver::{Gas, Solver},
         typelib,
         types::{
-            BoundRef, Database, DeclId, DeclKind, Function, Intrinsic, Kind, Scope, SettledMember,
-            Type, TypeId, UnitId, UnitSpan, Variance,
+            BoundRef, Carried, Database, DeclId, DeclKind, Function, Intrinsic, Kind, Scope,
+            SettledMember, Type, TypeId, UnitId, UnitSpan, Variance,
         },
     },
 };
@@ -252,6 +252,8 @@ pub(crate) struct Facts {
     /// The variance of each binder, including the implicit binders of omitted ambient
     /// channels
     pub(crate) variance: FxHashMap<BinderRef, Variance>,
+    /// Whether each class binder is carried by instances of its class
+    pub(crate) carried: FxHashMap<BinderRef, Carried>,
     /// The variance of each binder of an enclosing declaration that a nested one uses.
     /// A binder it does not use is absent, and invariant if it is captured anyway.
     pub(crate) captured: FxHashMap<(DeclId, BinderRef), Variance>,
@@ -553,6 +555,16 @@ impl<'u> Tables<'u> {
         facts.variance.get(&binder.lowered(shift)).copied()
     }
 
+    /// Whether a binder is carried by instances of its class
+    pub(crate) fn carried(&self, binder: BinderRef) -> Carried {
+        let (facts, shift) = self.facts_of(binder.decl);
+        facts
+            .carried
+            .get(&binder.lowered(shift))
+            .copied()
+            .unwrap_or(Carried::None)
+    }
+
     /// The variance of a binder of an enclosing declaration that `decl` uses, or
     /// `None` for one it doesn't use
     pub(crate) fn captured(&self, decl: DeclId, binder: BinderRef) -> Option<Variance> {
@@ -651,14 +663,52 @@ impl<'u> Tables<'u> {
         self.designated_decls.get(&role).copied()
     }
 
-    /// Whether a type is an application of `std.Phantom`, which only marks variance
+    /// Whether a type is an application of a designated phantom marker alias
+    /// (`std.Phantom`, `std.Carried`, or `std.MutCarried`), whose field holds no
+    /// runtime value
     pub(crate) fn is_phantom(&self, ty: &TypeExpr) -> bool {
+        let TypeExpr::App { base, .. } = ty.ungrouped() else {
+            return false;
+        };
+        matches!(base.ungrouped(), TypeExpr::Name(head)
+        if matches!(self.linked(head.link), Some(Referent::Decl(decl))
+            if matches!(
+                self.designated.get(decl),
+                Some(Designated::Phantom | Designated::Carried | Designated::MutCarried)
+            )))
+    }
+
+    /// Whether a type is an application of `std.Phantom`, which marks variance
+    pub(crate) fn is_variance_phantom(&self, ty: &TypeExpr) -> bool {
         let TypeExpr::App { base, .. } = ty.ungrouped() else {
             return false;
         };
         matches!(base.ungrouped(), TypeExpr::Name(head)
             if matches!(self.linked(head.link), Some(Referent::Decl(decl))
                 if self.designated.get(decl) == Some(&Designated::Phantom)))
+    }
+
+    /// If `ty` is an application of `std.Carried` or `std.MutCarried`, return its
+    /// carriage kind and type arguments
+    pub(crate) fn carried_phantom<'a>(
+        &self,
+        ty: &'a TypeExpr,
+    ) -> Option<(Carried, &'a [TypeParam])> {
+        let TypeExpr::App { base, args, .. } = ty.ungrouped() else {
+            return None;
+        };
+        let TypeExpr::Name(head) = base.ungrouped() else {
+            return None;
+        };
+        let Some(Referent::Decl(decl)) = self.linked(head.link) else {
+            return None;
+        };
+        let carried = match self.designated.get(decl) {
+            Some(Designated::Carried) => Carried::Immutable,
+            Some(Designated::MutCarried) => Carried::Mutable,
+            _ => return None,
+        };
+        Some((carried, args))
     }
 
     /// The first name written in a type that brings in the dynamic type: `std.Unknown`,
@@ -1046,6 +1096,10 @@ pub(crate) enum Designated {
     Unknown,
     /// `std.Phantom`, which marks its arguments as used covariantly
     Phantom,
+    /// `std.Carried`, which marks its arguments as carried immutably
+    Carried,
+    /// `std.MutCarried`, which marks its arguments as carried mutably
+    MutCarried,
     /// `std.getter`, which makes a method a computed field's getter
     Getter,
     /// `std.setter`, which makes a method a computed field's setter

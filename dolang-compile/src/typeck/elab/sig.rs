@@ -588,6 +588,8 @@ pub(super) fn designation(tables: &Tables<'_>, decl: DeclId) -> Option<(Designat
         ("std", "Never") => (Designated::Never, DeclKind::Alias),
         ("std", "Unknown") => (Designated::Unknown, DeclKind::OpaqueAlias),
         ("std", "Phantom") => (Designated::Phantom, DeclKind::OpaqueAlias),
+        ("std", "Carried") => (Designated::Carried, DeclKind::OpaqueAlias),
+        ("std", "MutCarried") => (Designated::MutCarried, DeclKind::OpaqueAlias),
         ("std", "Fmt") => (Designated::Fmt, DeclKind::Class),
         ("std", "FmtValue") => (Designated::FmtValue, DeclKind::Class),
         ("std", "FmtParam") => (Designated::FmtParam, DeclKind::Class),
