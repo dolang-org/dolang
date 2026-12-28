@@ -268,7 +268,7 @@ version = "0.1.1"
 
 [workspace.dependencies.dolang-ext-ini]
 path = "dolang-ext-ini"
-version = "0.1.0"
+version = "0.1.1"
 
 
 [workspace.dependencies.dolang-ext-yaml]
