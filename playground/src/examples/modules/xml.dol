@@ -1,7 +1,7 @@
 # title: XML Editing
 import xml
 
-let domain = xml.decode r|
+let domain = xml.parse r|
   <domain type="kvm">
     <name>web01</name>
     <memory unit="MiB">2048</memory>
@@ -59,4 +59,4 @@ try
 catch std.ValueError: err
   echo "invalid: $err"
 
-echo $ xml.encode $domain
+echo $ xml.emit $domain

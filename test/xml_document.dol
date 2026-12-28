@@ -21,9 +21,9 @@ def comments()
   assert_eq "$c" "hello <&>"
   assert_eq $"$(c)" "hello <&>"
   let doc = xml.Document (xml.Element "root" c)
-  assert_eq $xml.encode(doc) "<root><!--hello <&>--></root>"
+  assert_eq $xml.emit(doc) "<root><!--hello <&>--></root>"
   c.text = ""
-  assert_eq $xml.encode(doc) "<root><!----></root>"
+  assert_eq $xml.emit(doc) "<root><!----></root>"
   for invalid = ["a--b", "tail-", "\u{1}", "\u{ffff}"]
     assert_throws $ValueError do xml.Comment $invalid
     assert_throws $ValueError do c.text = invalid
@@ -35,7 +35,7 @@ def comments()
 #[test]
 def document_roundtrip()
   let source = " \n<!--before--><root>a&amp;b<!--&amp;-->c<![CDATA[d]]><leaf/><!--last--></root><!--after-->\n"
-  let doc = xml.decode $source
+  let doc = xml.parse $source
   assert (type doc xml.Document)
   assert_eq $doc.children.len 5
   assert_eq $doc.root.tag root
@@ -47,8 +47,8 @@ def document_roundtrip()
   let traversal = [...doc.root.traverse()]
   assert_eq $traversal.len 6
   assert (type traversal[2] xml.Comment)
-  assert_eq $xml.encode(doc) " \n<!--before--><root>a&amp;b<!--&amp;-->cd<leaf></leaf><!--last--></root><!--after-->\n"
-  assert_eq $xml.encode(xml.decode(xml.encode(doc))) $xml.encode(doc)
+  assert_eq $xml.emit(doc) " \n<!--before--><root>a&amp;b<!--&amp;-->cd<leaf></leaf><!--last--></root><!--after-->\n"
+  assert_eq $xml.emit(xml.parse(xml.emit(doc))) $xml.emit(doc)
 
 #[test]
 def document_mutations()
@@ -58,7 +58,7 @@ def document_mutations()
   let doc = xml.Document $first $root $last
   let children = doc.children
   let other = xml.Element other
-  let original = xml.encode $doc
+  let original = xml.emit $doc
   assert_throws $ValueError do children.push " " $other
   assert_throws $ValueError do children.insert 0 (xml.Comment "extra") $other
   assert_throws $ValueError do children[0] = other
@@ -66,7 +66,7 @@ def document_mutations()
   assert_throws $StateError do children.pop 1
   assert_throws $StateError do children.delete 1
   assert_throws $StateError do children.clear()
-  assert_eq $xml.encode(doc) $original
+  assert_eq $xml.emit(doc) $original
   assert_eq $doc.root $root
   assert_throws $TypeError do doc.root = (nil !@ std.Unknown)
   assert_throws $TypeError do children.push (doc !@ std.Unknown)
@@ -75,7 +75,7 @@ def document_mutations()
   assert_throws $ValueError do children.push $root
   assert_throws $ValueError do children.push "no"
   assert_throws $ValueError do children.push "\u{a0}"
-  assert_eq $xml.encode(doc) $original
+  assert_eq $xml.emit(doc) $original
   children[1] = other
   assert_eq $doc.root $other
   doc.root = root
@@ -110,6 +110,6 @@ def document_validation()
   assert_throws $TypeError do xml.Document (1 !@ std.Unknown) $root
   assert_throws $TypeError do xml.Document (xml.Document(root) !@ std.Unknown) $root
   for input = ["", "<!--only-->", "<a/><b/>", "x<a/>", "<a/>x", "<a/><", "<a/><!--bad--body-->", "<a/><!--bad--->", "<![CDATA[ ]]><a/>", "<a/>&#32;"]
-    assert_throws $xml.DecodeError do xml.decode $input
+    assert_throws $xml.ParseError do xml.parse $input
   for value = [root, (xml.Comment "hi"), "text", nil]
-    assert_throws $TypeError do xml.encode (value !@ std.Unknown)
+    assert_throws $TypeError do xml.emit (value !@ std.Unknown)

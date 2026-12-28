@@ -13,24 +13,24 @@ import
     - DataError
     - ValueError
   xml:
-    decode: decode_document
-    encode: encode_document
+    parse: parse_document
+    emit: emit_document
     - Comment
-    - DecodeError
+    - ParseError
     - Document
     - Element
-    - EncodeError
-    - @DecodeErrorKind
+    - EmitError
+    - @ParseErrorKind
     - @Node
   std:
     - @BaseDict
 
 # Existing element regressions operate on the document root.
-def decode source@Str -> Element
-  (decode_document source).root
+def parse source@Str -> Element
+  (parse_document source).root
 
-def encode node@Node -> Str
-  encode_document (Document node)
+def emit node@Node -> Str
+  emit_document (Document node)
 
 class MyNode: Element
   def (init) self tag @ Str
@@ -46,28 +46,28 @@ class NativeNode: Element
 
 #[test]
 def parse_basic_elements()
-  let el = decode "<foo/>"
+  let el = parse "<foo/>"
   assert_eq $el.tag "foo"
 
-  let el = decode r#"<foo bar="baz" count="3"/>"#
+  let el = parse r#"<foo bar="baz" count="3"/>"#
   assert_eq $el.tag "foo"
   assert_eq $el["bar"] "baz"
   assert_eq $el["count"] "3"
 
 #[test]
 def parse_children_and_mixed_content()
-  let el = decode "<greeting>hello</greeting>"
+  let el = parse "<greeting>hello</greeting>"
   assert_eq $el.tag "greeting"
   let cs = [...el.children]
   assert_eq $cs[0] "hello"
 
-  let el = decode "<root><child/></root>"
+  let el = parse "<root><child/></root>"
   assert_eq $el.tag "root"
   let cs = [...el.children]
   let child = assert_cast $Element $cs[0]
   assert_eq $child.tag "child"
 
-  let el = decode "<root>before<mid/>after</root>"
+  let el = parse "<root>before<mid/>after</root>"
   assert_eq $el.tag "root"
   let cs = [...el.children]
   assert_eq $cs[0] "before"
@@ -81,7 +81,7 @@ def parse_children_and_mixed_content()
 
 #[test]
 def parse_nested_and_multiple_children()
-  let el = decode "<a><b><c>deep</c></b></a>"
+  let el = parse "<a><b><c>deep</c></b></a>"
   assert_eq $el.tag "a"
   let l1 = [...el.children]
   let b = assert_cast $Element $l1[0]
@@ -92,7 +92,7 @@ def parse_nested_and_multiple_children()
   let l3 = [...c.children]
   assert_eq $l3[0] "deep"
 
-  let el = decode r#"<items><item id="1">first</item><item id="2">second</item></items>"#
+  let el = parse r#"<items><item id="1">first</item><item id="2">second</item></items>"#
   assert_eq $el.tag "items"
   let items = [...el.children]
   let first = assert_cast $Element $items[0]
@@ -104,27 +104,27 @@ def parse_nested_and_multiple_children()
 
 #[test]
 def ignores_xml_declaration()
-  let el = decode "<?xml version=\"1.0\"?><root/>"
+  let el = parse "<?xml version=\"1.0\"?><root/>"
   assert_eq $el.tag "root"
 
 #[test]
 def round_trip_nodes()
   let n = Element "foo"
-  let s = encode $n
-  let parsed = decode $s
+  let s = emit $n
+  let parsed = parse $s
   assert_eq $parsed.tag "foo"
 
   let n = Element "foo"
   n["bar"] = "baz"
-  let s = encode $n
-  let parsed = decode $s
+  let s = emit $n
+  let parsed = parse $s
   assert_eq $parsed.tag "foo"
   assert_eq $parsed["bar"] "baz"
 
   let n = Element "greeting"
   n.push "hello world"
-  let s = encode $n
-  let parsed = decode $s
+  let s = emit $n
+  let parsed = parse $s
   assert_eq $parsed.tag "greeting"
   assert_eq $[...parsed.children][0] "hello world"
 
@@ -134,8 +134,8 @@ def round_trip_nested_and_escaped_content()
   inner.push "content"
   let outer = Element "outer"
   outer.push $inner
-  let s = encode $outer
-  let parsed = decode $s
+  let s = emit $outer
+  let parsed = parse $s
   assert_eq $parsed.tag "outer"
   let parsed_children = [...parsed.children]
   let parsed_inner = assert_cast $Element $parsed_children[0]
@@ -144,34 +144,34 @@ def round_trip_nested_and_escaped_content()
 
   let n = Element "data"
   n.push "a < b & c > d"
-  let s = encode $n
-  let parsed = decode $s
+  let s = emit $n
+  let parsed = parse $s
   assert_eq $"".join(parsed.children) "a < b & c > d"
 
 #[test]
 def entity_references_are_expanded()
-  let node = decode "<root>a&amp;b&#65;&#x42;<![CDATA[c]]>d</root>"
+  let node = parse "<root>a&amp;b&#65;&#x42;<![CDATA[c]]>d</root>"
   assert_eq $node.children.len 1
   assert_eq $node[0] "a&bABcd"
-  assert_eq $encode(node) "<root>a&amp;bABcd</root>"
+  assert_eq $emit(node) "<root>a&amp;bABcd</root>"
 
-  let err = assert_catch $DecodeError do
-    decode "<!DOCTYPE root [<!ENTITY custom \"value\">]><root>&custom;</root>"
+  let err = assert_catch $ParseError do
+    parse "<!DOCTYPE root [<!ENTITY custom \"value\">]><root>&custom;</root>"
   assert_eq $err.kind :REFERENCE:
 
 #[test]
 def attribute_values_are_escaped_once()
   let n = Element "a" attrs: {v: "x&y\"z<w"}
-  assert_eq $encode(n) r#"<a v="x&amp;y&quot;z&lt;w"></a>"#
-  assert_eq $decode(encode(n))["v"] "x&y\"z<w"
+  assert_eq $emit(n) r#"<a v="x&amp;y&quot;z&lt;w"></a>"#
+  assert_eq $parse(emit(n))["v"] "x&y\"z<w"
 
   let n = Element "a" namespace: "urn:a?x=1&y=2"
-  assert_eq $encode(n) r#"<a xmlns="urn:a?x=1&amp;y=2"></a>"#
-  assert_eq $decode(encode(n)).namespace "urn:a?x=1&y=2"
+  assert_eq $emit(n) r#"<a xmlns="urn:a?x=1&amp;y=2"></a>"#
+  assert_eq $parse(emit(n)).namespace "urn:a?x=1&y=2"
 
 #[test]
 def adjacent_text_coalesces_around_elements()
-  let node = decode "<r>a&amp;b<![CDATA[c]]><e/>d&#65;e</r>"
+  let node = parse "<r>a&amp;b<![CDATA[c]]><e/>d&#65;e</r>"
   assert_eq $node.children.len 3
   assert_eq $node[0] "a&bc"
   let e = assert_cast $Element $node[1]
@@ -202,7 +202,7 @@ def children_are_mutable()
   assert_eq $children.pop() $d
   assert (children.delete -1)
   assert (!(children.delete 99))
-  assert_eq $encode(root) "<root><a></a>text</root>"
+  assert_eq $emit(root) "<root><a></a>text</root>"
 
   children.clear()
   assert_eq $children.len 0
@@ -211,7 +211,7 @@ def children_are_mutable()
 
 #[test]
 def attrs_and_tag_are_mutable()
-  let el = decode r#"<foo x="1" y="2"/>"#
+  let el = parse r#"<foo x="1" y="2"/>"#
   assert_eq [...el.attrs.keys()] ["x", "y"]
   assert_eq [...el.attrs.values()] ["1", "2"]
   el.attrs["x"] = "changed"
@@ -242,7 +242,7 @@ def node_type_and_subclassing()
   let n = Element "foo"
   assert_eq (type n) $Element
 
-  let el = decode "<foo/>"
+  let el = parse "<foo/>"
   assert (type el Element)
 
   let node = MyNode foo
@@ -251,7 +251,7 @@ def node_type_and_subclassing()
 
 #[test]
 def namespace_handling()
-  let el = decode r#"<ns:elem xmlns:ns="http://example.com"/>"#
+  let el = parse r#"<ns:elem xmlns:ns="http://example.com"/>"#
   assert_eq $el.tag "elem"
   assert_eq $el.namespace "http://example.com"
   assert_eq $el.namespaces["ns"] "http://example.com"
@@ -259,10 +259,10 @@ def namespace_handling()
 
   # Declarations made in the source keep the prefixes it used.
   let src = r#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><ns:Data xmlns:ns="http://example.com">value</ns:Data></soap:Body></soap:Envelope>"#
-  let doc = decode $src
+  let doc = parse $src
   assert_eq $doc.tag "Envelope"
-  assert_eq $encode(doc) $src
-  let doc2 = decode $encode(doc)
+  assert_eq $emit(doc) $src
+  let doc2 = parse $emit(doc)
   assert_eq $doc2.namespaces["soap"] "http://schemas.xmlsoap.org/soap/envelope/"
   let body = [...doc2.children]
   let body_el = assert_cast $Element $body[0]
@@ -277,7 +277,7 @@ def namespace_handling()
 
 #[test]
 def namespaced_attributes()
-  let el = decode r#"<root xmlns:a="urn:a" xmlns:b="urn:b" plain="p" a:id="one" b:id="two"/>"#
+  let el = parse r#"<root xmlns:a="urn:a" xmlns:b="urn:b" plain="p" a:id="one" b:id="two"/>"#
   assert_eq $el["plain"] "p"
   assert_eq $el[("urn:a", "id")] "one"
   assert_eq (el.attrs.get(("urn:b", "id"))) "two"
@@ -288,7 +288,7 @@ def namespaced_attributes()
   assert_eq $el[("urn:a", "id")] "changed"
   assert_eq $el[("urn:b", "new")] "value"
   assert (el.attrs.delete(("urn:b", "id")))
-  assert_eq $encode(el) r#"<root xmlns:a="urn:a" xmlns:b="urn:b" plain="p" a:id="changed" b:new="value"></root>"#
+  assert_eq $emit(el) r#"<root xmlns:a="urn:a" xmlns:b="urn:b" plain="p" a:id="changed" b:new="value"></root>"#
 
   # Namespace URIs do not need string encoding.
   el[("urn:x{y}", "z")] = "1"
@@ -296,18 +296,18 @@ def namespaced_attributes()
   assert_throws $ValueError do el[("", "id")] = "1"
   assert_throws $ValueError do el[("urn:x", "a:b")] = "1"
 
-  let err = assert_catch $DecodeError do
-    decode r#"<root xmlns:a="urn:x" xmlns:b="urn:x" a:id="1" b:id="2"/>"#
+  let err = assert_catch $ParseError do
+    parse r#"<root xmlns:a="urn:x" xmlns:b="urn:x" a:id="1" b:id="2"/>"#
   assert_eq $err.kind :ILL_FORMED:
 
 #[test]
 def default_namespace_semantics()
-  let doc = decode r#"<root xmlns="urn:root" plain="x"><child xmlns=""><leaf/></child></root>"#
+  let doc = parse r#"<root xmlns="urn:root" plain="x"><child xmlns=""><leaf/></child></root>"#
   assert_eq $doc.namespace "urn:root"
   assert_eq [...doc.attrs.keys()] ["plain"]
   let child = assert_cast $Element $[...doc.children][0]
   assert_eq $child.namespace nil
-  let reparsed = decode $encode(doc)
+  let reparsed = parse $emit(doc)
   let reparsed_child = assert_cast $Element $[...reparsed.children][0]
   assert_eq $reparsed.namespace "urn:root"
   assert_eq $reparsed_child.namespace nil
@@ -316,16 +316,16 @@ def default_namespace_semantics()
 def namespace_fixup_and_detached_nodes()
   let child = Element "child" namespace: "urn:child" attrs: {("urn:attr", "id"): "1"}
   let root = Element "root" $child
-  assert_eq $encode(root) r#"<root><child xmlns="urn:child" xmlns:ns0="urn:attr" ns0:id="1"></child></root>"#
+  assert_eq $emit(root) r#"<root><child xmlns="urn:child" xmlns:ns0="urn:attr" ns0:id="1"></child></root>"#
 
-  let parsed = decode $encode(root)
+  let parsed = parse $emit(root)
   let parsed_child = assert_cast $Element $[...parsed.children][0]
   assert_eq $parsed_child.namespace "urn:child"
   assert_eq $parsed_child[("urn:attr", "id")] "1"
 
-  let detached = decode r#"<outer xmlns="urn:default" xmlns:x="urn:x"><x:inner/></outer>"#
+  let detached = parse r#"<outer xmlns="urn:default" xmlns:x="urn:x"><x:inner/></outer>"#
   let remixed = [...detached.children][0]
-  let remixed_again = decode $encode(remixed)
+  let remixed_again = parse $emit(remixed)
   assert_eq $remixed_again.namespace "urn:x"
   assert_eq $remixed_again.tag "inner"
 
@@ -335,29 +335,29 @@ def explicit_namespace_declarations()
   # appear only in attribute values.
   let root = Element "root" attrs: {type: "x:thing"}
   root.namespaces["x"] = "urn:x"
-  assert_eq $encode(root) r#"<root xmlns:x="urn:x" type="x:thing"></root>"#
+  assert_eq $emit(root) r#"<root xmlns:x="urn:x" type="x:thing"></root>"#
 
   # A redundant declaration is not repeated in a child.
   let child = Element "child"
   child.namespaces["x"] = "urn:x"
   root.push $child
-  assert_eq $encode(root) r#"<root xmlns:x="urn:x" type="x:thing"><child></child></root>"#
+  assert_eq $emit(root) r#"<root xmlns:x="urn:x" type="x:thing"><child></child></root>"#
 
   # An inherited declaration is lost when a child is encoded on its own.
-  let parsed = decode r#"<a xmlns:x="urn:x"><b type="x:thing"/></a>"#
-  assert_eq $encode(parsed[0]) r#"<b type="x:thing"></b>"#
+  let parsed = parse r#"<a xmlns:x="urn:x"><b type="x:thing"/></a>"#
+  assert_eq $emit(parsed[0]) r#"<b type="x:thing"></b>"#
 
   # Names use a prefix declared on the element or an ancestor.
   let node = Element "item" namespace: "urn:x" namespaces: {x: "urn:x"} attrs: {("urn:x", "id"): "1"}
   node.push $ Element "sub" namespace: "urn:x"
-  assert_eq $encode(node) r#"<x:item xmlns:x="urn:x" x:id="1"><x:sub></x:sub></x:item>"#
+  assert_eq $emit(node) r#"<x:item xmlns:x="urn:x" x:id="1"><x:sub></x:sub></x:item>"#
 
   # Without one, an element's namespace becomes the default, even where
   # another default is in scope, unless the element declares a default itself.
   let outer = Element "outer" namespace: "urn:a"
     $ Element "inner" namespace: "urn:b"
     $ Element "own" namespace: "urn:c" namespaces: {"": "urn:d"}
-  assert_eq $encode(outer) $ "".join $
+  assert_eq $emit(outer) $ "".join $
     - r#"<outer xmlns="urn:a"><inner xmlns="urn:b"></inner>"#
     - r#"<ns0:own xmlns="urn:d" xmlns:ns0="urn:c"></ns0:own></outer>"#
 
@@ -380,7 +380,7 @@ def mutations_reject_malformed_trees()
   assert_throws $ValueError do node.attrs[("http://www.w3.org/2000/xmlns/", "a")] = "1"
   assert_throws $TypeError do node.attrs[(1 !@ std.Unknown)] = "1"
   assert_throws $TypeError do node.attrs["id"] = (1 !@ std.Unknown)
-  assert_eq $encode(node) r#"<root id="1"></root>"#
+  assert_eq $emit(node) r#"<root id="1"></root>"#
 
   assert_throws $TypeError do node.push (42 !@ std.Unknown)
   assert_throws $TypeError do node.children.push (42 !@ std.Unknown)
@@ -390,20 +390,20 @@ def mutations_reject_malformed_trees()
   assert_eq $node.children.len 0
   node.push "ok"
   assert_throws $TypeError do node.children[0] = (42 !@ std.Unknown)
-  let ref_err = assert_catch $DecodeError do decode "<root>&#1;</root>"
+  let ref_err = assert_catch $ParseError do parse "<root>&#1;</root>"
   assert_eq $ref_err.kind :REFERENCE:
-  assert_throws $ValueError do encode "\u{1}"
+  assert_throws $ValueError do emit "\u{1}"
 
   let cyclic = Element "root"
   cyclic.children.push $cyclic
-  let err = assert_catch $EncodeError do encode $cyclic
+  let err = assert_catch $EmitError do emit $cyclic
   assert_eq (err.kind, err.path) (:CYCLE:, (0, 0))
-  assert_throws $ValueError do encode $cyclic
+  assert_throws $ValueError do emit $cyclic
 
   let shared = Element "shared"
   let dag = Element "root"
   dag.children.push $shared $shared
-  assert_eq $encode(dag) "<root><shared></shared><shared></shared></root>"
+  assert_eq $emit(dag) "<root><shared></shared><shared></shared></root>"
 
 #[test]
 def namespaces_are_a_checked_view()
@@ -424,20 +424,20 @@ def namespaces_are_a_checked_view()
   assert (!(node.namespaces.delete "a"))
   assert_eq (node.namespaces.pop "b") "urn:b"
   node.namespaces["d"] = "urn:d"
-  assert_eq $encode(node) r#"<root xmlns:d="urn:d"></root>"#
+  assert_eq $emit(node) r#"<root xmlns:d="urn:d"></root>"#
   node.namespaces.clear()
   assert_eq $node.namespaces.len 0
 
 #[test]
 def xml_namespace_uses_its_prefix()
   let node = Element "root" attrs: {("http://www.w3.org/XML/1998/namespace", "lang"): "en"}
-  assert_eq $encode(node) r#"<root xml:lang="en"></root>"#
-  let parsed = decode $encode(node)
+  assert_eq $emit(node) r#"<root xml:lang="en"></root>"#
+  let parsed = parse $emit(node)
   assert_eq $parsed[("http://www.w3.org/XML/1998/namespace", "lang")] "en"
 
 #[test]
 def traverse_is_depth_first_parent_first()
-  let doc = decode "<a><b><c/></b><d/></a>"
+  let doc = parse "<a><b><c/></b><d/></a>"
   let nodes = [...doc.traverse()]
   assert_eq $nodes.len 4
   let tags = [...nodes.map(do |node| assert_cast(Element, node).tag)]
@@ -446,13 +446,13 @@ def traverse_is_depth_first_parent_first()
 #[test]
 def construct_children_variadically()
   let n = Element "greeting" "hello"
-  assert_eq $encode(n) "<greeting>hello</greeting>"
+  assert_eq $emit(n) "<greeting>hello</greeting>"
 
   let n = Element "root" (Element "a") "text" (Element "b")
-  assert_eq $encode(n) "<root><a></a>text<b></b></root>"
+  assert_eq $emit(n) "<root><a></a>text<b></b></root>"
 
   let nested = Element "outer" (Element "inner" "content")
-  let parsed = decode $encode(nested)
+  let parsed = parse $emit(nested)
   let inner = assert_cast $Element $[...parsed.children][0]
   assert_eq $inner.tag "inner"
   assert_eq $[...inner.children][0] "content"
@@ -460,7 +460,7 @@ def construct_children_variadically()
 #[test]
 def construct_attrs_from_dict()
   let n = Element "disk" attrs: {type: "file", device: "disk"}
-  assert_eq $encode(n) r#"<disk type="file" device="disk"></disk>"#
+  assert_eq $emit(n) r#"<disk type="file" device="disk"></disk>"#
   assert_eq $n["type"] "file"
 
   # Bareword keys intern as Sym and quoted keys as Str; both name attributes.
@@ -470,20 +470,20 @@ def construct_attrs_from_dict()
   # Attributes keep their order independently of children.
   let n = Element "e" attrs: {first: "1", second: "2"} "text"
   assert_eq [...n.attrs.keys()] ["first", "second"]
-  assert_eq $encode(n) r#"<e first="1" second="2">text</e>"#
+  assert_eq $emit(n) r#"<e first="1" second="2">text</e>"#
 
 #[test]
 def construct_mixes_attrs_and_children()
   let n = Element "root"
     attrs: {id: "1"}
     (Element "child" "text")
-  assert_eq $encode(n) r#"<root id="1"><child>text</child></root>"#
+  assert_eq $emit(n) r#"<root id="1"><child>text</child></root>"#
 
   let ns = Element "vm" namespace: "urn:vm" namespaces: {v: "urn:vm"}
     attrs: {managed: "true"}
     $Element("port", "22")
-  assert_eq $encode(ns) r#"<v:vm xmlns:v="urn:vm" managed="true"><port>22</port></v:vm>"#
-  let parsed = decode $encode(ns)
+  assert_eq $emit(ns) r#"<v:vm xmlns:v="urn:vm" managed="true"><port>22</port></v:vm>"#
+  let parsed = parse $emit(ns)
   assert_eq $parsed.namespace "urn:vm"
   assert_eq $parsed["managed"] "true"
   let port = assert_cast $Element $[...parsed.children][0]
@@ -500,7 +500,7 @@ def construct_vertical_layout()
       device: disk
     (Element "driver" attrs: {name: "qemu", type: "qcow2"})
     $Element("source", attrs: {file: "/tmp/disk.qcow2"})
-  assert_eq $encode(disk) $ "".join $
+  assert_eq $emit(disk) $ "".join $
     - r#"<disk type="file" device="disk">"#
     - r#"<driver name="qemu" type="qcow2"></driver>"#
     - r#"<source file="/tmp/disk.qcow2"></source></disk>"#
@@ -510,18 +510,18 @@ def construct_vertical_layout()
   let text = Element "note"
     plain literal words
   assert_eq $text.children.len 3
-  assert_eq $encode(text) "<note>plainliteralwords</note>"
+  assert_eq $emit(text) "<note>plainliteralwords</note>"
 
   # `- $ ` introduces a command-or-expression running to end of line.
   let dollar = Element "disk"
     - $ Element driver attrs: {name: "qemu"}
-  assert_eq $encode(dollar) r#"<disk><driver name="qemu"></driver></disk>"#
+  assert_eq $emit(dollar) r#"<disk><driver name="qemu"></driver></disk>"#
 
   let nested = Element "disk"
     - $ Element source
         attrs:
           file: /tmp/disk.qcow2
-  assert_eq $encode(nested) r#"<disk><source file="/tmp/disk.qcow2"></source></disk>"#
+  assert_eq $emit(nested) r#"<disk><source file="/tmp/disk.qcow2"></source></disk>"#
 
   # `- $ ` items nest arbitrarily deep, each opening its own vertical block.
   let domain = Element domain
@@ -536,7 +536,7 @@ def construct_vertical_layout()
                 attrs:
                   proto: tcp
                 - $ Element range attrs: {start: "20000", to: "22"}
-  assert_eq $encode(domain) $ "".join $
+  assert_eq $emit(domain) $ "".join $
     - r#"<domain type="kvm"><name>dolang-ci</name><devices>"#
     - r#"<interface type="user"><portForward proto="tcp">"#
     - r#"<range start="20000" to="22"></range>"#
@@ -563,11 +563,11 @@ def do_subclasses_are_accepted_as_native_values()
   # slot; casts look through it, so it serializes like the base type.
   let el = NativeNode "root"
   assert (type el Element)
-  assert_eq $encode(el) "<root></root>"
+  assert_eq $emit(el) "<root></root>"
 
   let with_child = Element "root"
   with_child.push (NativeNode "child")
-  assert_eq $encode(with_child) "<root><child></child></root>"
+  assert_eq $emit(with_child) "<root><child></child></root>"
 
   # Operators the subclass does not override reach the native type.
   el["id"] = "1"
@@ -584,10 +584,10 @@ def do_subclasses_are_accepted_as_native_values()
   # Nested both ways, and through the variadic constructor.
   let tree = NativeNode "outer"
   tree.push (Element "inner" (NativeNode "leaf"))
-  assert_eq $encode(tree) "<outer><inner><leaf></leaf></inner></outer>"
-  assert_eq $encode(Element "wrap" (NativeNode "sub")) "<wrap><sub></sub></wrap>"
+  assert_eq $emit(tree) "<outer><inner><leaf></leaf></inner></outer>"
+  assert_eq $emit(Element "wrap" (NativeNode "sub")) "<wrap><sub></sub></wrap>"
 
-  let parsed = decode $encode(tree)
+  let parsed = parse $emit(tree)
   assert_eq $parsed.tag "outer"
   let inner = assert_cast $Element $[...parsed.children][0]
   assert_eq $inner.tag "inner"
@@ -649,22 +649,22 @@ def attribute_keys_are_structured()
 
 #[test]
 def attribute_identity_is_independent_of_prefixes()
-  let node = decode r#"<root xmlns:a="urn:shared" a:id="one"/>"#
+  let node = parse r#"<root xmlns:a="urn:shared" a:id="one"/>"#
   node.namespaces.clear()
   node.namespaces["b"] = "urn:shared"
   assert_eq $node[("urn:shared", "id")] "one"
-  let parsed = decode $encode(node)
+  let parsed = parse $emit(node)
   assert_eq [...parsed.attrs.keys()] [("urn:shared", "id")]
   assert_eq $parsed[("urn:shared", "id")] "one"
 
 #[test]
-def decode_error_kinds()
-  def check kind@DecodeErrorKind inputs@Array[Str]
+def parse_error_kinds()
+  def check kind@ParseErrorKind inputs@Array[Str]
     for src = inputs
-      let err = assert_catch $DecodeError do
-        decode_document $src
+      let err = assert_catch $ParseError do
+        parse_document $src
       assert_eq (src, err.kind) (src, kind)
-      assert_throws $DataError do decode_document $src
+      assert_throws $DataError do parse_document $src
 
   check :SYNTAX: ["<a/><!bogus>", "<a x=1/>", "<a x/>"]
   check :EOF: ["<a", "<a>", "<a><b/>", "<a>&amp", "<!-- c", "<a><![CDATA[x</a>"]
@@ -697,10 +697,10 @@ def decode_error_kinds()
     - r#"<a xmlns="http://www.w3.org/2000/xmlns/"/>"#
 
 #[test]
-def decode_error_positions()
+def parse_error_positions()
   def check src@Str line@Int column@Int
-    let err = assert_catch $DecodeError do
-      decode_document $src
+    let err = assert_catch $ParseError do
+      parse_document $src
     assert_eq (src, err.line, err.column) (src, line, column)
 
   # quick-xml's attribute positions.
@@ -717,13 +717,13 @@ def decode_error_positions()
   check "<a>é</b>" 1 5
 
 #[test]
-def encode_cycle_path()
+def emit_cycle_path()
   let root = Element root
   let leaf = Element "leaf"
   let item = Element item "text" $leaf
   root.push "text"
   root.push $item
   leaf.push $root
-  let err = assert_catch $EncodeError do
-    encode_document (Document (Comment "c") root)
+  let err = assert_catch $EmitError do
+    emit_document (Document (Comment "c") root)
   assert_eq (err.kind, err.path) (:CYCLE:, (1, 1, 1, 0))

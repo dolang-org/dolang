@@ -8,7 +8,7 @@ use dolang::runtime::{Error, Result, Strand};
 use crate::attr::Name;
 
 /// A failed check, with its message. Constructors raise it as `ValueError`;
-/// `xml.decode` raises it as `xml.DecodeError`.
+/// `xml.parse` raises it as `xml.ParseError`.
 pub(crate) struct Invalid(pub(crate) String);
 
 pub(crate) type Checked<T = ()> = result::Result<T, Invalid>;

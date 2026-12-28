@@ -73,7 +73,7 @@ def provision_command() -> Str
 
 # Builds an element in the unattend namespace.
 #
-# Every element needs it named: `xml.encode` derives namespace declarations
+# Every element needs it named: `xml.emit` derives namespace declarations
 # per node rather than from parent pointers, so a child of a namespaced node
 # that does not carry one of its own is serialized into no namespace at all.
 def unattend_node
@@ -295,4 +295,4 @@ do -> Str
     $ unattend_node settings
       attrs: {pass: "oobeSystem"}
       $ reseal
-  "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n$(xml.encode(xml.Document(document)))\n"
+  "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n$(xml.emit(xml.Document(document)))\n"
