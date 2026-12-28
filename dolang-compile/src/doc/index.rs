@@ -1360,22 +1360,22 @@ impl Index<'_> {
                 self.super_node(id, super_ref);
             }
         }
-        // Whether each implementation is `pub`, by name, which its overloads
-        // follow. A protocol's own member is its overloads' implementation.
-        let impls: FxHashMap<&str, bool> = class
-            .body
-            .members
-            .iter()
-            .filter_map(|member| match member {
-                ClassMember::Method(method)
-                    if method.at_span.is_none() && method.special.is_none() =>
-                {
-                    Some((file.str(method.name_span), method.pub_span.is_some()))
-                }
-                _ => None,
-            })
-            .collect();
-        for member in &mut class.body.members {
+        // Whether each implementation is `pub`, in declaration order, which its
+        // overloads follow (first implementation after the overload, or last before).
+        // A protocol's own member is its overloads' implementation.
+        let mut impls: FxHashMap<&str, Vec<(usize, bool)>> = FxHashMap::default();
+        for (index, member) in class.body.members.iter().enumerate() {
+            if let ClassMember::Method(method) = member
+                && method.at_span.is_none()
+                && method.special.is_none()
+            {
+                impls
+                    .entry(file.str(method.name_span))
+                    .or_default()
+                    .push((index, method.pub_span.is_some()));
+            }
+        }
+        for (index, member) in class.body.members.iter_mut().enumerate() {
             match member {
                 ClassMember::Method(method) => {
                     let span = method.span();
@@ -1393,7 +1393,12 @@ impl Index<'_> {
                         let is_pub = if method.at_span.is_some() {
                             impls
                                 .get(file.str(method.name_span))
-                                .copied()
+                                .and_then(|list| {
+                                    list.iter()
+                                        .find(|&&(impl_idx, _)| impl_idx > index)
+                                        .or_else(|| list.last())
+                                        .map(|&(_, is_pub)| is_pub)
+                                })
                                 .unwrap_or(false)
                         } else {
                             method.pub_span.is_some()

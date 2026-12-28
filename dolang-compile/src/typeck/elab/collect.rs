@@ -1450,9 +1450,10 @@ impl<'u> Walk<'_, 'u> {
                 interned: Interned::default(),
             });
         }
-        // A method's overload signatures are one function with its first
-        // implementation, as a def's are. Each other implementation of the name is a
-        // function of its own, as a getter and a setter are.
+        // A method's overload signatures belong to the first implementation of the
+        // same name that appears after them (or the last implementation before them
+        // if none follows). Each implementation of the name is a function of its
+        // own, as a getter and a setter are.
         let file = self.file;
         let mut grouped: FxHashMap<_, Vec<&'u Method>> = FxHashMap::default();
         let mut names = Vec::new();
@@ -1473,24 +1474,36 @@ impl<'u> Walk<'_, 'u> {
         let mut overload_scopes = FxHashMap::default();
         for key in names {
             let methods = &grouped[&key];
-            let first = methods.iter().position(|method| method.at_span.is_none());
-            // An overload has its implementation's scope
-            if let Some(first) = first {
-                let scope = namespace(file, methods[first]);
-                for method in methods.iter().filter(|method| method.at_span.is_some()) {
-                    overload_scopes.insert(method.name_span, scope);
+            let impl_indices: Vec<usize> = methods
+                .iter()
+                .enumerate()
+                .filter_map(|(index, method)| method.at_span.is_none().then_some(index))
+                .collect();
+            let mut groups: Vec<Vec<&'u Method>> = if impl_indices.is_empty() {
+                vec![methods.clone()]
+            } else {
+                let mut groups = vec![Vec::new(); impl_indices.len()];
+                for (index, &method) in methods.iter().enumerate() {
+                    let group = if method.at_span.is_some() {
+                        let target = impl_indices
+                            .iter()
+                            .position(|&impl_idx| impl_idx > index)
+                            .unwrap_or(impl_indices.len() - 1);
+                        // An overload has its implementation's scope
+                        let scope = namespace(file, methods[impl_indices[target]]);
+                        overload_scopes.insert(method.name_span, scope);
+                        target
+                    } else {
+                        impl_indices
+                            .iter()
+                            .position(|&impl_idx| impl_idx == index)
+                            .expect("impl index present")
+                    };
+                    groups[group].push(method);
                 }
-            }
-            let mut overloaded = Vec::new();
-            let mut single = Vec::new();
-            for (index, &method) in methods.iter().enumerate() {
-                if method.at_span.is_some() || first.is_none_or(|first| first == index) {
-                    overloaded.push(method);
-                } else {
-                    single.push(vec![method]);
-                }
-            }
-            for methods in iter::once(overloaded).chain(single) {
+                groups
+            };
+            for methods in groups.drain(..) {
                 let id = self.allocate(
                     DeclKind::Function,
                     Some(methods[0].name_span),

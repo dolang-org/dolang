@@ -3767,7 +3767,7 @@ impl<'a> Elaborater<'a> {
                 overload.special.is_some(),
                 self.file.str(overload.name_span),
             );
-            let implementation = body.members.iter().find_map(|member| match member {
+            let matches_impl = |member: &ast::ClassMember| match member {
                 ast::ClassMember::Method(def)
                     if def.at_span.is_none()
                         && (def.special.is_some(), self.file.str(def.name_span)) == key =>
@@ -3775,7 +3775,11 @@ impl<'a> Elaborater<'a> {
                     Some(def.scope)
                 }
                 _ => None,
-            });
+            };
+            let implementation = body.members[index + 1..]
+                .iter()
+                .find_map(matches_impl)
+                .or_else(|| body.members[..index].iter().rev().find_map(matches_impl));
             let ast::ClassMember::Method(overload) = &mut body.members[index] else {
                 unreachable!("an overload is a method")
             };

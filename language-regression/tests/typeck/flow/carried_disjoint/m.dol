@@ -14,6 +14,18 @@ pub class Cell[T]
   pub def show _self
     ...
 
+  @def item _self @ Cell[Int] -> Int
+  @def item _self @ Cell[Str] -> Str
+  #[getter]
+  pub def item _self
+    ...
+
+  @def item _self @ Cell[Int] v @ Int
+  @def item _self @ Cell[Str] v @ Str
+  #[setter]
+  pub def item _self _v
+    ...
+
 @def unwrap c @ Cell[Int] -> Int
 @def unwrap c @ Cell[Str] -> Str
 pub def unwrap c
@@ -45,6 +57,21 @@ do
   #   ^: flow std.Int
   let _ = cs.show()
   #   ^: flow std.Str
+  let _ = ci.item
+  #   ^: flow std.Int
+  let _ = cs.item
+  #   ^: flow std.Str
+  ci.item = 1
+  cs.item = "s"
+  ci.item = "bad"
+  # error: no overload of `item` accepts these arguments
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   ci.item = "bad"
+  #    |   ^^^^^^^^^^^^^^^
+  #    |
+  #    = note: `(Cell[Int], Int) -> nil`: expected `Int`, found `"bad"`
+  #    = note: `(Cell[Str], Str) -> nil`: expected `Cell[Str]`, found `Cell[Int]`
   let _ = unwrap $ci
   #   ^: flow std.Int
   let _ = unwrap $cs
