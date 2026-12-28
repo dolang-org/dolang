@@ -19,8 +19,8 @@ use crate::{
     document::{Document, PREAMBLE, SECTIONS, create_document},
     emit::{EmitErrorKind, EmitFault, emit_ini, write_entry, write_section_header},
     entry::Entry,
-    global::{Global, parse_dialect},
-    parse::{IniDoc, IniItem, IniSection, ParseErrorKind, ParseFault, parse_ini},
+    global::{Global, parse_dialect, required_str},
+    parse::{IniDoc, IniItem, IniSection, IniValue, ParseErrorKind, ParseFault, parse_ini},
     section::{ITEMS, create_section},
 };
 
@@ -116,6 +116,42 @@ impl<'v> Encoder<'v, '_> {
         }
     }
 
+    fn section_key<'s>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+        key: &Value<'v>,
+    ) -> EncodeResult<'v, 's, (String, Option<String>)> {
+        match key.view(strand.vm()) {
+            View::Str(s) => Ok((s.pin().to_string(), None)),
+            View::Sym(sym) => Ok((sym.as_str(strand.vm()).to_owned(), None)),
+            View::Tuple(tuple) => {
+                if !self.dialect.rules().subsections {
+                    return Err(EncodeFault::Emit(EmitFault {
+                        kind: EmitErrorKind::InvalidSection,
+                        message: "this INI dialect does not support subsections".into(),
+                    }));
+                }
+                if tuple.len() != 2 {
+                    return Err(EncodeFault::Do(Error::type_error(
+                        strand,
+                        "INI subsection key tuple must have exactly 2 elements (section, subsection)",
+                    )));
+                }
+                with_slots!(strand, |mut first, mut second| {
+                    tuple.get(strand, 0, &mut first)?;
+                    tuple.get(strand, 1, &mut second)?;
+                    let sec = self.key_text(strand, &first)?;
+                    let sub = required_str(strand, &second, "subsection name")?;
+                    Ok((sec, Some(sub)))
+                })
+            }
+            _ => Err(EncodeFault::Do(Error::type_error(
+                strand,
+                "INI section keys must be Str, Sym, or (Str | Sym, Str) tuple values",
+            ))),
+        }
+    }
+
     fn each_pair<'s>(
         &mut self,
         strand: &mut Strand<'v, 's>,
@@ -180,7 +216,20 @@ impl<'v> Encoder<'v, '_> {
                             message: "this INI dialect does not allow root-level keys".into(),
                         }));
                     }
-                    write_entry(&mut this.out, &key_str, &s.pin(), rules)?;
+                    let val_ir = IniValue::Str(s.pin().to_string());
+                    write_entry(&mut this.out, &key_str, &val_ir, rules)?;
+                    wrote_anything = true;
+                    Ok(())
+                }
+                View::Bool(b) => {
+                    let key_str = this.key_text(strand, key)?;
+                    if !rules.allow_root_keys {
+                        return Err(EncodeFault::Emit(EmitFault {
+                            kind: EmitErrorKind::InvalidKey,
+                            message: "this INI dialect does not allow root-level keys".into(),
+                        }));
+                    }
+                    write_entry(&mut this.out, &key_str, &IniValue::Bool(b), rules)?;
                     wrote_anything = true;
                     Ok(())
                 }
@@ -198,17 +247,22 @@ impl<'v> Encoder<'v, '_> {
             if !matches!(val.view(strand.vm()), View::Dict(_) | View::Struct(_)) {
                 return Ok(());
             }
-            let sec_name = this.key_text(strand, key)?;
+            let (sec_name, subsection) = this.section_key(strand, key)?;
             let sec_id = this.enter(strand, val)?;
             if wrote_anything {
                 this.out.push('\n');
             }
-            write_section_header(&mut this.out, &sec_name, rules)?;
+            write_section_header(&mut this.out, &sec_name, subsection.as_deref(), rules)?;
             let res = this.each_pair(strand, val, |this, strand, k, v| {
                 let k_str = this.key_text(strand, k)?;
                 match v.view(strand.vm()) {
                     View::Str(s) => {
-                        write_entry(&mut this.out, &k_str, &s.pin(), rules)?;
+                        let val_ir = IniValue::Str(s.pin().to_string());
+                        write_entry(&mut this.out, &k_str, &val_ir, rules)?;
+                        Ok(())
+                    }
+                    View::Bool(b) => {
+                        write_entry(&mut this.out, &k_str, &IniValue::Bool(b), rules)?;
                         Ok(())
                     }
                     View::Dict(_) | View::Struct(_) => {
@@ -307,38 +361,92 @@ fn decode<'v, 's>(
     for item in &doc.preamble {
         if let IniItem::Entry { key, value } = item {
             let folded = dialect.fold_key(key);
-            root_dict.insert(strand, folded.as_ref(), value.as_str(), false)?;
+            match value {
+                IniValue::Str(s) => {
+                    root_dict.insert(strand, folded.as_ref(), s.as_str(), false)?;
+                }
+                IniValue::Bool(b) => {
+                    root_dict.insert(strand, folded.as_ref(), *b, false)?;
+                }
+            }
         }
     }
 
-    with_slots!(strand, |mut sec_dicts, mut sec_dict_slot| {
+    with_slots!(strand, |mut sec_dicts,
+                         mut sec_dict_slot,
+                         mut key_slot,
+                         mut val_slot| {
         strand.new_array(&mut sec_dicts);
         let sec_dicts_arr = sec_dicts.as_array(strand).unwrap();
-        let mut seen: HashMap<String, usize> = HashMap::new();
+        let mut seen: HashMap<(String, Option<String>), usize> = HashMap::new();
 
         for section in &doc.sections {
             let folded_sec = dialect.fold_section(&section.name).into_owned();
-            let sec_dict = if let Some(&idx) = seen.get(&folded_sec) {
+            let header_key = (folded_sec, section.subsection.clone());
+            let sec_dict = if let Some(&idx) = seen.get(&header_key) {
                 sec_dicts_arr.get(strand, idx, &mut sec_dict_slot)?;
                 sec_dict_slot.as_dict(strand).unwrap()
             } else {
                 strand.new_dict(&mut sec_dict_slot);
                 let idx = sec_dicts_arr.len(strand)?;
                 sec_dicts_arr.push(strand, &sec_dict_slot)?;
-                root_dict.insert(strand, folded_sec.as_str(), &sec_dict_slot, false)?;
-                seen.insert(folded_sec, idx);
+                if let Some(ref sub) = header_key.1 {
+                    strand.tuple([header_key.0.as_str(), sub.as_str()], &mut key_slot);
+                    root_dict.insert(strand, &key_slot, &sec_dict_slot, false)?;
+                } else {
+                    root_dict.insert(strand, header_key.0.as_str(), &sec_dict_slot, false)?;
+                }
+                seen.insert(header_key, idx);
                 sec_dict_slot.as_dict(strand).unwrap()
             };
 
             for item in &section.items {
                 if let IniItem::Entry { key, value } = item {
                     let folded_key = dialect.fold_key(key);
-                    sec_dict.insert(strand, folded_key.as_ref(), value.as_str(), false)?;
+                    match value {
+                        IniValue::Str(s) => strand.store(&mut val_slot, s.as_str()),
+                        IniValue::Bool(b) => strand.store(&mut val_slot, *b),
+                    }
+                    sec_dict.insert(strand, folded_key.as_ref(), &val_slot, false)?;
                 }
             }
         }
         Ok(())
     })
+}
+
+fn push_parsed_item<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    arr: &dolang::runtime::value::Array<'v, '_>,
+    item: IniItem,
+    dialect: Dialect,
+    state: State<'v, Global<'v>>,
+    item_slot: &mut Slot<'v, '_>,
+) -> Result<'v, 's, ()> {
+    match item {
+        IniItem::Entry { key, value } => {
+            let (value, is_bool) = match value {
+                IniValue::Str(s) => (s, false),
+                IniValue::Bool(b) => (if b { "true" } else { "false" }.to_owned(), true),
+            };
+            state.entry_type.create(
+                strand,
+                Entry {
+                    key,
+                    value,
+                    dialect,
+                    is_bool,
+                },
+                Slot::reborrow(item_slot),
+            );
+        }
+        IniItem::Comment(text) => {
+            state
+                .comment_type
+                .create(strand, Comment { text }, Slot::reborrow(item_slot));
+        }
+    }
+    arr.push(strand, &*item_slot)
 }
 
 fn parse_to_document<'v, 's>(
@@ -358,19 +466,7 @@ fn parse_to_document<'v, 's>(
         strand.new_array(&mut preamble);
         let preamble_arr = preamble.as_array(strand).unwrap();
         for item in doc.preamble {
-            match item {
-                IniItem::Entry { key, value } => {
-                    state
-                        .entry_type
-                        .create(strand, Entry { key, value }, &mut item_slot);
-                }
-                IniItem::Comment(text) => {
-                    state
-                        .comment_type
-                        .create(strand, Comment { text }, &mut item_slot);
-                }
-            }
-            preamble_arr.push(strand, &item_slot)?;
+            push_parsed_item(strand, &preamble_arr, item, dialect, state, &mut item_slot)?;
         }
 
         strand.new_array(&mut sections);
@@ -379,24 +475,13 @@ fn parse_to_document<'v, 's>(
             strand.new_array(&mut sec_items);
             let sec_items_arr = sec_items.as_array(strand).unwrap();
             for item in section.items {
-                match item {
-                    IniItem::Entry { key, value } => {
-                        state
-                            .entry_type
-                            .create(strand, Entry { key, value }, &mut item_slot);
-                    }
-                    IniItem::Comment(text) => {
-                        state
-                            .comment_type
-                            .create(strand, Comment { text }, &mut item_slot);
-                    }
-                }
-                sec_items_arr.push(strand, &item_slot)?;
+                push_parsed_item(strand, &sec_items_arr, item, dialect, state, &mut item_slot)?;
             }
             create_section(
                 strand,
                 state.section_type,
                 section.name,
+                section.subsection,
                 dialect,
                 &sec_items,
                 Slot::reborrow(&mut sec_slot),
@@ -449,6 +534,7 @@ fn extract_document<'v, 's>(
                 }
                 Ok::<IniSection, Error<'v, 's>>(IniSection {
                     name: sb.name.clone(),
+                    subsection: sb.subsection.clone(),
                     items,
                 })
             })?;
@@ -466,9 +552,14 @@ fn extract_item<'v, 's>(
     if let Some(entry) = state.entry_type.cast(slot) {
         with_instance!(strand, entry, |e| {
             let eb = e.borrow(strand)?;
+            let value = if eb.is_bool {
+                IniValue::Bool(eb.value == "true")
+            } else {
+                IniValue::Str(eb.value.clone())
+            };
             Ok(IniItem::Entry {
                 key: eb.key.clone(),
-                value: eb.value.clone(),
+                value,
             })
         })
     } else if let Some(comment) = state.comment_type.cast(slot) {

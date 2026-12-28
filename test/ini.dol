@@ -6,8 +6,11 @@ import
     - Document
     - EmitError
     - Entry
+    - @GitDecodeValue
+    - @GitEncodeValue
     - ParseError
     - Section
+    - @WindowsEncodeValue
     - decode
     - emit
     - encode
@@ -280,6 +283,247 @@ def document_section_helpers_and_validation()
   assert_catch $ValueError do
     Document (Section "A") (Entry "late" "1") dialect: :WINDOWS:
   assert_catch $TypeError do
-    decode "a=1" dialect: ("WINDOWS" !@ std.Unknown)
+    decode "a=1" dialect: ("WINDOWS" !@ :WINDOWS:)
   let _ = assert_catch $ValueError do
-    decode "a=1" dialect: (:UNKNOWN: !@ std.Unknown)
+    decode "a=1" dialect: (:UNKNOWN: !@ :WINDOWS:)
+
+#[test]
+def decode_git_subsections_comments_and_bools()
+  let src = r|
+    # top hash comment
+    ; top semi comment
+    [Core]
+      Bare
+      BareComment # comment after bare key
+      FileMode = false
+      SymLink = TRUE
+      QuotedTrue = "true"
+      QuotedFalse = "FALSE"
+      Empty =
+      Multi = hello \
+        world # trailing comment
+      Escapes = "a\nb\tc\b\\\" # ;" ; after quote
+      Parts = foo "bar  baz" qux
+
+    [Branch]
+      AutoSetupMerge = always
+
+    [BRANCH "Main"]
+      Remote = origin
+
+    [branch "main"]
+      Merge = refs/heads/main
+
+    [Remote "origin"]
+      url = https://example.com/repo.git
+      fetch = +refs/heads/a:refs/remotes/origin/a
+      fetch = +refs/heads/b:refs/remotes/origin/b
+
+    [remote ""]
+      url = empty-sub
+
+    [remote "with\"quote\\slash"]
+      url = escaped-sub
+
+    [foo.bar]
+      baz = 1
+
+  let cfg = decode $src dialect: :GIT:
+  let core = cfg["core"]
+  assert_eq $core["bare"] true
+  assert_eq $core["barecomment"] true
+  assert_eq $core["filemode"] false
+  assert_eq $core["symlink"] true
+  assert_eq $core["quotedtrue"] "true"
+  assert_eq $core["quotedfalse"] "FALSE"
+  assert_eq $core["empty"] ""
+  assert_eq $core["multi"] "hello     world"
+  assert_eq $core["escapes"] "a\nb\tc\u{8}\\\" # ;"
+  assert_eq $core["parts"] "foo bar  baz qux"
+
+  # [branch], [BRANCH "Main"], and [branch "main"] do not collide
+  assert_eq $cfg["branch"]["autosetupmerge"] "always"
+  assert_eq $cfg[("branch", "Main")]["remote"] "origin"
+  assert_eq $cfg[("branch", "main")]["merge"] "refs/heads/main"
+
+  # Repeated keys preserved in order
+  let origin = cfg[("remote", "origin")]
+  assert_eq $origin["url"] "https://example.com/repo.git"
+  assert_eq (origin.get "fetch" 0) "+refs/heads/a:refs/remotes/origin/a"
+  assert_eq (origin.get "fetch" 1) "+refs/heads/b:refs/remotes/origin/b"
+
+  # Empty and escaped subsections
+  assert_eq $cfg[("remote", "")]["url"] "empty-sub"
+  assert_eq $cfg[("remote", "with\"quote\\slash")]["url"] "escaped-sub"
+
+  # Legacy dot in section name stays part of section name
+  assert_eq $cfg["foo.bar"]["baz"] "1"
+
+#[test]
+def decode_git_merging_duplicate_sections()
+  let src = r|
+    [Remote "Origin"]
+      fetch = +refs/heads/main:refs/remotes/origin/main
+    [remote "Origin"]
+      fetch = +refs/tags/*:refs/tags/*
+  let cfg = decode $src dialect: :GIT:
+  let origin = cfg[("remote", "Origin")]
+  assert_eq (origin.get "fetch" 0) "+refs/heads/main:refs/remotes/origin/main"
+  assert_eq (origin.get "fetch" 1) "+refs/tags/*:refs/tags/*"
+
+#[test]
+def encode_git_round_trip_and_bools()
+  let origin = ({} @ Dict[Str, Str | Bool])
+  origin.insert "url" "https://example.com/repo.git"
+  origin.insert "fetch" "+refs/heads/a:refs/remotes/origin/a"
+  origin.insert "fetch" "+refs/heads/b:refs/remotes/origin/b"
+
+  let data = ({} @ Dict[Str | Tuple[Str, Str], Dict[Str, Str | Bool]])
+  data["core"] = {
+    "bare": true,
+    "filemode": false,
+    "str-true": "true",
+    "str-false": "FALSE",
+    "empty": "",
+    "padded": "  hi  ",
+    "comment": "a # b ; c",
+    "multiline": "one\ntwo\tthree\u{8}\\\"",
+  }
+  data[("remote", "ori\"g\\in")] = origin
+
+  let text = encode $data dialect: :GIT:
+  assert (text.contains "bare = true\n")
+  assert (text.contains "filemode = false\n")
+  assert (text.contains "str-true = \"true\"\n")
+  assert (text.contains "str-false = \"FALSE\"\n")
+  assert (text.contains "empty =\n")
+  assert (text.contains "[remote \"ori\\\"g\\\\in\"]\n")
+
+  let decoded = decode $text dialect: :GIT:
+  let core = decoded["core"]
+  assert_eq $core["bare"] true
+  assert_eq $core["filemode"] false
+  assert_eq $core["str-true"] "true"
+  assert_eq $core["str-false"] "FALSE"
+  assert_eq $core["empty"] ""
+  assert_eq $core["padded"] "  hi  "
+  assert_eq $core["comment"] "a # b ; c"
+  assert_eq $core["multiline"] "one\ntwo\tthree\u{8}\\\""
+
+  let dec_origin = decoded[("remote", "ori\"g\\in")]
+  assert_eq (dec_origin.get "fetch" 0) "+refs/heads/a:refs/remotes/origin/a"
+  assert_eq (dec_origin.get "fetch" 1) "+refs/heads/b:refs/remotes/origin/b"
+
+#[test]
+def parse_and_edit_git_document_ast()
+  let src = r|
+    # repo config
+    [core]
+      bare
+      filemode = false
+    [remote "Origin"]
+      url = https://example.com/old.git
+    [remote "origin"]
+      url = https://example.com/lower.git
+
+  let doc = parse $src dialect: :GIT:
+  assert_eq $doc.dialect :GIT:
+
+  # Case-sensitive subsection lookup
+  let upper = doc[("remote", "Origin")]
+  assert_eq $upper.name "remote"
+  assert_eq $upper.subsection "Origin"
+  assert_eq $upper["url"] "https://example.com/old.git"
+
+  let lower = doc[("remote", "origin")]
+  assert_eq $lower.subsection "origin"
+  assert_eq $lower["url"] "https://example.com/lower.git"
+
+  # Ensure and edit section with subsection
+  let sub = doc.ensure_section "branch" subsection: "main"
+  sub["remote"] = "origin"
+  sub.push (Entry "note" "line1\nline2" dialect: :GIT:)
+
+  # Check to_dict preserves bools and tuple keys
+  let d = (doc.to_dict() !@ GitDecodeValue)
+  assert_eq $d["core"]["bare"] true
+  assert_eq $d["core"]["filemode"] false
+  assert_eq $d[("remote", "Origin")]["url"] "https://example.com/old.git"
+  assert_eq $d[("branch", "main")]["note"] "line1\nline2"
+
+  # Editing a bool entry to Str clears its bool flag
+  doc["core"]["bare"] = "true"
+  let emitted = emit $doc
+  assert (emitted.contains "bare = \"true\"\n")
+  let reparsed = decode $emitted dialect: :GIT:
+  assert_eq $reparsed["core"]["bare"] "true"
+  assert_eq $reparsed["core"]["filemode"] false
+
+  # Section helpers with subsection
+  assert_eq ((doc.get_sections "remote" subsection: "Origin").len) 1
+  assert_eq (doc.get_section "remote" subsection: "missing") nil
+  assert (doc.delete_section "branch" subsection: "main")
+  assert (!(doc.delete_section "branch" subsection: "main"))
+
+#[test]
+def git_parse_and_emit_errors()
+  # Parse errors
+  let e1 = assert_catch $ParseError do
+    parse "root = 1\n" dialect: :GIT:
+  assert_eq $e1.kind :SYNTAX:
+
+  let e2 = assert_catch $ParseError do
+    parse "[core]\na = \"unclosed" dialect: :GIT:
+  assert_eq $e2.kind :EOF:
+
+  let e3 = assert_catch $ParseError do
+    parse "[core]\na = \"bad\\q\"" dialect: :GIT:
+  assert_eq $e3.kind :SYNTAX:
+
+  let e4 = assert_catch $ParseError do
+    parse "[core]\na = trail\\" dialect: :GIT:
+  assert_eq $e4.kind :EOF:
+
+  let e5 = assert_catch $ParseError do
+    parse "[remote \"unclosed]\n" dialect: :GIT:
+  assert_eq $e5.kind :SYNTAX:
+
+  let e6 = assert_catch $ParseError do
+    parse "[bad_sec]\n" dialect: :GIT:
+  assert_eq $e6.kind :INVALID_SECTION:
+
+  let e7 = assert_catch $ParseError do
+    parse "[core]\n1bad = val\n" dialect: :GIT:
+  assert_eq $e7.kind :INVALID_KEY:
+
+  # Emit errors
+  let m1 = assert_catch $EmitError do
+    encode ({"root": "1"} !@ GitEncodeValue) dialect: :GIT:
+  assert_eq $m1.kind :INVALID_KEY:
+
+  let m2 = assert_catch $EmitError do
+    encode {"core": {"k": "a\rb"}} dialect: :GIT:
+  assert_eq $m2.kind :INVALID_VALUE:
+
+  let m3 = assert_catch $EmitError do
+    encode {"bad_sec": {"k": "v"}} dialect: :GIT:
+  assert_eq $m3.kind :INVALID_SECTION:
+
+  let m4 = assert_catch $EmitError do
+    encode {"core": {"1bad": "v"}} dialect: :GIT:
+  assert_eq $m4.kind :INVALID_KEY:
+
+  # Subsections and bools rejected under :WINDOWS:
+  let w1 = assert_catch $EmitError do
+    encode ({("remote", "origin"): {"url": "x"}} !@ WindowsEncodeValue) dialect: :WINDOWS:
+  assert_eq $w1.kind :INVALID_SECTION:
+
+  let w2 = assert_catch $EmitError do
+    encode ({"sec": {"flag": true}} !@ WindowsEncodeValue) dialect: :WINDOWS:
+  assert_eq $w2.kind :INVALID_VALUE:
+
+  assert_catch $ValueError do
+    Section "remote" subsection: "origin" dialect: :WINDOWS:
+
+  let _ = assert_catch $ValueError do
+    Entry "k" "bad\rval" dialect: :GIT:

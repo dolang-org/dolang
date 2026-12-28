@@ -1,4 +1,6 @@
-use crate::dialect::DialectRules;
+use std::borrow::Cow;
+
+use crate::dialect::{DialectRules, Quoting};
 
 /// Parser-driven lexer mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -7,30 +9,32 @@ pub(crate) enum Mode {
     LineStart,
     /// Inside `[...]`, scanning the section name up to `]` or end of line.
     SectionHeader,
-    /// Expecting `]` and then end of line after a section header.
+    /// Expecting optional subsection string, `]`, and then end of line after a section header.
     AfterSection,
-    /// After a key, expecting the key-value delimiter (`=` or `:`).
+    /// After a key, expecting the key-value delimiter (`=` or `:`), inline comment, or end of line.
     AfterKey,
     /// After a delimiter, scanning the value to end of line.
     Value,
 }
 
 /// Token kind produced by [`Lexer`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum TokenKind<'a> {
     Eof,
     Newline,
     Comment(&'a str),
     LBracket,
     SectionName(&'a str),
+    Subsection(Cow<'a, str>),
     RBracket,
     Key(&'a str),
     Delimiter,
-    Value(&'a str),
+    Value(Cow<'a, str>),
+    BoolValue(bool),
 }
 
 /// A lexed token with 1-based line and character column.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Token<'a> {
     pub(crate) kind: TokenKind<'a>,
     pub(crate) line: usize,
@@ -42,6 +46,7 @@ pub(crate) struct Token<'a> {
 pub(crate) struct LexError {
     pub(crate) line: usize,
     pub(crate) col: usize,
+    pub(crate) is_eof: bool,
     pub(crate) message: String,
 }
 
@@ -195,11 +200,15 @@ impl<'a> Lexer<'a> {
             emit!(line, col, TokenKind::LBracket);
         }
 
-        // Scan key up to delimiter, newline, or EOF, tracking trimmed end without backtracking.
+        // Scan key up to delimiter, newline, EOF (or inline comment start), tracking trimmed end without backtracking.
         let start = self.pos;
         let mut trimmed_end = start;
         while let Some(b) = self.peek_byte() {
-            if b == b'\r' || b == b'\n' || self.is_delimiter(b) {
+            if b == b'\r'
+                || b == b'\n'
+                || self.is_delimiter(b)
+                || (self.rules.inline_comments && self.is_comment_start(b))
+            {
                 break;
             }
             let ch = self.bump_char();
@@ -218,7 +227,11 @@ impl<'a> Lexer<'a> {
         let start = self.pos;
         let mut trimmed_end = start;
         while let Some(b) = self.peek_byte() {
-            if b == b']' || b == b'\r' || b == b'\n' {
+            if b == b']'
+                || b == b'\r'
+                || b == b'\n'
+                || (self.rules.subsections && (b == b' ' || b == b'\t'))
+            {
                 break;
             }
             let ch = self.bump_char();
@@ -242,6 +255,10 @@ impl<'a> Lexer<'a> {
             emit!(line, col, TokenKind::Eof);
         };
 
+        if self.rules.subsections && b == b'"' {
+            return self.lex_subsection(line, col);
+        }
+
         if b == b']' {
             self.bump_ascii();
             emit!(line, col, TokenKind::RBracket);
@@ -263,8 +280,65 @@ impl<'a> Lexer<'a> {
         Err(LexError {
             line,
             col,
+            is_eof: false,
             message: format!("unexpected trailing text after section header: {rest:?}"),
         })
+    }
+
+    fn lex_subsection(&mut self, line: usize, col: usize) -> Result<Token<'a>, LexError> {
+        self.bump_ascii(); // opening '"'
+        let mut sub = String::new();
+        loop {
+            let Some(b) = self.peek_byte() else {
+                return Err(LexError {
+                    line: self.line,
+                    col: self.col,
+                    is_eof: true,
+                    message: "unclosed subsection string".into(),
+                });
+            };
+            match b {
+                b'"' => {
+                    self.bump_ascii();
+                    emit!(line, col, TokenKind::Subsection(Cow::Owned(sub)));
+                }
+                b'\r' | b'\n' => {
+                    return Err(LexError {
+                        line: self.line,
+                        col: self.col,
+                        is_eof: false,
+                        message: "newline inside subsection string".into(),
+                    });
+                }
+                b'\\' => {
+                    let esc_line = self.line;
+                    let esc_col = self.col;
+                    self.bump_ascii();
+                    let Some(next) = self.peek_byte() else {
+                        return Err(LexError {
+                            line: self.line,
+                            col: self.col,
+                            is_eof: true,
+                            message: "unterminated escape in subsection string".into(),
+                        });
+                    };
+                    if next == b'\r' || next == b'\n' {
+                        return Err(LexError {
+                            line: esc_line,
+                            col: esc_col,
+                            is_eof: false,
+                            message: "newline inside subsection string escape".into(),
+                        });
+                    }
+                    let ch = self.bump_char();
+                    sub.push(ch);
+                }
+                _ => {
+                    let ch = self.bump_char();
+                    sub.push(ch);
+                }
+            }
+        }
     }
 
     fn lex_after_key(&mut self) -> Result<Token<'a>, LexError> {
@@ -286,15 +360,29 @@ impl<'a> Lexer<'a> {
             emit!(line, col, TokenKind::Newline);
         }
 
+        if self.rules.inline_comments && self.is_comment_start(b) {
+            self.bump_ascii();
+            let text = self.consume_to_eol();
+            emit!(line, col, TokenKind::Comment(text));
+        }
+
         let rest = self.consume_to_eol();
         Err(LexError {
             line,
             col,
+            is_eof: false,
             message: format!("expected '=' after key, found {rest:?}"),
         })
     }
 
     fn lex_value(&mut self) -> Result<Token<'a>, LexError> {
+        match self.rules.quoting {
+            Quoting::Win32Outer => self.lex_value_win32(),
+            Quoting::Git => self.lex_value_git(),
+        }
+    }
+
+    fn lex_value_win32(&mut self) -> Result<Token<'a>, LexError> {
         self.skip_hspace();
         let line = self.line;
         let col = self.col;
@@ -310,7 +398,130 @@ impl<'a> Lexer<'a> {
                 trimmed_end = self.pos;
             }
         }
-        emit!(line, col, TokenKind::Value(&self.src[start..trimmed_end]));
+        emit!(
+            line,
+            col,
+            TokenKind::Value(Cow::Borrowed(&self.src[start..trimmed_end]))
+        );
+    }
+
+    fn lex_value_git(&mut self) -> Result<Token<'a>, LexError> {
+        self.skip_hspace();
+        let line = self.line;
+        let col = self.col;
+
+        let mut out = String::new();
+        let mut trimmed_len = 0;
+        let mut in_quotes = false;
+        let mut saw_quote = false;
+
+        loop {
+            let Some(b) = self.peek_byte() else {
+                if in_quotes {
+                    return Err(LexError {
+                        line: self.line,
+                        col: self.col,
+                        is_eof: true,
+                        message: "unclosed quote in Git config value".into(),
+                    });
+                }
+                break;
+            };
+
+            match b {
+                b'"' => {
+                    self.bump_ascii();
+                    in_quotes = !in_quotes;
+                    saw_quote = true;
+                    trimmed_len = out.len();
+                }
+                b'\\' => {
+                    let esc_line = self.line;
+                    let esc_col = self.col;
+                    self.bump_ascii();
+                    let Some(next) = self.peek_byte() else {
+                        return Err(LexError {
+                            line: self.line,
+                            col: self.col,
+                            is_eof: true,
+                            message: "trailing backslash at end of file".into(),
+                        });
+                    };
+                    match next {
+                        b'\n' | b'\r' => {
+                            self.bump_newline();
+                        }
+                        b'\\' => {
+                            self.bump_ascii();
+                            out.push('\\');
+                            trimmed_len = out.len();
+                        }
+                        b'"' => {
+                            self.bump_ascii();
+                            out.push('"');
+                            trimmed_len = out.len();
+                        }
+                        b'n' => {
+                            self.bump_ascii();
+                            out.push('\n');
+                            trimmed_len = out.len();
+                        }
+                        b't' => {
+                            self.bump_ascii();
+                            out.push('\t');
+                            trimmed_len = out.len();
+                        }
+                        b'b' => {
+                            self.bump_ascii();
+                            out.push('\x08');
+                            trimmed_len = out.len();
+                        }
+                        _ => {
+                            let ch = self.bump_char();
+                            return Err(LexError {
+                                line: esc_line,
+                                col: esc_col,
+                                is_eof: false,
+                                message: format!("unknown escape sequence '\\{ch}'"),
+                            });
+                        }
+                    }
+                }
+                b'\r' | b'\n' => {
+                    if in_quotes {
+                        return Err(LexError {
+                            line: self.line,
+                            col: self.col,
+                            is_eof: false,
+                            message: "unclosed quote in Git config value".into(),
+                        });
+                    }
+                    break;
+                }
+                b'#' | b';' if !in_quotes => {
+                    self.consume_to_eol();
+                    break;
+                }
+                _ => {
+                    let ch = self.bump_char();
+                    out.push(ch);
+                    if in_quotes || (ch != ' ' && ch != '\t') {
+                        trimmed_len = out.len();
+                    }
+                }
+            }
+        }
+
+        out.truncate(trimmed_len);
+        if !saw_quote && self.rules.bool_values {
+            if out.eq_ignore_ascii_case("true") {
+                emit!(line, col, TokenKind::BoolValue(true));
+            }
+            if out.eq_ignore_ascii_case("false") {
+                emit!(line, col, TokenKind::BoolValue(false));
+            }
+        }
+        emit!(line, col, TokenKind::Value(Cow::Owned(out)));
     }
 }
 
@@ -359,7 +570,7 @@ mod tests {
 
         lex.set_mode(Mode::Value);
         let t = lex.next_token().unwrap();
-        assert_eq!(t.kind, TokenKind::Value("val ; keep"));
+        assert_eq!(t.kind, TokenKind::Value(Cow::Borrowed("val ; keep")));
         assert_eq!((t.line, t.col), (2, 11));
 
         lex.set_mode(Mode::LineStart);
@@ -381,7 +592,7 @@ mod tests {
 
         lex.set_mode(Mode::Value);
         let t = lex.next_token().unwrap();
-        assert_eq!(t.kind, TokenKind::Value("naïve"));
+        assert_eq!(t.kind, TokenKind::Value(Cow::Borrowed("naïve")));
         assert_eq!((t.line, t.col), (1, 8));
     }
 
@@ -398,5 +609,78 @@ mod tests {
         assert_eq!(lex.next_token().unwrap().kind, TokenKind::RBracket);
         let err = lex.next_token().unwrap_err();
         assert_eq!((err.line, err.col), (1, 7));
+    }
+
+    #[test]
+    fn lexes_git_subsection_and_values() {
+        let mut lex = Lexer::new(
+            "[remote \"ori\\\"g\\\\in\"] # hdr\n\tval = foo \"a # b\" \\\n\tbar ; cmt\n\tflag = TRUE\n\tqflag = \"true\"\n\tbare # ok\n",
+            Dialect::Git.rules(),
+        );
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::LBracket);
+        lex.set_mode(Mode::SectionHeader);
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::SectionName("remote")
+        );
+        lex.set_mode(Mode::AfterSection);
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Subsection(Cow::Owned("ori\"g\\in".into()))
+        );
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::RBracket);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Comment(" hdr"));
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Newline);
+
+        lex.set_mode(Mode::LineStart);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Key("val"));
+        lex.set_mode(Mode::AfterKey);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Delimiter);
+        lex.set_mode(Mode::Value);
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Value(Cow::Owned("foo a # b \tbar".into()))
+        );
+        lex.set_mode(Mode::LineStart);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Newline);
+
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Key("flag"));
+        lex.set_mode(Mode::AfterKey);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Delimiter);
+        lex.set_mode(Mode::Value);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::BoolValue(true));
+        lex.set_mode(Mode::LineStart);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Newline);
+
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Key("qflag"));
+        lex.set_mode(Mode::AfterKey);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Delimiter);
+        lex.set_mode(Mode::Value);
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Value(Cow::Owned("true".into()))
+        );
+        lex.set_mode(Mode::LineStart);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Newline);
+
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Key("bare"));
+        lex.set_mode(Mode::AfterKey);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Comment(" ok"));
+    }
+
+    #[test]
+    fn lexes_git_eof_errors() {
+        let mut lex = Lexer::new("\"unclosed", Dialect::Git.rules());
+        lex.set_mode(Mode::Value);
+        assert!(lex.next_token().unwrap_err().is_eof);
+
+        let mut lex = Lexer::new("abc\\", Dialect::Git.rules());
+        lex.set_mode(Mode::Value);
+        assert!(lex.next_token().unwrap_err().is_eof);
+
+        let mut lex = Lexer::new("\"bad\\q\"", Dialect::Git.rules());
+        lex.set_mode(Mode::Value);
+        let err = lex.next_token().unwrap_err();
+        assert!(!err.is_eof);
     }
 }

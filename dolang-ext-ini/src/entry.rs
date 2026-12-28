@@ -7,12 +7,14 @@ use dolang::runtime::{
 
 use crate::{
     dialect::{Dialect, validate_key, validate_value},
-    global::required_str,
+    global::{Tag, parse_dialect, required_str},
 };
 
 pub(crate) struct Entry {
     pub(crate) key: String,
     pub(crate) value: String,
+    pub(crate) dialect: Dialect,
+    pub(crate) is_bool: bool,
 }
 
 impl<'v> Object<'v> for Entry {
@@ -28,13 +30,27 @@ impl<'v> Object<'v> for Entry {
         args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        unpack!(strand, args => key, value);
+        let global = strand.state::<Tag>();
+        unpack!(strand, args => key, value, ?(global.syms.dialect): dialect);
         let key = required_str(strand, &key, "entry key")?;
         let value = required_str(strand, &value, "entry value")?;
-        let rules = Dialect::Windows.rules();
+        let dialect = match dialect {
+            Some(d) if !d.is_nil() => parse_dialect(strand, &d)?,
+            _ => Dialect::Windows,
+        };
+        let rules = dialect.rules();
         validate_key(&key, rules).map_err(|msg| Error::value(strand, msg))?;
         validate_value(&value, rules).map_err(|msg| Error::value(strand, msg))?;
-        this.create(strand, Self { key, value }, out);
+        this.create(
+            strand,
+            Self {
+                key,
+                value,
+                dialect,
+                is_bool: false,
+            },
+            out,
+        );
         Ok(())
     }
 
@@ -71,8 +87,8 @@ impl<'v> Object<'v> for Entry {
             })
             .set("key", |this, strand, value| {
                 let key = required_str(strand, &value, "entry key")?;
-                validate_key(&key, Dialect::Windows.rules())
-                    .map_err(|msg| Error::value(strand, msg))?;
+                let dialect = this.borrow(strand)?.dialect;
+                validate_key(&key, dialect.rules()).map_err(|msg| Error::value(strand, msg))?;
                 this.borrow_mut(strand)?.key = key;
                 Ok(())
             })
@@ -83,9 +99,11 @@ impl<'v> Object<'v> for Entry {
             })
             .set("value", |this, strand, value| {
                 let value = required_str(strand, &value, "entry value")?;
-                validate_value(&value, Dialect::Windows.rules())
-                    .map_err(|msg| Error::value(strand, msg))?;
-                this.borrow_mut(strand)?.value = value;
+                let dialect = this.borrow(strand)?.dialect;
+                validate_value(&value, dialect.rules()).map_err(|msg| Error::value(strand, msg))?;
+                let mut borrow = this.borrow_mut(strand)?;
+                borrow.value = value;
+                borrow.is_bool = false;
                 Ok(())
             })
     }

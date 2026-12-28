@@ -24,7 +24,9 @@ pub(crate) struct Global<'v> {
 
 pub(crate) struct Syms<'v> {
     pub(crate) windows: Sym<'v, 'v>,
+    pub(crate) git: Sym<'v, 'v>,
     pub(crate) dialect: Sym<'v, 'v>,
+    pub(crate) subsection: Sym<'v, 'v>,
     pub(crate) default: Sym<'v, 'v>,
 }
 
@@ -45,7 +47,9 @@ impl<'v> Global<'v> {
             emit_error_type: builder.register_type::<EmitError>(),
             syms: Syms {
                 windows: builder.sym("WINDOWS"),
+                git: builder.sym("GIT"),
                 dialect: builder.sym("dialect"),
+                subsection: builder.sym("subsection"),
                 default: builder.sym("default"),
             },
         }
@@ -54,6 +58,7 @@ impl<'v> Global<'v> {
     pub(crate) fn dialect_sym(&self, dialect: Dialect) -> Sym<'v, 'v> {
         match dialect {
             Dialect::Windows => self.syms.windows,
+            Dialect::Git => self.syms.git,
         }
     }
 }
@@ -64,7 +69,7 @@ pub(crate) fn parse_dialect<'v, 's>(
 ) -> Result<'v, 's, Dialect> {
     let sym = value
         .as_sym(strand.vm())
-        .ok_or_else(|| Error::type_error(strand, "expected dialect Sym (e.g. :WINDOWS:)"))?;
+        .ok_or_else(|| Error::type_error(strand, "expected dialect Sym (e.g. :WINDOWS: or :GIT:)"))?;
     let name = sym.as_str(strand.vm());
     Dialect::from_sym_name(name)
         .ok_or_else(|| Error::value(strand, format!("unsupported INI dialect :{name}:")))

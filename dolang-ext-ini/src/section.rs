@@ -7,7 +7,7 @@ use dolang::runtime::{
 };
 
 use crate::{
-    dialect::{Dialect, validate_key, validate_section_name, validate_value},
+    dialect::{Dialect, validate_key, validate_section_name, validate_subsection_name, validate_value},
     entry::Entry,
     global::{Tag, parse_dialect, required_str},
 };
@@ -16,10 +16,23 @@ pub(crate) const ITEMS: usize = 0;
 
 pub(crate) struct Section {
     pub(crate) name: String,
+    pub(crate) subsection: Option<String>,
     pub(crate) dialect: Dialect,
 }
 
 struct SectionItems;
+
+pub(crate) fn optional_str<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+    what: &str,
+) -> Result<'v, 's, Option<String>> {
+    if value.is_nil() {
+        Ok(None)
+    } else {
+        required_str(strand, value, what).map(Some)
+    }
+}
 
 pub(crate) fn check_item<'v, 's>(
     strand: &mut Strand<'v, 's>,
@@ -40,12 +53,25 @@ pub(crate) fn create_section<'v, 's>(
     strand: &mut Strand<'v, 's>,
     ty: Type<'v, Section>,
     name: String,
+    subsection: Option<String>,
     dialect: Dialect,
     items: &Value<'v>,
     mut out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
-    validate_section_name(&name, dialect.rules()).map_err(|msg| Error::value(strand, msg))?;
-    ty.create(strand, Section { name, dialect }, &mut out);
+    let rules = dialect.rules();
+    validate_section_name(&name, rules).map_err(|msg| Error::value(strand, msg))?;
+    if let Some(ref sub) = subsection {
+        validate_subsection_name(sub, rules).map_err(|msg| Error::value(strand, msg))?;
+    }
+    ty.create(
+        strand,
+        Section {
+            name,
+            subsection,
+            dialect,
+        },
+        &mut out,
+    );
     with_instance!(strand, ty.cast(&out).unwrap(), |this| {
         strand.store(Mut::slot_mut::<ITEMS>(&mut this.borrow_mut_unwrap()), items);
     });
@@ -218,8 +244,18 @@ impl<'v> Object<'v> for Section {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         let global = strand.state::<Tag>();
-        unpack!(strand, args => name, ?(global.syms.dialect): dialect, *items);
+        unpack!(
+            strand,
+            args => name,
+            ?(global.syms.subsection): subsection,
+            ?(global.syms.dialect): dialect,
+            *items
+        );
         let name = required_str(strand, &name, "section name")?;
+        let subsection = match subsection {
+            Some(s) => optional_str(strand, &s, "subsection name")?,
+            None => None,
+        };
         let dialect = match dialect {
             Some(d) if !d.is_nil() => parse_dialect(strand, &d)?,
             _ => Dialect::Windows,
@@ -231,7 +267,7 @@ impl<'v> Object<'v> for Section {
                 check_item(strand, &item)?;
                 array.push(strand, item)?;
             }
-            create_section(strand, this, name, dialect, &arr, out)
+            create_section(strand, this, name, subsection, dialect, &arr, out)
         })
     }
 
@@ -241,7 +277,11 @@ impl<'v> Object<'v> for Section {
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
         let borrow = this.borrow(strand)?;
-        fmt!(strand, w, "<ini.Section {:?}>", borrow.name)
+        if let Some(ref sub) = borrow.subsection {
+            fmt!(strand, w, "<ini.Section {:?} {:?}>", borrow.name, sub)
+        } else {
+            fmt!(strand, w, "<ini.Section {:?}>", borrow.name)
+        }
     }
 
     fn index<'a, 's>(
@@ -296,7 +336,9 @@ impl<'v> Object<'v> for Section {
                 items.get(strand, first, &mut item)?;
                 let entry = global.entry_type.cast(&item).unwrap();
                 with_instance!(strand, entry, |e| {
-                    e.borrow_mut(strand)?.value = val;
+                    let mut eb = e.borrow_mut(strand)?;
+                    eb.value = val;
+                    eb.is_bool = false;
                     Ok::<(), Error<'v, 's>>(())
                 })?;
                 // Remove any extra duplicate entries in reverse order.
@@ -304,9 +346,16 @@ impl<'v> Object<'v> for Section {
                     items.delete(strand, idx)?;
                 }
             } else {
-                global
-                    .entry_type
-                    .create(strand, Entry { key, value: val }, &mut item);
+                global.entry_type.create(
+                    strand,
+                    Entry {
+                        key,
+                        value: val,
+                        dialect,
+                        is_bool: false,
+                    },
+                    &mut item,
+                );
                 items.push(strand, &item)?;
             }
             Ok(())
@@ -342,6 +391,25 @@ impl<'v> Object<'v> for Section {
                 validate_section_name(&name, dialect.rules())
                     .map_err(|msg| Error::value(strand, msg))?;
                 this.borrow_mut(strand)?.name = name;
+                Ok(())
+            })
+            .get("subsection", |this, strand, out| {
+                let borrow = this.borrow(strand)?;
+                if let Some(ref sub) = borrow.subsection {
+                    strand.store(out, sub.as_str());
+                } else {
+                    strand.store(out, dolang::runtime::value::Nil);
+                }
+                Ok(())
+            })
+            .set("subsection", |this, strand, value| {
+                let subsection = optional_str(strand, &value, "subsection name")?;
+                let dialect = this.borrow(strand)?.dialect;
+                if let Some(ref sub) = subsection {
+                    validate_subsection_name(sub, dialect.rules())
+                        .map_err(|msg| Error::value(strand, msg))?;
+                }
+                this.borrow_mut(strand)?.subsection = subsection;
                 Ok(())
             })
             .get("items", |this, strand, out| {
@@ -398,14 +466,22 @@ impl<'v> Object<'v> for Section {
                 let value = required_str(strand, &value, "entry value")?;
                 let global = strand.state::<Tag>();
                 let borrow = this.borrow(strand)?;
-                let rules = borrow.dialect.rules();
+                let dialect = borrow.dialect;
+                let rules = dialect.rules();
                 validate_key(&key, rules).map_err(|msg| Error::value(strand, msg))?;
                 validate_value(&value, rules).map_err(|msg| Error::value(strand, msg))?;
                 let items = Ref::slot::<ITEMS>(&borrow).as_array(strand).unwrap();
                 with_slots!(strand, |mut slot| {
-                    global
-                        .entry_type
-                        .create(strand, Entry { key, value }, &mut slot);
+                    global.entry_type.create(
+                        strand,
+                        Entry {
+                            key,
+                            value,
+                            dialect,
+                            is_bool: false,
+                        },
+                        &mut slot,
+                    );
                     items.push(strand, &slot)
                 })
             })

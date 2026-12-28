@@ -5,6 +5,8 @@ use std::borrow::Cow;
 pub(crate) enum Dialect {
     /// Windows INI (`GetPrivateProfileString` conventions).
     Windows,
+    /// Git configuration files (`.gitconfig`, `.git/config`, `.gitmodules`).
+    Git,
 }
 
 /// Line-continuation behavior for a dialect.
@@ -12,6 +14,8 @@ pub(crate) enum Dialect {
 pub(crate) enum Continuation {
     /// Values end at the first newline.
     None,
+    /// Trailing backslash continues a value across newlines (Git config).
+    Backslash,
 }
 
 /// Value quoting behavior for a dialect.
@@ -20,6 +24,9 @@ pub(crate) enum Quoting {
     /// Trim surrounding horizontal whitespace, then strip at most one matching
     /// pair of outer `"` or `'` with no escape processing.
     Win32Outer,
+    /// Git double-quoted segments with C-style escapes (`\\`, `\"`, `\n`, `\t`,
+    /// `\b`) and inline comments outside quotes.
+    Git,
 }
 
 /// Static lexer, parser, and emitter rules for a dialect.
@@ -32,7 +39,9 @@ pub(crate) struct DialectRules {
     pub(crate) case_insensitive_sections: bool,
     pub(crate) case_insensitive_keys: bool,
     pub(crate) allow_root_keys: bool,
-    pub(crate) allow_bare_keys: bool,
+    pub(crate) bool_values: bool,
+    pub(crate) subsections: bool,
+    pub(crate) git_identifiers: bool,
     pub(crate) continuation: Continuation,
     pub(crate) quoting: Quoting,
     pub(crate) emit_comment_char: char,
@@ -47,23 +56,44 @@ const WINDOWS_RULES: DialectRules = DialectRules {
     case_insensitive_sections: true,
     case_insensitive_keys: true,
     allow_root_keys: true,
-    allow_bare_keys: false,
+    bool_values: false,
+    subsections: false,
+    git_identifiers: false,
     continuation: Continuation::None,
     quoting: Quoting::Win32Outer,
     emit_comment_char: ';',
     emit_spaced_delimiter: false,
 };
 
+const GIT_RULES: DialectRules = DialectRules {
+    comment_semicolon: true,
+    comment_hash: true,
+    inline_comments: true,
+    colon_delimiter: false,
+    case_insensitive_sections: true,
+    case_insensitive_keys: true,
+    allow_root_keys: false,
+    bool_values: true,
+    subsections: true,
+    git_identifiers: true,
+    continuation: Continuation::Backslash,
+    quoting: Quoting::Git,
+    emit_comment_char: '#',
+    emit_spaced_delimiter: true,
+};
+
 impl Dialect {
     pub(crate) const fn rules(self) -> &'static DialectRules {
         match self {
             Self::Windows => &WINDOWS_RULES,
+            Self::Git => &GIT_RULES,
         }
     }
 
     pub(crate) fn from_sym_name(name: &str) -> Option<Self> {
         match name {
             "WINDOWS" => Some(Self::Windows),
+            "GIT" => Some(Self::Git),
             _ => None,
         }
     }
@@ -71,6 +101,7 @@ impl Dialect {
     pub(crate) const fn sym_name(self) -> &'static str {
         match self {
             Self::Windows => "WINDOWS",
+            Self::Git => "GIT",
         }
     }
 
@@ -96,6 +127,16 @@ impl Dialect {
         } else {
             a == b
         }
+    }
+
+    pub(crate) fn section_headers_equal(
+        self,
+        a_name: &str,
+        a_sub: Option<&str>,
+        b_name: &str,
+        b_sub: Option<&str>,
+    ) -> bool {
+        self.sections_equal(a_name, b_name) && a_sub == b_sub
     }
 
     pub(crate) fn keys_equal(self, a: &str, b: &str) -> bool {
@@ -127,9 +168,20 @@ pub(crate) fn is_hspace(c: char) -> bool {
     matches!(c, ' ' | '\t')
 }
 
-pub(crate) fn validate_section_name(name: &str, _rules: &DialectRules) -> Result<(), String> {
+pub(crate) fn validate_section_name(name: &str, rules: &DialectRules) -> Result<(), String> {
     if name.is_empty() {
         return Err("INI section name cannot be empty".into());
+    }
+    if rules.git_identifiers {
+        if !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+        {
+            return Err(format!(
+                "Git config section name {name:?} may only contain ASCII letters, digits, '-' and '.'"
+            ));
+        }
+        return Ok(());
     }
     if name.starts_with(is_hspace) || name.ends_with(is_hspace) {
         return Err(format!(
@@ -144,9 +196,39 @@ pub(crate) fn validate_section_name(name: &str, _rules: &DialectRules) -> Result
     Ok(())
 }
 
+pub(crate) fn validate_subsection_name(
+    subsection: &str,
+    rules: &DialectRules,
+) -> Result<(), String> {
+    if !rules.subsections {
+        return Err("this INI dialect does not support subsections".into());
+    }
+    if subsection.contains(['\r', '\n']) {
+        return Err(format!(
+            "INI subsection name {subsection:?} cannot contain newlines"
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_key(key: &str, rules: &DialectRules) -> Result<(), String> {
     if key.is_empty() {
         return Err("INI key cannot be empty".into());
+    }
+    if rules.git_identifiers {
+        let mut chars = key.chars();
+        let first = chars.next().unwrap();
+        if !first.is_ascii_alphabetic() {
+            return Err(format!(
+                "Git config key {key:?} must start with an ASCII letter"
+            ));
+        }
+        if !chars.all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err(format!(
+                "Git config key {key:?} may only contain ASCII letters, digits, and '-'"
+            ));
+        }
+        return Ok(());
     }
     if key.starts_with(is_hspace) || key.ends_with(is_hspace) {
         return Err(format!(
@@ -176,6 +258,11 @@ pub(crate) fn validate_value(value: &str, rules: &DialectRules) -> Result<(), St
         Continuation::None => {
             if value.contains(['\r', '\n']) {
                 return Err("INI value cannot contain newlines".into());
+            }
+        }
+        Continuation::Backslash => {
+            if value.contains('\r') {
+                return Err("Git config value cannot contain carriage return".into());
             }
         }
     }

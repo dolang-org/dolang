@@ -1,12 +1,21 @@
+use std::borrow::Cow;
+
 use crate::{
-    dialect::{Dialect, DialectRules, Quoting},
+    dialect::{Dialect, DialectRules, Quoting, validate_key, validate_section_name},
     lex::{LexError, Lexer, Mode, Token, TokenKind},
 };
+
+/// Parsed INI entry value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum IniValue {
+    Str(String),
+    Bool(bool),
+}
 
 /// Parsed INI item (entry or comment).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum IniItem {
-    Entry { key: String, value: String },
+    Entry { key: String, value: IniValue },
     Comment(String),
 }
 
@@ -14,6 +23,7 @@ pub(crate) enum IniItem {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct IniSection {
     pub(crate) name: String,
+    pub(crate) subsection: Option<String>,
     pub(crate) items: Vec<IniItem>,
 }
 
@@ -45,7 +55,11 @@ pub(crate) struct ParseFault {
 impl From<LexError> for ParseFault {
     fn from(err: LexError) -> Self {
         Self {
-            kind: ParseErrorKind::Syntax,
+            kind: if err.is_eof {
+                ParseErrorKind::Eof
+            } else {
+                ParseErrorKind::Syntax
+            },
             line: err.line,
             col: err.col,
             message: err.message,
@@ -76,11 +90,11 @@ impl<'a> Parser<'a> {
     }
 
     fn peek(&mut self) -> Result<Token<'a>, ParseFault> {
-        if let Some(tok) = self.peek {
-            return Ok(tok);
+        if let Some(ref tok) = self.peek {
+            return Ok(tok.clone());
         }
         let tok = self.lexer.next_token()?;
-        self.peek = Some(tok);
+        self.peek = Some(tok.clone());
         Ok(tok)
     }
 
@@ -143,7 +157,14 @@ impl<'a> Parser<'a> {
         };
 
         self.set_mode(Mode::AfterSection);
-        let close = self.next()?;
+        let mut close = self.next()?;
+        let mut subsection = None;
+        if self.rules.subsections
+            && let TokenKind::Subsection(sub) = close.kind
+        {
+            subsection = Some(sub.into_owned());
+            close = self.next()?;
+        }
         match close.kind {
             TokenKind::RBracket => {}
             TokenKind::Eof => {
@@ -172,12 +193,12 @@ impl<'a> Parser<'a> {
             }
         }
 
-        if name.is_empty() {
+        if let Err(message) = validate_section_name(name, self.rules) {
             return Err(ParseFault {
                 kind: ParseErrorKind::InvalidSection,
                 line: name_tok.line,
                 col: name_tok.col,
-                message: "section name cannot be empty".into(),
+                message,
             });
         }
 
@@ -201,6 +222,7 @@ impl<'a> Parser<'a> {
         self.set_mode(Mode::LineStart);
         Ok(IniSection {
             name: name.to_owned(),
+            subsection,
             items: Vec::new(),
         })
     }
@@ -220,12 +242,12 @@ impl<'a> Parser<'a> {
             });
         }
 
-        if key.is_empty() {
+        if let Err(message) = validate_key(key, self.rules) {
             return Err(ParseFault {
                 kind: ParseErrorKind::InvalidKey,
                 line: key_tok.line,
                 col: key_tok.col,
-                message: "key cannot be empty".into(),
+                message,
             });
         }
 
@@ -233,11 +255,13 @@ impl<'a> Parser<'a> {
         let delim = self.next()?;
         match delim.kind {
             TokenKind::Delimiter => {}
-            TokenKind::Newline | TokenKind::Eof if self.rules.allow_bare_keys => {
+            TokenKind::Newline | TokenKind::Eof | TokenKind::Comment(_)
+                if self.rules.bool_values =>
+            {
                 self.set_mode(Mode::LineStart);
                 return Ok(IniItem::Entry {
                     key: key.to_owned(),
-                    value: String::new(),
+                    value: IniValue::Bool(true),
                 });
             }
             TokenKind::Eof => {
@@ -268,11 +292,12 @@ impl<'a> Parser<'a> {
 
         self.set_mode(Mode::Value);
         let val_tok = self.next()?;
-        let TokenKind::Value(raw_val) = val_tok.kind else {
-            unreachable!("Value mode only yields Value");
+        let value = match val_tok.kind {
+            TokenKind::BoolValue(b) => IniValue::Bool(b),
+            TokenKind::Value(raw_val) => IniValue::Str(apply_quoting(raw_val, self.rules.quoting)),
+            _ => unreachable!("Value mode only yields Value or BoolValue"),
         };
 
-        let value = apply_quoting(raw_val, self.rules.quoting);
         self.set_mode(Mode::LineStart);
 
         Ok(IniItem::Entry {
@@ -290,7 +315,7 @@ fn push_item(doc: &mut IniDoc, item: IniItem) {
     }
 }
 
-fn apply_quoting(raw: &str, quoting: Quoting) -> String {
+fn apply_quoting(raw: Cow<'_, str>, quoting: Quoting) -> String {
     match quoting {
         Quoting::Win32Outer => {
             let bytes = raw.as_bytes();
@@ -300,9 +325,10 @@ fn apply_quoting(raw: &str, quoting: Quoting) -> String {
             {
                 raw[1..raw.len() - 1].to_owned()
             } else {
-                raw.to_owned()
+                raw.into_owned()
             }
         }
+        Quoting::Git => raw.into_owned(),
     }
 }
 
@@ -341,62 +367,130 @@ Equals = a=b=c
                 IniItem::Comment(" top comment".into()),
                 IniItem::Entry {
                     key: "root".into(),
-                    value: "1".into(),
+                    value: IniValue::Str("1".into()),
                 },
             ]
         );
         assert_eq!(doc.sections.len(), 1);
         assert_eq!(doc.sections[0].name, "General");
+        assert_eq!(doc.sections[0].subsection, None);
         assert_eq!(
             doc.sections[0].items,
             vec![
                 IniItem::Comment(" comment in section".into()),
                 IniItem::Entry {
                     key: "Host".into(),
-                    value: "localhost".into(),
+                    value: IniValue::Str("localhost".into()),
                 },
                 IniItem::Entry {
                     key: "Port".into(),
-                    value: "8080".into(),
+                    value: IniValue::Str("8080".into()),
                 },
                 IniItem::Entry {
                     key: "Quoted".into(),
-                    value: "  padded  ".into(),
+                    value: IniValue::Str("  padded  ".into()),
                 },
                 IniItem::Entry {
                     key: "Single".into(),
-                    value: "  also padded  ".into(),
+                    value: IniValue::Str("  also padded  ".into()),
                 },
                 IniItem::Entry {
                     key: "Mismatched".into(),
-                    value: "\"hello\" world".into(),
+                    value: IniValue::Str("\"hello\" world".into()),
                 },
                 IniItem::Entry {
                     key: "SingleQuoteOnly".into(),
-                    value: "\"".into(),
+                    value: IniValue::Str("\"".into()),
                 },
                 IniItem::Entry {
                     key: "Empty".into(),
-                    value: "".into(),
+                    value: IniValue::Str("".into()),
                 },
                 IniItem::Entry {
                     key: "Semicolon".into(),
-                    value: "a ; b".into(),
+                    value: IniValue::Str("a ; b".into()),
                 },
                 IniItem::Entry {
                     key: "HashKey".into(),
-                    value: "#notcomment".into(),
+                    value: IniValue::Str("#notcomment".into()),
                 },
                 IniItem::Entry {
                     key: "#hash_as_key".into(),
-                    value: "yes".into(),
+                    value: IniValue::Str("yes".into()),
                 },
                 IniItem::Entry {
                     key: "Equals".into(),
-                    value: "a=b=c".into(),
+                    value: IniValue::Str("a=b=c".into()),
                 },
             ]
         );
+    }
+
+    #[test]
+    fn parses_git_config() {
+        let src = "\
+# global comment
+; semicolon comment
+[core]
+\tbare
+\tfilemode = false
+\tsyms = TRUE
+\tstrbool = \"true\"
+\tempty =
+\tmulti = hello \\
+\tworld # inline
+\tquoted = \"a\\nb\\tc\\b\\\\\\\" # ;\" ; trailing
+[remote \"origin\"] # sub comment
+\turl = https://example.com/repo.git
+\tfetch = +refs/heads/*:refs/remotes/origin/*
+[remote \"\"]
+\turl = empty-sub
+[foo.bar]
+\tbaz = 1
+";
+        let doc = parse_ini(src, Dialect::Git).unwrap();
+        assert_eq!(doc.preamble.len(), 2);
+        assert_eq!(doc.sections.len(), 4);
+        assert_eq!(doc.sections[0].name, "core");
+        assert_eq!(doc.sections[0].subsection, None);
+        assert_eq!(
+            doc.sections[0].items,
+            vec![
+                IniItem::Entry {
+                    key: "bare".into(),
+                    value: IniValue::Bool(true),
+                },
+                IniItem::Entry {
+                    key: "filemode".into(),
+                    value: IniValue::Bool(false),
+                },
+                IniItem::Entry {
+                    key: "syms".into(),
+                    value: IniValue::Bool(true),
+                },
+                IniItem::Entry {
+                    key: "strbool".into(),
+                    value: IniValue::Str("true".into()),
+                },
+                IniItem::Entry {
+                    key: "empty".into(),
+                    value: IniValue::Str("".into()),
+                },
+                IniItem::Entry {
+                    key: "multi".into(),
+                    value: IniValue::Str("hello \tworld".into()),
+                },
+                IniItem::Entry {
+                    key: "quoted".into(),
+                    value: IniValue::Str("a\nb\tc\x08\\\" # ;".into()),
+                },
+            ]
+        );
+        assert_eq!(doc.sections[1].name, "remote");
+        assert_eq!(doc.sections[1].subsection.as_deref(), Some("origin"));
+        assert_eq!(doc.sections[2].subsection.as_deref(), Some(""));
+        assert_eq!(doc.sections[3].name, "foo.bar");
+        assert_eq!(doc.sections[3].subsection, None);
     }
 
     #[test]
@@ -422,5 +516,43 @@ Equals = a=b=c
 
         let err = parse_ini("bare_key", Dialect::Windows).unwrap_err();
         assert_eq!(err.kind, ParseErrorKind::Eof);
+
+        // Git-specific errors
+        assert_eq!(
+            parse_ini("root = 1\n", Dialect::Git).unwrap_err().kind,
+            ParseErrorKind::Syntax
+        );
+        assert_eq!(
+            parse_ini("[bad sec]\n", Dialect::Git).unwrap_err().kind,
+            ParseErrorKind::Syntax
+        );
+        assert_eq!(
+            parse_ini("[bad_sec]\n", Dialect::Git).unwrap_err().kind,
+            ParseErrorKind::InvalidSection
+        );
+        assert_eq!(
+            parse_ini("[core]\n1bad = x\n", Dialect::Git)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::InvalidKey
+        );
+        assert_eq!(
+            parse_ini("[core]\na = \"unclosed", Dialect::Git)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Eof
+        );
+        assert_eq!(
+            parse_ini("[core]\na = \"bad\\z\"", Dialect::Git)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Syntax
+        );
+        assert_eq!(
+            parse_ini("[core]\na = cont\\", Dialect::Git)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Eof
+        );
     }
 }

@@ -5,7 +5,7 @@
 import std: {@BaseStruct, @IndexItem}
 
 # Supported INI dialects.
-pub @let Dialect = :WINDOWS:
+pub @let Dialect = (:WINDOWS: | :GIT:)
 
 # What is wrong with INI input; see [`ParseError.kind`](ini.ParseError.kind).
 pub @let ParseErrorKind = $
@@ -70,7 +70,7 @@ pub class EmitError: std.ValueError
 
   # Keys leading from the encoded value to the fault.
   #[getter]
-  pub def path self -> Tuple[*(Str | Sym)]
+  pub def path self -> Tuple[*(Str | Sym | Tuple[Str | Sym, Str])]
     ...
 
 # An item in a document preamble or section: either a key-value entry or a
@@ -97,7 +97,7 @@ pub class Entry
   # ## Errors
   #
   # [`ValueError`](std.ValueError) if `key` or `value` is invalid.
-  pub def (init) self key@Str value@Str
+  pub def (init) self key@Str value@Str :dialect@(Dialect | nil) = nil
     ...
 
   # Entry key, preserving original spelling.
@@ -112,16 +112,20 @@ pub class Entry
 # section's dialect case-sensitivity rules while preserving original key
 # spelling on in-place updates.
 pub class Section: @Index[{*(Str): Str}] @Assign[Str, Str] @Spread[Item]
-  # Creates a section with `name` and optional initial `items`.
+  # Creates a section with `name`, optional `subsection`, and optional initial
+  # `items`.
   #
   # ## Errors
   #
-  # [`ValueError`](std.ValueError) if `name` is invalid.
-  pub def (init) self name@Str :dialect@(Dialect | nil) = nil *items@Item
+  # [`ValueError`](std.ValueError) if `name` or `subsection` is invalid.
+  pub def (init) self name@Str :subsection@(Str | nil) = nil :dialect@(Dialect | nil) = nil *items@Item
     ...
 
   # Section name, preserving original spelling.
   pub field name @ Str = ""
+
+  # Optional subsection name (e.g. `"origin"` in `[remote "origin"]`).
+  pub field subsection @ (Str | nil) = nil
 
   # Ordered mutable list of [`Entry`](ini.Entry) and [`Comment`](ini.Comment)
   # items in this section.
@@ -169,7 +173,7 @@ pub class Section: @Index[{*(Str): Str}] @Assign[Str, Str] @Spread[Item]
 
 # An INI document AST preserving preamble items, section ordering, original
 # key/section spelling, and comments.
-pub class Document: @Index[{*(Str): Section}]
+pub class Document: @Index[{*(Str | Tuple[Str, Str]): Section}]
   # Creates a document for `dialect` with optional leading preamble items and
   # sections.
   #
@@ -192,31 +196,33 @@ pub class Document: @Index[{*(Str): Section}]
   pub def sections self -> MutSeq[Section]
     ...
 
-  # Returns the last section matching `name`, or `nil` if absent.
-  pub def get_section self name@Str -> (Section | nil)
+  # Returns the last section matching `name` (and optional `subsection`), or
+  # `nil` if absent.
+  pub def get_section self name@Str :subsection@(Str | nil) = nil -> (Section | nil)
     ...
 
-  # Returns all sections matching `name` in order.
-  pub def get_sections self name@Str -> Array[Section]
+  # Returns all sections matching `name` (and optional `subsection`) in order.
+  pub def get_sections self name@Str :subsection@(Str | nil) = nil -> Array[Section]
     ...
 
-  # Returns the last section matching `name`, or appends and returns a new empty
-  # section if absent.
-  pub def ensure_section self name@Str -> Section
+  # Returns the last section matching `name` (and optional `subsection`), or
+  # appends and returns a new empty section if absent.
+  pub def ensure_section self name@Str :subsection@(Str | nil) = nil -> Section
     ...
 
-  # Removes all sections matching `name`. Returns whether any were removed.
-  pub def delete_section self name@Str -> Bool
+  # Removes all sections matching `name` (and optional `subsection`). Returns
+  # whether any were removed.
+  pub def delete_section self name@Str :subsection@(Str | nil) = nil -> Bool
     ...
 
   # Converts this document to the data-oriented [`Dict`](std.Dict)
   # representation of its dialect.
-  pub def to_dict self -> WindowsDecodeValue
+  pub def to_dict self -> (WindowsDecodeValue | GitDecodeValue)
     ...
 
-  # Returns the last section matching `name`, or throws
-  # [`IndexError`](std.IndexError).
-  pub def (index)[K] self name@K -> IndexItem[{*(Str): Section}, K]
+  # Returns the last section matching `name` (or `(name, subsection)` tuple), or
+  # throws [`IndexError`](std.IndexError).
+  pub def (index)[K] self name@K -> IndexItem[{*(Str | Tuple[Str, Str]): Section}, K]
     ...
 
 # Decoded representation for `:WINDOWS:` INI documents.
@@ -230,11 +236,28 @@ pub @let WindowsEncodeValue = $
   | BaseDict[Str | Sym, Str | BaseDict[Str | Sym, Str] | BaseStruct[**Str]]
   | BaseStruct[**(Str | BaseDict[Str | Sym, Str] | BaseStruct[**Str])]
 
+# Decoded representation for `:GIT:` config documents.
+#
+# Section names and keys are folded to lowercase, while subsection names keep
+# their original case. Sections with a subsection are keyed by
+# `(section, subsection)` tuples. Bare keys and unquoted `true`/`false` values
+# decode to `Bool`; quoted `"true"`/`"false"` remain `Str`.
+pub @let GitDecodeValue = Dict[Str | Tuple[Str, Str], Dict[Str, Str | Bool]]
+
+# Value accepted by [`encode`](ini.encode) for `:GIT:`.
+pub @let GitEncodeValue = $
+  | BaseDict[Str | Sym | Tuple[Str | Sym, Str], BaseDict[Str | Sym, Str | Bool] | BaseStruct[**(Str | Bool)]]
+  | BaseStruct[**(BaseDict[Str | Sym, Str | Bool] | BaseStruct[**(Str | Bool)])]
+
 # Decodes an INI string into a data-oriented `Dict` according to `dialect`.
 #
 # For `:WINDOWS:`, section names and keys are folded to lowercase, duplicate
 # sections are merged, and repeated keys are kept in insertion order in the
 # section `Dict`.
+#
+# For `:GIT:`, sections with a subsection are keyed by `(section, subsection)`
+# tuples (subsection case preserved), bare keys and unquoted `true`/`false`
+# decode to `Bool`, and quoted `"true"`/`"false"` remain `Str`.
 #
 # ## Example
 #
@@ -248,19 +271,21 @@ pub @let WindowsEncodeValue = $
 #
 # [`ParseError`](ini.ParseError) if `text` is not valid INI for `dialect`.
 @def decode text@Str :dialect@:WINDOWS: -> WindowsDecodeValue
+@def decode text@Str :dialect@:GIT: -> GitDecodeValue
 pub def decode text :dialect
   ...
 
 # Encodes a `Dict` or `Struct` into an INI string according to `dialect`.
 #
 # Root-level `Str` entries are written before any sections; mapping entries are
-# written as `[section]` blocks.
+# written as `[section]` (or `[section "subsection"]` for `:GIT:` tuple keys).
 #
 # ## Errors
 #
 # [`EmitError`](ini.EmitError) if a section name, key, or value is invalid or a
 # container references itself.
 @def encode value@WindowsEncodeValue :dialect@:WINDOWS: -> Str
+@def encode value@GitEncodeValue :dialect@:GIT: -> Str
 pub def encode value :dialect
   ...
 
