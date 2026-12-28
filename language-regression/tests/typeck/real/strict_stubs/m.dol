@@ -293,7 +293,7 @@ pub def xml_document() -> xml.Element
   let document @ xml.Document = xml.Document $root
   let children @ MutSeq[xml.Node] = document.children
   children.push "\n"
-  let parsed @ xml.Document = xml.decode(xml.encode(document))
+  let parsed @ xml.Document = xml.parse(xml.emit(document))
   parsed.root
 
 # A native class object indexes through its class's own `(index)`, and compares

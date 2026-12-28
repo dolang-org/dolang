@@ -38,13 +38,13 @@ use crate::{
 const ONE_ROOT: &str = "XML document must contain exactly one root element";
 const CYCLE: &str = "cycle detected in XML tree";
 
-/// `xml.DecodeError`: the input is not well-formed XML, or uses a feature
-/// `xml.decode` rejects.
-pub(crate) struct DecodeError;
+/// `xml.ParseError`: the input is not well-formed XML, or uses a feature
+/// `xml.parse` rejects.
+pub(crate) struct ParseError;
 
 /// What is wrong with the input.
 #[derive(Clone, Copy)]
-enum DecodeKind {
+enum ParseKind {
     /// A character is out of place.
     Syntax,
     /// The input ends inside markup, an element, or a reference.
@@ -57,25 +57,25 @@ enum DecodeKind {
     Namespace,
 }
 
-pub(crate) struct DecodeAnnex {
+pub(crate) struct ParseAnnex {
     message: String,
-    kind: DecodeKind,
+    kind: ParseKind,
     line: usize,
     /// 1-based, in characters.
     column: usize,
 }
 
-/// `xml.EncodeError`: the tree contains itself.
+/// `xml.EmitError`: the tree contains itself.
 ///
 /// A `ValueError`: the fault is in the value the caller passed. Mutation
 /// checks keep every other fault out of a tree, so the only kind is `:CYCLE:`.
-pub(crate) struct EncodeError;
+pub(crate) struct EmitError;
 
-/// Failure while encoding.
+/// Failure while emitting.
 enum Fault<'v, 's> {
     /// Raised as is.
     Do(Error<'v, 's>),
-    /// Raised as `xml.EncodeError`, with the path [`WalkState::within`]
+    /// Raised as `xml.EmitError`, with the path [`WalkState::within`]
     /// collected.
     Cycle,
 }
@@ -86,7 +86,7 @@ impl<'v, 's> From<Error<'v, 's>> for Fault<'v, 's> {
     }
 }
 
-type EncodeResult<'v, 's, T> = result::Result<T, Fault<'v, 's>>;
+type EmitResult<'v, 's, T> = result::Result<T, Fault<'v, 's>>;
 
 struct ParsedElement {
     name: Name,
@@ -123,15 +123,15 @@ impl<'v> WalkState<'v, '_> {
 pub(crate) fn configure<'v>(builder: &mut Register<'v>, state: State<'v, Global<'v>>) {
     builder
         .module("xml")
-        .function("decode", async move |strand, args, out| {
+        .function("parse", async move |strand, args, out| {
             unpack!(strand, args => arg);
             let src = arg
                 .as_str(strand.vm())
                 .ok_or_else(|| Error::type_error(strand, "expected Str"))?
                 .pin();
-            decode(strand, &src, state, out)
+            parse(strand, &src, state, out)
         })
-        .function("encode", async move |strand, args, out| {
+        .function("emit", async move |strand, args, out| {
             unpack!(strand, args => arg);
             let document = state
                 .document_type
@@ -156,8 +156,8 @@ pub(crate) fn configure<'v>(builder: &mut Register<'v>, state: State<'v, Global<
                         path.reverse(strand).expect("path is not shared");
                         path.to_tuple(strand, &mut tuple)
                             .expect("path is not shared");
-                        let ty = state.encode_error_type;
-                        ty.create(strand, EncodeError, &mut error);
+                        let ty = state.emit_error_type;
+                        ty.create(strand, EmitError, &mut error);
                         with_instance!(strand, ty.cast(&error).unwrap(), |instance| {
                             let mut borrow = instance.borrow_mut_unwrap();
                             strand.store(Mut::slot_mut::<0>(&mut borrow), &tuple);
@@ -172,8 +172,8 @@ pub(crate) fn configure<'v>(builder: &mut Register<'v>, state: State<'v, Global<
         .value("Element", state.element_type)
         .value("Comment", state.comment_type)
         .value("Document", state.document_type)
-        .value("DecodeError", state.decode_error_type)
-        .value("EncodeError", state.encode_error_type)
+        .value("ParseError", state.parse_error_type)
+        .value("EmitError", state.emit_error_type)
         .commit();
 }
 
@@ -198,19 +198,19 @@ fn is_xml_whitespace(text: &str) -> bool {
 }
 
 /// Reads a document, tracking where each fault lies.
-struct Decoder<'a> {
+struct Parser<'a> {
     src: &'a str,
     reader: NsReader<&'a [u8]>,
     /// Byte offset of the event read last: its `<`, `&`, or first text byte.
     start: usize,
 }
 
-impl<'a> Decoder<'a> {
-    /// Raises `xml.DecodeError` for a fault at byte `offset`.
+impl<'a> Parser<'a> {
+    /// Raises `xml.ParseError` for a fault at byte `offset`.
     fn fail<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
-        kind: DecodeKind,
+        kind: ParseKind,
         offset: usize,
         message: impl Display,
     ) -> Error<'v, 's> {
@@ -221,9 +221,9 @@ impl<'a> Decoder<'a> {
         let global = strand.state::<Tag>();
         Error::object_with_annex(
             strand,
-            global.decode_error_type,
-            DecodeError,
-            DecodeAnnex {
+            global.parse_error_type,
+            ParseError,
+            ParseAnnex {
                 message: format!("{message} at line {line} column {column}"),
                 kind,
                 line,
@@ -236,7 +236,7 @@ impl<'a> Decoder<'a> {
     fn invalid<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
-        kind: DecodeKind,
+        kind: ParseKind,
         Invalid(message): Invalid,
     ) -> Error<'v, 's> {
         self.fail(strand, kind, self.start, message)
@@ -251,18 +251,18 @@ impl<'a> Decoder<'a> {
     ) -> Error<'v, 's> {
         let (kind, message) = match error {
             XmlError::Syntax(SyntaxError::InvalidBangMarkup) => {
-                (DecodeKind::Syntax, error.to_string())
+                (ParseKind::Syntax, error.to_string())
             }
             // The other syntax errors are markup the input ends inside.
             XmlError::Syntax(_) | XmlError::IllFormed(IllFormedError::UnclosedReference) => {
-                (DecodeKind::Eof, error.to_string())
+                (ParseKind::Eof, error.to_string())
             }
-            XmlError::IllFormed(_) => (DecodeKind::IllFormed, error.to_string()),
+            XmlError::IllFormed(_) => (ParseKind::IllFormed, error.to_string()),
             XmlError::InvalidAttr(error) => return self.attr_error(strand, error),
-            XmlError::Escape(error) => (DecodeKind::Reference, escape_message(error)),
-            XmlError::Namespace(_) => (DecodeKind::Namespace, error.to_string()),
+            XmlError::Escape(error) => (ParseKind::Reference, escape_message(error)),
+            XmlError::Namespace(_) => (ParseKind::Namespace, error.to_string()),
             // I/O and encoding errors can't arise from a `str`.
-            _ => (DecodeKind::Syntax, error.to_string()),
+            _ => (ParseKind::Syntax, error.to_string()),
         };
         self.fail(strand, kind, offset, message)
     }
@@ -271,22 +271,22 @@ impl<'a> Decoder<'a> {
     fn attr_error<'v, 's>(&self, strand: &mut Strand<'v, 's>, error: &AttrError) -> Error<'v, 's> {
         let (kind, pos, message) = match *error {
             AttrError::ExpectedEq(pos) => (
-                DecodeKind::Syntax,
+                ParseKind::Syntax,
                 pos,
                 "attribute name must be followed by `=`".to_owned(),
             ),
             AttrError::ExpectedValue(pos) => (
-                DecodeKind::Syntax,
+                ParseKind::Syntax,
                 pos,
                 "`=` must be followed by an attribute value".to_owned(),
             ),
             AttrError::UnquotedValue(pos) => (
-                DecodeKind::Syntax,
+                ParseKind::Syntax,
                 pos,
                 "attribute value must be enclosed in `\"` or `'`".to_owned(),
             ),
             AttrError::ExpectedQuote(pos, quote) => (
-                DecodeKind::Syntax,
+                ParseKind::Syntax,
                 pos,
                 format!(
                     "missing closing quote `{}` in attribute value",
@@ -294,7 +294,7 @@ impl<'a> Decoder<'a> {
                 ),
             ),
             AttrError::Duplicated(pos, _) => (
-                DecodeKind::IllFormed,
+                ParseKind::IllFormed,
                 pos,
                 "duplicate XML attribute".to_owned(),
             ),
@@ -329,7 +329,7 @@ impl<'a> Decoder<'a> {
             Ok(uri) => Ok(uri.into_owned()),
             Err(error) => Err(self.fail(
                 strand,
-                DecodeKind::Reference,
+                ParseKind::Reference,
                 self.start,
                 escape_message(&error),
             )),
@@ -348,7 +348,7 @@ impl<'a> Decoder<'a> {
             }
             ResolveResult::Unknown(prefix) => Err(self.fail(
                 strand,
-                DecodeKind::Namespace,
+                ParseKind::Namespace,
                 self.start,
                 format!("unknown XML namespace prefix {prefix}"),
             )),
@@ -376,7 +376,7 @@ impl<'a> Decoder<'a> {
             };
             let namespace = self.namespace_uri(strand, &attr.value)?;
             validate_namespace_binding(&prefix, &namespace)
-                .map_err(|error| self.invalid(strand, DecodeKind::Namespace, error))?;
+                .map_err(|error| self.invalid(strand, ParseKind::Namespace, error))?;
             namespaces.push((prefix, namespace));
         }
 
@@ -387,7 +387,7 @@ impl<'a> Decoder<'a> {
             namespace: self.resolved_namespace(strand, resolved)?,
         };
         validate_name(&name, "element name")
-            .map_err(|error| self.invalid(strand, DecodeKind::IllFormed, error))?;
+            .map_err(|error| self.invalid(strand, ParseKind::IllFormed, error))?;
 
         let mut attrs = Vec::new();
         for attr in plain {
@@ -398,7 +398,7 @@ impl<'a> Decoder<'a> {
             };
             // A forbidden character the raw value lacks came from a reference.
             validate_text(&attr.value, "attribute value")
-                .map_err(|error| self.invalid(strand, DecodeKind::IllFormed, error))?;
+                .map_err(|error| self.invalid(strand, ParseKind::IllFormed, error))?;
             let value = attr
                 .normalized_value(XmlVersion::Implicit1_0)
                 .map_err(|error| self.quick(strand, &error, self.start))?
@@ -406,16 +406,16 @@ impl<'a> Decoder<'a> {
             validate_text(&value, "attribute value").map_err(|_| {
                 self.fail(
                     strand,
-                    DecodeKind::Reference,
+                    ParseKind::Reference,
                     self.start,
                     "attribute value has a character reference forbidden by XML 1.0",
                 )
             })?;
             let attr = Attr::checked(name, value)
-                .map_err(|error| self.invalid(strand, DecodeKind::IllFormed, error))?;
+                .map_err(|error| self.invalid(strand, ParseKind::IllFormed, error))?;
             // Distinct prefixes can bind the same namespace.
             check_new_attrs(&attrs, None, slice::from_ref(&attr))
-                .map_err(|error| self.invalid(strand, DecodeKind::IllFormed, error))?;
+                .map_err(|error| self.invalid(strand, ParseKind::IllFormed, error))?;
             attrs.push(attr);
         }
 
@@ -453,7 +453,7 @@ impl<'a> Decoder<'a> {
     ) -> Result<'v, 's, ()> {
         let text = content.xml_content(XmlVersion::Implicit1_0).into_owned();
         validate_comment(&text)
-            .map_err(|error| self.invalid(strand, DecodeKind::IllFormed, error))?;
+            .map_err(|error| self.invalid(strand, ParseKind::IllFormed, error))?;
         state.comment_type.create(strand, Comment { text }, out);
         Ok(())
     }
@@ -494,14 +494,14 @@ impl<'a> Decoder<'a> {
                         Event::Text(content) => {
                             let content = content.xml_content(XmlVersion::Implicit1_0);
                             validate_text(&content, "XML text").map_err(|error| {
-                                self.invalid(strand, DecodeKind::IllFormed, error)
+                                self.invalid(strand, ParseKind::IllFormed, error)
                             })?;
                             text.extend(strand, &content);
                         }
                         Event::CData(content) => {
                             let content: &str = content.as_ref();
                             validate_text(content, "CDATA").map_err(|error| {
-                                self.invalid(strand, DecodeKind::IllFormed, error)
+                                self.invalid(strand, ParseKind::IllFormed, error)
                             })?;
                             text.extend(strand, content);
                         }
@@ -514,7 +514,7 @@ impl<'a> Decoder<'a> {
                                     if validate_text(character, "character reference").is_err() {
                                         return Err(self.fail(
                                             strand,
-                                            DecodeKind::Reference,
+                                            ParseKind::Reference,
                                             self.start,
                                             format!(
                                                 "character reference &{name}; is forbidden \
@@ -529,7 +529,7 @@ impl<'a> Decoder<'a> {
                                     None => {
                                         return Err(self.fail(
                                             strand,
-                                            DecodeKind::Reference,
+                                            ParseKind::Reference,
                                             self.start,
                                             unknown_entity(name),
                                         ));
@@ -547,7 +547,7 @@ impl<'a> Decoder<'a> {
                         Event::Eof => {
                             return Err(self.fail(
                                 strand,
-                                DecodeKind::Eof,
+                                ParseKind::Eof,
                                 self.src.len(),
                                 "unexpected end of XML document",
                             ));
@@ -561,7 +561,7 @@ impl<'a> Decoder<'a> {
     }
 }
 
-fn decode<'v, 's>(
+fn parse<'v, 's>(
     strand: &mut Strand<'v, 's>,
     src: &str,
     state: State<'v, Global<'v>>,
@@ -569,7 +569,7 @@ fn decode<'v, 's>(
 ) -> Result<'v, 's, ()> {
     let mut reader = NsReader::from_str(src);
     reader.config_mut().trim_text(false);
-    let mut decoder = Decoder {
+    let mut parser = Parser {
         src,
         reader,
         start: 0,
@@ -579,34 +579,34 @@ fn decode<'v, 's>(
         let array = children.as_array(strand).unwrap();
         let mut rooted = false;
         loop {
-            let event = decoder.read(strand)?;
+            let event = parser.read(strand)?;
             if let Event::Start(_) | Event::Empty(_) = event {
                 if rooted {
-                    let start = decoder.start;
-                    return Err(decoder.fail(strand, DecodeKind::IllFormed, start, ONE_ROOT));
+                    let start = parser.start;
+                    return Err(parser.fail(strand, ParseKind::IllFormed, start, ONE_ROOT));
                 }
                 rooted = true;
             }
             match event {
                 Event::Start(start) => {
-                    decoder.parse_element(strand, &start, state, &mut child)?;
+                    parser.parse_element(strand, &start, state, &mut child)?;
                     array.push(strand, &mut child)?;
                 }
                 Event::Empty(start) => {
-                    decoder.create_element(strand, &start, state, &mut child)?;
+                    parser.create_element(strand, &start, state, &mut child)?;
                     array.push(strand, &mut child)?;
                 }
                 Event::Comment(content) => {
-                    decoder.comment(strand, &content, state, &mut child)?;
+                    parser.comment(strand, &content, state, &mut child)?;
                     array.push(strand, &mut child)?;
                 }
                 Event::Text(content) => {
                     let text = content.xml_content(XmlVersion::Implicit1_0);
                     if !is_xml_whitespace(&text) {
-                        return Err(decoder.fail(
+                        return Err(parser.fail(
                             strand,
-                            DecodeKind::IllFormed,
-                            decoder.start,
+                            ParseKind::IllFormed,
+                            parser.start,
                             "document text must contain only XML whitespace",
                         ));
                     }
@@ -616,17 +616,17 @@ fn decode<'v, 's>(
                 Event::Eof => break,
                 Event::Decl(_) | Event::PI(_) | Event::DocType(_) => {}
                 _ => {
-                    return Err(decoder.fail(
+                    return Err(parser.fail(
                         strand,
-                        DecodeKind::IllFormed,
-                        decoder.start,
+                        ParseKind::IllFormed,
+                        parser.start,
                         "invalid content outside XML root",
                     ));
                 }
             }
         }
         if !rooted {
-            return Err(decoder.fail(strand, DecodeKind::IllFormed, src.len(), ONE_ROOT));
+            return Err(parser.fail(strand, ParseKind::IllFormed, src.len(), ONE_ROOT));
         }
         create_document(
             strand,
@@ -736,7 +736,7 @@ fn walk_document<'v, 's>(
     state: State<'v, Global<'v>>,
     walk: &mut WalkState<'v, '_>,
     xml: &mut StrEmbryo<'v>,
-) -> EncodeResult<'v, 's, ()> {
+) -> EmitResult<'v, 's, ()> {
     let borrow = document.borrow(strand)?;
     let children = Ref::slot::<{ crate::document::CHILDREN }>(&borrow)
         .as_array(strand)
@@ -759,7 +759,7 @@ fn walk_value<'v, 's>(
     parent_namespaces: &HashMap<String, String>,
     walk: &mut WalkState<'v, '_>,
     xml: &mut StrEmbryo<'v>,
-) -> EncodeResult<'v, 's, ()> {
+) -> EmitResult<'v, 's, ()> {
     if let Some(comment) = state.comment_type.cast(value) {
         return Ok(with_instance!(strand, comment, |comment| {
             xml.extend(strand, "<!--");
@@ -800,7 +800,7 @@ fn walk_element<'v, 's>(
     parent_namespaces: &HashMap<String, String>,
     walk: &mut WalkState<'v, '_>,
     xml: &mut StrEmbryo<'v>,
-) -> EncodeResult<'v, 's, ()> {
+) -> EmitResult<'v, 's, ()> {
     let node = node.borrow(strand)?;
     let mut current = Cow::Borrowed(parent_namespaces);
     let mut declarations = Vec::new();
@@ -859,10 +859,10 @@ fn walk_element<'v, 's>(
     Ok(())
 }
 
-impl<'v> Object<'v> for DecodeError {
-    const NAME: &'v str = "DecodeError";
+impl<'v> Object<'v> for ParseError {
+    const NAME: &'v str = "ParseError";
     const MODULE: &'v str = "xml";
-    type Annex = DecodeAnnex;
+    type Annex = ParseAnnex;
     type Type = ();
     type TypeAnnex = ();
 
@@ -876,11 +876,11 @@ impl<'v> Object<'v> for DecodeError {
             .nominal_supertype(TypeObject::DataError)
             .get("kind", move |this, strand, out| {
                 let kind = match this.annex().kind {
-                    DecodeKind::Syntax => syntax,
-                    DecodeKind::Eof => eof,
-                    DecodeKind::IllFormed => ill_formed,
-                    DecodeKind::Reference => reference,
-                    DecodeKind::Namespace => namespace,
+                    ParseKind::Syntax => syntax,
+                    ParseKind::Eof => eof,
+                    ParseKind::IllFormed => ill_formed,
+                    ParseKind::Reference => reference,
+                    ParseKind::Namespace => namespace,
                 };
                 strand.store(out, kind);
                 Ok(())
@@ -908,14 +908,14 @@ impl<'v> Object<'v> for DecodeError {
         strand: &'a mut Strand<'v, 's>,
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
-        fmt!(strand, w, "<xml.DecodeError ")?;
+        fmt!(strand, w, "<xml.ParseError ")?;
         Self::display(this, strand, w)?;
         fmt!(strand, w, ">")
     }
 }
 
-impl<'v> Object<'v> for EncodeError {
-    const NAME: &'v str = "EncodeError";
+impl<'v> Object<'v> for EmitError {
+    const NAME: &'v str = "EmitError";
     const MODULE: &'v str = "xml";
     /// Slot 0 is the path tuple.
     const SLOTS: usize = 1;
@@ -951,7 +951,7 @@ impl<'v> Object<'v> for EncodeError {
         strand: &'a mut Strand<'v, 's>,
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
-        fmt!(strand, w, "<xml.EncodeError ")?;
+        fmt!(strand, w, "<xml.EmitError ")?;
         Self::display(this, strand, w)?;
         fmt!(strand, w, ">")
     }

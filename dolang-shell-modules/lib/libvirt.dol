@@ -1559,7 +1559,7 @@ class DomainImpl
         throw NoDomainError $self.name
       echo $"\n".join(stderr)
       throw e
-    (xml.decode source).root
+    (xml.parse source).root
 
   # A view over the domain's current libvirt XML.
   def xml self -> DomainXml
@@ -2105,7 +2105,7 @@ do -> DomainImpl
           # Left in the work directory, which is where `DomainXml.generated_xml`
           # reads it back at export time.
           let path = (workdir / "domain.xml")
-          path.write $ xml.encode(xml.Document(config.to_xml()))
+          path.write $ xml.emit(xml.Document(config.to_xml()))
           virsh $connect_uri define $path
           let stderr @ Array[Str] = []
           try

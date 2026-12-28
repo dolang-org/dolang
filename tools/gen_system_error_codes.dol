@@ -113,7 +113,7 @@ def word_text element
 def parse_windows path
   let root = zip.open $path do |archive|
     archive.open word/document.xml do |file|
-      (xml.decode(str(file.read()))).root
+      (xml.parse(str(file.read()))).root
   let body = root.children.find default: nil do |node| word_node $node body
   if !(type body xml.Element)
     throw std.ValueError "MS-ERREF DOCX has no document body"
