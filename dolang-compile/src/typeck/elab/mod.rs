@@ -6,6 +6,7 @@
 
 mod alias;
 mod capture;
+mod carried;
 mod collect;
 mod diag;
 mod exhaustive;
@@ -35,6 +36,7 @@ use tables::solver;
 pub(crate) use super::report::{Diag, UnitDiag};
 pub(crate) use alias::aliases;
 pub(crate) use capture::captures;
+pub(crate) use carried::carried;
 pub(crate) use collect::{Export, Link, Module, Value, collect};
 pub(crate) use exhaustive::exhaustive;
 pub(crate) use families::families;

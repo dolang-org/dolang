@@ -98,6 +98,42 @@ pub(crate) enum Variance {
     Contravariant,
 }
 
+/// Whether every instance of a class necessarily holds a value described by a
+/// binder's argument, and whether that storage may be mutated.
+/// Variant order is part of the typelib wire format.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub(crate) enum Carried {
+    #[default]
+    None,
+    /// Carried immutably (e.g. `Tuple`, `Pack`). Sufficient for both refutation
+    /// and union splitting.
+    Immutable,
+    /// Carried through mutable storage (e.g. a private field, `BaseDict`,
+    /// `BaseRecord`). Sufficient for refutation, not for union splitting.
+    Mutable,
+}
+
+impl Carried {
+    /// Conservative join on `None < Immutable < Mutable`.
+    pub(crate) fn join(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::None, x) | (x, Self::None) => x,
+            (Self::Immutable, Self::Immutable) => Self::Immutable,
+            _ => Self::Mutable,
+        }
+    }
+
+    /// Propagate carriage across a step (`self`: `Immutable` for a supertype or
+    /// transparent alias, `Mutable` for a mutable field) into `target`.
+    pub(crate) fn then(self, target: Self) -> Self {
+        match (self, target) {
+            (Self::None, _) | (_, Self::None) => Self::None,
+            (Self::Immutable, Self::Immutable) => Self::Immutable,
+            _ => Self::Mutable,
+        }
+    }
+}
+
 impl Variance {
     /// The variance of a position `inner` to one that is itself `self`
     pub(crate) fn compose(self, inner: Variance) -> Variance {
@@ -145,6 +181,7 @@ pub(crate) struct Binder {
     pub(crate) bound: Option<TypeId>,
     pub(crate) default: Option<TypeId>,
     pub(crate) variance: Variance,
+    pub(crate) carried: Carried,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

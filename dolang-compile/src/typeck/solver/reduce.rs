@@ -913,7 +913,9 @@ impl Solver<'_> {
     /// cannot cover it either, nor a protocol, which any class may implement.
     /// `Bool`'s two literals may cover it together.
     /// A class reaching several generic members may be
-    /// covered by them together, though not a class object, which is one value,
+    /// covered by them together (unless `actual` upcast to a member's class is
+    /// disjoint from that member at a carried binder), though not a class
+    /// object, which is one value,
     /// and not `Type[C]` where its value `Meta[C]` is outside. A protocol a class doesn't conform to excludes
     /// it as a class it doesn't reach does: the class's own instances lack one
     /// of its members or classes. Protocols may be covered by several

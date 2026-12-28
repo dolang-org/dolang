@@ -97,7 +97,9 @@ pub def discriminated()
 #    |
 #    = note: `"big"` does not fit `Int`
 
-# Members told apart only by what a value's type would be aren't chosen between
+# Members told apart only by what a value's type would be aren't chosen between,
+# so `{x: n}` widens to `Dict[Sym, Int]`, which is disjoint from `Label` at `x`
+# and fails `Count` for lacking required `x`
 pub @let Count = BaseDict[{x: Int}]
 pub @let Label = BaseDict[{x: Str}]
 
@@ -106,3 +108,8 @@ pub def counted _item @ (Count | Label)
 
 pub def by_value n @ Int
   counted {x: n}
+# error: expected `Count | Label`, found `Dict[Sym, Int]`
+#   --> m.dol:LL:LL
+#    |
+# LL |   counted {x: n}
+#    |           ^^^^^^

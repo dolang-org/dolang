@@ -351,6 +351,14 @@ impl<'db> Solver<'db> {
             );
             return Err(Residual::Inference.into());
         };
+        if !judgments.is_empty()
+            && matches!(
+                verdict,
+                Err(Issue::Residual(Residual::Inference | Residual::Ambiguous))
+            )
+        {
+            self.alternative_record_mut(obligation).none = none;
+        }
         let (index, judgment) = verdict?;
         self.derive_relation(obligation, judgment, step(index), None);
         Ok(())
@@ -363,13 +371,14 @@ impl<'db> Solver<'db> {
     /// every member is literals: any class may implement a protocol, so it has
     /// values outside a set of literals. So is a
     /// class reaching several generic members, whose values may fit their
-    /// applications together without fitting any one, and anything beside a
-    /// member that is a projection. A class has values outside a member it
-    /// doesn't reach or conform to, and one reaching a sole generic member has
-    /// none another member collects. `Bool` has only its two literals, so they
-    /// may cover it together. A literal's or function's class is fixed,
-    /// so its rejections are final, and so are top's, which no member but top
-    /// covers.
+    /// applications together without fitting any one (unless `actual` upcast to
+    /// a member's class is disjoint from that member at a carried binder), and
+    /// anything beside a member that is a projection. A class has values
+    /// outside a member it doesn't reach or conform to, and one reaching a sole
+    /// generic member has none another member collects. `Bool` has only its two
+    /// literals, so they may cover it together. A literal's or function's class
+    /// is fixed, so its rejections are final, and so are top's, which no member
+    /// but top covers.
     pub(super) fn refuted(
         &self,
         obligation: ObligationId,
@@ -1175,7 +1184,8 @@ impl UnionRefutation {
 
     /// Observe a rejected union member: for a non-fixed class, a generic member
     /// whose class `actual` reaches may cover `actual` together with another
-    /// reached generic member.
+    /// reached generic member, unless `actual` upcast to that class is disjoint
+    /// from the member at a carried binder.
     fn observe_rejected_type(
         &mut self,
         solver: &Solver<'_>,
@@ -1189,10 +1199,19 @@ impl UnionRefutation {
             match solver.widened_head(member) {
                 Ok(Head::Nominal(nominal)) => {
                     if !nominal.arguments.is_empty() {
-                        match solver.reaches(class, nominal.declaration) {
-                            Some(false) => {}
-                            Some(true) => self.reached += 1,
-                            None => self.outside = false,
+                        match solver.ancestor(
+                            class.clone(),
+                            nominal.declaration,
+                            &mut FxHashSet::default(),
+                            0,
+                        ) {
+                            Ok(None) => {}
+                            Ok(Some(upcast)) => {
+                                if !solver.disjoint_carried_args(&upcast, &nominal, 0) {
+                                    self.reached += 1;
+                                }
+                            }
+                            Err(_) => self.outside = false,
                         }
                     }
                     return Ok(());

@@ -216,3 +216,54 @@ pub class Box[T]
 @def repeated x@Int :item@Int **rest@{*item: Int} -> Str
 pub def repeated _x :host = nil **rest
   ...
+
+# A carried type binder separates overloads, including specialized receivers
+pub class Cell[T]
+  field value @ T
+
+  pub def (init) self v @ T
+    self.#value = v
+
+  @def show _self @ Cell[Int] -> Int
+  @def show _self @ Cell[Str] -> Str
+  pub def show _self
+    ...
+
+@def unwrap c@Cell[Int] -> Int
+@def unwrap c@Cell[Str] -> Str
+pub def unwrap c
+  ...
+
+# A catch-all binder still overlaps a specialized carried overload
+@def catchall[T] c@Cell[T] -> T
+@def catchall c@Cell[Int] -> Int
+# error: this overload of `catchall` accepts calls an earlier overload accepts
+#   --> m.dol:LL:LL
+#    |
+# LL | @def catchall[T] c@Cell[T] -> T
+#    |      -------- the earlier overload
+# LL | @def catchall c@Cell[Int] -> Int
+#    |      ^^^^^^^^
+#    |
+#    = help: overloads differ by a key one requires and the other can't take, a count of positional arguments, or a parameter whose types share no value
+pub def catchall c
+  ...
+
+# Specialized receivers on a non-carried class still overlap
+pub class Hollow[T]
+  pub def ignore _self _x @ T -> nil
+    ...
+
+  @def show _self @ Hollow[Int] -> Int
+  @def show _self @ Hollow[Str] -> Str
+  # error: this overload of `show` accepts calls an earlier overload accepts
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   @def show _self @ Hollow[Int] -> Int
+  #    |        ---- the earlier overload
+  # LL |   @def show _self @ Hollow[Str] -> Str
+  #    |        ^^^^
+  #    |
+  #    = help: overloads differ by a key one requires and the other can't take, a count of positional arguments, or a parameter whose types share no value
+  pub def show _self
+    ...

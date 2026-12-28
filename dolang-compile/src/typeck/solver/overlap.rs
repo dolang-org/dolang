@@ -122,6 +122,13 @@ impl Lanes {
 /// the one it began with
 type Place = ((usize, usize, bool), (usize, usize, bool));
 
+/// Options for checking whether two item types are apart
+#[derive(Clone, Copy)]
+struct Apart {
+    dynamic: bool,
+    depth: usize,
+}
+
 impl Solver<'_> {
     /// What separates the cases of `family` from one another
     pub(crate) fn overlaps(&self, family: DeclId) -> Overlaps {
@@ -188,13 +195,17 @@ impl Solver<'_> {
                     continue;
                 };
                 let (mut of_a, mut of_b) = (Vec::new(), Vec::new());
+                let apart = Apart {
+                    dynamic: false,
+                    depth: 0,
+                };
                 let separated = if inductive {
-                    !self.followed(&lanes, &live, false, (i, j), &mut of_a, &mut of_b)
+                    !self.followed(&lanes, &live, apart, (i, j), &mut of_a, &mut of_b)
                 } else {
                     let mut separated =
                         self.counted(a, b) | self.positioned(a, b, &mut of_a, &mut of_b);
-                    separated |= self.keyed_apart(a, b, false, &mut of_a, &mut of_b);
-                    separated | self.keyed_apart(b, a, false, &mut of_b, &mut of_a)
+                    separated |= self.keyed_apart(a, b, apart, &mut of_a, &mut of_b);
+                    separated | self.keyed_apart(b, a, apart, &mut of_b, &mut of_a)
                 };
                 if separated {
                     found.discriminants[i].extend(of_a);
@@ -430,9 +441,13 @@ impl Solver<'_> {
                     continue;
                 };
                 let (mut of_a, mut of_b) = (Vec::new(), Vec::new());
-                let separated = !self.followed(&lanes, &live, true, (i, j), &mut of_a, &mut of_b)
-                    || self.keyed_apart(a, b, true, &mut of_a, &mut of_b)
-                    || self.keyed_apart(b, a, true, &mut of_b, &mut of_a);
+                let apart = Apart {
+                    dynamic: true,
+                    depth: 0,
+                };
+                let separated = !self.followed(&lanes, &live, apart, (i, j), &mut of_a, &mut of_b)
+                    || self.keyed_apart(a, b, apart, &mut of_a, &mut of_b)
+                    || self.keyed_apart(b, a, apart, &mut of_b, &mut of_a);
                 if !separated {
                     let hint = self
                         .optional(a, b)
@@ -450,6 +465,47 @@ impl Solver<'_> {
         overlapping
     }
 
+    /// Whether two closed schemas share no item sequence: their positional
+    /// lanes cannot align, or a required keyed item on one side has no
+    /// admitting key on the other or every admitting item's value is disjoint
+    /// from it. Included schema rigids expand to their bounds.
+    pub(super) fn disjoint_schemas(&self, a: TypeId, b: TypeId, depth: usize) -> bool {
+        if self.depth(depth).is_err() || self.spend().is_err() {
+            return false;
+        }
+        let keep = FxHashSet::default();
+        let flatten = |schema: TypeId| -> Option<Lanes> {
+            let mut shape = Shape::default();
+            self.include(
+                self.closed(schema),
+                Multiplicity::Required,
+                0,
+                Some(&keep),
+                &mut shape,
+                0,
+            )
+            .ok()?;
+            self.drop_vacuous(&mut shape).ok()?;
+            Some(Lanes::new(shape, false, false))
+        };
+        let (Some(a), Some(b)) = (flatten(a), flatten(b)) else {
+            return false;
+        };
+        let lanes = [Some(a), Some(b)];
+        let live = [true, true];
+        let (mut of_a, mut of_b) = (Vec::new(), Vec::new());
+        let apart = Apart {
+            dynamic: false,
+            depth,
+        };
+        if !self.followed(&lanes, &live, apart, (0, 1), &mut of_a, &mut of_b) {
+            return true;
+        }
+        let (a, b) = (lanes[0].as_ref().unwrap(), lanes[1].as_ref().unwrap());
+        self.keyed_apart(a, b, apart, &mut of_a, &mut of_b)
+            || self.keyed_apart(b, a, apart, &mut of_b, &mut of_a)
+    }
+
     /// Whether some sequence of positional items fits both of two cases of an
     /// inductive family, each of which may go on as any case in `live` does.
     /// It follows both at once, from each place to those an item both take
@@ -461,7 +517,7 @@ impl Solver<'_> {
         &self,
         lanes: &[Option<Lanes>],
         live: &[bool],
-        dynamic: bool,
+        apart: Apart,
         (i, j): (usize, usize),
         of_a: &mut Vec<TypeId>,
         of_b: &mut Vec<TypeId>,
@@ -511,7 +567,7 @@ impl Solver<'_> {
                 continue;
             }
             if let (Slot::Atom(x), Slot::Atom(y)) = (x, y)
-                && self.apart(x.ty, y.ty, dynamic)
+                && self.apart(x.ty, y.ty, apart)
             {
                 if a.2 {
                     of_a.extend(written(x.ty));
@@ -550,23 +606,15 @@ impl Solver<'_> {
 
     /// Whether two item types share no value. A rigid's values are its bounds',
     /// so it shares none with a type that one of its bounds shares none with.
-    /// With `dynamic`, the dynamic type is apart from any type.
-    fn apart(&self, a: Term, b: Term, dynamic: bool) -> bool {
+    /// With `apart.dynamic`, the dynamic type is apart from any type.
+    fn apart(&self, a: Term, b: Term, apart: Apart) -> bool {
         let (Ok(a), Ok(b)) = (self.reify(a), self.reify(b)) else {
             return false;
         };
-        if dynamic && [a, b].contains(&self.db.unknown()) {
+        if apart.dynamic && [a, b].contains(&self.db.unknown()) {
             return true;
         }
-        let bounds = |ty: TypeId| match self.db.ty(ty) {
-            Type::Rigid { .. } if matches!(self.rigid(ty), Ok(Some(_))) => {
-                let bounds = self.rigid_bounds(ty);
-                bounds.into_iter().map(|(bound, _)| bound).collect()
-            }
-            _ => vec![ty],
-        };
-        let (of_a, of_b) = (bounds(a), bounds(b));
-        (of_a.iter()).any(|&a| of_b.iter().any(|&b| self.disjoint_types(a, b)))
+        self.disjoint_types_at(a, b, apart.depth)
     }
 
     /// Whether no count of positional items fits both cases
@@ -593,8 +641,12 @@ impl Solver<'_> {
             slots.collect::<Vec<_>>()
         };
         let mut separated = false;
+        let apart = Apart {
+            dynamic: false,
+            depth: 0,
+        };
         for (x, y) in leading(a).into_iter().zip(leading(b)) {
-            if self.apart(x.ty, y.ty, false) {
+            if self.apart(x.ty, y.ty, apart) {
                 separated = true;
                 of_a.extend(written(x.ty));
                 of_b.extend(written(y.ty));
@@ -617,8 +669,8 @@ impl Solver<'_> {
     }
 
     /// The items of a case that an item with the literal key `key` may land on:
-    /// those of the key, or the domains that admit it. `None` if that can't be
-    /// told.
+    /// those of the key, or the narrowest domains that own it. `None` if that
+    /// can't be told.
     fn landing<'a>(&self, lanes: &'a Lanes, key: Term) -> Option<Vec<&'a KeyedAtom>> {
         let literal = self.literal_type(key).ok()??;
         let mut literals = Vec::new();
@@ -632,13 +684,22 @@ impl Solver<'_> {
             }
         }
         // A literal key owns its items
-        Some(match literals.is_empty() {
-            true => domains,
-            false => literals,
-        })
+        if !literals.is_empty() {
+            return Some(literals);
+        }
+        if domains.len() <= 1 {
+            return Some(domains);
+        }
+        let keys: Vec<TypeId> = domains
+            .iter()
+            .map(|atom| self.reify(atom.key))
+            .collect::<Result<_, _>>()
+            .ok()?;
+        let owned = self.owning(literal, &keys).ok()?;
+        Some(owned.into_iter().map(|(index, _)| domains[index]).collect())
     }
 
-    /// Whether a literal key that `a` requires separates it from `b`: no item of
+    /// Whether a keyed item that `a` requires separates it from `b`: no item of
     /// `b` takes the key, or each that may has a value apart from `a`'s. The
     /// key's item of a schema that fits `a` is an item of `b` only if `b` takes
     /// it, on one of those.
@@ -646,7 +707,7 @@ impl Solver<'_> {
         &self,
         a: &Lanes,
         b: &Lanes,
-        dynamic: bool,
+        apart: Apart,
         of_a: &mut Vec<TypeId>,
         of_b: &mut Vec<TypeId>,
     ) -> bool {
@@ -658,16 +719,29 @@ impl Solver<'_> {
             let Some(landing) = self.landing(b, x.key) else {
                 continue;
             };
-            if landing
-                .iter()
-                .all(|y| self.apart(x.value, y.value, dynamic))
-            {
+            if landing.iter().all(|y| self.apart(x.value, y.value, apart)) {
                 separated = true;
                 // A key that `b` doesn't take separates by its presence alone
                 if !landing.is_empty() {
                     of_a.extend(written(x.value));
                     of_b.extend(landing.iter().filter_map(|y| written(y.value)));
                 }
+            }
+        }
+        // A required domain key separates if every keyed item of `b` has
+        // either a disjoint key or a disjoint value
+        for x in &a.shape.keyed {
+            if x.multiplicity != Multiplicity::Required
+                || !matches!(self.literal_type(x.key), Ok(None))
+            {
+                continue;
+            }
+            if b.shape
+                .keyed
+                .iter()
+                .all(|y| self.apart(x.key, y.key, apart) || self.apart(x.value, y.value, apart))
+            {
+                separated = true;
             }
         }
         separated

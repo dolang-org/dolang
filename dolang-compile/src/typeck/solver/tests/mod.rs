@@ -2,7 +2,7 @@ use super::*;
 use crate::diag;
 use crate::typeck::settings::GRADUAL;
 use crate::typeck::types::{
-    BinderOrigin, BinderSource, BoundRef, DeclKind, DeclSource, Declaration, Heirs, Rest,
+    BinderOrigin, BinderSource, BoundRef, Carried, DeclKind, DeclSource, Declaration, Heirs, Rest,
     SchemaItem, Supertype, UnionMember, UnitSpan,
 };
 use dolang_util::alias;
@@ -56,13 +56,41 @@ fn selecting(db: &Database, meet: bool, schema: TypeId, key: TypeId) -> TypeId {
 }
 
 fn binder(variance: Variance) -> Binder {
+    carried_binder(variance, Carried::None)
+}
+
+fn carried_binder(variance: Variance, carried: Carried) -> Binder {
     Binder {
         kind: Kind::Type,
         binding: Binding::Positional,
         bound: None,
         default: None,
         variance,
+        carried,
     }
+}
+
+fn schema_binder(variance: Variance, carried: Carried) -> Binder {
+    Binder {
+        kind: Kind::Schema,
+        binding: Binding::Positional,
+        bound: None,
+        default: None,
+        variance,
+        carried,
+    }
+}
+
+fn schema_reference(db: &Database, depth: usize, slot: usize) -> TypeId {
+    db.intern(Type::Bound {
+        reference: BoundRef::new(depth, slot),
+        kind: Kind::Schema,
+    })
+}
+
+fn sym(db: &Database, name: &str) -> TypeId {
+    let symbol = db.intern_symbol(name);
+    db.intern(Type::Literal(Literal::Sym(symbol)))
 }
 
 fn quantified(db: &Database, binders: Vec<Binder>, body: TypeId) -> TypeId {
@@ -227,6 +255,7 @@ fn bounded(kind: Kind, binding: Binding, bound: Option<TypeId>) -> Binder {
         bound,
         default: None,
         variance: Variance::Invariant,
+        carried: Carried::None,
     }
 }
 

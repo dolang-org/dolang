@@ -749,3 +749,189 @@ fn refuted_trials_match_closed_union_refutation() {
         ));
     }
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn union_refutation_disjoint_carried_binders() {
+    let mut db = Database::new();
+    let int = disjoint_class(&mut db, "Int");
+    let str_ty = disjoint_class(&mut db, "Str");
+    let bool_ty = disjoint_class(&mut db, "Bool");
+    let sym_class = final_class(&mut db, "Sym", vec![]);
+    db.set_intrinsic(Intrinsic::Int, int);
+    db.set_intrinsic(Intrinsic::Sym, sym_class);
+    db.set_intrinsic(Intrinsic::Str, str_ty);
+    db.set_intrinsic(Intrinsic::Bool, bool_ty);
+
+    let cell = nominal(
+        &mut db,
+        "Cell",
+        vec![carried_binder(Variance::Covariant, Carried::Immutable)],
+        vec![],
+    );
+    let cell_t = apply(&db, cell, &[reference(&db, 0, 0)]);
+    let sub = nominal(
+        &mut db,
+        "Sub",
+        vec![carried_binder(Variance::Covariant, Carried::Immutable)],
+        vec![cell_t],
+    );
+    let non_carried = nominal(
+        &mut db,
+        "NonCarried",
+        vec![binder(Variance::Covariant)],
+        vec![],
+    );
+
+    let base_dict = nominal(
+        &mut db,
+        "BaseDict",
+        vec![schema_binder(Variance::Covariant, Carried::Mutable)],
+        vec![],
+    );
+    let base_dict_s = apply(&db, base_dict, &[schema_reference(&db, 0, 0)]);
+    let dict = nominal(
+        &mut db,
+        "Dict",
+        vec![schema_binder(Variance::Invariant, Carried::Mutable)],
+        vec![base_dict_s],
+    );
+
+    let allow_key = sym(&db, "allow");
+    let deny_key = sym(&db, "deny");
+    let a_key = sym(&db, "a");
+    let b_key = sym(&db, "b");
+    let c_key = sym(&db, "c");
+
+    let mk_schema = |db: &Database, items: Vec<SchemaItem>| db.intern(Type::Schema(items.into()));
+    let keyed = |multiplicity, key, value| SchemaItem {
+        multiplicity,
+        element: Element::Keyed { key, value },
+    };
+
+    // Closed unions for carried type binders
+    let cell_int = apply(&db, cell, &[int]);
+    let cell_str = apply(&db, cell, &[str_ty]);
+    let cell_bool = apply(&db, cell, &[bool_ty]);
+    let cell_int_bool = apply(&db, cell, &[union(&db, &[int, bool_ty])]);
+    let cell_int_str = apply(&db, cell, &[union(&db, &[int, str_ty])]);
+    let cell_union = union(&db, &[cell_int, cell_str]);
+    let sub_bool = apply(&db, sub, &[bool_ty]);
+
+    let nc_int = apply(&db, non_carried, &[int]);
+    let nc_str = apply(&db, non_carried, &[str_ty]);
+    let nc_bool = apply(&db, non_carried, &[bool_ty]);
+    let nc_union = union(&db, &[nc_int, nc_str]);
+
+    // Open union for `refuted` path: `Cell[Int] | Cell[Str] | ?X`
+    let cell_open = db.intern(Type::Union(
+        vec![
+            UnionMember::Type(cell_int),
+            UnionMember::Type(cell_str),
+            UnionMember::Type(reference(&db, 0, 0)),
+        ]
+        .into(),
+    ));
+
+    // Closed unions for carried schema binders
+    let s_sym_sym = mk_schema(
+        &db,
+        vec![keyed(Multiplicity::Repeated, sym_class, sym_class)],
+    );
+    let s_allow_str = mk_schema(&db, vec![keyed(Multiplicity::Required, allow_key, str_ty)]);
+    let s_deny_str = mk_schema(&db, vec![keyed(Multiplicity::Required, deny_key, str_ty)]);
+    let dict_sym_sym = apply(&db, dict, &[s_sym_sym]);
+    let base_allow_deny = union(
+        &db,
+        &[
+            apply(&db, base_dict, &[s_allow_str]),
+            apply(&db, base_dict, &[s_deny_str]),
+        ],
+    );
+
+    let s_c_int = mk_schema(&db, vec![keyed(Multiplicity::Required, c_key, int)]);
+    let s_a_rest_int = mk_schema(
+        &db,
+        vec![
+            keyed(Multiplicity::Required, a_key, int),
+            keyed(Multiplicity::Repeated, sym_class, int),
+        ],
+    );
+    let s_b_rest_int = mk_schema(
+        &db,
+        vec![
+            keyed(Multiplicity::Required, b_key, int),
+            keyed(Multiplicity::Repeated, sym_class, int),
+        ],
+    );
+    let dict_c_int = apply(&db, dict, &[s_c_int]);
+    let dict_a_or_b = union(
+        &db,
+        &[
+            apply(&db, dict, &[s_a_rest_int]),
+            apply(&db, dict, &[s_b_rest_int]),
+        ],
+    );
+
+    let s_sym_bool = mk_schema(&db, vec![keyed(Multiplicity::Repeated, sym_class, bool_ty)]);
+    let s_sym_int = mk_schema(&db, vec![keyed(Multiplicity::Repeated, sym_class, int)]);
+    let s_sym_str = mk_schema(&db, vec![keyed(Multiplicity::Repeated, sym_class, str_ty)]);
+    let dict_sym_bool = apply(&db, dict, &[s_sym_bool]);
+    let dict_sym_int_or_str = union(
+        &db,
+        &[
+            apply(&db, dict, &[s_sym_int]),
+            apply(&db, dict, &[s_sym_str]),
+        ],
+    );
+
+    db.seal();
+
+    // Carried type binders: disjoint members are excluded from `reached`
+    for actual in [cell_bool, cell_int_bool, sub_bool] {
+        let outcome = check(&db, actual, cell_union);
+        assert_eq!(outcome.status, Status::Contradicted);
+        assert!(has(&outcome, Issue::Contradiction(Contradiction::Outside)));
+    }
+
+    // Overlapping carried members stay undecided
+    let outcome = check(&db, cell_int_str, cell_union);
+    assert_eq!(outcome.status, Status::Unresolved);
+
+    // Non-carried generic members stay undecided
+    let outcome = check(&db, nc_bool, nc_union);
+    assert_eq!(outcome.status, Status::Unresolved);
+
+    // Carried schema binders: `#1324` (`Dict[Sym, Sym]` vs `BaseDict[...] | BaseDict[...]`)
+    // and missing required keys (`Dict[{c: Int}]` vs `Dict[{a: Int, **Int}] | Dict[{b: Int, **Int}]`)
+    for (actual, expected) in [(dict_sym_sym, base_allow_deny), (dict_c_int, dict_a_or_b)] {
+        let outcome = check(&db, actual, expected);
+        assert_eq!(outcome.status, Status::Contradicted);
+        assert!(has(&outcome, Issue::Contradiction(Contradiction::Outside)));
+    }
+
+    // Overlapping repeated schemas (both admit `{}`) stay undecided
+    let outcome = check(&db, dict_sym_bool, dict_sym_int_or_str);
+    assert_eq!(outcome.status, Status::Unresolved);
+
+    // Open union (`refuted` path): `Cell[Bool] <: Cell[Int] | Cell[Str] | ?X` with `?X = Str`
+    {
+        let gas = Gas::default();
+        let mut s = Solver::new(&db, &gas);
+        let x = s.infer();
+        let e = s.intern_environment(s.empty_environment(), vec![x]);
+        let root = s.constrain(
+            s.closed(cell_bool),
+            s.view(cell_open, e),
+            Provenance::default(),
+        );
+        s.constrain(x, s.closed(str_ty), Provenance::default());
+        s.constrain(s.closed(str_ty), x, Provenance::default());
+        let outcomes = s.solve();
+        assert_eq!(outcomes[root.index()].status, Status::Contradicted);
+        assert!(has(
+            &outcomes[root.index()],
+            Issue::Contradiction(Contradiction::Outside)
+        ));
+    }
+}

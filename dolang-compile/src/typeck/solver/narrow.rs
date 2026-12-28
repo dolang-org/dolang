@@ -151,13 +151,48 @@ impl Solver<'_> {
     }
 
     /// Whether two closed types share no value: each pair of their exposed members
-    /// meets in the bottom type
+    /// meets in the bottom type (or is separated by a rigid's bound)
     pub(crate) fn disjoint_types(&self, a: TypeId, b: TypeId) -> bool {
+        self.disjoint_types_at(a, b, 0)
+    }
+
+    /// [`Self::disjoint_types`], bounding recursion with `depth`
+    pub(super) fn disjoint_types_at(&self, a: TypeId, b: TypeId, depth: usize) -> bool {
+        if self.depth(depth).is_err() {
+            return false;
+        }
         let (a, b) = (self.exposed(a), self.exposed(b));
-        a.iter().all(|&a| {
-            b.iter()
-                .all(|&b| self.member_meet(a, b) == Some(self.db.bottom()))
-        })
+        a.iter()
+            .all(|&a| b.iter().all(|&b| self.member_disjoint_at(a, b, depth)))
+    }
+
+    /// Whether two exposed members share no value at `depth`: they meet in the
+    /// bottom type, or a rigid's bound is disjoint from the other side
+    fn member_disjoint_at(&self, a: TypeId, b: TypeId, depth: usize) -> bool {
+        if self.member_meet_at(a, b, depth) == Some(self.db.bottom()) {
+            return true;
+        }
+        let bounds = |ty: TypeId| match self.db.ty(ty) {
+            Type::Rigid { .. } if matches!(self.rigid(ty), Ok(Some(_))) => {
+                Some(self.rigid_bounds(ty))
+            }
+            _ => None,
+        };
+        if let Some(of_a) = bounds(a)
+            && of_a
+                .into_iter()
+                .any(|(bound, _)| self.disjoint_types_at(bound, b, depth + 1))
+        {
+            return true;
+        }
+        if let Some(of_b) = bounds(b)
+            && of_b
+                .into_iter()
+                .any(|(bound, _)| self.disjoint_types_at(a, bound, depth + 1))
+        {
+            return true;
+        }
+        false
     }
 
     /// A fact met with `bound`, a closed type known to hold the same value on its
@@ -193,11 +228,18 @@ impl Solver<'_> {
     /// The meet of two members, as [`Self::meet`] finds it; `None` when they're
     /// neither ordered nor disjoint, or either is dynamic
     fn member_meet(&self, a: TypeId, b: TypeId) -> Option<TypeId> {
+        self.member_meet_at(a, b, 0)
+    }
+
+    /// [`Self::member_meet`], bounding recursion with `depth`
+    fn member_meet_at(&self, a: TypeId, b: TypeId, depth: usize) -> Option<TypeId> {
         let unknown = self.db.unknown();
         if a == unknown || b == unknown {
             return None;
         }
-        self.meet(a, b).ok().filter(|&met| met != unknown)
+        self.meet_at(a, b, &mut true, depth)
+            .ok()
+            .filter(|&met| met != unknown)
     }
 
     /// A type's union members, with each transparent alias of a union, the whole

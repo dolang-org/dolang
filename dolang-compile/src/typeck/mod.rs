@@ -394,6 +394,7 @@ impl<'u> Check<'u> {
         elab::signatures(&mut tables, &mut diags);
         elab::captures(&mut tables);
         elab::variances(&mut tables);
+        elab::carried(&mut tables);
         elab::install(&mut db, &mut tables, &mut diags);
         elab::populate(&mut db, &mut tables, &mut diags);
         elab::exhaustive(&mut db, &tables, &mut diags);

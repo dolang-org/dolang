@@ -724,6 +724,16 @@ pub @class BaseSink[T]
 # binder is mentioned by expanding it: `Phantom[...S]`.
 pub @let Phantom[...Ts] = ...
 
+# An opaque type for a private phantom field that marks its direct binder
+# arguments (`T` or `...S`) as carried immutably by every instance of the class.
+# Unlike `Phantom`, it does not affect variance.
+pub @let Carried[...Ts] = ...
+
+# An opaque type for a private phantom field that marks its direct binder
+# arguments (`T` or `...S`) as carried through mutable storage by every
+# instance of the class. Unlike `Phantom`, it does not affect variance.
+pub @let MutCarried[...Ts] = ...
+
 
 # A value that implements the
 # [`(index)`](../../language/classes.md#index-and-assign-subscript-access)
@@ -2736,6 +2746,8 @@ pub class BaseDict[S @ {**}]:
   @Map[S] @Index[S] @Spread[S]
   Iterable[Entries[S]]
 do
+  field entries @ MutCarried[...S]
+
   # Returns the number of key-value pairs (counting each value in a multi-map
   # separately).
   #[getter]
@@ -3026,6 +3038,8 @@ pub class Dict[S @ {**}]: BaseDict[S] @MutMap[S] @Assign[S]
 pub class BaseRecord[...Ts @ {*Value, *(Sym): Value}]:
   @Mixed[Ts] Iterable[Entries[Ts]]
 do
+  field entries @ MutCarried[...Ts]
+
   # Returns the number of items, counting each value of a repeated key.
   #[getter]
   pub def len self -> Int
@@ -4826,6 +4840,8 @@ pub class Range[T @ Step[T]]: Iterable[T] @Spread[T]
 pub class Pack[...Ts]:
   Iterable[Entries[Ts]] @Mixed[Ts]
 do
+  field entries @ Carried[...Ts]
+
   # Builds a `Pack` from one spreadable source of key-value pairs.
   #
   # ```playground
@@ -6256,6 +6272,8 @@ pub class Tuple[*Ts]:
   - @Index[Ts]
   - @Seq[Union[...Ts]]
 do
+  field entries @ Carried[...Ts]
+
   # Builds a tuple from an iterable.
   #
   # The lowercase `tuple` factory instead collects its positional arguments

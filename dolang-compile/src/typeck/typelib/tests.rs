@@ -10,7 +10,7 @@ use crate::{
             surface::{Name, ParamKind, StrId},
         },
         report::resolve_span,
-        types::{DeclKind, Variance},
+        types::{Carried, DeclKind, Variance},
     },
 };
 
@@ -876,6 +876,103 @@ fn variance_is_recorded() {
     );
 }
 
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn carried_is_recorded() {
+    let std = compile(
+        "pub @let Carried[...Ts] = ...\npub @let MutCarried[...Ts] = ...\npub @let Phantom[...Ts] = ...\n",
+        Mode::Module { name: "std".into() },
+    );
+    let lib = compile(
+        r#"
+import std:
+  - @Carried
+  - @MutCarried
+  - @Phantom
+
+#[unsealed]
+pub class Imm[T]
+  field entries @ Carried[T]
+
+#[unsealed]
+pub class Mut[T]
+  field entries @ MutCarried[T]
+
+#[unsealed]
+pub class PrivField[T]
+  field x @ T = ...
+
+pub class NotCarried[T]
+  field marker @ Phantom[T]
+"#,
+        Mode::Module { name: "lib".into() },
+    );
+    let user = compile(
+        r#"
+import lib:
+  - Imm
+  - Mut
+  - PrivField
+  - NotCarried
+
+pub class SubImm[T]: Imm[T]
+pub class SubMut[T]: Mut[T]
+pub class WrapImm[T]
+  field inner @ Imm[T] = ...
+pub class WrapPriv[T]
+  field inner @ PrivField[T] = ...
+pub class WrapNot[T]
+  field inner @ NotCarried[T] = ...
+"#,
+        Mode::Module {
+            name: "user".into(),
+        },
+    );
+
+    let mut builder = Check::new();
+    builder.typelibs(true);
+    builder.unit(&std).unwrap();
+    let lib_id = builder.unit(&lib).unwrap();
+    let (check, _) = builder.run_tables();
+    let mut bytes = Vec::new();
+    check.typelib(lib_id, &mut bytes).unwrap();
+
+    let typelib = Typelib::read(&bytes).unwrap();
+    let mut builder = Check::new();
+    builder.unit(&std).unwrap();
+    let lib_id = builder.typelib(&typelib).unwrap();
+    let user_id = builder.unit(&user).unwrap();
+    let (_, tables) = builder.run_tables();
+
+    let carried_in = |unit: UnitId, class: &str| {
+        for decl in tables.unit_decl_ids(unit) {
+            let d = tables.decl(decl);
+            if d.name
+                .is_some_and(|n| &*tables.shard(unit).strings[n.text.index()] == class)
+            {
+                return tables.carried(BinderRef {
+                    decl,
+                    sig: 0,
+                    slot: 0,
+                });
+            }
+        }
+        panic!("class `{class}` not found");
+    };
+
+    assert_eq!(carried_in(lib_id, "Imm"), Carried::Immutable);
+    assert_eq!(carried_in(lib_id, "Mut"), Carried::Mutable);
+    assert_eq!(carried_in(lib_id, "PrivField"), Carried::Mutable);
+    assert_eq!(carried_in(lib_id, "NotCarried"), Carried::None);
+
+    // Downstream unit propagates carriage from typelib classes
+    assert_eq!(carried_in(user_id, "SubImm"), Carried::Immutable);
+    assert_eq!(carried_in(user_id, "SubMut"), Carried::Mutable);
+    assert_eq!(carried_in(user_id, "WrapImm"), Carried::Mutable);
+    assert_eq!(carried_in(user_id, "WrapPriv"), Carried::Mutable);
+    assert_eq!(carried_in(user_id, "WrapNot"), Carried::None);
+}
+
 /// A typelib's declarations are lifted as from source: a method over its class's
 /// binders
 #[test]
@@ -1421,6 +1518,7 @@ fn checker_types_round_trip() {
             bound: None,
             default: Some(text),
             variance: Variance::Covariant,
+            carried: Carried::None,
         }]
         .into(),
         body,

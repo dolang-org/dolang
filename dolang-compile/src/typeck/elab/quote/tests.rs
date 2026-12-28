@@ -39,6 +39,7 @@ fn identity(db: &Database) -> TypeId {
             bound: None,
             default: None,
             variance: Variance::Invariant,
+            carried: crate::typeck::types::Carried::None,
         }]
         .into(),
         body,

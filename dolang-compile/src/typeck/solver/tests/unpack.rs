@@ -40,6 +40,7 @@ impl World {
             bound: Some(apply(&db, spread, &[s])),
             default: Some(apply(&db, spread, &[s])),
             variance: Variance::Covariant,
+            carried: Carried::None,
         };
         let pos = Binder {
             binding: Binding::Keyword(db.intern_symbol("Pos")),

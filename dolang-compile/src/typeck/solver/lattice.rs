@@ -375,9 +375,10 @@ impl Solver<'_> {
     /// their members does. Two classes neither below the other share the
     /// values of a subclass of both, so they meet in the bottom type only when
     /// one is a literal, or final and doesn't reach the other, or when their
-    /// nearest disjoint ancestors are unrelated.
+    /// nearest disjoint ancestors are unrelated, or when they reach a common
+    /// class whose upcast arguments are disjoint at a carried binder.
     pub(super) fn meet(&self, a: TypeId, b: TypeId) -> Result<TypeId, Issue> {
-        self.meet_tracked(a, b, &mut true)
+        self.meet_at(a, b, &mut true, 0)
     }
 
     /// [`Self::meet`], clearing `exact` where it falls back to the dynamic type
@@ -387,6 +388,19 @@ impl Solver<'_> {
         b: TypeId,
         exact: &mut bool,
     ) -> Result<TypeId, Issue> {
+        self.meet_at(a, b, exact, 0)
+    }
+
+    /// [`Self::meet_tracked`], bounding mutual recursion through carried
+    /// binders with `depth`
+    pub(super) fn meet_at(
+        &self,
+        a: TypeId,
+        b: TypeId,
+        exact: &mut bool,
+        depth: usize,
+    ) -> Result<TypeId, Issue> {
+        self.depth(depth)?;
         if a == b {
             return Ok(a);
         }
@@ -405,7 +419,7 @@ impl Solver<'_> {
             let mut met = bottom;
             for &x in &left {
                 for &y in &right {
-                    let pair = self.meet_tracked(x, y, exact)?;
+                    let pair = self.meet_at(x, y, exact, depth + 1)?;
                     met = match (met == bottom, pair == bottom) {
                         (_, true) => met,
                         (true, false) => pair,
@@ -424,7 +438,8 @@ impl Solver<'_> {
                 || self.class_like(a)?
                     && self.class_like(b)?
                     && (self.final_outside(a, b) || self.final_outside(b, a))
-                || self.disjoint_apart(a, b));
+                || self.disjoint_apart(a, b)
+                || self.disjoint_carried(a, b, depth));
         match (disjoint, self.ctx.settings.sound_bodies()) {
             (true, _) => Ok(self.db.bottom()),
             (false, false) => {
@@ -435,6 +450,71 @@ impl Solver<'_> {
                 Err(Residual::Unsupported("a meet of types neither ordered nor disjoint").into())
             }
         }
+    }
+
+    /// Whether two types' classes reach a common class `C` whose upcast
+    /// arguments are disjoint at some carried binder of `C`. Unknown when
+    /// either has no class, or an ancestor search can't finish.
+    fn disjoint_carried(&self, a: TypeId, b: TypeId, depth: usize) -> bool {
+        if self.depth(depth).is_err() || self.spend().is_err() {
+            return false;
+        }
+        let (Ok(Some(start_a)), Ok(Some(start_b))) = (self.start(a), self.start(b)) else {
+            return false;
+        };
+        let mut seen = FxHashSet::default();
+        let found = self.preorder(start_a, &mut FxHashSet::default(), 0, &mut |visited| {
+            let Visited::Nominal(anc_a) = visited else {
+                return Ok(None);
+            };
+            let decl = anc_a.declaration;
+            if !seen.insert(decl) {
+                return Ok(None);
+            }
+            let binders = self.decl_binders(decl);
+            if !binders
+                .iter()
+                .any(|b| b.carried != crate::typeck::types::Carried::None)
+            {
+                return Ok(None);
+            }
+            let Ok(Some(anc_b)) =
+                self.ancestor(start_b.clone(), decl, &mut FxHashSet::default(), 0)
+            else {
+                return Ok(None);
+            };
+            if self.disjoint_carried_args(anc_a, &anc_b, depth) {
+                return Ok(Some(()));
+            }
+            Ok(None)
+        });
+        matches!(found, Ok(Some(())))
+    }
+
+    /// Whether two applications `a` and `b` of the same declaration are
+    /// disjoint at some carried binder of that declaration.
+    pub(super) fn disjoint_carried_args(&self, a: &Nominal, b: &Nominal, depth: usize) -> bool {
+        debug_assert_eq!(a.declaration, b.declaration);
+        if self.depth(depth).is_err() || self.spend().is_err() {
+            return false;
+        }
+        let binders = self.decl_binders(a.declaration);
+        for (binder, (&arg_a, &arg_b)) in binders.iter().zip(a.arguments.iter().zip(&b.arguments)) {
+            if binder.carried == crate::typeck::types::Carried::None {
+                continue;
+            }
+            let (Ok(arg_a), Ok(arg_b)) = (self.reify(arg_a), self.reify(arg_b)) else {
+                continue;
+            };
+            let apart = match binder.kind {
+                Kind::Type => self.disjoint_types_at(arg_a, arg_b, depth + 1),
+                Kind::Schema => self.disjoint_schemas(arg_a, arg_b, depth + 1),
+            };
+            if apart {
+                return true;
+            }
+        }
+        false
     }
 
     /// Whether a type is a literal or an instance of a class. A class has values
