@@ -942,6 +942,100 @@ mod unix_handles {
         })
         .await;
     }
+
+    #[tokio::test]
+    async fn transfers_os_sockets_in_reverse_calls() {
+        use std::io::{Read, Write};
+        use std::net::{TcpListener, TcpStream};
+
+        use crate::handle::OsSocket;
+
+        #[derive(Serialize, Deserialize)]
+        struct ReverseSocketReq {
+            socket: OsSocket<TcpStream>,
+        }
+
+        #[derive(Serialize, Deserialize)]
+        struct ReverseSocketResp {
+            socket: OsSocket<TcpStream>,
+        }
+
+        struct BidiSockets;
+
+        impl Protocol for BidiSockets {
+            type Request = ();
+            type Response = ();
+            type CallbackRequest = ReverseSocketReq;
+            type CallbackResponse = ReverseSocketResp;
+        }
+
+        bounded(async {
+            let (client_stream, server_stream) = UnixStream::pair().unwrap();
+            let (caller_tx, caller_rx) = oneshot::channel();
+
+            let server_task = tokio::spawn(async move {
+                let server = builder()
+                    .server_unix(server_stream)
+                    .await
+                    .unwrap()
+                    .bind::<BidiSockets>();
+                caller_tx.send(server.caller()).unwrap();
+                server
+                    .serve(async |context, ()| {
+                        context.respond(());
+                    })
+                    .await
+            });
+
+            let client = builder()
+                .client_unix(client_stream)
+                .await
+                .unwrap()
+                .bind_with_handler::<BidiSockets, _, _>(|context, req| async move {
+                    let mut received = req.socket.into_inner();
+                    let mut buf = [0u8; 3];
+                    received.read_exact(&mut buf).unwrap();
+                    assert_eq!(&buf, b"req");
+
+                    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                    let addr = listener.local_addr().unwrap();
+                    let mut peer = TcpStream::connect(addr).unwrap();
+                    let (accepted, _) = listener.accept().unwrap();
+                    peer.write_all(b"rsp").unwrap();
+
+                    context.respond(ReverseSocketResp {
+                        socket: OsSocket::new(accepted),
+                    });
+                });
+
+            let server_caller = caller_rx.await.unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let mut peer = TcpStream::connect(addr).unwrap();
+            let (accepted, _) = listener.accept().unwrap();
+            peer.write_all(b"req").unwrap();
+
+            let resp = server_caller
+                .call(ReverseSocketReq {
+                    socket: OsSocket::new(accepted),
+                })
+                .await
+                .unwrap()
+                .into_response();
+
+            let mut received = resp.socket.into_inner();
+            let mut buf = [0u8; 3];
+            received.read_exact(&mut buf).unwrap();
+            assert_eq!(&buf, b"rsp");
+
+            client.close().await;
+            assert!(matches!(
+                server_task.await.unwrap(),
+                Err(Error::ConnectionClosed)
+            ));
+        })
+        .await;
+    }
 }
 
 #[cfg(windows)]
@@ -1064,6 +1158,102 @@ mod windows_handles {
             let mut received = std::fs::File::from(resp.handle.into_inner());
             let mut byte = [0u8; 1];
             received.read_exact(&mut byte).unwrap();
+
+            client.close().await;
+            assert!(matches!(
+                server_task.await.unwrap(),
+                Err(Error::ConnectionClosed)
+            ));
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn transfers_os_sockets_in_reverse_calls() {
+        use std::io::Write;
+        use std::net::{TcpListener, TcpStream};
+
+        use crate::handle::OsSocket;
+
+        #[derive(Serialize, Deserialize)]
+        struct ReverseSocketReq {
+            socket: OsSocket<TcpStream>,
+        }
+
+        #[derive(Serialize, Deserialize)]
+        struct ReverseSocketResp {
+            socket: OsSocket<TcpStream>,
+        }
+
+        struct BidiSockets;
+
+        impl Protocol for BidiSockets {
+            type Request = ();
+            type Response = ();
+            type CallbackRequest = ReverseSocketReq;
+            type CallbackResponse = ReverseSocketResp;
+        }
+
+        bounded(async {
+            let (client_pipe, server_pipe) = pipe_pair().await;
+            let (caller_tx, caller_rx) = oneshot::channel();
+
+            let server_task = tokio::spawn(async move {
+                let server = builder()
+                    .server_named_pipe_client(server_pipe)
+                    .await
+                    .unwrap()
+                    .bind::<BidiSockets>();
+                caller_tx.send(server.caller()).unwrap();
+                server
+                    .serve(async |context, ()| {
+                        context.respond(());
+                    })
+                    .await
+            });
+
+            // SAFETY: this test owns and controls the connected server endpoint.
+            let client = unsafe {
+                builder().client_named_pipe_server(client_pipe, current_process_handle())
+            }
+            .await
+            .unwrap()
+            .bind_with_handler::<BidiSockets, _, _>(|context, req| async move {
+                let mut received = req.socket.into_inner();
+                let mut buf = [0u8; 3];
+                received.read_exact(&mut buf).unwrap();
+                assert_eq!(&buf, b"req");
+
+                let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+                let addr = listener.local_addr().unwrap();
+                let mut peer = TcpStream::connect(addr).unwrap();
+                let (accepted, _) = listener.accept().unwrap();
+                peer.write_all(b"rsp").unwrap();
+
+                context.respond(ReverseSocketResp {
+                    socket: OsSocket::new(accepted),
+                });
+            });
+
+            let server_caller = caller_rx.await.unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let addr = listener.local_addr().unwrap();
+            let mut peer = TcpStream::connect(addr).unwrap();
+            let (accepted, _) = listener.accept().unwrap();
+            peer.write_all(b"req").unwrap();
+
+            let resp = server_caller
+                .call(ReverseSocketReq {
+                    socket: OsSocket::new(accepted),
+                })
+                .await
+                .unwrap()
+                .into_response();
+
+            let mut received = resp.socket.into_inner();
+            let mut buf = [0u8; 3];
+            received.read_exact(&mut buf).unwrap();
+            assert_eq!(&buf, b"rsp");
 
             client.close().await;
             assert!(matches!(

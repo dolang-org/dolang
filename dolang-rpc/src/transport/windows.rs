@@ -1,7 +1,11 @@
 use std::{
     io::{self, IoSlice},
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle},
-    sync::Arc,
+    mem::{MaybeUninit, size_of},
+    os::windows::io::{
+        AsRawHandle, AsRawSocket, FromRawHandle, FromRawSocket, OwnedHandle, OwnedSocket,
+        RawHandle, RawSocket,
+    },
+    sync::{Arc, OnceLock},
     task::{Context, Poll},
 };
 
@@ -9,6 +13,11 @@ use bytes::BufMut;
 use tokio::net::windows::named_pipe::{NamedPipeClient, NamedPipeServer};
 use windows_sys::Win32::{
     Foundation::{DUPLICATE_CLOSE_SOURCE, DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE},
+    Networking::WinSock::{
+        FROM_PROTOCOL_INFO, INVALID_SOCKET, SOCKET, WSA_FLAG_NO_HANDLE_INHERIT,
+        WSA_FLAG_OVERLAPPED, WSADATA, WSADuplicateSocketW, WSAGetLastError, WSAPROTOCOL_INFOW,
+        WSASocketW, WSAStartup,
+    },
     System::{
         Pipes::{GetNamedPipeClientProcessId, GetNamedPipeServerProcessId},
         Threading::{GetCurrentProcess, OpenProcess, PROCESS_DUP_HANDLE},
@@ -16,10 +25,19 @@ use windows_sys::Win32::{
 };
 
 use super::{AnyAttachments, AnySender, Receiver, RecvFrame, SendFrame, Sender};
-use crate::handle::ErasedHandle;
+use crate::handle::{ErasedHandle, ErasedSocket};
+
+/// An attachment held in sender-side escrow until the peer acknowledges
+/// decoding the message.
+#[allow(dead_code)] // Variants are held solely to keep their OS handles open until Drop.
+pub(crate) enum EscrowedAttachment {
+    Handle(OwnedHandle),
+    Socket(OwnedSocket),
+}
 
 pub(crate) struct EncodeHandles {
-    handles: Vec<OwnedHandle>,
+    escrow: Vec<EscrowedAttachment>,
+    count: usize,
     max_handles: usize,
     attachments: AnyAttachments,
 }
@@ -27,30 +45,26 @@ pub(crate) struct EncodeHandles {
 impl EncodeHandles {
     pub(crate) fn new(sender: &AnySender, max_handles: usize) -> Self {
         Self {
-            handles: Vec::new(),
+            escrow: Vec::new(),
+            count: 0,
             max_handles,
             attachments: sender.attachments(),
         }
     }
 
-    pub(crate) fn finish(self) -> (OutgoingHandles, Vec<OwnedHandle>) {
-        let escrow = self.handles;
-        let is_server = match self.attachments {
-            AnyAttachments::Generic => false,
-            AnyAttachments::Windows(attachments) => {
-                let is_server = attachments.is_server();
-                attachments.finish();
-                is_server
-            }
-        };
-        let needs_ack = !is_server && !escrow.is_empty();
+    pub(crate) fn finish(self) -> (OutgoingHandles, Vec<EscrowedAttachment>) {
+        let escrow = self.escrow;
+        if let AnyAttachments::Windows(attachments) = self.attachments {
+            attachments.finish();
+        }
+        let needs_ack = !escrow.is_empty();
         (OutgoingHandles { needs_ack }, escrow)
     }
 }
 
 impl EncodeHandles {
     pub(crate) fn put_handle(&mut self, handle: &dyn ErasedHandle) -> io::Result<usize> {
-        if self.handles.len() == self.max_handles {
+        if self.count == self.max_handles {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "message contains too many handle attachments",
@@ -68,12 +82,48 @@ impl EncodeHandles {
                 "the same handle was serialized more than once",
             )
         })?;
-        let value = match &mut self.attachments {
+        let (value, needs_escrow) = match &mut self.attachments {
             AnyAttachments::Generic => unreachable!(),
-            AnyAttachments::Windows(attachments) => attachments.attach(handle.as_raw_handle())?,
+            AnyAttachments::Windows(attachments) => (
+                attachments.attach(handle.as_raw_handle())?,
+                !attachments.is_server(),
+            ),
         };
-        self.handles.push(handle);
+        self.count += 1;
+        if needs_escrow {
+            self.escrow.push(EscrowedAttachment::Handle(handle));
+        }
         Ok(value)
+    }
+
+    pub(crate) fn put_socket(&mut self, socket: &dyn ErasedSocket) -> io::Result<Vec<u8>> {
+        if self.count == self.max_handles {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "message contains too many handle attachments",
+            ));
+        }
+        if matches!(self.attachments, AnyAttachments::Generic) {
+            return Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "generic byte-stream transport does not support handle attachments",
+            ));
+        }
+        let socket = socket.steal_socket().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the same socket was serialized more than once",
+            )
+        })?;
+        let info = match &self.attachments {
+            AnyAttachments::Generic => unreachable!(),
+            AnyAttachments::Windows(attachments) => {
+                attachments.duplicate_socket(socket.as_raw_socket())?
+            }
+        };
+        self.count += 1;
+        self.escrow.push(EscrowedAttachment::Socket(socket));
+        Ok(info)
     }
 }
 
@@ -156,6 +206,7 @@ pub(crate) fn client_pipe_peer_pid(pipe: &NamedPipeClient) -> io::Result<u32> {
 struct Common {
     pipe: Pipe,
     is_server: bool,
+    peer_pid: u32,
     peer_process: Option<OwnedHandle>,
 }
 
@@ -177,8 +228,9 @@ pub(crate) fn client_pipe(
 }
 
 fn new(pipe: Pipe, is_server: bool) -> io::Result<(WindowsSender, WindowsReceiver)> {
+    let peer_pid = pipe.peer_pid()?;
     let peer_process = if is_server {
-        let process = unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, pipe.peer_pid()?) };
+        let process = unsafe { OpenProcess(PROCESS_DUP_HANDLE, 0, peer_pid) };
         if process.is_null() {
             return Err(io::Error::last_os_error());
         }
@@ -189,6 +241,7 @@ fn new(pipe: Pipe, is_server: bool) -> io::Result<(WindowsSender, WindowsReceive
     let common = Arc::new(Common {
         pipe,
         is_server,
+        peer_pid,
         peer_process,
     });
     Ok((WindowsSender(common.clone()), WindowsReceiver(common)))
@@ -240,6 +293,10 @@ impl WindowsAttachments {
         Ok(value)
     }
 
+    pub(crate) fn duplicate_socket(&self, raw: RawSocket) -> io::Result<Vec<u8>> {
+        duplicate_socket_raw(raw, self.common.peer_pid)
+    }
+
     pub(crate) fn is_server(&self) -> bool {
         self.common.is_server
     }
@@ -270,6 +327,9 @@ impl WindowsReceiver {
             )?
         };
         Ok(unsafe { OwnedHandle::from_raw_handle(raw as _) })
+    }
+    pub(crate) fn reconstruct_socket(&self, info: &[u8]) -> io::Result<OwnedSocket> {
+        reconstruct_socket_raw(info)
     }
 }
 
@@ -395,6 +455,67 @@ unsafe fn duplicate_raw(
     }
 }
 
+/// Ensures Winsock 2.2 is initialized in the current process.
+fn ensure_winsock() -> io::Result<()> {
+    static INIT: OnceLock<Result<(), i32>> = OnceLock::new();
+    match *INIT.get_or_init(|| {
+        let mut data = MaybeUninit::<WSADATA>::zeroed();
+        let err = unsafe { WSAStartup(0x0202, data.as_mut_ptr()) };
+        if err == 0 { Ok(()) } else { Err(err) }
+    }) {
+        Ok(()) => Ok(()),
+        Err(code) => Err(io::Error::from_raw_os_error(code)),
+    }
+}
+
+fn duplicate_socket_raw(raw: RawSocket, peer_pid: u32) -> io::Result<Vec<u8>> {
+    ensure_winsock()?;
+    let mut info = MaybeUninit::<WSAPROTOCOL_INFOW>::zeroed();
+    let ret = unsafe { WSADuplicateSocketW(raw as SOCKET, peer_pid, info.as_mut_ptr()) };
+    if ret != 0 {
+        return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+    }
+    let bytes = unsafe {
+        std::slice::from_raw_parts(info.as_ptr().cast::<u8>(), size_of::<WSAPROTOCOL_INFOW>())
+    };
+    Ok(bytes.to_vec())
+}
+
+fn reconstruct_socket_raw(info_bytes: &[u8]) -> io::Result<OwnedSocket> {
+    if info_bytes.len() != size_of::<WSAPROTOCOL_INFOW>() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "invalid Winsock protocol info length",
+        ));
+    }
+    ensure_winsock()?;
+    let mut info = MaybeUninit::<WSAPROTOCOL_INFOW>::uninit();
+    // SAFETY: `info_bytes.len() == size_of::<WSAPROTOCOL_INFOW>()` and `info`
+    // is properly aligned for `WSAPROTOCOL_INFOW`.
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            info_bytes.as_ptr(),
+            info.as_mut_ptr().cast::<u8>(),
+            size_of::<WSAPROTOCOL_INFOW>(),
+        );
+    }
+    let sock = unsafe {
+        WSASocketW(
+            FROM_PROTOCOL_INFO,
+            FROM_PROTOCOL_INFO,
+            FROM_PROTOCOL_INFO,
+            info.as_ptr(),
+            0,
+            WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT,
+        )
+    };
+    if sock == INVALID_SOCKET {
+        return Err(io::Error::from_raw_os_error(unsafe { WSAGetLastError() }));
+    }
+    // SAFETY: `WSASocketW` returned a newly owned socket descriptor.
+    Ok(unsafe { OwnedSocket::from_raw_socket(sock as RawSocket) })
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -480,6 +601,27 @@ mod tests {
         let (_, receiver) = super::super::generic_duplex(stream);
         let any = super::super::AnyReceiver::Generic(receiver);
         let err = any.duplicate_peer_handle(0).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+    }
+
+    #[tokio::test]
+    async fn put_socket_on_generic_transport_reports_unsupported_instead_of_panicking() {
+        let (stream, _) = crate::tests::duplex(64);
+        let (sender, _) = super::super::generic_duplex(stream);
+        let any = AnySender::Generic(sender);
+        let mut encode = EncodeHandles::new(&any, 1);
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let socket = crate::handle::OsSocket::new(OwnedSocket::from(listener));
+        let err = encode.put_socket(&socket).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::Unsupported);
+    }
+
+    #[tokio::test]
+    async fn reconstruct_socket_on_generic_transport_reports_invalid_data() {
+        let (stream, _) = crate::tests::duplex(64);
+        let (_, receiver) = super::super::generic_duplex(stream);
+        let any = super::super::AnyReceiver::Generic(receiver);
+        let err = any.reconstruct_socket(&[]).unwrap_err();
         assert_eq!(err.kind(), io::ErrorKind::InvalidData);
     }
 }

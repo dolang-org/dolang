@@ -7,7 +7,7 @@ use postcard::ser_flavors::{ExtendFlavor, Flavor};
 
 use crate::{
     Error as RpcError,
-    handle::{ErasedHandle, PutHandle, TakeHandle},
+    handle::{ErasedHandle, ErasedSocket, PutHandle, TakeHandle},
     session::{self, Inner},
 };
 
@@ -191,6 +191,29 @@ pub(crate) fn deserialize_handle<'de, D: Deserializer<'de>>(
     .map_err(D::Error::custom)
 }
 
+#[cfg(unix)]
+pub(crate) fn serialize_socket<S: Serializer>(
+    socket: &dyn ErasedSocket,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let index = access(&PUT, |handles| handles.put_socket(socket), encode_error)
+        .map_err(S::Error::custom)?;
+    serializer.serialize_u32(index)
+}
+
+#[cfg(unix)]
+pub(crate) fn deserialize_socket<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<std::os::fd::OwnedFd, D::Error> {
+    let index = u32::deserialize(deserializer)?;
+    access(
+        &TAKE,
+        |handles| handles.take_socket(index),
+        |message, _| RpcError::Deserialize(message),
+    )
+    .map_err(D::Error::custom)
+}
+
 #[cfg(windows)]
 pub(crate) fn serialize_handle<S: Serializer>(
     handle: &dyn ErasedHandle,
@@ -220,6 +243,42 @@ pub(crate) fn deserialize_handle<'de, D: Deserializer<'de>>(
     .map_err(D::Error::custom)
 }
 
+#[cfg(windows)]
+pub(crate) fn serialize_socket<S: Serializer>(
+    socket: &dyn ErasedSocket,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let info = access(&PUT, |handles| handles.put_socket(socket), encode_error)
+        .map_err(S::Error::custom)?;
+    serializer.serialize_bytes(&info)
+}
+
+#[cfg(windows)]
+pub(crate) fn deserialize_socket<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<std::os::windows::io::OwnedSocket, D::Error> {
+    struct SocketBytesVisitor;
+
+    impl<'de> de::Visitor<'de> for SocketBytesVisitor {
+        type Value = std::os::windows::io::OwnedSocket;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a Winsock protocol info byte buffer")
+        }
+
+        fn visit_bytes<E: de::Error>(self, value: &[u8]) -> Result<Self::Value, E> {
+            access(
+                &TAKE,
+                |handles| handles.take_socket(value),
+                |message, _| RpcError::Deserialize(message),
+            )
+            .map_err(E::custom)
+        }
+    }
+
+    deserializer.deserialize_bytes(SocketBytesVisitor)
+}
+
 fn encode_error(message: String, kind: io::ErrorKind) -> RpcError {
     if kind == io::ErrorKind::Unsupported {
         RpcError::UnsupportedCapability
@@ -236,13 +295,20 @@ mod tests {
     use serde::{Deserialize, Serialize};
 
     use super::*;
-    use crate::{handle::OsHandle, transport::EncodeHandles};
+    use crate::{
+        handle::{OsHandle, OsSocket},
+        transport::EncodeHandles,
+    };
 
     struct Sender(EncodeHandles);
 
     impl PutHandle for Sender {
         fn put_handle(&mut self, handle: &dyn ErasedHandle) -> io::Result<u32> {
             self.0.put_handle(handle)
+        }
+
+        fn put_socket(&mut self, socket: &dyn ErasedSocket) -> io::Result<u32> {
+            self.0.put_socket(socket)
         }
 
         fn put_opaque(&mut self, _: &Inner) -> io::Result<(u8, u64)> {
@@ -258,6 +324,10 @@ mod tests {
                 .get_mut(index as usize)
                 .and_then(Option::take)
                 .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid fd"))
+        }
+
+        fn take_socket(&mut self, index: u32) -> io::Result<OwnedFd> {
+            self.take_handle(index)
         }
 
         fn take_gift(&mut self, _: u8, _: u64) -> io::Result<Inner> {
@@ -310,6 +380,50 @@ mod tests {
         );
         assert!(
             std::panic::catch_unwind(|| postcard::from_bytes::<OsHandle<OwnedFd>>(&[0])).is_err()
+        );
+    }
+
+    #[test]
+    fn sockets_round_trip_through_context() {
+        #[derive(Serialize, Deserialize)]
+        struct SocketMessage {
+            sockets: Vec<OsSocket<OwnedFd>>,
+        }
+
+        let (left, _right) = std::os::unix::net::UnixStream::pair().unwrap();
+        let value = SocketMessage {
+            sockets: vec![OsSocket::new(OwnedFd::from(left))],
+        };
+        let mut sender = Sender(EncodeHandles::for_test(1));
+        let bytes = encode_payload(&value, &mut sender).unwrap();
+        let sent = sender.0.finish().fds;
+        let decoded: SocketMessage =
+            decode_payload(&bytes, &mut Receiver(sent.into_iter().map(Some).collect())).unwrap();
+        assert_eq!(decoded.sockets.len(), 1);
+    }
+
+    #[test]
+    fn serializing_one_socket_twice_is_rejected() {
+        let (left, _right) = std::os::unix::net::UnixStream::pair().unwrap();
+        let socket = OsSocket::new(OwnedFd::from(left));
+        let value = (&socket, &socket);
+        let mut sender = Sender(EncodeHandles::for_test(2));
+        let error = encode_payload(&value, &mut sender).unwrap_err();
+        assert!(error.to_string().contains("same socket"));
+    }
+
+    #[test]
+    fn standalone_socket_serde_panics() {
+        let (left, _right) = std::os::unix::net::UnixStream::pair().unwrap();
+        let socket = OsSocket::new(OwnedFd::from(left));
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                postcard::to_allocvec(&socket)
+            }))
+            .is_err()
+        );
+        assert!(
+            std::panic::catch_unwind(|| postcard::from_bytes::<OsSocket<OwnedFd>>(&[0])).is_err()
         );
     }
 

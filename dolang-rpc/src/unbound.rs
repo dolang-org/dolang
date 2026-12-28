@@ -346,7 +346,8 @@ impl Builder {
     /// Negotiates a client session over a connected Unix domain socket.
     ///
     /// Unlike [`client`](Self::client), this transport supports direct
-    /// [`OsHandle`](crate::handle::OsHandle) attachments.
+    /// [`OsHandle`](crate::handle::OsHandle) and
+    /// [`OsSocket`](crate::handle::OsSocket) attachments.
     pub async fn client_unix(self, stream: UnixStream) -> Result<crate::client::Unbound, Error> {
         let (sender, receiver) = transport::unix::unix(stream)?;
         negotiate_client(
@@ -489,7 +490,8 @@ impl Builder {
     /// Negotiates a server session over a connected Unix domain socket.
     ///
     /// Unlike [`server`](Self::server), this transport supports direct
-    /// [`OsHandle`](crate::handle::OsHandle) attachments.
+    /// [`OsHandle`](crate::handle::OsHandle) and
+    /// [`OsSocket`](crate::handle::OsSocket) attachments.
     pub async fn server_unix(
         self,
         stream: UnixStream,

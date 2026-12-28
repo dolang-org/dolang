@@ -10,7 +10,7 @@
 use std::{
     any::TypeId,
     io,
-    os::windows::io::{FromRawHandle, OwnedHandle},
+    os::windows::io::{FromRawHandle, OwnedHandle, OwnedSocket},
 };
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -287,7 +287,7 @@ pub(crate) struct Shared {
     /// `PayloadCharge`.
     pub(crate) sink: Arc<dyn ControlSink>,
     #[cfg(windows)]
-    pub(crate) handle_escrow: Mutex<HashMap<u64, Vec<OwnedHandle>>>,
+    pub(crate) handle_escrow: Mutex<HashMap<u64, Vec<transport::EscrowedAttachment>>>,
     #[cfg(target_os = "macos")]
     pub(crate) fd_escrow: Mutex<crate::escrow::FdEscrow>,
     pub(crate) limits: Limits,
@@ -355,7 +355,7 @@ impl Shared {
     #[cfg(windows)]
     fn finish_handles(&self, id: u64, handles: EncodeHandles) -> transport::OutgoingHandles {
         let (handles, escrow) = handles.finish();
-        if !self.role.is_server() && !escrow.is_empty() {
+        if !escrow.is_empty() {
             self.handle_escrow.lock().unwrap().insert(id, escrow);
         }
         handles
@@ -430,7 +430,7 @@ impl Shared {
         } else {
             decode_payload(
                 payload,
-                &mut ClientDecodeHandles::new(self.max_handles(), &self.session),
+                &mut ClientDecodeHandles::new(receiver, self.max_handles(), &self.session),
             )
         }
     }
@@ -445,6 +445,7 @@ impl Shared {
 
 #[cfg(windows)]
 struct ClientDecodeHandles<'a> {
+    receiver: &'a transport::AnyReceiver,
     consumed: HashSet<usize>,
     count: usize,
     max_handles: usize,
@@ -453,8 +454,13 @@ struct ClientDecodeHandles<'a> {
 
 #[cfg(windows)]
 impl<'a> ClientDecodeHandles<'a> {
-    fn new(max_handles: usize, session: &'a Arc<Session>) -> Self {
+    fn new(
+        receiver: &'a transport::AnyReceiver,
+        max_handles: usize,
+        session: &'a Arc<Session>,
+    ) -> Self {
         Self {
+            receiver,
             consumed: HashSet::new(),
             count: 0,
             max_handles,
@@ -466,6 +472,12 @@ impl<'a> ClientDecodeHandles<'a> {
 #[cfg(windows)]
 impl TakeHandle for ClientDecodeHandles<'_> {
     fn take_handle(&mut self, value: usize) -> io::Result<OwnedHandle> {
+        if !self.receiver.supports_attachments() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "generic byte-stream transport does not support handle attachments",
+            ));
+        }
         if !self.consumed.insert(value) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -476,6 +488,17 @@ impl TakeHandle for ClientDecodeHandles<'_> {
         // SAFETY: the trusted server created this value in our process with
         // DuplicateHandle before transmitting it.
         Ok(unsafe { OwnedHandle::from_raw_handle(value as _) })
+    }
+
+    fn take_socket(&mut self, info: &[u8]) -> io::Result<OwnedSocket> {
+        if self.count == self.max_handles {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "message contains too many handle attachments",
+            ));
+        }
+        self.count += 1;
+        self.receiver.reconstruct_socket(info)
     }
 
     fn finish(&mut self) -> io::Result<()> {
@@ -520,6 +543,17 @@ impl TakeHandle for ServerDecodeHandles<'_> {
         }
         self.count += 1;
         self.receiver.duplicate_peer_handle(value)
+    }
+
+    fn take_socket(&mut self, info: &[u8]) -> io::Result<OwnedSocket> {
+        if self.count == self.max_handles {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "message contains too many handle attachments",
+            ));
+        }
+        self.count += 1;
+        self.receiver.reconstruct_socket(info)
     }
 
     fn take_gift(&mut self, owner: u8, id: u64) -> io::Result<OpaqueInner> {

@@ -16,7 +16,7 @@ use nix::{
 use tokio::io::unix::AsyncFd;
 
 use super::{AnySender, Receiver, RecvFrame, SendFrame, Sender};
-use crate::handle::ErasedHandle;
+use crate::handle::{ErasedHandle, ErasedSocket};
 
 pub(crate) struct EncodeHandles {
     handles: Vec<OwnedFd>,
@@ -56,6 +56,20 @@ impl EncodeHandles {
 
 impl EncodeHandles {
     pub(crate) fn put_handle(&mut self, handle: &dyn ErasedHandle) -> io::Result<u32> {
+        self.push_fd(
+            handle.steal_handle(),
+            "the same handle was serialized more than once",
+        )
+    }
+
+    pub(crate) fn put_socket(&mut self, socket: &dyn ErasedSocket) -> io::Result<u32> {
+        self.push_fd(
+            socket.steal_socket(),
+            "the same socket was serialized more than once",
+        )
+    }
+
+    fn push_fd(&mut self, fd: Option<OwnedFd>, duplicate_msg: &'static str) -> io::Result<u32> {
         if !self.supported {
             return Err(io::Error::new(
                 io::ErrorKind::Unsupported,
@@ -69,13 +83,8 @@ impl EncodeHandles {
             ));
         }
         let index = u32::try_from(self.handles.len()).unwrap();
-        let handle = handle.steal_handle().ok_or_else(|| {
-            io::Error::new(
-                io::ErrorKind::InvalidData,
-                "the same handle was serialized more than once",
-            )
-        })?;
-        self.handles.push(handle);
+        let fd = fd.ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, duplicate_msg))?;
+        self.handles.push(fd);
         Ok(index)
     }
 }
@@ -135,6 +144,10 @@ impl ReceivedHandles {
                     "file descriptor index was already consumed",
                 )
             })
+    }
+
+    pub(crate) fn take_socket(&mut self, index: u32) -> io::Result<OwnedFd> {
+        self.take_handle(index)
     }
 
     pub(crate) fn finish(&mut self) -> io::Result<()> {
@@ -695,6 +708,18 @@ mod tests {
         let (fd, _) = std::os::unix::net::UnixStream::pair().unwrap();
         let handle = crate::handle::OsHandle::new(OwnedFd::from(fd));
         let err = encode.put_handle(&handle).unwrap_err();
+        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+    }
+
+    #[test]
+    fn put_socket_on_generic_transport_reports_unsupported_instead_of_panicking() {
+        let (stream, _) = crate::tests::duplex(64);
+        let (sender, _) = super::super::generic_duplex(stream);
+        let any = super::super::AnySender::Generic(sender);
+        let mut encode = EncodeHandles::new(&any, 1);
+        let (fd, _) = std::os::unix::net::UnixStream::pair().unwrap();
+        let socket = crate::handle::OsSocket::new(OwnedFd::from(fd));
+        let err = encode.put_socket(&socket).unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
     }
 }

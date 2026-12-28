@@ -235,10 +235,10 @@ pub enum Error {
     Cancelled,
     /// A requested transport capability is unavailable.
     ///
-    /// Returned when an [`OsHandle`](crate::handle::OsHandle) is serialized
-    /// over a session whose transport cannot carry handle attachments (a
-    /// generic byte-stream transport rather than a Unix-domain socket or a
-    /// Windows named pipe).
+    /// Returned when an [`OsHandle`](crate::handle::OsHandle) or
+    /// [`OsSocket`](crate::handle::OsSocket) is serialized over a session whose
+    /// transport cannot carry native attachments (a generic byte-stream
+    /// transport rather than a Unix-domain socket or a Windows named pipe).
     #[error("transport does not support direct handles")]
     UnsupportedCapability,
 }

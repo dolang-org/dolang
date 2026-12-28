@@ -22,7 +22,7 @@ use std::{
 #[cfg(unix)]
 use crate::{handle::TakeHandle, transport::ReceivedHandles};
 use crate::{
-    handle::{ErasedHandle, PutHandle},
+    handle::{ErasedHandle, ErasedSocket, PutHandle},
     transport::EncodeHandles,
 };
 
@@ -817,6 +817,16 @@ impl PutHandle for SessionFrame<'_> {
         self.inner.put_handle(handle)
     }
 
+    #[cfg(unix)]
+    fn put_socket(&mut self, socket: &dyn ErasedSocket) -> io::Result<u32> {
+        self.inner.put_socket(socket)
+    }
+
+    #[cfg(windows)]
+    fn put_socket(&mut self, socket: &dyn ErasedSocket) -> io::Result<Vec<u8>> {
+        self.inner.put_socket(socket)
+    }
+
     fn put_opaque(&mut self, opaque: &Inner) -> io::Result<(u8, u64)> {
         Ok(self.ledger.put(opaque, self.session))
     }
@@ -833,6 +843,10 @@ pub(crate) struct SessionHandles<'a> {
 impl TakeHandle for SessionHandles<'_> {
     fn take_handle(&mut self, index: u32) -> io::Result<OwnedFd> {
         self.inner.take_handle(index)
+    }
+
+    fn take_socket(&mut self, index: u32) -> io::Result<OwnedFd> {
+        self.inner.take_socket(index)
     }
 
     fn finish(&mut self) -> io::Result<()> {

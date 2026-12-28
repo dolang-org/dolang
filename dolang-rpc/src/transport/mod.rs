@@ -1,7 +1,7 @@
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
 #[cfg(windows)]
-use std::os::windows::io::OwnedHandle;
+use std::os::windows::io::{OwnedHandle, OwnedSocket};
 use std::{
     future::poll_fn,
     io::{self, IoSlice},
@@ -27,7 +27,7 @@ pub(crate) mod windows;
 #[cfg(unix)]
 pub(crate) use unix::{EncodeHandles, OutgoingHandles, ReceivedHandles};
 #[cfg(windows)]
-pub(crate) use windows::{EncodeHandles, OutgoingHandles, ReceivedHandles};
+pub(crate) use windows::{EncodeHandles, EscrowedAttachment, OutgoingHandles, ReceivedHandles};
 
 pub(crate) trait Sender: Send + 'static {
     type Send<'a>: SendFrame<'a>
@@ -213,6 +213,22 @@ impl AnyReceiver {
             )),
             Self::Windows(receiver) => receiver.duplicate_peer_handle(value),
         }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn reconstruct_socket(&self, info: &[u8]) -> io::Result<OwnedSocket> {
+        match self {
+            Self::Generic(_) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "generic byte-stream transport does not support socket attachments",
+            )),
+            Self::Windows(receiver) => receiver.reconstruct_socket(info),
+        }
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn supports_attachments(&self) -> bool {
+        matches!(self, Self::Windows(_))
     }
 
     pub(crate) fn set_max_handles_per_fragment(&mut self, value: usize) {
