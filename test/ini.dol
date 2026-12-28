@@ -21,6 +21,7 @@ import
     - assert
     - assert_catch
     - assert_eq
+    - assert_throws
     - test
   std:
     - DataError
@@ -287,7 +288,7 @@ def document_section_helpers_and_validation()
     Document (Section "A") (Entry "late" "1") dialect: :WINDOWS:
   assert_catch $TypeError do
     decode "a=1" dialect: ("WINDOWS" !@ :WINDOWS:)
-  let _ = assert_catch $ValueError do
+  assert_throws $ValueError do
     decode "a=1" dialect: (:UNKNOWN: !@ :WINDOWS:)
 
 #[test]
@@ -572,7 +573,7 @@ def git_parse_and_emit_errors()
   assert_catch $TypeError do
     Entry "k" (123 !@ Str) dialect: :GIT:
 
-  let _ = assert_catch $ValueError do
+  assert_throws $ValueError do
     Entry "k" "bad\rval" dialect: :GIT:
 
 #[test]
@@ -1052,7 +1053,7 @@ def systemd_parse_and_emit_errors()
     encode ({"sec": {"flag": true}} !@ ConfigParserEncodeValue) dialect: :CONFIGPARSER:
   assert_eq $m7.kind :INVALID_VALUE:
 
-  assert_catch $ValueError do
+  assert_throws $ValueError do
     Entry "flag" (true !@ Str) dialect: :CONFIGPARSER:
 
 #[test]
@@ -1300,12 +1301,19 @@ def desktop_parse_and_emit_errors()
     emit $dup_key_doc
   assert_eq $d2.kind :DUPLICATE_KEY:
 
-  for d = [:GIT:, :CONFIGPARSER:, :SYSTEMD:, :DESKTOP:]
-    let pre_doc = match d
-      :GIT: => Document (Entry "k" "v" dialect: :GIT:) dialect: :GIT:
-      :CONFIGPARSER: => Document (Entry "k" "v" dialect: :CONFIGPARSER:) dialect: :CONFIGPARSER:
-      :SYSTEMD: => Document (Entry "k" "v" dialect: :SYSTEMD:) dialect: :SYSTEMD:
-      :DESKTOP: => Document (Entry "k" "v" dialect: :DESKTOP:) dialect: :DESKTOP:
-    let de = assert_catch $EmitError do
-      emit $pre_doc
-    assert_eq $de.kind :INVALID_KEY:
+  let git_pre = Document (Entry "k" "v" dialect: :GIT:) dialect: :GIT:
+  let cp_pre = Document (Entry "k" "v" dialect: :CONFIGPARSER:) dialect: :CONFIGPARSER:
+  let sys_pre = Document (Entry "k" "v" dialect: :SYSTEMD:) dialect: :SYSTEMD:
+  let desktop_pre = Document (Entry "k" "v" dialect: :DESKTOP:) dialect: :DESKTOP:
+  let p1 = assert_catch $EmitError do
+    emit $git_pre
+  assert_eq $p1.kind :INVALID_KEY:
+  let p2 = assert_catch $EmitError do
+    emit $cp_pre
+  assert_eq $p2.kind :INVALID_KEY:
+  let p3 = assert_catch $EmitError do
+    emit $sys_pre
+  assert_eq $p3.kind :INVALID_KEY:
+  let p4 = assert_catch $EmitError do
+    emit $desktop_pre
+  assert_eq $p4.kind :INVALID_KEY:
