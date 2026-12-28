@@ -68,6 +68,17 @@ class TestCollection
 
 let collect_key @ strand.Key[TestCollection] = strand.Key(TestCollection nil)
 
+# Per-module run state: the harness's job limiter and teardown callbacks
+# registered while the module's tests run.
+class ModuleRun
+  pub field jobs @ strand.Resource
+  pub field cleanups @ Array[((<ScriptIn, >ScriptOut) -> nil)] = []
+
+  def (init) self jobs @ strand.Resource
+    self.jobs = jobs
+
+let run_key @ strand.Key[ModuleRun | nil] = strand.Key nil
+
 # A pending test case: the `matrix` axes chosen for it as name parts, the
 # tags they contribute, and the test function with those axes bound.
 class Pending[S @ {*(Sym): Value}]: Struct[params: Tuple[*Tuple[Str, Str]], tags: Tuple[*Str], func: TestFn[S]]
@@ -472,15 +483,41 @@ class Harness
       self.#record_error $error $backtrace $case.info.module $case.info.name $captured
     self.#emit test-end $(test_end_record case outcome error backtrace captured duration)
 
+  def run_cleanups self path@Path ctx@ModuleRun >ScriptOut
+    let cleanups = ctx.cleanups
+    let i = cleanups.len
+    while (i > 0)
+      i = (i - 1)
+      let cleanup = cleanups[i]
+      let output = BinBuf()
+      let error @ (std.RuntimeError | nil) = nil
+      let backtrace @ (inspect.Backtrace | nil) = nil
+      try
+        self.#with_capture $output do
+          self.#with_timeout do
+            strand.with_io input: $std.null $cleanup
+      catch std.RuntimeError: e
+        error = e
+        backtrace = strand.error_backtrace()
+      if (error != nil)
+        self.#module_failed = true
+        let captured = (self.#capture && output.freeze_str() || nil)
+        self.#record_error $error $backtrace $path nil $captured
+
   def run_module self path@Path cases@Array[TestCase] >ScriptOut
-    progress.show message: (module_name path) icon: ▶ total: $cases.len do |w|
-      strand.fork
-        for case = cases
-          do self.#jobs.with do
-            progress.show message: $case.info.name do |_|
-              w.update icon: ▼
-              self.#run_test $case
-              w.delta()
+    let ctx = ModuleRun $self.#jobs
+    run_key.with $ctx do
+      try
+        progress.show message: (module_name path) icon: ▶ total: $cases.len do |w|
+          strand.fork
+            for case = cases
+              do self.#jobs.with do
+                progress.show message: $case.info.name do |_|
+                  w.update icon: ▼
+                  self.#run_test $case
+                  w.delta()
+      finally
+        self.#run_cleanups $path $ctx
     nil
 
   # Compiles and loads a module, collecting the tests it registers that pass
@@ -497,11 +534,12 @@ class Harness
       if (notes.len > 0)
         self.#notes.push (path, notes)
 
-      let cases = collect_key.with (TestCollection path) do
-        self.#with_capture $output do
-          self.#with_timeout do
-            strand.with_io input: $std.null do load.run $compiled.emit()
-        collect_key.value.take()
+      let cases = run_key.with nil do
+        collect_key.with (TestCollection path) do
+          self.#with_capture $output do
+            self.#with_timeout do
+              strand.with_io input: $std.null do load.run $compiled.emit()
+          collect_key.value.take()
       let result = ModuleResult $path :LOADED:
       result.cases = [...cases.filter(do |case| self.#matches_filter case)]
       result
@@ -928,6 +966,104 @@ pub def tags
   *values @ Str
 do
   collect_key.value.add_tags $(check_tags "test tags" values)
+
+# Registers `block` to run after all tests in the current module finish.
+#
+# Registered blocks run in reverse (LIFO) order. A failure in one teardown
+# block is recorded as a module failure and does not prevent earlier blocks
+# from running.
+#
+# ## Errors
+#
+# [`StateError`](std.StateError) if called outside an active module test run
+# (including during module load or `--list`).
+pub def teardown
+  # Cleanup function to run at the end of the module.
+  block @ ((<ScriptIn, >ScriptOut) -> nil)
+do
+  let ctx = run_key.value
+  if (ctx == nil)
+    throw std.StateError "teardown registration outside a test run"
+  ctx.cleanups.push $block
+  nil
+
+# Runs `block` after temporarily releasing the current test's job slot,
+# reacquiring one before returning.
+#
+# Use this around waits on work performed by another strand (such as
+# [`strand.Lazy`](strand.Lazy) or [`strand.Mutex`](strand.Mutex)) so waiting
+# tests do not hold `--jobs` slots idle. Has no effect outside a test run.
+pub def without_job[R]
+  # Work to run without holding a job slot.
+  block @ (() -> R)
+do -> R
+  let ctx = run_key.value
+  if (ctx == nil)
+    return block()
+  ctx.jobs.without $block
+
+def wrap_shared[T]
+  setup @ ((..., <ScriptIn, >ScriptOut) -> T)
+  cleanup @ (((T, <ScriptIn, >ScriptOut) -> nil) | nil)
+do -> ((..., <ScriptIn, >ScriptOut) -> T)
+  let cache @ Dict[Pack[...], strand.Lazy[T]] = {}
+  do |...args| -> T
+    let lazy = cache.get $args
+    if (lazy == nil)
+      let created = strand.Lazy do
+        let value = setup ...args
+        if (cleanup != nil && run_key.value != nil)
+          let fn = cleanup
+          teardown do fn $value
+        value
+      cache[args] = created
+      lazy = created
+    if (lazy.state == :RUNNING:)
+      without_job do lazy()
+    else
+      lazy()
+
+# Memoizes a lazy setup function by its arguments, yielding the test harness's
+# job slot while waiting for another test to finish running setup.
+#
+# The first call for a given set of arguments runs `setup` while holding its
+# job slot. Concurrent callers for the same arguments release their job slot
+# while waiting for `setup` to finish, then reacquire it. If `teardown` is
+# given and a test run is active, `teardown` is registered with
+# [`teardown`](test.teardown) once `setup` succeeds, receiving the produced
+# value.
+#
+# Arguments must be hashable. Can be called directly or used as a decorator
+# (`#[test.shared]` or `#[test.shared teardown: ...]`).
+#
+# ## Example
+#
+# ```
+# #[test.shared teardown: (do |db| db.stop())]
+# def database :backend
+#   start_db $backend
+# ```
+@def shared[S @ {*Value, *(Sym): Value}, T]
+  # Setup function to memoize.
+  setup @ ((...S, <ScriptIn, >ScriptOut) -> T)
+  # Optional cleanup called at module end with the produced value.
+  :teardown @ ((T, <ScriptIn, >ScriptOut) -> nil) = nil
+do -> ((...S, <ScriptIn, >ScriptOut) -> T)
+
+# Returns a decorator that memoizes a lazy setup function with
+# [`shared`](test.shared).
+@def shared[T]
+  # Optional cleanup called at module end with the produced value.
+  :teardown @ ((T, <ScriptIn, >ScriptOut) -> nil) = nil
+do -> (@[S @ {*Value, *(Sym): Value}] ((...S, <ScriptIn, >ScriptOut) -> T) -> ((...S, <ScriptIn, >ScriptOut) -> T))
+
+pub def shared setup = nil :teardown = nil
+  let cleanup = (teardown !@ (((Value, <ScriptIn, >ScriptOut) -> nil) | nil))
+  if type(setup, std.Nil)
+    let decorate = do |fn @ ((..., <ScriptIn, >ScriptOut) -> Value) <Value >Value|
+      wrap_shared $fn $cleanup
+    return (decorate !@ std.Unknown)
+  (wrap_shared (setup !@ ((..., <ScriptIn, >ScriptOut) -> Value)) cleanup !@ std.Unknown)
 
 # Thrown when an assertion fails.
 #[unsealed]

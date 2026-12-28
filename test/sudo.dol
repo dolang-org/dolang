@@ -1,6 +1,6 @@
 @check strict
 
-import admin sys strand progress docker proc sudo vfs
+import admin sys progress docker proc sudo vfs
   fs:
     - read_str
     - append
@@ -12,10 +12,10 @@ import admin sys strand progress docker proc sudo vfs
     - skip
     - assert
     - assert_eq
-    - assert_some
     - assert_throws
     - fixture
     - matrix
+    - shared
     - @TestFn
     - test
     - tags
@@ -26,22 +26,10 @@ if (sys.os_info().os != :LINUX:)
 tags
   - slow
 
-# The container backend the running test uses.
-let backend_key @ strand.Key[Str | nil] = strand.Key()
-
-# Runs the decorated test with the backend its `backend:` axis names, skipping
-# a backend that isn't installed. Stack below `matrix backend: backends`.
-#[fixture]
-def backend[R @ {*(Sym): Value}]
-  block@TestFn[R] :backend@Str ...rest@R
-  <ScriptIn >ScriptOut
-do
-  if !run[backend].which()
-    skip "$backend is not installed"
-  backend_key.with $backend do block(...rest)
-
 # Container backends to run each test with.
 let backends = ["docker", "podman"]
+
+let sudo_image_tag = "dolang-test-sudo:latest"
 
 # Installs `sudo`, adds the `tester` and `other` accounts, and lets `tester`
 # run anything as anyone without a password. A PAM session module writes to
@@ -56,25 +44,39 @@ def prepare_image <ScriptIn >ScriptOut
   unix.Path("/etc/sudoers.d/dolang-test").update_metadata mode: 0o440
   let _ = append /etc/pam.d/sudo "session optional pam_exec.so stdout /bin/echo dolang-test-stray-output\n"
 
-# Builds a sudo test image tagged `tag`, runs `block` with it as root, and
-# removes the image afterwards.
-def with_sudo_image tag@Str block@(() -> nil) <ScriptIn >ScriptOut
-  let runtime = runtime_for $assert_some(backend_key.value)
-  try
-    let _ = runtime.build
-      from: ubuntu:24.04
-      env:
-        DEBIAN_FRONTEND: noninteractive
-      run: $prepare_image
-      tag: $tag
-    runtime.with $tag $block
-  finally
-    progress.show message: "removing image" icon: 🧹 do |_|
-      try
-        let img = runtime.image $tag
-        img.remove force: true
-      catch docker.NoImageError: _
-        nil
+def remove_image img @ docker.Image <ScriptIn >ScriptOut -> nil
+  progress.show message: "removing image" icon: 🧹 do |_|
+    try
+      img.remove force: true
+    catch docker.NoImageError: _
+      nil
+  nil
+
+# Builds the shared sudo test image for `backend` once per module run, removing
+# it at module teardown.
+#[shared teardown: remove_image]
+def sudo_image backend @ Str <ScriptIn >ScriptOut -> docker.Image
+  let runtime = runtime_for $backend
+  runtime.build
+    from: ubuntu:24.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    run: $prepare_image
+    tag: $sudo_image_tag
+
+# Runs the decorated test as root inside a container from the shared sudo image
+# for the `backend:` axis, skipping a backend that isn't installed. Stack below
+# `matrix backend: backends`.
+#[fixture]
+def sudo_container[R @ {*(Sym): Value}]
+  block@TestFn[R] :backend@Str ...rest@R
+  <ScriptIn >ScriptOut
+do
+  if !run[backend].which()
+    skip "$backend is not installed"
+  let _ = sudo_image $backend
+  let runtime = runtime_for $backend
+  runtime.with $sudo_image_tag do block(...rest)
 
 def euid -> Str
   sub do run id -u
@@ -92,139 +94,128 @@ def sudo_pids <ScriptIn >ScriptOut -> Array[Str]
     if (err.rc != 1) => throw err
   pids
 
-#[test, matrix backend: backends, backend]
+#[test, matrix backend: backends, sudo_container]
 def with_elevates <ScriptIn >ScriptOut
-  with_sudo_image dolang-test-sudo-with-elevates:latest do
-    let tester_uid = uid_of tester
-    sudo.with user: tester do
-      assert_eq $euid() $tester_uid
-      let overrides = {DOLANG_TEST_SUDO: "value"}
-      sudo.with cd: /tmp env: $overrides do
-        assert_eq $euid() "0"
-        assert_eq $cd() (unix.Path "/tmp")
-        assert_eq $env["DOLANG_TEST_SUDO"] value
-        let shadow = read_str /etc/shadow
-        assert $ shadow.contains "tester:"
+  let tester_uid = uid_of tester
+  sudo.with user: tester do
+    assert_eq $euid() $tester_uid
+    let overrides = {DOLANG_TEST_SUDO: "value"}
+    sudo.with cd: /tmp env: $overrides do
+      assert_eq $euid() "0"
+      assert_eq $cd() (unix.Path "/tmp")
+      assert_eq $env["DOLANG_TEST_SUDO"] value
+      let shadow = read_str /etc/shadow
+      assert $ shadow.contains "tester:"
 
-#[test, matrix backend: backends, backend]
+#[test, matrix backend: backends, sudo_container]
 def with_non_root_user <ScriptIn >ScriptOut
-  with_sudo_image dolang-test-sudo-with-non-root:latest do
-    let other_uid = uid_of other
-    sudo.with user: tester do
-      sudo.with user: other do
-        assert_eq $euid() $other_uid
+  let other_uid = uid_of other
+  sudo.with user: tester do
+    sudo.with user: other do
+      assert_eq $euid() $other_uid
 
-#[test, matrix backend: backends, backend]
+#[test, matrix backend: backends, sudo_container]
 def run_elevates <ScriptIn >ScriptOut
-  with_sudo_image dolang-test-sudo-run-elevates:latest do
-    sudo.with user: tester do
-      # sudo's stdout carries the PAM chatter after the command's own line
-      let lines @ Array[Str] = []
-      sudo.run id -u stdout: $lines.prechomp()
-      assert_eq $lines[0] "0"
+  sudo.with user: tester do
+    # sudo's stdout carries the PAM chatter after the command's own line
+    let lines @ Array[Str] = []
+    sudo.run id -u stdout: $lines.prechomp()
+    assert_eq $lines[0] "0"
 
-#[test, matrix backend: backends, backend]
+#[test, matrix backend: backends, sudo_container]
 def run_redirects <ScriptIn >ScriptOut
-  with_sudo_image dolang-test-sudo-run-redirects:latest do
-    sudo.with user: tester do
-      sudo.run tee /root/dolang-test stdin: (["elevated"].crimp()) stdout: /dev/null
-      let lines @ Array[Str] = []
-      sudo.run cat /root/dolang-test stdout: $lines.prechomp()
-      assert $ lines.contains elevated
-      let merged @ Array[Str] = []
-      sudo.run sh -c "echo oops >&2" stderr: :STDOUT: stdout: $merged.prechomp()
-      assert $ merged.contains oops
+  sudo.with user: tester do
+    sudo.run tee /root/dolang-test stdin: (["elevated"].crimp()) stdout: /dev/null
+    let lines @ Array[Str] = []
+    sudo.run cat /root/dolang-test stdout: $lines.prechomp()
+    assert $ lines.contains elevated
+    let merged @ Array[Str] = []
+    sudo.run sh -c "echo oops >&2" stderr: :STDOUT: stdout: $merged.prechomp()
+    assert $ merged.contains oops
 
-#[test, matrix backend: backends, backend]
+#[test, matrix backend: backends, sudo_container]
 def session_reuses_agent <ScriptIn >ScriptOut
-  with_sudo_image dolang-test-sudo-session-reuses:latest do
-    sudo.with user: tester do
-      let before = sudo_pids()
-      let s = sudo.session()
-      let entries @ Array[Str] = []
-      for _ = (0..2)
-        s.with do assert_eq $euid() "0"
-        let launched = [for pid = sudo_pids() => if !before.contains(pid) => pid]
-        assert_eq $launched.len 1
-        entries.push $launched[0]
-      assert_eq $entries[0] $entries[1]
-      s.stop()
-      assert_eq $sudo_pids() $before
-      s.stop()
-
-#[test, matrix backend: backends, backend]
-def session_block_stops <ScriptIn >ScriptOut
-  with_sudo_image dolang-test-sudo-session-block:latest do
-    sudo.with user: tester do
-      let before = sudo_pids()
-      let uid = sudo.session do |s| s.with $euid
-      assert_eq $uid "0"
-      assert_eq $sudo_pids() $before
-      assert_throws $std.RuntimeError do
-        sudo.session do |_| throw std.RuntimeError "block failed"
-      assert_eq $sudo_pids() $before
-
-#[test, matrix backend: backends, backend]
-def session_unknown_user_fails <ScriptIn >ScriptOut
-  with_sudo_image dolang-test-sudo-session-unknown-user:latest do
-    sudo.with user: tester do
-      assert_throws $proc.Error do
-        sudo.session user: dolang-no-such-user
-
-#[test, matrix backend: backends, backend]
-def with_unknown_user_fails <ScriptIn >ScriptOut
-  with_sudo_image dolang-test-sudo-unknown-user:latest do
-    assert_throws $proc.Error do
-      sudo.with user: dolang-no-such-user do nil
-
-#[test, matrix backend: backends, backend]
-def admin_session_reuses_sudo <ScriptIn >ScriptOut
-  with_sudo_image dolang-test-admin-session-reuses:latest do
-    sudo.with user: tester do
-      let before = sudo_pids()
-      let s = admin.session cd: /tmp
-      let entries @ Array[Str] = []
-      for _ = (0..2)
-        s.with do
-          assert_eq $euid() "0"
-          assert_eq $cd() (unix.Path "/tmp")
-        let launched = [for pid = sudo_pids() => if !before.contains(pid) => pid]
-        assert_eq $launched.len 1
-        entries.push $launched[0]
-      assert_eq $entries[0] $entries[1]
-      s.stop()
-      assert_eq $sudo_pids() $before
-      s.stop()
-
-#[test, matrix backend: backends, backend]
-def admin_session_elevates_from_root <ScriptIn >ScriptOut
-  with_sudo_image dolang-test-admin-session-root:latest do
+  sudo.with user: tester do
     let before = sudo_pids()
-    let launched = admin.session do |s|
-      s.with $euid
-      [for pid = sudo_pids() => if !before.contains(pid) => pid]
-    assert_eq $launched.len 1
+    let s = sudo.session()
+    let entries @ Array[Str] = []
+    for _ = (0..2)
+      s.with do assert_eq $euid() "0"
+      let launched = [for pid = sudo_pids() => if !before.contains(pid) => pid]
+      assert_eq $launched.len 1
+      entries.push $launched[0]
+    assert_eq $entries[0] $entries[1]
+    s.stop()
+    assert_eq $sudo_pids() $before
+    s.stop()
+
+#[test, matrix backend: backends, sudo_container]
+def session_block_stops <ScriptIn >ScriptOut
+  sudo.with user: tester do
+    let before = sudo_pids()
+    let uid = sudo.session do |s| s.with $euid
+    assert_eq $uid "0"
+    assert_eq $sudo_pids() $before
+    assert_throws $std.RuntimeError do
+      sudo.session do |_| throw std.RuntimeError "block failed"
     assert_eq $sudo_pids() $before
 
-#[test, matrix backend: backends, backend]
+#[test, matrix backend: backends, sudo_container]
+def session_unknown_user_fails <ScriptIn >ScriptOut
+  sudo.with user: tester do
+    assert_throws $proc.Error do
+      sudo.session user: dolang-no-such-user
+
+#[test, matrix backend: backends, sudo_container]
+def with_unknown_user_fails <ScriptIn >ScriptOut
+  assert_throws $proc.Error do
+    sudo.with user: dolang-no-such-user do nil
+
+#[test, matrix backend: backends, sudo_container]
+def admin_session_reuses_sudo <ScriptIn >ScriptOut
+  sudo.with user: tester do
+    let before = sudo_pids()
+    let s = admin.session cd: /tmp
+    let entries @ Array[Str] = []
+    for _ = (0..2)
+      s.with do
+        assert_eq $euid() "0"
+        assert_eq $cd() (unix.Path "/tmp")
+      let launched = [for pid = sudo_pids() => if !before.contains(pid) => pid]
+      assert_eq $launched.len 1
+      entries.push $launched[0]
+    assert_eq $entries[0] $entries[1]
+    s.stop()
+    assert_eq $sudo_pids() $before
+    s.stop()
+
+#[test, matrix backend: backends, sudo_container]
+def admin_session_elevates_from_root <ScriptIn >ScriptOut
+  let before = sudo_pids()
+  let launched = admin.session do |s|
+    s.with $euid
+    [for pid = sudo_pids() => if !before.contains(pid) => pid]
+  assert_eq $launched.len 1
+  assert_eq $sudo_pids() $before
+
+#[test, matrix backend: backends, sudo_container]
 def network_route <ScriptIn >ScriptOut
-  with_sudo_image dolang-test-sudo-network-route:latest do
-    # Already elevated, so the block runs directly
+  # Already elevated, so the block runs directly
+  assert_eq (admin.with vfs.network) :TARGET:
+  assert_eq (admin.with vfs.network network: :HOST:) :HOST:
+  vfs.with_network :HOST: do
+    assert_eq (admin.with vfs.network) :HOST:
+    assert_eq (admin.with vfs.network network: :TARGET:) :TARGET:
+
+  sudo.with user: tester do
+    assert_eq (sudo.with vfs.network) :TARGET:
+    assert_eq (sudo.with vfs.network network: :HOST:) :HOST:
     assert_eq (admin.with vfs.network) :TARGET:
     assert_eq (admin.with vfs.network network: :HOST:) :HOST:
-    vfs.with_network :HOST: do
-      assert_eq (admin.with vfs.network) :HOST:
-      assert_eq (admin.with vfs.network network: :TARGET:) :TARGET:
-
-    sudo.with user: tester do
-      assert_eq (sudo.with vfs.network) :TARGET:
-      assert_eq (sudo.with vfs.network network: :HOST:) :HOST:
-      assert_eq (admin.with vfs.network) :TARGET:
-      assert_eq (admin.with vfs.network network: :HOST:) :HOST:
-      sudo.session network: :HOST: do |s|
-        assert_eq (s.with vfs.network) :HOST:
-        assert_eq (s.with vfs.network network: :TARGET:) :TARGET:
-      admin.session network: :HOST: do |s|
-        assert_eq (s.with vfs.network) :HOST:
-        assert_eq (s.with vfs.network network: :TARGET:) :TARGET:
-      admin.session do |s| assert_eq (s.with vfs.network) :TARGET:
+    sudo.session network: :HOST: do |s|
+      assert_eq (s.with vfs.network) :HOST:
+      assert_eq (s.with vfs.network network: :TARGET:) :TARGET:
+    admin.session network: :HOST: do |s|
+      assert_eq (s.with vfs.network) :HOST:
+      assert_eq (s.with vfs.network network: :TARGET:) :TARGET:
+    admin.session do |s| assert_eq (s.with vfs.network) :TARGET:
