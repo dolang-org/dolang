@@ -42,7 +42,7 @@ default = [
   "winscm",
   "winnet",
 ]
-debug = ["dolang-shell-main/debug"]
+debug = ["dolang-shell-main/debug", "dolang-shell-modules/debug"]
 base64 = ["dep:dolang-ext-base64", "dolang-shell-modules/base64"]
 ini = ["dep:dolang-ext-ini", "dolang-shell-modules/ini"]
 json = [

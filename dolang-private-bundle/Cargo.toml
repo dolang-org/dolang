@@ -37,6 +37,11 @@ version = "2"
 default-features = false
 features = ["alloc", "std"]
 
+# On macOS, `native-tls` pulls in `tempfile`, which enables `fastrand`'s
+# `default` feature on the target side.
+[target.'cfg(target_os = "macos")'.dependencies.fastrand]
+version = "2"
+
 [dependencies.futures-channel]
 version = "0.3"
 

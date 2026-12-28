@@ -41,6 +41,16 @@ features = ["use-std"]
 workspace = true
 
 
+# Unused; `criterion` (a dev-dependency in workspace tests) enables
+# `either/use_std` on the target side via `itertools`, while `rayon` pulls
+# `either` in without it on the host side. Enabling it here keeps `either`,
+# `rayon`, and this crate built once across builds and `cargo test`.
+[dependencies.either]
+version = "1"
+default-features = false
+features = ["use_std"]
+
+
 [dependencies.rustc-hash]
 workspace = true
 

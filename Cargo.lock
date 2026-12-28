@@ -768,6 +768,7 @@ dependencies = [
  "dolang-bytecode",
  "dolang-private-util",
  "dot-writer",
+ "either",
  "phf",
  "postcard",
  "rayon",
