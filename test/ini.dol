@@ -3,6 +3,7 @@
 import
   ini:
     - Comment
+    - @ConfigParserEncodeValue
     - Document
     - EmitError
     - Entry
@@ -571,3 +572,249 @@ def git_parse_and_emit_errors()
 
   let _ = assert_catch $ValueError do
     Entry "k" "bad\rval" dialect: :GIT:
+
+#[test]
+def decode_configparser_delimiters_comments_and_quotes()
+  let src = r|
+    # hash comment
+    ; semicolon comment
+    [Main]
+    Host = localhost
+    Endpoint: https://example.com:8443/api
+    Quoted = "hello world"
+    Single = 'keep me'
+    HashVal = #not a comment
+    SemiVal = a ; b
+    EmptyEq =
+    EmptyColon:
+    #indented comment skipped
+
+  let cfg = decode $src dialect: :CONFIGPARSER:
+  let main = cfg["Main"]
+  assert_eq $main["host"] "localhost"
+  assert_eq $main["endpoint"] "https://example.com:8443/api"
+  assert_eq $main["quoted"] "\"hello world\""
+  assert_eq $main["single"] "'keep me'"
+  assert_eq $main["hashval"] "#not a comment"
+  assert_eq $main["semival"] "a ; b"
+  assert_eq $main["emptyeq"] ""
+  assert_eq $main["emptycolon"] ""
+
+#[test]
+def decode_configparser_case_and_merging()
+  let src = r|
+    [Profile Dev]
+    Region = us-east-1
+    Tag = a
+
+    [profile dev]
+    Region = us-west-2
+
+    [Profile Dev]
+    tag = b
+
+  let cfg = decode $src dialect: :CONFIGPARSER:
+  let upper = cfg["Profile Dev"]
+  let lower = cfg["profile dev"]
+  assert_eq $upper["region"] "us-east-1"
+  assert_eq (upper.get "tag" 0) "a"
+  assert_eq (upper.get "tag" 1) "b"
+  assert_eq $lower["region"] "us-west-2"
+
+#[test]
+def decode_configparser_multiline_continuations()
+  let src = |
+    [options]
+    install_requires =
+        requests>=2.0
+        # skipped dependency
+        click>=8.0
+
+    desc = header
+          indented
+
+        base
+
+        [not-a-section]
+
+    [mixed]
+    val =
+        four-spaces
+    \tone-tab
+
+    [indented]
+      key = first
+          second
+      other = third
+
+  let cfg = decode $src dialect: :CONFIGPARSER:
+  let opts = cfg["options"]
+  assert_eq $opts["install_requires"] "requests>=2.0\nclick>=8.0"
+  assert_eq $opts["desc"] "header\n  indented\n\nbase\n\n[not-a-section]"
+  assert_eq $cfg["mixed"]["val"] "    four-spaces\n\tone-tab"
+  assert_eq $cfg["indented"]["key"] "first\nsecond"
+  assert_eq $cfg["indented"]["other"] "third"
+
+#[test]
+def decode_configparser_real_world_samples()
+  let aws = r|
+    [default]
+    region = us-east-1
+    output = json
+
+    [profile staging]
+    region = us-west-2
+    s3 =
+        max_concurrent_requests = 20
+        signature_version = s3v4
+
+  let aws_cfg = decode $aws dialect: :CONFIGPARSER:
+  assert_eq $aws_cfg["default"]["region"] "us-east-1"
+  assert_eq $aws_cfg["profile staging"]["s3"] "max_concurrent_requests = 20\nsignature_version = s3v4"
+
+  let dnf = r|
+    [main]
+    gpgcheck=1
+    installonly_limit=3
+    clean_requirements_on_remove=True
+
+  let dnf_cfg = decode $dnf dialect: :CONFIGPARSER:
+  assert_eq $dnf_cfg["main"]["gpgcheck"] "1"
+  assert_eq $dnf_cfg["main"]["clean_requirements_on_remove"] "True"
+
+  let supervisor = r|
+    [program:web]
+    command=/usr/bin/app --port=8080
+    environment=FOO="1",BAR="2"
+    autostart=true
+
+  let sup_cfg = decode $supervisor dialect: :CONFIGPARSER:
+  assert_eq $sup_cfg["program:web"]["command"] "/usr/bin/app --port=8080"
+  assert_eq $sup_cfg["program:web"]["environment"] "FOO=\"1\",BAR=\"2\""
+  assert_eq $sup_cfg["program:web"]["autostart"] "true"
+
+#[test]
+def encode_configparser_round_trip()
+  let sec = ({} @ Dict[Str, Str])
+  sec.insert "empty" ""
+  sec.insert "quoted" "\"hi\" # keep ; all"
+  sec.insert "deps" "foo>=1.0\n\nbar>=2.0"
+  sec.insert "indented" "  first\nbase"
+  sec.insert "item" "one"
+  sec.insert "item" "two"
+
+  let text = encode {"options": sec} dialect: :CONFIGPARSER:
+  assert (text.contains "empty =\n")
+  assert (text.contains "deps =\n    foo>=1.0\n\n    bar>=2.0\n")
+  assert (text.contains "indented =\n      first\n    base\n")
+
+  let decoded = decode $text dialect: :CONFIGPARSER:
+  let opts = decoded["options"]
+  assert_eq $opts["empty"] ""
+  assert_eq $opts["quoted"] "\"hi\" # keep ; all"
+  assert_eq $opts["deps"] "foo>=1.0\n\nbar>=2.0"
+  assert_eq $opts["indented"] "  first\nbase"
+  assert_eq (opts.get "item" 0) "one"
+  assert_eq (opts.get "item" 1) "two"
+
+#[test]
+def parse_and_edit_configparser_document_ast()
+  let src = r|
+    # setup.cfg
+    [options]
+    Packages: find:
+    install_requires =
+        requests>=2.0
+        # pinned
+        click>=8.0
+    # trailing
+    [Options]
+    Note = distinct case
+
+  let doc = parse $src dialect: :CONFIGPARSER:
+  assert_eq $doc.dialect :CONFIGPARSER:
+  assert_eq $doc.preamble.len 1
+
+  # Case-sensitive sections
+  assert_eq $doc["Options"]["note"] "distinct case"
+  let opts = doc["options"]
+  assert_eq $opts.name "options"
+  assert_eq $opts.subsection nil
+
+  # Indented comment preserved as AST Comment after the Entry
+  let found_comment = false
+  for item = opts.items
+    match item
+      Comment(c) => if (c.text == " pinned") => found_comment = true
+      _ => nil
+  assert $found_comment
+
+  # Case-insensitive key lookup preserves original spelling on update
+  let pkg @ Str = opts["packages"]
+  assert_eq $pkg "find:"
+  opts["packages"] = "find_namespace:"
+  opts["install_requires"] = "httpx>=0.27\nclick>=8.1"
+
+  let extra = doc.ensure_section "flake8"
+  extra["max-line-length"] = "100"
+
+  let emitted = emit $doc
+  assert (emitted.contains "Packages = find_namespace:\n")
+  assert (emitted.contains "install_requires =\n    httpx>=0.27\n    click>=8.1\n")
+  assert (emitted.contains "# pinned\n")
+  assert (emitted.contains "[Options]\nNote = distinct case\n")
+  assert (emitted.contains "[flake8]\nmax-line-length = 100\n")
+
+  let d = doc.to_dict()
+  assert_eq $d (decode emitted dialect: :CONFIGPARSER:)
+  assert (doc.delete_section "flake8")
+  assert (!(doc.delete_section "flake8"))
+
+#[test]
+def configparser_parse_and_emit_errors()
+  # Root-level key disallowed
+  let e1 = assert_catch $ParseError do
+    parse "root = 1\n" dialect: :CONFIGPARSER:
+  assert_eq $e1.kind :SYNTAX:
+
+  # Bare key without '=' or ':' rejected
+  let e2 = assert_catch $ParseError do
+    parse "[sec]\nbare\n" dialect: :CONFIGPARSER:
+  assert_eq $e2.kind :SYNTAX:
+
+  let e3 = assert_catch $ParseError do
+    parse "[sec]\nbare" dialect: :CONFIGPARSER:
+  assert_eq $e3.kind :EOF:
+
+  # Emit errors
+  let m1 = assert_catch $EmitError do
+    encode ({"root": "1"} !@ ConfigParserEncodeValue) dialect: :CONFIGPARSER:
+  assert_eq $m1.kind :INVALID_KEY:
+
+  let m2 = assert_catch $EmitError do
+    encode {"sec": {"a:b": "v"}} dialect: :CONFIGPARSER:
+  assert_eq $m2.kind :INVALID_KEY:
+
+  let m3 = assert_catch $EmitError do
+    encode {"sec": {"k": "bad\rval"}} dialect: :CONFIGPARSER:
+  assert_eq $m3.kind :INVALID_VALUE:
+
+  let m4 = assert_catch $EmitError do
+    encode {"sec": {"k": "first\n# comment"}} dialect: :CONFIGPARSER:
+  assert_eq $m4.kind :INVALID_VALUE:
+
+  let m5 = assert_catch $EmitError do
+    encode {"sec": {"k": "first\n  ; comment"}} dialect: :CONFIGPARSER:
+  assert_eq $m5.kind :INVALID_VALUE:
+
+  # Subsections and bools rejected
+  let m6 = assert_catch $EmitError do
+    encode ({("sec", "sub"): {"k": "v"}} !@ ConfigParserEncodeValue) dialect: :CONFIGPARSER:
+  assert_eq $m6.kind :INVALID_SECTION:
+
+  let m7 = assert_catch $EmitError do
+    encode ({"sec": {"flag": true}} !@ ConfigParserEncodeValue) dialect: :CONFIGPARSER:
+  assert_eq $m7.kind :INVALID_VALUE:
+
+  assert_catch $ValueError do
+    Entry "flag" (true !@ Str) dialect: :CONFIGPARSER:

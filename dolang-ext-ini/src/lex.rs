@@ -15,6 +15,8 @@ pub(crate) enum Mode {
     AfterKey,
     /// After a delimiter, scanning the value to end of line.
     Value,
+    /// After a value line in an indented-continuation dialect; carries the key's indent.
+    Continuation(usize),
 }
 
 /// Token kind produced by [`Lexer`].
@@ -31,6 +33,7 @@ pub(crate) enum TokenKind<'a> {
     Delimiter,
     Value(Cow<'a, str>),
     BoolValue(bool),
+    Continuation { indent: &'a str, text: &'a str },
 }
 
 /// A lexed token with 1-based line and character column.
@@ -57,6 +60,7 @@ pub(crate) struct Lexer<'a> {
     pos: usize,
     line: usize,
     col: usize,
+    last_indent: usize,
     mode: Mode,
     rules: &'static DialectRules,
 }
@@ -84,6 +88,7 @@ impl<'a> Lexer<'a> {
             pos,
             line: 1,
             col: 1,
+            last_indent: 0,
             mode: Mode::LineStart,
             rules,
         }
@@ -91,6 +96,10 @@ impl<'a> Lexer<'a> {
 
     pub(crate) fn set_mode(&mut self, mode: Mode) {
         self.mode = mode;
+    }
+
+    pub(crate) fn last_indent(&self) -> usize {
+        self.last_indent
     }
 
     #[inline]
@@ -172,11 +181,14 @@ impl<'a> Lexer<'a> {
             Mode::AfterSection => self.lex_after_section(),
             Mode::AfterKey => self.lex_after_key(),
             Mode::Value => self.lex_value(),
+            Mode::Continuation(key_indent) => self.lex_continuation(key_indent),
         }
     }
 
     fn lex_line_start(&mut self) -> Result<Token<'a>, LexError> {
+        let indent_start = self.pos;
         self.skip_hspace();
+        self.last_indent = self.pos - indent_start;
         let line = self.line;
         let col = self.col;
 
@@ -189,6 +201,15 @@ impl<'a> Lexer<'a> {
             emit!(line, col, TokenKind::Newline);
         }
 
+        self.lex_line_start_after_indent(line, col, b)
+    }
+
+    fn lex_line_start_after_indent(
+        &mut self,
+        line: usize,
+        col: usize,
+        b: u8,
+    ) -> Result<Token<'a>, LexError> {
         if self.is_comment_start(b) {
             self.bump_ascii();
             let text = self.consume_to_eol();
@@ -217,6 +238,60 @@ impl<'a> Lexer<'a> {
             }
         }
         emit!(line, col, TokenKind::Key(&self.src[start..trimmed_end]));
+    }
+
+    fn lex_continuation(&mut self, key_indent: usize) -> Result<Token<'a>, LexError> {
+        let indent_start = self.pos;
+        self.skip_hspace();
+        let indent_len = self.pos - indent_start;
+        self.last_indent = indent_len;
+        let line = self.line;
+        let col = self.col;
+
+        let Some(b) = self.peek_byte() else {
+            emit!(line, col, TokenKind::Eof);
+        };
+
+        if b == b'\n' || b == b'\r' {
+            self.bump_newline();
+            emit!(line, col, TokenKind::Newline);
+        }
+
+        if self.is_comment_start(b) {
+            self.bump_ascii();
+            let text = self.consume_to_eol();
+            if indent_len > key_indent && matches!(self.peek_byte(), Some(b'\r' | b'\n')) {
+                self.bump_newline();
+            }
+            emit!(line, col, TokenKind::Comment(text));
+        }
+
+        if indent_len > key_indent {
+            let content_start = self.pos;
+            let mut trimmed_end = content_start;
+            while let Some(ch_b) = self.peek_byte() {
+                if ch_b == b'\r' || ch_b == b'\n' {
+                    break;
+                }
+                let ch = self.bump_char();
+                if ch != ' ' && ch != '\t' {
+                    trimmed_end = self.pos;
+                }
+            }
+            if matches!(self.peek_byte(), Some(b'\r' | b'\n')) {
+                self.bump_newline();
+            }
+            emit!(
+                line,
+                col,
+                TokenKind::Continuation {
+                    indent: &self.src[indent_start..content_start],
+                    text: &self.src[content_start..trimmed_end],
+                }
+            );
+        }
+
+        self.lex_line_start_after_indent(line, col, b)
     }
 
     fn lex_section_header(&mut self) -> Result<Token<'a>, LexError> {
@@ -366,23 +441,28 @@ impl<'a> Lexer<'a> {
             emit!(line, col, TokenKind::Comment(text));
         }
 
+        let expected = if self.rules.colon_delimiter {
+            "'=' or ':'"
+        } else {
+            "'='"
+        };
         let rest = self.consume_to_eol();
         Err(LexError {
             line,
             col,
             is_eof: false,
-            message: format!("expected '=' after key, found {rest:?}"),
+            message: format!("expected {expected} after key, found {rest:?}"),
         })
     }
 
     fn lex_value(&mut self) -> Result<Token<'a>, LexError> {
         match self.rules.quoting {
-            Quoting::Win32Outer => self.lex_value_win32(),
+            Quoting::None | Quoting::Win32Outer => self.lex_value_trimmed(),
             Quoting::Git => self.lex_value_git(),
         }
     }
 
-    fn lex_value_win32(&mut self) -> Result<Token<'a>, LexError> {
+    fn lex_value_trimmed(&mut self) -> Result<Token<'a>, LexError> {
         self.skip_hspace();
         let line = self.line;
         let col = self.col;
@@ -682,5 +762,83 @@ mod tests {
         lex.set_mode(Mode::Value);
         let err = lex.next_token().unwrap_err();
         assert!(!err.is_eof);
+    }
+
+    #[test]
+    fn lexes_configparser_delimiters_and_continuations() {
+        let src = "\
+[options]
+install_requires:
+    requests>=2.0
+    # skipped comment
+
+    [not-a-section]
+# section comment
+next = \"quoted\" ; literal
+";
+        let mut lex = Lexer::new(src, Dialect::ConfigParser.rules());
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::LBracket);
+        lex.set_mode(Mode::SectionHeader);
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::SectionName("options")
+        );
+        lex.set_mode(Mode::AfterSection);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::RBracket);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Newline);
+
+        lex.set_mode(Mode::LineStart);
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Key("install_requires")
+        );
+        assert_eq!(lex.last_indent(), 0);
+        lex.set_mode(Mode::AfterKey);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Delimiter);
+        lex.set_mode(Mode::Value);
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Value(Cow::Borrowed(""))
+        );
+        lex.set_mode(Mode::LineStart);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Newline);
+
+        lex.set_mode(Mode::Continuation(0));
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Continuation {
+                indent: "    ",
+                text: "requests>=2.0",
+            }
+        );
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Comment(" skipped comment")
+        );
+        assert_eq!(lex.last_indent(), 4);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Newline);
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Continuation {
+                indent: "    ",
+                text: "[not-a-section]",
+            }
+        );
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Comment(" section comment")
+        );
+        assert_eq!(lex.last_indent(), 0);
+
+        lex.set_mode(Mode::LineStart);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Newline);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Key("next"));
+        lex.set_mode(Mode::AfterKey);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Delimiter);
+        lex.set_mode(Mode::Value);
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Value(Cow::Borrowed("\"quoted\" ; literal"))
+        );
     }
 }

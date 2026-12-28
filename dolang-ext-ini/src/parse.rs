@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use crate::{
-    dialect::{Dialect, DialectRules, Quoting, validate_key, validate_section_name},
+    dialect::{Continuation, Dialect, DialectRules, Quoting, validate_key, validate_section_name},
     lex::{LexError, Lexer, Mode, Token, TokenKind},
 };
 
@@ -89,6 +89,12 @@ impl<'a> Parser<'a> {
         self.lexer.set_mode(mode);
     }
 
+    fn unread(&mut self, tok: Token<'a>) {
+        debug_assert!(self.peek.is_none(), "unread with buffered lookahead");
+        self.peek = Some(tok);
+        self.lexer.set_mode(Mode::LineStart);
+    }
+
     fn peek(&mut self) -> Result<Token<'a>, ParseFault> {
         if let Some(ref tok) = self.peek {
             return Ok(tok.clone());
@@ -131,8 +137,11 @@ impl<'a> Parser<'a> {
                     doc.sections.push(section);
                 }
                 TokenKind::Key(_) => {
-                    let entry = self.parse_entry(!doc.sections.is_empty())?;
+                    let (entry, deferred_comments) = self.parse_entry(!doc.sections.is_empty())?;
                     push_item(&mut doc, entry);
+                    for comment in deferred_comments {
+                        push_item(&mut doc, comment);
+                    }
                 }
                 _ => {
                     return Err(ParseFault {
@@ -227,8 +236,9 @@ impl<'a> Parser<'a> {
         })
     }
 
-    fn parse_entry(&mut self, in_section: bool) -> Result<IniItem, ParseFault> {
+    fn parse_entry(&mut self, in_section: bool) -> Result<(IniItem, Vec<IniItem>), ParseFault> {
         let key_tok = self.next()?;
+        let key_indent = self.lexer.last_indent();
         let TokenKind::Key(key) = key_tok.kind else {
             unreachable!("parse_entry called without Key token");
         };
@@ -259,17 +269,20 @@ impl<'a> Parser<'a> {
                 if self.rules.bool_values =>
             {
                 self.set_mode(Mode::LineStart);
-                return Ok(IniItem::Entry {
-                    key: key.to_owned(),
-                    value: IniValue::Bool(true),
-                });
+                return Ok((
+                    IniItem::Entry {
+                        key: key.to_owned(),
+                        value: IniValue::Bool(true),
+                    },
+                    Vec::new(),
+                ));
             }
             TokenKind::Eof => {
                 return Err(ParseFault {
                     kind: ParseErrorKind::Eof,
                     line: delim.line,
                     col: delim.col,
-                    message: format!("expected '=' after key {key:?}"),
+                    message: expected_delimiter_msg(self.rules, key),
                 });
             }
             TokenKind::Newline => {
@@ -277,7 +290,7 @@ impl<'a> Parser<'a> {
                     kind: ParseErrorKind::Syntax,
                     line: key_tok.line,
                     col: key_tok.col,
-                    message: format!("expected '=' after key {key:?}"),
+                    message: expected_delimiter_msg(self.rules, key),
                 });
             }
             _ => {
@@ -285,26 +298,134 @@ impl<'a> Parser<'a> {
                     kind: ParseErrorKind::Syntax,
                     line: delim.line,
                     col: delim.col,
-                    message: format!("expected '=' after key {key:?}"),
+                    message: expected_delimiter_msg(self.rules, key),
                 });
             }
         }
 
         self.set_mode(Mode::Value);
         let val_tok = self.next()?;
-        let value = match val_tok.kind {
-            TokenKind::BoolValue(b) => IniValue::Bool(b),
-            TokenKind::Value(raw_val) => IniValue::Str(apply_quoting(raw_val, self.rules.quoting)),
-            _ => unreachable!("Value mode only yields Value or BoolValue"),
+        let mut deferred_comments = Vec::new();
+        let value = if self.rules.continuation == Continuation::Indented {
+            let TokenKind::Value(first_raw) = val_tok.kind else {
+                unreachable!("Value mode only yields Value for indented continuation dialects");
+            };
+            let first = apply_quoting(first_raw, self.rules.quoting);
+            self.set_mode(Mode::LineStart);
+            let next_tok = self.next()?;
+            let mut cont_lines: Vec<(Option<&'a str>, &'a str)> = Vec::new();
+            match next_tok.kind {
+                TokenKind::Newline => {
+                    self.set_mode(Mode::Continuation(key_indent));
+                    let mut pending_blanks = 0usize;
+                    loop {
+                        let tok = self.next()?;
+                        match tok.kind {
+                            TokenKind::Newline => {
+                                pending_blanks += 1;
+                            }
+                            TokenKind::Continuation { indent, text } => {
+                                cont_lines.extend(std::iter::repeat_n((None, ""), pending_blanks));
+                                pending_blanks = 0;
+                                cont_lines.push((Some(indent), text));
+                            }
+                            TokenKind::Comment(text) if self.lexer.last_indent() > key_indent => {
+                                deferred_comments.push(IniItem::Comment(text.to_owned()));
+                            }
+                            _ => {
+                                self.unread(tok);
+                                break;
+                            }
+                        }
+                    }
+                }
+                _ => {
+                    self.unread(next_tok);
+                }
+            }
+            IniValue::Str(normalize_indented_value(&first, &cont_lines))
+        } else {
+            let value = match val_tok.kind {
+                TokenKind::BoolValue(b) => IniValue::Bool(b),
+                TokenKind::Value(raw_val) => {
+                    IniValue::Str(apply_quoting(raw_val, self.rules.quoting))
+                }
+                _ => unreachable!("Value mode only yields Value or BoolValue"),
+            };
+            self.set_mode(Mode::LineStart);
+            value
         };
 
-        self.set_mode(Mode::LineStart);
-
-        Ok(IniItem::Entry {
-            key: key.to_owned(),
-            value,
-        })
+        Ok((
+            IniItem::Entry {
+                key: key.to_owned(),
+                value,
+            },
+            deferred_comments,
+        ))
     }
+}
+
+fn expected_delimiter_msg(rules: &DialectRules, key: &str) -> String {
+    if rules.colon_delimiter {
+        format!("expected '=' or ':' after key {key:?}")
+    } else {
+        format!("expected '=' after key {key:?}")
+    }
+}
+
+fn common_ws_prefix<'a>(lines: &[(Option<&'a str>, &'a str)]) -> &'a str {
+    let mut iter = lines
+        .iter()
+        .filter_map(|(indent, text)| if text.is_empty() { None } else { *indent });
+    let Some(mut prefix) = iter.next() else {
+        return "";
+    };
+    for ws in iter {
+        let len = prefix
+            .bytes()
+            .zip(ws.bytes())
+            .take_while(|(a, b)| a == b)
+            .count();
+        prefix = &prefix[..len];
+        if prefix.is_empty() {
+            break;
+        }
+    }
+    prefix
+}
+
+fn normalize_indented_value(first: &str, lines: &[(Option<&str>, &str)]) -> String {
+    if lines.is_empty() {
+        return first.to_owned();
+    }
+    let prefix_len = common_ws_prefix(lines).len();
+    let mut out = String::new();
+    let mut started = false;
+
+    if !first.is_empty() {
+        out.push_str(first);
+        started = true;
+    }
+
+    for &(indent, text) in lines {
+        match indent {
+            None => {
+                if started {
+                    out.push('\n');
+                }
+            }
+            Some(ws) => {
+                if started {
+                    out.push('\n');
+                }
+                out.push_str(&ws[prefix_len..]);
+                out.push_str(text);
+                started = true;
+            }
+        }
+    }
+    out
 }
 
 fn push_item(doc: &mut IniDoc, item: IniItem) {
@@ -328,7 +449,7 @@ fn apply_quoting(raw: Cow<'_, str>, quoting: Quoting) -> String {
                 raw.into_owned()
             }
         }
-        Quoting::Git => raw.into_owned(),
+        Quoting::None | Quoting::Git => raw.into_owned(),
     }
 }
 
@@ -553,6 +674,109 @@ Equals = a=b=c
                 .unwrap_err()
                 .kind,
             ParseErrorKind::Eof
+        );
+
+        // ConfigParser-specific errors
+        assert_eq!(
+            parse_ini("root = 1\n", Dialect::ConfigParser)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Syntax
+        );
+        assert_eq!(
+            parse_ini("[sec]\nbare\n", Dialect::ConfigParser)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Syntax
+        );
+        assert_eq!(
+            parse_ini("[sec]\nbare", Dialect::ConfigParser)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Eof
+        );
+    }
+
+    #[test]
+    fn parses_configparser() {
+        let src = "\
+# top comment
+; semi comment
+[options]
+packages = find:
+url: https://example.com:8443/app
+quoted = \"keep quotes\" ; and semi # and hash
+empty =
+install_requires =
+    requests>=2.0
+    # disabled
+    click>=8.0
+
+[desc]
+body = header
+      indented
+
+    base
+
+    [still-value]
+
+# trailing comment
+[indented]
+  first = a
+      cont
+  second = b
+";
+        let doc = parse_ini(src, Dialect::ConfigParser).unwrap();
+        assert_eq!(doc.preamble.len(), 2);
+        assert_eq!(doc.sections.len(), 3);
+        assert_eq!(
+            doc.sections[0].items,
+            vec![
+                IniItem::Entry {
+                    key: "packages".into(),
+                    value: IniValue::Str("find:".into()),
+                },
+                IniItem::Entry {
+                    key: "url".into(),
+                    value: IniValue::Str("https://example.com:8443/app".into()),
+                },
+                IniItem::Entry {
+                    key: "quoted".into(),
+                    value: IniValue::Str("\"keep quotes\" ; and semi # and hash".into()),
+                },
+                IniItem::Entry {
+                    key: "empty".into(),
+                    value: IniValue::Str("".into()),
+                },
+                IniItem::Entry {
+                    key: "install_requires".into(),
+                    value: IniValue::Str("requests>=2.0\nclick>=8.0".into()),
+                },
+                IniItem::Comment(" disabled".into()),
+            ]
+        );
+        assert_eq!(
+            doc.sections[1].items,
+            vec![
+                IniItem::Entry {
+                    key: "body".into(),
+                    value: IniValue::Str("header\n  indented\n\nbase\n\n[still-value]".into()),
+                },
+                IniItem::Comment(" trailing comment".into()),
+            ]
+        );
+        assert_eq!(
+            doc.sections[2].items,
+            vec![
+                IniItem::Entry {
+                    key: "first".into(),
+                    value: IniValue::Str("a\ncont".into()),
+                },
+                IniItem::Entry {
+                    key: "second".into(),
+                    value: IniValue::Str("b".into()),
+                },
+            ]
         );
     }
 }

@@ -2,7 +2,7 @@ use std::fmt::Write;
 
 use crate::{
     dialect::{
-        Dialect, DialectRules, Quoting, is_hspace, validate_comment, validate_key,
+        Continuation, Dialect, DialectRules, Quoting, is_hspace, validate_comment, validate_key,
         validate_section_name, validate_subsection_name, validate_value,
     },
     parse::{IniDoc, IniItem, IniValue},
@@ -31,6 +31,7 @@ pub(crate) fn format_value(value: &str, rules: &DialectRules) -> Result<String, 
     })?;
 
     match rules.quoting {
+        Quoting::None => Ok(value.to_owned()),
         Quoting::Win32Outer => {
             let needs_padding_quote = value.starts_with(is_hspace) || value.ends_with(is_hspace);
             let wrapped_double = value.len() >= 2 && value.starts_with('"') && value.ends_with('"');
@@ -96,7 +97,16 @@ pub(crate) fn write_entry(
             if *b { "true" } else { "false" }.to_owned()
         }
     };
-    if rules.emit_spaced_delimiter {
+    if rules.continuation == Continuation::Indented && formatted.contains('\n') {
+        let _ = writeln!(out, "{key} =");
+        for line in formatted.split('\n') {
+            if line.is_empty() {
+                out.push('\n');
+            } else {
+                let _ = writeln!(out, "    {line}");
+            }
+        }
+    } else if rules.emit_spaced_delimiter {
         if formatted.is_empty() {
             let _ = writeln!(out, "{key} =");
         } else {
@@ -359,5 +369,82 @@ mod tests {
                 .kind,
             EmitErrorKind::InvalidSection
         );
+
+        let cp = Dialect::ConfigParser.rules();
+        assert_eq!(
+            write_entry(&mut String::new(), "a:b", &IniValue::Str("v".into()), cp)
+                .unwrap_err()
+                .kind,
+            EmitErrorKind::InvalidKey
+        );
+        assert_eq!(
+            write_entry(
+                &mut String::new(),
+                "k",
+                &IniValue::Str("bad\rval".into()),
+                cp
+            )
+            .unwrap_err()
+            .kind,
+            EmitErrorKind::InvalidValue
+        );
+        assert_eq!(
+            write_entry(
+                &mut String::new(),
+                "k",
+                &IniValue::Str("first\n# comment".into()),
+                cp
+            )
+            .unwrap_err()
+            .kind,
+            EmitErrorKind::InvalidValue
+        );
+        assert_eq!(
+            write_entry(
+                &mut String::new(),
+                "k",
+                &IniValue::Str("first\n  ; comment".into()),
+                cp
+            )
+            .unwrap_err()
+            .kind,
+            EmitErrorKind::InvalidValue
+        );
+    }
+
+    #[test]
+    fn round_trips_configparser_values() {
+        let doc = IniDoc {
+            preamble: vec![IniItem::Comment(" config".into())],
+            sections: vec![IniSection {
+                name: "options".into(),
+                subsection: None,
+                items: vec![
+                    IniItem::Entry {
+                        key: "empty".into(),
+                        value: IniValue::Str("".into()),
+                    },
+                    IniItem::Entry {
+                        key: "quoted".into(),
+                        value: IniValue::Str("\"hi\" # not comment ; literal".into()),
+                    },
+                    IniItem::Entry {
+                        key: "install_requires".into(),
+                        value: IniValue::Str("requests>=2.0\n\nclick>=8.0".into()),
+                    },
+                    IniItem::Entry {
+                        key: "indented_first".into(),
+                        value: IniValue::Str("  indented\nbase".into()),
+                    },
+                ],
+            }],
+        };
+
+        let emitted = emit_ini(&doc, Dialect::ConfigParser).unwrap();
+        assert!(emitted.contains("empty =\n"));
+        assert!(emitted.contains("install_requires =\n    requests>=2.0\n\n    click>=8.0\n"));
+        assert!(emitted.contains("indented_first =\n      indented\n    base\n"));
+        let reparsed = parse_ini(&emitted, Dialect::ConfigParser).unwrap();
+        assert_eq!(reparsed, doc);
     }
 }

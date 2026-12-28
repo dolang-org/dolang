@@ -7,6 +7,8 @@ pub(crate) enum Dialect {
     Windows,
     /// Git configuration files (`.gitconfig`, `.git/config`, `.gitmodules`).
     Git,
+    /// Python `configparser` / RFC 822-style config files.
+    ConfigParser,
 }
 
 /// Line-continuation behavior for a dialect.
@@ -16,11 +18,15 @@ pub(crate) enum Continuation {
     None,
     /// Trailing backslash continues a value across newlines (Git config).
     Backslash,
+    /// Indented lines continue a value across newlines (`configparser` / RFC 822).
+    Indented,
 }
 
 /// Value quoting behavior for a dialect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Quoting {
+    /// Trim surrounding horizontal whitespace with no quote stripping or escapes.
+    None,
     /// Trim surrounding horizontal whitespace, then strip at most one matching
     /// pair of outer `"` or `'` with no escape processing.
     Win32Outer,
@@ -82,11 +88,29 @@ const GIT_RULES: DialectRules = DialectRules {
     emit_spaced_delimiter: true,
 };
 
+const CONFIGPARSER_RULES: DialectRules = DialectRules {
+    comment_semicolon: true,
+    comment_hash: true,
+    inline_comments: false,
+    colon_delimiter: true,
+    case_insensitive_sections: false,
+    case_insensitive_keys: true,
+    allow_root_keys: false,
+    bool_values: false,
+    subsections: false,
+    git_identifiers: false,
+    continuation: Continuation::Indented,
+    quoting: Quoting::None,
+    emit_comment_char: '#',
+    emit_spaced_delimiter: true,
+};
+
 impl Dialect {
     pub(crate) const fn rules(self) -> &'static DialectRules {
         match self {
             Self::Windows => &WINDOWS_RULES,
             Self::Git => &GIT_RULES,
+            Self::ConfigParser => &CONFIGPARSER_RULES,
         }
     }
 
@@ -94,6 +118,7 @@ impl Dialect {
         match name {
             "WINDOWS" => Some(Self::Windows),
             "GIT" => Some(Self::Git),
+            "CONFIGPARSER" => Some(Self::ConfigParser),
             _ => None,
         }
     }
@@ -102,6 +127,7 @@ impl Dialect {
         match self {
             Self::Windows => "WINDOWS",
             Self::Git => "GIT",
+            Self::ConfigParser => "CONFIGPARSER",
         }
     }
 
@@ -263,6 +289,19 @@ pub(crate) fn validate_value(value: &str, rules: &DialectRules) -> Result<(), St
         Continuation::Backslash => {
             if value.contains('\r') {
                 return Err("Git config value cannot contain carriage return".into());
+            }
+        }
+        Continuation::Indented => {
+            if value.contains('\r') {
+                return Err("configparser value cannot contain carriage return".into());
+            }
+            for line in value.split('\n').skip(1) {
+                let trimmed = line.trim_start_matches(is_hspace);
+                if trimmed.starts_with('#') || trimmed.starts_with(';') {
+                    return Err(
+                        "configparser continuation line cannot start with '#' or ';'".into(),
+                    );
+                }
             }
         }
     }
