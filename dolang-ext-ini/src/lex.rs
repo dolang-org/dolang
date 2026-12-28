@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use crate::dialect::{DialectRules, Quoting};
+use crate::dialect::{Continuation, DialectRules, Quoting};
 
 /// Parser-driven lexer mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -17,6 +17,8 @@ pub(crate) enum Mode {
     Value,
     /// After a value line in an indented-continuation dialect; carries the key's indent.
     Continuation(usize),
+    /// After a trailing-backslash continuation line in a systemd-style dialect.
+    BackslashContinuation,
 }
 
 /// Token kind produced by [`Lexer`].
@@ -34,6 +36,7 @@ pub(crate) enum TokenKind<'a> {
     Value(Cow<'a, str>),
     BoolValue(bool),
     Continuation { indent: &'a str, text: &'a str },
+    ContinuationLine(&'a str),
 }
 
 /// A lexed token with 1-based line and character column.
@@ -182,6 +185,7 @@ impl<'a> Lexer<'a> {
             Mode::AfterKey => self.lex_after_key(),
             Mode::Value => self.lex_value(),
             Mode::Continuation(key_indent) => self.lex_continuation(key_indent),
+            Mode::BackslashContinuation => self.lex_backslash_continuation(),
         }
     }
 
@@ -292,6 +296,38 @@ impl<'a> Lexer<'a> {
         }
 
         self.lex_line_start_after_indent(line, col, b)
+    }
+
+    fn lex_backslash_continuation(&mut self) -> Result<Token<'a>, LexError> {
+        let line_start = self.pos;
+        self.skip_hspace();
+        let line = self.line;
+        let col = self.col;
+
+        let Some(b) = self.peek_byte() else {
+            emit!(line, col, TokenKind::Eof);
+        };
+
+        if b == b'\n' || b == b'\r' {
+            self.bump_newline();
+            emit!(line, col, TokenKind::Newline);
+        }
+
+        if self.is_comment_start(b) {
+            self.bump_ascii();
+            let text = self.consume_to_eol();
+            if matches!(self.peek_byte(), Some(b'\r' | b'\n')) {
+                self.bump_newline();
+            }
+            emit!(line, col, TokenKind::Comment(text));
+        }
+
+        self.consume_to_eol();
+        let raw = &self.src[line_start..self.pos];
+        if matches!(self.peek_byte(), Some(b'\r' | b'\n')) {
+            self.bump_newline();
+        }
+        emit!(line, col, TokenKind::ContinuationLine(raw));
     }
 
     fn lex_section_header(&mut self) -> Result<Token<'a>, LexError> {
@@ -457,9 +493,22 @@ impl<'a> Lexer<'a> {
 
     fn lex_value(&mut self) -> Result<Token<'a>, LexError> {
         match self.rules.quoting {
+            Quoting::None | Quoting::Win32Outer
+                if self.rules.continuation == Continuation::BackslashSkipComments =>
+            {
+                self.lex_value_raw()
+            }
             Quoting::None | Quoting::Win32Outer => self.lex_value_trimmed(),
             Quoting::Git => self.lex_value_git(),
         }
+    }
+
+    fn lex_value_raw(&mut self) -> Result<Token<'a>, LexError> {
+        self.skip_hspace();
+        let line = self.line;
+        let col = self.col;
+        let raw = self.consume_to_eol();
+        emit!(line, col, TokenKind::Value(Cow::Borrowed(raw)));
     }
 
     fn lex_value_trimmed(&mut self) -> Result<Token<'a>, LexError> {
@@ -840,5 +889,63 @@ next = \"quoted\" ; literal
             lex.next_token().unwrap().kind,
             TokenKind::Value(Cow::Borrowed("\"quoted\" ; literal"))
         );
+    }
+
+    #[test]
+    fn lexes_systemd_continuations() {
+        let src = "\
+[Service]
+ExecStart=/usr/bin/app \\
+# ignored hash comment
+  ; ignored semi comment
+    --flag=1 \\
+    --flag=2
+
+Next=val
+";
+        let mut lex = Lexer::new(src, Dialect::Systemd.rules());
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::LBracket);
+        lex.set_mode(Mode::SectionHeader);
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::SectionName("Service")
+        );
+        lex.set_mode(Mode::AfterSection);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::RBracket);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Newline);
+
+        lex.set_mode(Mode::LineStart);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Key("ExecStart"));
+        lex.set_mode(Mode::AfterKey);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Delimiter);
+        lex.set_mode(Mode::Value);
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Value(Cow::Borrowed("/usr/bin/app \\"))
+        );
+        lex.set_mode(Mode::LineStart);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Newline);
+
+        lex.set_mode(Mode::BackslashContinuation);
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Comment(" ignored hash comment")
+        );
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::Comment(" ignored semi comment")
+        );
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::ContinuationLine("    --flag=1 \\")
+        );
+        assert_eq!(
+            lex.next_token().unwrap().kind,
+            TokenKind::ContinuationLine("    --flag=2")
+        );
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Newline);
+
+        lex.set_mode(Mode::LineStart);
+        assert_eq!(lex.next_token().unwrap().kind, TokenKind::Key("Next"));
     }
 }

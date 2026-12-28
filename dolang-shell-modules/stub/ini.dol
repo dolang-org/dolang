@@ -5,7 +5,7 @@
 import std: {@BaseStruct, @Carried, @Phantom}
 
 # Supported INI dialects.
-pub @let Dialect = (:WINDOWS: | :GIT: | :CONFIGPARSER:)
+pub @let Dialect = (:WINDOWS: | :GIT: | :CONFIGPARSER: | :SYSTEMD:)
 
 # What is wrong with INI input; see [`ParseError.kind`](ini.ParseError.kind).
 pub @let ParseErrorKind = $
@@ -97,8 +97,8 @@ pub class Entry[D @ Dialect]
 
   # Creates an entry with `key` and `value`.
   #
-  # For `:GIT:`, `value` may be a `Str` or `Bool`. For `:WINDOWS:` (the default)
-  # and `:CONFIGPARSER:`, `value` must be a `Str`.
+  # For `:GIT:`, `value` may be a `Str` or `Bool`. For `:WINDOWS:` (the default),
+  # `:CONFIGPARSER:`, and `:SYSTEMD:`, `value` must be a `Str`.
   #
   # ## Errors
   #
@@ -106,6 +106,7 @@ pub class Entry[D @ Dialect]
   @def (init) self @ Entry[:WINDOWS:] key@Str value@Str :dialect@(:WINDOWS: | nil) = nil
   @def (init) self @ Entry[:GIT:] key@Str value@(Str | Bool) :dialect@:GIT:
   @def (init) self @ Entry[:CONFIGPARSER:] key@Str value@Str :dialect@:CONFIGPARSER:
+  @def (init) self @ Entry[:SYSTEMD:] key@Str value@Str :dialect@:SYSTEMD:
   pub def (init) self key value :dialect = nil
     ...
 
@@ -116,6 +117,7 @@ pub class Entry[D @ Dialect]
   @def value self @ Entry[:WINDOWS:] -> Str
   @def value self @ Entry[:GIT:] -> (Str | Bool)
   @def value self @ Entry[:CONFIGPARSER:] -> Str
+  @def value self @ Entry[:SYSTEMD:] -> Str
   #[getter]
   pub def value self
     ...
@@ -123,6 +125,7 @@ pub class Entry[D @ Dialect]
   @def value self @ Entry[:WINDOWS:] value@Str
   @def value self @ Entry[:GIT:] value@(Str | Bool)
   @def value self @ Entry[:CONFIGPARSER:] value@Str
+  @def value self @ Entry[:SYSTEMD:] value@Str
   #[setter]
   pub def value self value
     ...
@@ -144,6 +147,7 @@ pub class Section[D @ Dialect]: @Spread[Item[D]]
   @def (init) self @ Section[:WINDOWS:] name@Str :dialect@(:WINDOWS: | nil) = nil *items@Item[:WINDOWS:]
   @def (init) self @ Section[:GIT:] name@Str :subsection@(Str | nil) = nil :dialect@:GIT: *items@Item[:GIT:]
   @def (init) self @ Section[:CONFIGPARSER:] name@Str :dialect@:CONFIGPARSER: *items@Item[:CONFIGPARSER:]
+  @def (init) self @ Section[:SYSTEMD:] name@Str :dialect@:SYSTEMD: *items@Item[:SYSTEMD:]
   pub def (init) self name :subsection = nil :dialect = nil *items
     ...
 
@@ -154,6 +158,7 @@ pub class Section[D @ Dialect]: @Spread[Item[D]]
   @def subsection self @ Section[:WINDOWS:] -> nil
   @def subsection self @ Section[:GIT:] -> (Str | nil)
   @def subsection self @ Section[:CONFIGPARSER:] -> nil
+  @def subsection self @ Section[:SYSTEMD:] -> nil
   #[getter]
   pub def subsection self
     ...
@@ -173,6 +178,7 @@ pub class Section[D @ Dialect]: @Spread[Item[D]]
   @def get[T = nil] self @ Section[:WINDOWS:] key@Str :default@T = nil -> (Str | T)
   @def get[T = nil] self @ Section[:GIT:] key@Str :default@T = nil -> (Str | Bool | T)
   @def get[T = nil] self @ Section[:CONFIGPARSER:] key@Str :default@T = nil -> (Str | T)
+  @def get[T = nil] self @ Section[:SYSTEMD:] key@Str :default@T = nil -> (Str | T)
   pub def get self key :default = nil
     ...
 
@@ -180,6 +186,7 @@ pub class Section[D @ Dialect]: @Spread[Item[D]]
   @def get_all self @ Section[:WINDOWS:] key@Str -> Array[Str]
   @def get_all self @ Section[:GIT:] key@Str -> Array[Str | Bool]
   @def get_all self @ Section[:CONFIGPARSER:] key@Str -> Array[Str]
+  @def get_all self @ Section[:SYSTEMD:] key@Str -> Array[Str]
   pub def get_all self key
     ...
 
@@ -188,6 +195,7 @@ pub class Section[D @ Dialect]: @Spread[Item[D]]
   @def insert self @ Section[:WINDOWS:] key@Str value@Str
   @def insert self @ Section[:GIT:] key@Str value@(Str | Bool)
   @def insert self @ Section[:CONFIGPARSER:] key@Str value@Str
+  @def insert self @ Section[:SYSTEMD:] key@Str value@Str
   pub def insert self key value
     ...
 
@@ -211,6 +219,7 @@ pub class Section[D @ Dialect]: @Spread[Item[D]]
   @def (index) self @ Section[:WINDOWS:] key@Str -> Str
   @def (index) self @ Section[:GIT:] key@Str -> (Str | Bool)
   @def (index) self @ Section[:CONFIGPARSER:] key@Str -> Str
+  @def (index) self @ Section[:SYSTEMD:] key@Str -> Str
   pub def (index) self key
     ...
 
@@ -219,6 +228,7 @@ pub class Section[D @ Dialect]: @Spread[Item[D]]
   @def (assign) self @ Section[:WINDOWS:] key@Str value@Str
   @def (assign) self @ Section[:GIT:] key@Str value@(Str | Bool)
   @def (assign) self @ Section[:CONFIGPARSER:] key@Str value@Str
+  @def (assign) self @ Section[:SYSTEMD:] key@Str value@Str
   pub def (assign) self key value
     ...
 
@@ -236,6 +246,7 @@ pub class Document[D @ Dialect]
   @def (init) self @ Document[:WINDOWS:] :dialect@:WINDOWS: *items@(Item[:WINDOWS:] | Section[:WINDOWS:])
   @def (init) self @ Document[:GIT:] :dialect@:GIT: *items@(Item[:GIT:] | Section[:GIT:])
   @def (init) self @ Document[:CONFIGPARSER:] :dialect@:CONFIGPARSER: *items@(Item[:CONFIGPARSER:] | Section[:CONFIGPARSER:])
+  @def (init) self @ Document[:SYSTEMD:] :dialect@:SYSTEMD: *items@(Item[:SYSTEMD:] | Section[:SYSTEMD:])
   pub def (init) self :dialect *items
     ...
 
@@ -257,6 +268,7 @@ pub class Document[D @ Dialect]
   @def get_section self @ Document[:WINDOWS:] name@Str -> (Section[:WINDOWS:] | nil)
   @def get_section self @ Document[:GIT:] name@Str :subsection@(Str | nil) = nil -> (Section[:GIT:] | nil)
   @def get_section self @ Document[:CONFIGPARSER:] name@Str -> (Section[:CONFIGPARSER:] | nil)
+  @def get_section self @ Document[:SYSTEMD:] name@Str -> (Section[:SYSTEMD:] | nil)
   pub def get_section self name :subsection = nil
     ...
 
@@ -265,6 +277,7 @@ pub class Document[D @ Dialect]
   @def get_sections self @ Document[:WINDOWS:] name@Str -> Array[Section[:WINDOWS:]]
   @def get_sections self @ Document[:GIT:] name@Str :subsection@(Str | nil) = nil -> Array[Section[:GIT:]]
   @def get_sections self @ Document[:CONFIGPARSER:] name@Str -> Array[Section[:CONFIGPARSER:]]
+  @def get_sections self @ Document[:SYSTEMD:] name@Str -> Array[Section[:SYSTEMD:]]
   pub def get_sections self name :subsection = nil
     ...
 
@@ -273,6 +286,7 @@ pub class Document[D @ Dialect]
   @def ensure_section self @ Document[:WINDOWS:] name@Str -> Section[:WINDOWS:]
   @def ensure_section self @ Document[:GIT:] name@Str :subsection@(Str | nil) = nil -> Section[:GIT:]
   @def ensure_section self @ Document[:CONFIGPARSER:] name@Str -> Section[:CONFIGPARSER:]
+  @def ensure_section self @ Document[:SYSTEMD:] name@Str -> Section[:SYSTEMD:]
   pub def ensure_section self name :subsection = nil
     ...
 
@@ -281,6 +295,7 @@ pub class Document[D @ Dialect]
   @def delete_section self @ Document[:WINDOWS:] name@Str -> Bool
   @def delete_section self @ Document[:GIT:] name@Str :subsection@(Str | nil) = nil -> Bool
   @def delete_section self @ Document[:CONFIGPARSER:] name@Str -> Bool
+  @def delete_section self @ Document[:SYSTEMD:] name@Str -> Bool
   pub def delete_section self name :subsection = nil
     ...
 
@@ -293,6 +308,7 @@ pub class Document[D @ Dialect]
   @def to_dict self @ Document[:WINDOWS:] -> WindowsDecodeValue
   @def to_dict self @ Document[:GIT:] -> GitDecodeValue
   @def to_dict self @ Document[:CONFIGPARSER:] -> ConfigParserDecodeValue
+  @def to_dict self @ Document[:SYSTEMD:] -> SystemdDecodeValue
   pub def to_dict self
     ...
 
@@ -301,6 +317,7 @@ pub class Document[D @ Dialect]
   @def (index) self @ Document[:WINDOWS:] name@Str -> Section[:WINDOWS:]
   @def (index) self @ Document[:GIT:] name@(Str | Tuple[Str, Str]) -> Section[:GIT:]
   @def (index) self @ Document[:CONFIGPARSER:] name@Str -> Section[:CONFIGPARSER:]
+  @def (index) self @ Document[:SYSTEMD:] name@Str -> Section[:SYSTEMD:]
   pub def (index) self name
     ...
 
@@ -340,6 +357,18 @@ pub @let ConfigParserEncodeValue = $
   | BaseDict[Str | Sym, BaseDict[Str | Sym, Str] | BaseStruct[**Str]]
   | BaseStruct[**(BaseDict[Str | Sym, Str] | BaseStruct[**Str])]
 
+# Decoded representation for `:SYSTEMD:` unit and configuration files.
+#
+# Section names and keys preserve case, duplicate exact-case sections are
+# merged, and repeated keys (including empty reset assignments) are preserved in
+# insertion order in Do's multimap `Dict`.
+pub @let SystemdDecodeValue = Dict[Str, Dict[Str, Str]]
+
+# Value accepted by [`encode`](ini.encode) for `:SYSTEMD:`.
+pub @let SystemdEncodeValue = $
+  | BaseDict[Str | Sym, BaseDict[Str | Sym, Str] | BaseStruct[**Str]]
+  | BaseStruct[**(BaseDict[Str | Sym, Str] | BaseStruct[**Str])]
+
 # Decodes an INI string into a data-oriented `Dict` according to `dialect`.
 #
 # For `:WINDOWS:`, section names and keys are folded to lowercase, duplicate
@@ -357,6 +386,13 @@ pub @let ConfigParserEncodeValue = $
 # and dropping leading/trailing blank lines). Quotes and backslashes are
 # literal. `[DEFAULT]` inheritance and interpolation are not performed.
 #
+# For `:SYSTEMD:`, section names and keys are case-sensitive, root-level keys
+# are disallowed, full-line `#` and `;` comments are ignored (no inline
+# comments), repeated keys and empty assignments are preserved in order, and
+# values are kept raw/trimmed without unquoting. Trailing unescaped `\`
+# continues a line by replacing `\` with a space while skipping comment lines
+# inside the continuation (per systemd's `config_parse`).
+#
 # ## Example
 #
 # ```playground
@@ -371,6 +407,7 @@ pub @let ConfigParserEncodeValue = $
 @def decode text@Str :dialect@:WINDOWS: -> WindowsDecodeValue
 @def decode text@Str :dialect@:GIT: -> GitDecodeValue
 @def decode text@Str :dialect@:CONFIGPARSER: -> ConfigParserDecodeValue
+@def decode text@Str :dialect@:SYSTEMD: -> SystemdDecodeValue
 pub def decode text :dialect
   ...
 
@@ -386,6 +423,10 @@ pub def decode text :dialect
 # whitespace on single-line values and leading/trailing empty lines on
 # multi-line values normalize on parse.
 #
+# For `:SYSTEMD:`, entries are written as `key=value` with no spaces around
+# `=`; values containing newlines or ending with an unescaped backslash are
+# rejected.
+#
 # ## Errors
 #
 # [`EmitError`](ini.EmitError) if a section name, key, or value is invalid or a
@@ -393,6 +434,7 @@ pub def decode text :dialect
 @def encode value@WindowsEncodeValue :dialect@:WINDOWS: -> Str
 @def encode value@GitEncodeValue :dialect@:GIT: -> Str
 @def encode value@ConfigParserEncodeValue :dialect@:CONFIGPARSER: -> Str
+@def encode value@SystemdEncodeValue :dialect@:SYSTEMD: -> Str
 pub def encode value :dialect
   ...
 
@@ -414,6 +456,7 @@ pub def encode value :dialect
 @def parse text@Str :dialect@:WINDOWS: -> Document[:WINDOWS:]
 @def parse text@Str :dialect@:GIT: -> Document[:GIT:]
 @def parse text@Str :dialect@:CONFIGPARSER: -> Document[:CONFIGPARSER:]
+@def parse text@Str :dialect@:SYSTEMD: -> Document[:SYSTEMD:]
 pub def parse text :dialect
   ...
 

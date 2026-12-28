@@ -10,6 +10,7 @@ import
     - @GitEncodeValue
     - ParseError
     - Section
+    - @SystemdEncodeValue
     - @WindowsEncodeValue
     - decode
     - emit
@@ -798,6 +799,240 @@ def configparser_parse_and_emit_errors()
   let m3 = assert_catch $EmitError do
     encode {"sec": {"k": "bad\rval"}} dialect: :CONFIGPARSER:
   assert_eq $m3.kind :INVALID_VALUE:
+
+#[test]
+def decode_systemd_comments_quotes_and_resets()
+  let src = r|
+    # hash comment
+    ; semicolon comment
+    [Service]
+    Environment="FOO=a # b; c"
+    Environment='BAR=1'
+    ExecStart=
+    ExecStart=/usr/bin/app --port=8080
+    HashVal=#not a comment
+    SemiVal=a ; b
+    Equals=a=b=c
+
+  let cfg = decode $src dialect: :SYSTEMD:
+  let svc = cfg["Service"]
+  assert_eq (svc.get "Environment" 0) "\"FOO=a # b; c\""
+  assert_eq (svc.get "Environment" 1) "'BAR=1'"
+  assert_eq (svc.get "ExecStart" 0) ""
+  assert_eq (svc.get "ExecStart" 1) "/usr/bin/app --port=8080"
+  assert_eq $svc["HashVal"] "#not a comment"
+  assert_eq $svc["SemiVal"] "a ; b"
+  assert_eq $svc["Equals"] "a=b=c"
+
+#[test]
+def decode_systemd_case_and_merging()
+  let src = r|
+    [Service]
+    Restart=always
+    Wants=a.target
+
+    [service]
+    restart=no
+
+    [Service]
+    Wants=b.target
+
+  let cfg = decode $src dialect: :SYSTEMD:
+  let upper = cfg["Service"]
+  let lower = cfg["service"]
+  assert_eq $upper["Restart"] "always"
+  assert_eq (upper.get "Wants" 0) "a.target"
+  assert_eq (upper.get "Wants" 1) "b.target"
+  assert_eq $lower["restart"] "no"
+
+#[test]
+def decode_systemd_continuations()
+  let src = r|
+    [Unit]
+    Description=value 3\
+    # ignored hash comment
+    ; ignored semi comment
+    value 3 continued.
+
+    [Service]
+    ExecStart=/usr/bin/app \
+        --flag=1 \
+        # skipped mid-continuation
+        [NotASection] \
+        --flag=2
+    EvenSlash=foo\\
+    OddSlash=foo\\\
+    bar
+    TrailingSpace=foo\  
+    BlankStops=first\
+       
+    AfterBlank=ok
+    AtEof=end\
+
+  let cfg = decode $src dialect: :SYSTEMD:
+  assert_eq $cfg["Unit"]["Description"] "value 3 value 3 continued."
+  let svc = cfg["Service"]
+  assert_eq $svc["ExecStart"] "/usr/bin/app      --flag=1      [NotASection]      --flag=2"
+  assert_eq $svc["EvenSlash"] "foo\\\\"
+  assert_eq $svc["OddSlash"] "foo\\\\ bar"
+  assert_eq $svc["TrailingSpace"] "foo\\"
+  assert_eq $svc["BlankStops"] "first"
+  assert_eq $svc["AfterBlank"] "ok"
+  assert_eq $svc["AtEof"] "end"
+
+#[test]
+def decode_systemd_real_world_samples()
+  let net = r|
+    [Match]
+    Name=en*
+
+    [Network]
+    DHCP=yes
+    DNS=1.1.1.1
+    DNS=9.9.9.9
+
+  let net_cfg = decode $net dialect: :SYSTEMD:
+  assert_eq $net_cfg["Match"]["Name"] "en*"
+  assert_eq (net_cfg["Network"].get "DNS" 0) "1.1.1.1"
+  assert_eq (net_cfg["Network"].get "DNS" 1) "9.9.9.9"
+
+  let journald = r|
+    [Journal]
+    #Storage=auto
+    Compress=yes
+    SystemMaxUse=500M
+
+  let j_cfg = decode $journald dialect: :SYSTEMD:
+  assert_eq $j_cfg["Journal"]["Compress"] "yes"
+  assert_eq $j_cfg["Journal"]["SystemMaxUse"] "500M"
+
+  let nm = r|
+    [connection]
+    id=office
+    type=802-3-ethernet
+
+    [802-3-ethernet]
+    auto-negotiate=true
+
+    [ipv4]
+    method=auto
+
+  let nm_cfg = decode $nm dialect: :SYSTEMD:
+  assert_eq $nm_cfg["connection"]["type"] "802-3-ethernet"
+  assert_eq $nm_cfg["802-3-ethernet"]["auto-negotiate"] "true"
+  assert_eq $nm_cfg["ipv4"]["method"] "auto"
+
+  let quadlet = r|
+    [Container]
+    Image=docker.io/library/nginx:latest
+    PublishPort=8080:80
+    PublishPort=8443:443
+
+  let q_cfg = decode $quadlet dialect: :SYSTEMD:
+  assert_eq $q_cfg["Container"]["Image"] "docker.io/library/nginx:latest"
+  assert_eq (q_cfg["Container"].get "PublishPort" 0) "8080:80"
+  assert_eq (q_cfg["Container"].get "PublishPort" 1) "8443:443"
+
+#[test]
+def encode_systemd_round_trip()
+  let svc = ({} @ Dict[Str, Str])
+  svc.insert "ExecStart" ""
+  svc.insert "ExecStart" "/usr/bin/app --flag=1"
+  svc.insert "Environment" "\"FOO=a # b; c\""
+  svc.insert "EvenSlash" "foo\\\\"
+
+  let text = encode {"Service": svc} dialect: :SYSTEMD:
+  let expected = r|
+    [Service]
+    ExecStart=
+    ExecStart=/usr/bin/app --flag=1
+    Environment="FOO=a # b; c"
+    EvenSlash=foo\\
+  assert_eq $text $expected
+
+  let decoded = decode $text dialect: :SYSTEMD:
+  assert_eq (decoded["Service"].get "ExecStart" 0) ""
+  assert_eq (decoded["Service"].get "ExecStart" 1) "/usr/bin/app --flag=1"
+  assert_eq $decoded["Service"]["Environment"] "\"FOO=a # b; c\""
+  assert_eq $decoded["Service"]["EvenSlash"] "foo\\\\"
+
+#[test]
+def parse_and_edit_systemd_document_ast()
+  let src = r|
+    # web.service
+    [Service]
+    ExecStart=/usr/bin/old \
+        # keep me
+        --port=80
+    [service]
+    Note=distinct case
+
+  let doc = parse $src dialect: :SYSTEMD:
+  assert_eq $doc.dialect :SYSTEMD:
+  assert_eq $doc.preamble.len 1
+
+  # Case-sensitive sections
+  assert_eq $doc["service"]["Note"] "distinct case"
+  let svc = doc["Service"]
+  assert_eq $svc.name "Service"
+  assert_eq $svc.subsection nil
+
+  # Deferred comment from continuation preserved after Entry
+  let found_comment = false
+  for item = svc.items
+    match item
+      Comment(c) => if (c.text == " keep me") => found_comment = true
+      _ => nil
+  assert $found_comment
+
+  svc["ExecStart"] = "/usr/bin/new --port=443"
+  let install = doc.ensure_section "Install"
+  install["WantedBy"] = "multi-user.target"
+
+  let emitted = emit $doc
+  assert (emitted.contains "ExecStart=/usr/bin/new --port=443\n")
+  assert (emitted.contains "# keep me\n")
+  assert (emitted.contains "[service]\nNote=distinct case\n")
+  assert (emitted.contains "[Install]\nWantedBy=multi-user.target\n")
+
+  let d = doc.to_dict()
+  assert_eq $d (decode emitted dialect: :SYSTEMD:)
+  assert (doc.delete_section "Install")
+  assert (!(doc.delete_section "Install"))
+
+#[test]
+def systemd_parse_and_emit_errors()
+  let e1 = assert_catch $ParseError do
+    parse "Root=1\n" dialect: :SYSTEMD:
+  assert_eq $e1.kind :SYNTAX:
+
+  let e2 = assert_catch $ParseError do
+    parse "[Service]\nbare\n" dialect: :SYSTEMD:
+  assert_eq $e2.kind :SYNTAX:
+
+  let e3 = assert_catch $ParseError do
+    parse "[Service]\nbare" dialect: :SYSTEMD:
+  assert_eq $e3.kind :EOF:
+
+  let m1 = assert_catch $EmitError do
+    encode ({"Root": "1"} !@ SystemdEncodeValue) dialect: :SYSTEMD:
+  assert_eq $m1.kind :INVALID_KEY:
+
+  let m2 = assert_catch $EmitError do
+    encode {"Service": {"k": "a\nb"}} dialect: :SYSTEMD:
+  assert_eq $m2.kind :INVALID_VALUE:
+
+  let m3 = assert_catch $EmitError do
+    encode {"Service": {"k": "a\rb"}} dialect: :SYSTEMD:
+  assert_eq $m3.kind :INVALID_VALUE:
+
+  let m4 = assert_catch $EmitError do
+    encode {"Service": {"k": "trailing\\"}} dialect: :SYSTEMD:
+  assert_eq $m4.kind :INVALID_VALUE:
+
+  let m5 = assert_catch $EmitError do
+    encode {"Service": {"k": "three\\\\\\"}} dialect: :SYSTEMD:
+  assert_eq $m5.kind :INVALID_VALUE:
 
   let m4 = assert_catch $EmitError do
     encode {"sec": {"k": "first\n# comment"}} dialect: :CONFIGPARSER:

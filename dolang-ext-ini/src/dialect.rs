@@ -9,6 +9,8 @@ pub(crate) enum Dialect {
     Git,
     /// Python `configparser` / RFC 822-style config files.
     ConfigParser,
+    /// systemd unit and configuration files (`systemd.syntax(7)`).
+    Systemd,
 }
 
 /// Line-continuation behavior for a dialect.
@@ -20,6 +22,9 @@ pub(crate) enum Continuation {
     Backslash,
     /// Indented lines continue a value across newlines (`configparser` / RFC 822).
     Indented,
+    /// Trailing unescaped backslash is replaced with a space and continues across
+    /// newlines, skipping full-line comments inside the continuation (systemd).
+    BackslashSkipComments,
 }
 
 /// Value quoting behavior for a dialect.
@@ -105,12 +110,30 @@ const CONFIGPARSER_RULES: DialectRules = DialectRules {
     emit_spaced_delimiter: true,
 };
 
+const SYSTEMD_RULES: DialectRules = DialectRules {
+    comment_semicolon: true,
+    comment_hash: true,
+    inline_comments: false,
+    colon_delimiter: false,
+    case_insensitive_sections: false,
+    case_insensitive_keys: false,
+    allow_root_keys: false,
+    bool_values: false,
+    subsections: false,
+    git_identifiers: false,
+    continuation: Continuation::BackslashSkipComments,
+    quoting: Quoting::None,
+    emit_comment_char: '#',
+    emit_spaced_delimiter: false,
+};
+
 impl Dialect {
     pub(crate) const fn rules(self) -> &'static DialectRules {
         match self {
             Self::Windows => &WINDOWS_RULES,
             Self::Git => &GIT_RULES,
             Self::ConfigParser => &CONFIGPARSER_RULES,
+            Self::Systemd => &SYSTEMD_RULES,
         }
     }
 
@@ -119,6 +142,7 @@ impl Dialect {
             "WINDOWS" => Some(Self::Windows),
             "GIT" => Some(Self::Git),
             "CONFIGPARSER" => Some(Self::ConfigParser),
+            "SYSTEMD" => Some(Self::Systemd),
             _ => None,
         }
     }
@@ -128,6 +152,7 @@ impl Dialect {
             Self::Windows => "WINDOWS",
             Self::Git => "GIT",
             Self::ConfigParser => "CONFIGPARSER",
+            Self::Systemd => "SYSTEMD",
         }
     }
 
@@ -192,6 +217,11 @@ fn eq_case_insensitive(a: &str, b: &str) -> bool {
 
 pub(crate) fn is_hspace(c: char) -> bool {
     matches!(c, ' ' | '\t')
+}
+
+/// Returns true if `s` ends with an odd number of consecutive backslashes.
+pub(crate) fn ends_with_unescaped_backslash(s: &str) -> bool {
+    s.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 1
 }
 
 pub(crate) fn validate_section_name(name: &str, rules: &DialectRules) -> Result<(), String> {
@@ -302,6 +332,14 @@ pub(crate) fn validate_value(value: &str, rules: &DialectRules) -> Result<(), St
                         "configparser continuation line cannot start with '#' or ';'".into(),
                     );
                 }
+            }
+        }
+        Continuation::BackslashSkipComments => {
+            if value.contains(['\r', '\n']) {
+                return Err("systemd value cannot contain newlines".into());
+            }
+            if ends_with_unescaped_backslash(value) {
+                return Err("systemd value cannot end with an unescaped backslash".into());
             }
         }
     }

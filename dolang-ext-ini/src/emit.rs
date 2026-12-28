@@ -447,4 +447,87 @@ mod tests {
         let reparsed = parse_ini(&emitted, Dialect::ConfigParser).unwrap();
         assert_eq!(reparsed, doc);
     }
+
+    #[test]
+    fn round_trips_systemd_values_and_rejects_invalid() {
+        let doc = IniDoc {
+            preamble: vec![IniItem::Comment(" unit file".into())],
+            sections: vec![
+                IniSection {
+                    name: "Service".into(),
+                    subsection: None,
+                    items: vec![
+                        IniItem::Entry {
+                            key: "ExecStart".into(),
+                            value: IniValue::Str("".into()),
+                        },
+                        IniItem::Entry {
+                            key: "ExecStart".into(),
+                            value: IniValue::Str("/usr/bin/app --flag=1".into()),
+                        },
+                        IniItem::Entry {
+                            key: "Environment".into(),
+                            value: IniValue::Str("\"FOO=a # b; c\"".into()),
+                        },
+                        IniItem::Entry {
+                            key: "EvenBackslash".into(),
+                            value: IniValue::Str("foo\\\\".into()),
+                        },
+                    ],
+                },
+                IniSection {
+                    name: "service".into(),
+                    subsection: None,
+                    items: vec![IniItem::Entry {
+                        key: "key".into(),
+                        value: IniValue::Str("distinct".into()),
+                    }],
+                },
+            ],
+        };
+
+        let emitted = emit_ini(&doc, Dialect::Systemd).unwrap();
+        assert_eq!(
+            emitted,
+            "# unit file\n\n[Service]\nExecStart=\nExecStart=/usr/bin/app --flag=1\nEnvironment=\"FOO=a # b; c\"\nEvenBackslash=foo\\\\\n\n[service]\nkey=distinct\n"
+        );
+        let reparsed = parse_ini(&emitted, Dialect::Systemd).unwrap();
+        assert_eq!(reparsed, doc);
+
+        let sys = Dialect::Systemd.rules();
+        assert_eq!(
+            write_entry(&mut String::new(), "k", &IniValue::Str("a\nb".into()), sys)
+                .unwrap_err()
+                .kind,
+            EmitErrorKind::InvalidValue
+        );
+        assert_eq!(
+            write_entry(&mut String::new(), "k", &IniValue::Str("a\rb".into()), sys)
+                .unwrap_err()
+                .kind,
+            EmitErrorKind::InvalidValue
+        );
+        assert_eq!(
+            write_entry(
+                &mut String::new(),
+                "k",
+                &IniValue::Str("trailing\\".into()),
+                sys
+            )
+            .unwrap_err()
+            .kind,
+            EmitErrorKind::InvalidValue
+        );
+        assert_eq!(
+            write_entry(
+                &mut String::new(),
+                "k",
+                &IniValue::Str("three\\\\\\".into()),
+                sys
+            )
+            .unwrap_err()
+            .kind,
+            EmitErrorKind::InvalidValue
+        );
+    }
 }

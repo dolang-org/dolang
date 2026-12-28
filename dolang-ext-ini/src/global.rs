@@ -26,6 +26,7 @@ pub(crate) struct Syms<'v> {
     pub(crate) windows: Sym<'v, 'v>,
     pub(crate) git: Sym<'v, 'v>,
     pub(crate) configparser: Sym<'v, 'v>,
+    pub(crate) systemd: Sym<'v, 'v>,
     pub(crate) dialect: Sym<'v, 'v>,
     pub(crate) subsection: Sym<'v, 'v>,
     pub(crate) default: Sym<'v, 'v>,
@@ -50,6 +51,7 @@ impl<'v> Global<'v> {
                 windows: builder.sym("WINDOWS"),
                 git: builder.sym("GIT"),
                 configparser: builder.sym("CONFIGPARSER"),
+                systemd: builder.sym("SYSTEMD"),
                 dialect: builder.sym("dialect"),
                 subsection: builder.sym("subsection"),
                 default: builder.sym("default"),
@@ -62,6 +64,7 @@ impl<'v> Global<'v> {
             Dialect::Windows => self.syms.windows,
             Dialect::Git => self.syms.git,
             Dialect::ConfigParser => self.syms.configparser,
+            Dialect::Systemd => self.syms.systemd,
         }
     }
 }
@@ -73,7 +76,7 @@ pub(crate) fn parse_dialect<'v, 's>(
     let sym = value.as_sym(strand.vm()).ok_or_else(|| {
         Error::type_error(
             strand,
-            "expected dialect Sym (e.g. :WINDOWS:, :GIT:, or :CONFIGPARSER:)",
+            "expected dialect Sym (e.g. :WINDOWS:, :GIT:, :CONFIGPARSER:, or :SYSTEMD:)",
         )
     })?;
     let name = sym.as_str(strand.vm());

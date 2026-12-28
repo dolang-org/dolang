@@ -1,7 +1,10 @@
 use std::borrow::Cow;
 
 use crate::{
-    dialect::{Continuation, Dialect, DialectRules, Quoting, validate_key, validate_section_name},
+    dialect::{
+        Continuation, Dialect, DialectRules, Quoting, ends_with_unescaped_backslash, is_hspace,
+        validate_key, validate_section_name,
+    },
     lex::{LexError, Lexer, Mode, Token, TokenKind},
 };
 
@@ -344,6 +347,55 @@ impl<'a> Parser<'a> {
                 }
             }
             IniValue::Str(normalize_indented_value(&first, &cont_lines))
+        } else if self.rules.continuation == Continuation::BackslashSkipComments {
+            let TokenKind::Value(first_raw) = val_tok.kind else {
+                unreachable!("Value mode only yields Value for systemd continuation dialects");
+            };
+            let mut buf = first_raw.into_owned();
+            if ends_with_unescaped_backslash(&buf) {
+                buf.pop();
+                buf.push(' ');
+                self.set_mode(Mode::LineStart);
+                let next_tok = self.next()?;
+                match next_tok.kind {
+                    TokenKind::Newline => {
+                        self.set_mode(Mode::BackslashContinuation);
+                        loop {
+                            let tok = self.next()?;
+                            match tok.kind {
+                                TokenKind::Comment(text) => {
+                                    deferred_comments.push(IniItem::Comment(text.to_owned()));
+                                }
+                                TokenKind::ContinuationLine(raw) => {
+                                    buf.push_str(raw);
+                                    if ends_with_unescaped_backslash(&buf) {
+                                        buf.pop();
+                                        buf.push(' ');
+                                    } else {
+                                        break;
+                                    }
+                                }
+                                TokenKind::Newline | TokenKind::Eof => {
+                                    break;
+                                }
+                                _ => unreachable!("unexpected token in BackslashContinuation mode"),
+                            }
+                        }
+                        self.set_mode(Mode::LineStart);
+                    }
+                    TokenKind::Eof => {
+                        self.set_mode(Mode::LineStart);
+                    }
+                    _ => {
+                        self.unread(next_tok);
+                    }
+                }
+            } else {
+                self.set_mode(Mode::LineStart);
+            }
+            let trimmed = buf.trim_end_matches(is_hspace).len();
+            buf.truncate(trimmed);
+            IniValue::Str(buf)
         } else {
             let value = match val_tok.kind {
                 TokenKind::BoolValue(b) => IniValue::Bool(b),
@@ -777,6 +829,123 @@ body = header
                     value: IniValue::Str("b".into()),
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn parses_systemd() {
+        let src = "\
+# unit comment
+; semi comment
+[Unit]
+Description=value 3\\
+# skipped hash
+; skipped semi
+value 3 continued.
+Wants=network.target
+Wants=syslog.target
+
+[Service]
+ExecStart=
+ExecStart=/usr/bin/app \\
+    --flag=1 \\
+    # inline continuation comment
+    [NotASection] \\
+    --flag=2
+Environment=\"FOO=a # b; c\"
+EvenSlash=foo\\\\
+OddSlash=foo\\\\\\
+bar
+TrailingSpace=foo\\  
+BlankStops=first\\
+   
+AfterBlank=ok
+AtEof=end\\";
+        let doc = parse_ini(src, Dialect::Systemd).unwrap();
+        assert_eq!(doc.preamble.len(), 2);
+        assert_eq!(doc.sections.len(), 2);
+        assert_eq!(
+            doc.sections[0].items,
+            vec![
+                IniItem::Entry {
+                    key: "Description".into(),
+                    value: IniValue::Str("value 3 value 3 continued.".into()),
+                },
+                IniItem::Comment(" skipped hash".into()),
+                IniItem::Comment(" skipped semi".into()),
+                IniItem::Entry {
+                    key: "Wants".into(),
+                    value: IniValue::Str("network.target".into()),
+                },
+                IniItem::Entry {
+                    key: "Wants".into(),
+                    value: IniValue::Str("syslog.target".into()),
+                },
+            ]
+        );
+        assert_eq!(
+            doc.sections[1].items,
+            vec![
+                IniItem::Entry {
+                    key: "ExecStart".into(),
+                    value: IniValue::Str("".into()),
+                },
+                IniItem::Entry {
+                    key: "ExecStart".into(),
+                    value: IniValue::Str(
+                        "/usr/bin/app      --flag=1      [NotASection]      --flag=2".into()
+                    ),
+                },
+                IniItem::Comment(" inline continuation comment".into()),
+                IniItem::Entry {
+                    key: "Environment".into(),
+                    value: IniValue::Str("\"FOO=a # b; c\"".into()),
+                },
+                IniItem::Entry {
+                    key: "EvenSlash".into(),
+                    value: IniValue::Str("foo\\\\".into()),
+                },
+                IniItem::Entry {
+                    key: "OddSlash".into(),
+                    value: IniValue::Str("foo\\\\ bar".into()),
+                },
+                IniItem::Entry {
+                    key: "TrailingSpace".into(),
+                    value: IniValue::Str("foo\\".into()),
+                },
+                IniItem::Entry {
+                    key: "BlankStops".into(),
+                    value: IniValue::Str("first".into()),
+                },
+                IniItem::Entry {
+                    key: "AfterBlank".into(),
+                    value: IniValue::Str("ok".into()),
+                },
+                IniItem::Entry {
+                    key: "AtEof".into(),
+                    value: IniValue::Str("end".into()),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn systemd_errors() {
+        assert_eq!(
+            parse_ini("Key=value\n", Dialect::Systemd).unwrap_err().kind,
+            ParseErrorKind::Syntax
+        );
+        assert_eq!(
+            parse_ini("[Service]\nbare\n", Dialect::Systemd)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Syntax
+        );
+        assert_eq!(
+            parse_ini("[Service]\nbare", Dialect::Systemd)
+                .unwrap_err()
+                .kind,
+            ParseErrorKind::Eof
         );
     }
 }
