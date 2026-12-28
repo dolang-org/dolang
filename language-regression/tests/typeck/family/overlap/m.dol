@@ -211,3 +211,22 @@ pub @match Empty[T]
   #    = note: nothing is a value of its required item `kind`
   | kind: :B:
   => Empty[Str]
+
+# Carried generic items separate cases
+pub class Cell[T]
+  field value @ T
+
+  pub def (init) self v @ T
+    self.#value = v
+
+pub @match CarriedBox[T]
+  | v: Cell[Int]
+  => CarriedBox[Int]
+  | v: Cell[Str]
+  => CarriedBox[Str]
+
+pub @match CarriedDict[T]
+  | v: Dict[{a: Int}]
+  => CarriedDict[Int]
+  | v: Dict[{b: Int}]
+  => CarriedDict[Str]

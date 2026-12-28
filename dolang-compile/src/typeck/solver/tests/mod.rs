@@ -56,14 +56,41 @@ fn selecting(db: &Database, meet: bool, schema: TypeId, key: TypeId) -> TypeId {
 }
 
 fn binder(variance: Variance) -> Binder {
+    carried_binder(variance, Carried::None)
+}
+
+fn carried_binder(variance: Variance, carried: Carried) -> Binder {
     Binder {
         kind: Kind::Type,
         binding: Binding::Positional,
         bound: None,
         default: None,
         variance,
-        carried: Carried::None,
+        carried,
     }
+}
+
+fn schema_binder(variance: Variance, carried: Carried) -> Binder {
+    Binder {
+        kind: Kind::Schema,
+        binding: Binding::Positional,
+        bound: None,
+        default: None,
+        variance,
+        carried,
+    }
+}
+
+fn schema_reference(db: &Database, depth: usize, slot: usize) -> TypeId {
+    db.intern(Type::Bound {
+        reference: BoundRef::new(depth, slot),
+        kind: Kind::Schema,
+    })
+}
+
+fn sym(db: &Database, name: &str) -> TypeId {
+    let symbol = db.intern_symbol(name);
+    db.intern(Type::Literal(Literal::Sym(symbol)))
 }
 
 fn quantified(db: &Database, binders: Vec<Binder>, body: TypeId) -> TypeId {

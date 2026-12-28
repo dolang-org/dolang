@@ -1,0 +1,88 @@
+# Carried-binder and schema disjointness in `meet` unlocks overload dispatch,
+# specialized method receivers, and unpack-group narrowing.
+
+@check strict
+
+pub class Cell[T]
+  field value @ T
+
+  pub def (init) self v @ T
+    self.#value = v
+
+  @def show _self @ Cell[Int] -> Int
+  @def show _self @ Cell[Str] -> Str
+  pub def show _self
+    ...
+
+@def unwrap c @ Cell[Int] -> Int
+@def unwrap c @ Cell[Str] -> Str
+pub def unwrap c
+  ...
+
+@def read_dict d @ Dict[{a: Int}] -> Int
+@def read_dict d @ Dict[{b: Str}] -> Str
+pub def read_dict d
+  ...
+
+@def read_base_dict d @ Dict[{a: Int}] -> Int
+@def read_base_dict d @ BaseDict[{b: Str}] -> Str
+pub def read_base_dict d
+  ...
+
+@def read_tuple t @ Tuple[Int] -> Int
+@def read_tuple t @ Tuple[Str] -> Str
+pub def read_tuple t
+  ...
+
+pub def calls
+  ci @ Cell[Int]
+  cs @ Cell[Str]
+  da @ Dict[{a: Int}]
+  db @ Dict[{b: Str}]
+  bb @ BaseDict[{b: Str}]
+do
+  let _ = ci.show()
+  #   ^: flow std.Int
+  let _ = cs.show()
+  #   ^: flow std.Str
+  let _ = unwrap $ci
+  #   ^: flow std.Int
+  let _ = unwrap $cs
+  #   ^: flow std.Str
+  let _ = read_dict $da
+  #   ^: flow std.Int
+  let _ = read_dict $db
+  #   ^: flow std.Str
+  let _ = read_base_dict $da
+  #   ^: flow std.Int
+  let _ = read_base_dict $bb
+  #   ^: flow std.Str
+  let _ = read_tuple (1,)
+  #   ^: flow std.Int
+  let _ = read_tuple ("s",)
+  #   ^: flow std.Str
+  nil
+
+# Unpack-group correlation drops columns whose carried generic element is
+# disjoint from the narrowed type
+pub def correlate_cell[X @ Cell[Int]] pair @ (Tuple[Cell[Int], Int] | Tuple[Cell[Str], Str]) cls @ Type[X]
+  let c v = pair
+  if type(c, cls)
+    let _ = c
+    #       ^: flow m.correlate_cell.#0
+    let _ = v
+    #       ^: flow std.Int
+    nil
+  else
+    nil
+
+pub def correlate_dict[X @ Dict[{a: Int}]] pair @ (Tuple[Dict[{a: Int}], Int] | Tuple[Dict[{b: Str}], Str]) cls @ Type[X]
+  let d v = pair
+  if type(d, cls)
+    let _ = d
+    #       ^: flow m.correlate_dict.#0
+    let _ = v
+    #       ^: flow std.Int
+    nil
+  else
+    nil

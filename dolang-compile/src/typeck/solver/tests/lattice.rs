@@ -256,3 +256,304 @@ fn a_fresh_literal_relates_as_its_regular_twin() {
     assert_eq!(join(&[fresh_one, fresh_three, int, two]), Some(int));
     assert_eq!(join(&[]), None);
 }
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn meet_disjoint_carried_type_binders() {
+    let mut db = Database::new();
+    let t = reference(&db, 0, 0);
+    let int = disjoint_class(&mut db, "Int");
+    let str_ty = disjoint_class(&mut db, "Str");
+    let bool_ty = disjoint_class(&mut db, "Bool");
+
+    let box_mut = nominal(
+        &mut db,
+        "Box",
+        vec![carried_binder(Variance::Invariant, Carried::Mutable)],
+        vec![],
+    );
+    let box_imm = nominal(
+        &mut db,
+        "ImmBox",
+        vec![carried_binder(Variance::Covariant, Carried::Immutable)],
+        vec![],
+    );
+    let box_mut_t = apply(&db, box_mut, &[t]);
+    let sub_box = nominal(
+        &mut db,
+        "SubBox",
+        vec![carried_binder(Variance::Invariant, Carried::Mutable)],
+        vec![box_mut_t],
+    );
+    let sub_a = nominal(
+        &mut db,
+        "SubA",
+        vec![carried_binder(Variance::Invariant, Carried::Mutable)],
+        vec![box_mut_t],
+    );
+    let sub_b = nominal(
+        &mut db,
+        "SubB",
+        vec![carried_binder(Variance::Invariant, Carried::Mutable)],
+        vec![box_mut_t],
+    );
+    let array = nominal(&mut db, "Array", vec![binder(Variance::Invariant)], vec![]);
+
+    // Generic function with bounded and unbounded rigids
+    let mut bounded_binder = binder(Variance::Invariant);
+    bounded_binder.bound = Some(union(&db, &[str_ty, bool_ty]));
+    let func_decl = generic(
+        &mut db,
+        vec![bounded_binder, binder(Variance::Invariant)],
+        int,
+    );
+    db.seal();
+
+    let rigids = db.rigids(func_decl);
+    let (r_bounded, r_unbounded) = (rigids[0], rigids[1]);
+
+    let gas = Gas::default();
+    let mut s = Solver::new(&db, &gas);
+    s.assume_group(func_decl, rigids);
+
+    let bottom = db.bottom();
+    let meet_disjoint = |a, b| s.meet(a, b) == Ok(bottom);
+
+    // Carried mutable and immutable binders separate disjoint arguments
+    assert!(meet_disjoint(
+        apply(&db, box_mut, &[int]),
+        apply(&db, box_mut, &[str_ty])
+    ));
+    assert!(meet_disjoint(
+        apply(&db, box_imm, &[int]),
+        apply(&db, box_imm, &[str_ty])
+    ));
+    // Nested carried binders
+    assert!(meet_disjoint(
+        apply(&db, box_mut, &[apply(&db, box_mut, &[int])]),
+        apply(&db, box_mut, &[apply(&db, box_mut, &[str_ty])])
+    ));
+    // Non-carried binder stays overlapping (strict solver returns Err, not Never)
+    assert!(!meet_disjoint(
+        apply(&db, array, &[int]),
+        apply(&db, array, &[str_ty])
+    ));
+    assert!(!s.disjoint_types(apply(&db, array, &[int]), apply(&db, array, &[str_ty])));
+    // Subclass vs. base class (both orders) and two mixable subclasses sharing a carried base
+    assert!(meet_disjoint(
+        apply(&db, sub_box, &[int]),
+        apply(&db, box_mut, &[str_ty])
+    ));
+    assert!(meet_disjoint(
+        apply(&db, box_mut, &[str_ty]),
+        apply(&db, sub_box, &[int])
+    ));
+    assert!(meet_disjoint(
+        apply(&db, sub_a, &[int]),
+        apply(&db, sub_b, &[str_ty])
+    ));
+    // Unions: disjoint union members separate; overlapping invariant union does not
+    assert!(meet_disjoint(
+        apply(&db, box_mut, &[union(&db, &[int, bool_ty])]),
+        apply(&db, box_mut, &[str_ty])
+    ));
+    assert!(!meet_disjoint(
+        apply(&db, box_mut, &[int]),
+        apply(&db, box_mut, &[union(&db, &[int, str_ty])])
+    ));
+    // Rigid bounds: bounded rigid (even with union bound) separates; unbounded does not
+    assert!(meet_disjoint(
+        apply(&db, box_mut, &[int]),
+        apply(&db, box_mut, &[r_bounded])
+    ));
+    assert!(!meet_disjoint(
+        apply(&db, box_mut, &[int]),
+        apply(&db, box_mut, &[r_unbounded])
+    ));
+    // Dynamic argument never separates
+    assert!(!meet_disjoint(
+        apply(&db, box_mut, &[int]),
+        apply(&db, box_mut, &[db.unknown()])
+    ));
+}
+
+#[test]
+#[cfg_attr(miri, ignore = "type checker is safe code and too slow under Miri")]
+fn meet_disjoint_carried_schema_binders() {
+    let mut db = Database::new();
+    let s_ref = schema_reference(&db, 0, 0);
+    let int = disjoint_class(&mut db, "Int");
+    let str_ty = disjoint_class(&mut db, "Str");
+    let sym_class = final_class(&mut db, "Sym", vec![]);
+    db.set_intrinsic(Intrinsic::Sym, sym_class);
+    db.set_intrinsic(Intrinsic::Str, str_ty);
+    db.set_intrinsic(Intrinsic::Int, int);
+
+    let box_mut = nominal(
+        &mut db,
+        "Box",
+        vec![carried_binder(Variance::Invariant, Carried::Mutable)],
+        vec![],
+    );
+    let base_dict = nominal(
+        &mut db,
+        "BaseDict",
+        vec![schema_binder(Variance::Covariant, Carried::Mutable)],
+        vec![],
+    );
+    let base_dict_s = apply(&db, base_dict, &[s_ref]);
+    let dict = nominal(
+        &mut db,
+        "Dict",
+        vec![schema_binder(Variance::Invariant, Carried::Mutable)],
+        vec![base_dict_s],
+    );
+    let tuple = nominal(
+        &mut db,
+        "Tuple",
+        vec![schema_binder(Variance::Covariant, Carried::Immutable)],
+        vec![],
+    );
+    let a_key = sym(&db, "a");
+    let b_key = sym(&db, "b");
+    let foo_key = sym(&db, "foo");
+    db.seal();
+
+    let mk_schema = |items: Vec<SchemaItem>| db.intern(Type::Schema(items.into()));
+    let keyed = |multiplicity, key, value| SchemaItem {
+        multiplicity,
+        element: Element::Keyed { key, value },
+    };
+    let pos = |multiplicity, ty| SchemaItem {
+        multiplicity,
+        element: Element::Positional(ty),
+    };
+    let rest_all = || SchemaItem {
+        multiplicity: Multiplicity::Required,
+        element: Element::Include(db.rest_shape(Rest::All)),
+    };
+
+    let gas = Gas::default();
+    let s = Solver::new(&db, &gas);
+    let bottom = db.bottom();
+    let meet_disjoint = |x, y| s.meet(x, y) == Ok(bottom);
+
+    // Missing required key: closed dicts and Dict vs. BaseDict
+    let s_a_int = mk_schema(vec![keyed(Multiplicity::Required, a_key, int)]);
+    let s_b_int = mk_schema(vec![keyed(Multiplicity::Required, b_key, int)]);
+    let s_a_str = mk_schema(vec![keyed(Multiplicity::Required, a_key, str_ty)]);
+    assert!(meet_disjoint(
+        apply(&db, dict, &[s_a_int]),
+        apply(&db, dict, &[s_b_int])
+    ));
+    assert!(meet_disjoint(
+        apply(&db, dict, &[s_a_int]),
+        apply(&db, base_dict, &[s_b_int])
+    ));
+    assert!(meet_disjoint(
+        apply(&db, base_dict, &[s_b_int]),
+        apply(&db, dict, &[s_a_int])
+    ));
+
+    // Shared required key with disjoint value types (closed and open)
+    assert!(meet_disjoint(
+        apply(&db, dict, &[s_a_int]),
+        apply(&db, dict, &[s_a_str])
+    ));
+    let s_a_int_open = mk_schema(vec![keyed(Multiplicity::Required, a_key, int), rest_all()]);
+    let s_a_str_open = mk_schema(vec![
+        keyed(Multiplicity::Required, a_key, str_ty),
+        rest_all(),
+    ]);
+    let s_b_str_open = mk_schema(vec![
+        keyed(Multiplicity::Required, b_key, str_ty),
+        rest_all(),
+    ]);
+    assert!(meet_disjoint(
+        apply(&db, base_dict, &[s_a_int_open]),
+        apply(&db, base_dict, &[s_a_str_open])
+    ));
+    // Open schemas with different required keys can both be satisfied
+    assert!(!meet_disjoint(
+        apply(&db, base_dict, &[s_a_int_open]),
+        apply(&db, base_dict, &[s_b_str_open])
+    ));
+
+    // Optional keys overlap (empty dict fits both)
+    let s_opt_a = mk_schema(vec![keyed(Multiplicity::Optional, a_key, int)]);
+    let s_opt_b = mk_schema(vec![keyed(Multiplicity::Optional, b_key, str_ty)]);
+    assert!(!meet_disjoint(
+        apply(&db, dict, &[s_opt_a]),
+        apply(&db, dict, &[s_opt_b])
+    ));
+
+    // Narrowest domain ownership: `foo: Str` lands on `*(Sym): Int`, not `*(Value): Value`
+    let s_foo_str = mk_schema(vec![keyed(Multiplicity::Required, foo_key, str_ty)]);
+    let s_sym_int_open = mk_schema(vec![
+        keyed(Multiplicity::Repeated, sym_class, int),
+        keyed(Multiplicity::Repeated, db.top(), db.top()),
+    ]);
+    assert!(meet_disjoint(
+        apply(&db, dict, &[s_foo_str]),
+        apply(&db, base_dict, &[s_sym_int_open])
+    ));
+
+    // Required domain keys
+    let s_req_sym = mk_schema(vec![keyed(Multiplicity::Required, sym_class, int)]);
+    let s_req_str = mk_schema(vec![keyed(Multiplicity::Required, str_ty, int)]);
+    let s_empty = mk_schema(vec![]);
+    assert!(meet_disjoint(
+        apply(&db, dict, &[s_req_sym]),
+        apply(&db, dict, &[s_req_str])
+    ));
+    assert!(meet_disjoint(
+        apply(&db, dict, &[s_req_sym]),
+        apply(&db, dict, &[s_empty])
+    ));
+
+    // Positional schemas (`Tuple`)
+    let t_int = mk_schema(vec![pos(Multiplicity::Required, int)]);
+    let t_str = mk_schema(vec![pos(Multiplicity::Required, str_ty)]);
+    let t_int_str = mk_schema(vec![
+        pos(Multiplicity::Required, int),
+        pos(Multiplicity::Required, str_ty),
+    ]);
+    let t_int_opt_str = mk_schema(vec![
+        pos(Multiplicity::Required, int),
+        pos(Multiplicity::Optional, str_ty),
+    ]);
+    let t_rep_int = mk_schema(vec![pos(Multiplicity::Repeated, int)]);
+    let t_rep_str = mk_schema(vec![pos(Multiplicity::Repeated, str_ty)]);
+    assert!(meet_disjoint(
+        apply(&db, tuple, &[t_int]),
+        apply(&db, tuple, &[t_str])
+    ));
+    assert!(meet_disjoint(
+        apply(&db, tuple, &[t_int_str]),
+        apply(&db, tuple, &[t_int])
+    ));
+    assert!(!meet_disjoint(
+        apply(&db, tuple, &[t_int_opt_str]),
+        apply(&db, tuple, &[t_int])
+    ));
+    assert!(!meet_disjoint(
+        apply(&db, tuple, &[t_rep_int]),
+        apply(&db, tuple, &[t_rep_str])
+    ));
+
+    // Nested carried generic inside a carried schema
+    let s_box_int = mk_schema(vec![keyed(
+        Multiplicity::Required,
+        a_key,
+        apply(&db, box_mut, &[int]),
+    )]);
+    let s_box_str = mk_schema(vec![keyed(
+        Multiplicity::Required,
+        a_key,
+        apply(&db, box_mut, &[str_ty]),
+    )]);
+    assert!(meet_disjoint(
+        apply(&db, dict, &[s_box_int]),
+        apply(&db, dict, &[s_box_str])
+    ));
+}
