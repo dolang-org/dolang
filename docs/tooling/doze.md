@@ -1,8 +1,36 @@
 # doze
 
-`doze` runs, checks, tests, bundles and installs a [project](index.md). Run
-it as `dolang -m doze`, or through a `doze` symlink to `dolang`, which an
-installation provides on Unix.
+`doze` initializes, runs, checks, tests, bundles and installs a
+[project](index.md). Run it as `dolang -m doze`, or through a `doze` symlink to
+`dolang`, which an installation provides on Unix.
+
+## Initializing
+
+`doze init` scaffolds a project in the current directory (or the directory
+given with `--project`), creating it if it does not exist. It writes `doze.toml`
+if absent, with `[project]`, `name` (inferred from the directory name or given
+with `--name`), and `version = "0.1.0"`. Optional keys and empty tables are
+omitted. If the name matches a built-in `dolang` entrypoint, `init` prints a
+warning because `doze install` rejects that name.
+
+```bash
+doze init
+doze --project my-app init --lib
+doze init --name helper
+```
+
+Existing files are never overwritten. If `main.dol` exists, `init` leaves it as
+is. If `--lib` is passed, or `lib/` exists without `main.dol`, `init` treats the
+project as a library and does not create `main.dol`; with `--lib` and no `lib/`,
+it creates `lib/<module>.dol` using a sanitized identifier derived from the
+project name (non-identifier runs become `_`, a leading digit gets a `_` prefix,
+and an empty or `_` result becomes `lib`). Otherwise it creates a minimal
+`main.dol`. It does not create `stub/` or `test/`.
+
+`init` creates `.gitignore` if absent, or appends missing entries without
+modifying existing lines, ensuring `build/` is ignored while leaving `doze.lock`
+tracked. Equivalent patterns (`build`, `build/`, `/build`, `/build/`) count as
+already covered.
 
 ## Running
 

@@ -1,8 +1,8 @@
 # Projects
 
 A project is a directory holding a program, its modules and its tests.
-[`doze`](doze.md) runs, checks, tests, bundles and installs one, and the
-[language server](lsp.md) and [VS Code extension](vscode.md) find the
+[`doze`](doze.md) initializes, runs, checks, tests, bundles and installs one,
+and the [language server](lsp.md) and [VS Code extension](vscode.md) find the
 project of each file they open.
 
 ## Layout
@@ -59,6 +59,8 @@ submodule or worktree, whose `.git` is a file.
 
 A `doze.toml` file at the root describes the project and its dependencies. It is
 optional: without it, the project is its layout alone.
+[`doze init`](doze.md#initializing) creates a minimal `doze.toml`, starter
+source file, and `.gitignore`.
 
 ```toml
 [project]

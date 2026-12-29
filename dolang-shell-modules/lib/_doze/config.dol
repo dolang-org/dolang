@@ -79,13 +79,23 @@ pub class Config
   def (init) self name @ Str
     self.name = name
 
+# Default project name inferred from `root`.
+pub def default_project_name root @ Path -> Str
+  (root.canonical().name || "project")
+
+# Validates that `name` can be used as a `project.name` (and bundle filename),
+# raising `ProjectError` with `context` if not.
+pub def validate_project_name context@Str name@Str
+  if (name == "" || name == "." || name == ".." || name.contains("/") || name.contains("\\") || name.contains("\0"))
+    throw ProjectError "$context: `project.name` can't name a file: `$name`"
+
 # Reads `doze.toml` in `root`, if present. When absent, returns a default
 # configuration named after `default_name` or the directory itself.
 pub def read_config root@Path :default_name@(Str | nil) = nil -> Config
   let fallback = if let Str(n) = default_name
     n
   else
-    (root.canonical().name || "project")
+    default_project_name $root
   let config = Config $fallback
   let file = (root / CONFIG_FILE)
   if !file.exists()
@@ -124,8 +134,7 @@ def parse_project file@Path config@Config value@toml.DecodeValue
     **rest
   unknown $file "project." $rest
   if let Str(name) = config_str(file, "project.name", name)
-    if (name == "" || name == "." || name == ".." || name.contains("/") || name.contains("\\") || name.contains("\0"))
-      throw ProjectError "$file: `project.name` can't name a file: `$name`"
+    validate_project_name "$file" $name
     config.name = name
   config.version = config_str $file project.version $version
   config.license = config_str $file project.license $license
