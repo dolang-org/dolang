@@ -22,8 +22,8 @@ VS Code extension providing language support for the Do programming language.
     - `dolang` tasks in `tasks.json` for saved argument sets
     - Interactive Do shell, with Send Selection/Line to Do Shell
 - A project's tests in the Test Explorer, run with `doze test`
-- Do: Build Project and Do: Check Project, run with `doze`, with the check's
-  results in the Problems panel
+- Do: Build Project, Do: Check Project, Do: Fetch Dependencies and Do: Update
+  Dependencies, run with `doze`, with the check's results in the Problems panel
 
 ## Requirements
 
@@ -137,6 +137,14 @@ The check's results appear in the Problems panel, read from the report
 in an editor are left to the language server: their results from `doze` are
 dropped when they are opened or edited, and later runs skip them.
 
+**Do: Fetch Dependencies** runs `doze fetch` and **Do: Update Dependencies**
+runs `doze update` in the background, logging output to the "Do" output channel.
+When a trusted workspace opens (or is granted trust, or has new folders added),
+the extension finds `doze.toml` projects that declare `[dependencies]` or
+`[dev-dependencies]` and are missing `.doze/manifest.json`, and primes them
+according to `dolang.doze.autoFetch`. Once `doze` writes `.doze/manifest.json`,
+the language server automatically reloads the project's dependencies.
+
 ## Configuration
 
 Customize execution behavior in VS Code settings:
@@ -148,6 +156,9 @@ Customize execution behavior in VS Code settings:
 - `dolang.path`: Explicit path to `dolang`
 - `dolang.lsp.path`: Explicit path to `dolang-lsp`; changing it restarts the
   language server
+- `dolang.doze.autoFetch` (default: `prompt`): Controls automatic `doze fetch`
+  for unprimed projects declaring dependencies (`auto`, `prompt`, or `off`).
+  Scoped to `machine`, so workspace settings cannot override it
 - `dolang.trace.server` (default: `off`): Trace language server messages
   (`messages` or `verbose`) in the "Do Language Server" output channel
 
@@ -172,10 +183,11 @@ extension's is reported as a warning.
 ### Restricted Mode
 
 In an untrusted workspace, the extension provides syntax highlighting and
-editing support only: the language server doesn't start, and scripts, tasks,
-tests, project builds and the interactive shell can't be run. Workspace settings
-can't change `dolang.path` or `dolang.lsp.path`. Trusting the workspace starts
-the language server. Virtual workspaces aren't supported.
+editing support only: the language server doesn't start, dependencies are not
+fetched, and scripts, tasks, tests, project builds and the interactive shell
+can't be run. Workspace settings can't change `dolang.path`, `dolang.lsp.path`,
+or `dolang.doze.autoFetch`. Trusting the workspace starts the language server
+and checks for unprimed projects. Virtual workspaces aren't supported.
 
 ### Troubleshooting
 

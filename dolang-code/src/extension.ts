@@ -1,4 +1,5 @@
 import * as vscode from "vscode";
+import { DozeFetcher } from "./deps";
 import { DOZE_TASK_TYPE, DozeRunner } from "./doze";
 import { dedentOnType, TRIGGERS } from "./formatting";
 import { DoLanguageServer } from "./lsp";
@@ -23,6 +24,7 @@ export interface DoExtensionExports {
     readonly languageServer: DoLanguageServer;
     readonly tests: DoTestController;
     readonly doze: DozeRunner;
+    readonly fetcher: DozeFetcher;
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<DoExtensionExports> {
@@ -41,8 +43,14 @@ export async function activate(context: vscode.ExtensionContext): Promise<DoExte
         storage: context.storageUri ?? context.globalStorageUri,
         log
     });
+    const fetcher = new DozeFetcher({
+        projectRoot: uri => languageServer.projectRoot(uri),
+        dolang: async () => (await resolveExecutionTools({ context, log })).shell.path,
+        log,
+        showOutput: () => log.show()
+    });
     server = languageServer;
-    const ignore = (promise: Promise<void>): void => {
+    const ignore = (promise: Promise<unknown>): void => {
         void promise.catch(() => undefined);
     };
 
@@ -51,6 +59,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<DoExte
         shell,
         tests,
         doze,
+        fetcher,
         languageServer,
         vscode.tasks.registerTaskProvider(TASK_TYPE, runner),
         vscode.tasks.registerTaskProvider(DOZE_TASK_TYPE, doze),
@@ -71,6 +80,12 @@ export async function activate(context: vscode.ExtensionContext): Promise<DoExte
         ),
         vscode.commands.registerCommand("dolang.checkProject", (uri?: vscode.Uri) =>
             ignore(doze.run("check", uri))
+        ),
+        vscode.commands.registerCommand("dolang.dozeFetch", (uri?: vscode.Uri) =>
+            ignore(fetcher.run("fetch", uri))
+        ),
+        vscode.commands.registerCommand("dolang.dozeUpdate", (uri?: vscode.Uri) =>
+            ignore(fetcher.run("update", uri))
         ),
         vscode.commands.registerCommand("dolang.openInteractiveShell", () => ignore(shell.open())),
         vscode.commands.registerCommand("dolang.sendSelectionToShell", () =>
@@ -94,11 +109,20 @@ export async function activate(context: vscode.ExtensionContext): Promise<DoExte
                 ignore(languageServer.restart());
             }
         }),
-        vscode.workspace.onDidGrantWorkspaceTrust(() => ignore(languageServer.start()))
+        vscode.workspace.onDidGrantWorkspaceTrust(() => {
+            ignore(languageServer.start());
+            ignore(fetcher.primeWorkspace());
+        }),
+        vscode.workspace.onDidChangeWorkspaceFolders(event => {
+            if (event.added.length > 0) {
+                ignore(fetcher.primeWorkspace(event.added));
+            }
+        })
     );
 
     await languageServer.start();
-    return { languageServer, tests, doze };
+    ignore(fetcher.primeWorkspace());
+    return { languageServer, tests, doze, fetcher };
 }
 
 export async function deactivate(): Promise<void> {
