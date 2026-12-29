@@ -44,6 +44,7 @@ members = [
   "dolang-ext-yaml",
   "dolang-ext-toml",
   "dolang-ext-digest",
+  "dolang-ext-crypto",
   "dolang-ext-base64",
   "dolang-ext-progress",
   "dolang-ext-rand",
@@ -94,6 +95,7 @@ default-members = [
   "dolang-ext-yaml",
   "dolang-ext-toml",
   "dolang-ext-digest",
+  "dolang-ext-crypto",
   "dolang-ext-base64",
   "dolang-ext-progress",
   "dolang-ext-rand",
@@ -135,6 +137,11 @@ version = "0.1.1"
 
 [workspace.dependencies.dolang-ext-compile]
 path = "dolang-ext-compile"
+version = "0.1.1"
+
+
+[workspace.dependencies.dolang-ext-crypto]
+path = "dolang-ext-crypto"
 version = "0.1.1"
 
 

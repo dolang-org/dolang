@@ -16,6 +16,7 @@ dolang-ide = { workspace = true, features = ["serde"] }
 dolang-ext-base64.workspace = true
 dolang-ext-compile.workspace = true
 dolang-ext-compress.workspace = true
+dolang-ext-crypto.workspace = true
 dolang-ext-digest.workspace = true
 dolang-ext-glob.workspace = true
 dolang-ext-http = { workspace = true, features = ["json"] }
@@ -42,6 +43,7 @@ dolang-ext-zip.workspace = true
 dolang-shell-modules = { workspace = true, features = [
   "base64",
   "compress",
+  "crypto",
   "glob",
   "http",
   "ini",

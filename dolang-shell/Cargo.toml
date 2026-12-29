@@ -22,6 +22,7 @@ test = false
 [features]
 default = [
   "base64",
+  "crypto",
   "ini",
   "json",
   "regex",
@@ -43,6 +44,7 @@ default = [
 ]
 debug = ["dolang-shell-main/debug", "dolang-shell-modules/debug"]
 base64 = ["dep:dolang-ext-base64", "dolang-shell-modules/base64"]
+crypto = ["dep:dolang-ext-crypto", "dolang-shell-modules/crypto"]
 ini = ["dep:dolang-ext-ini", "dolang-shell-modules/ini"]
 json = [
   "dep:dolang-ext-json",
@@ -107,6 +109,11 @@ workspace = true
 
 
 [dependencies.dolang-ext-base64]
+workspace = true
+optional = true
+
+
+[dependencies.dolang-ext-crypto]
 workspace = true
 optional = true
 

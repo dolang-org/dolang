@@ -1,0 +1,32 @@
+# Cryptographic operations and utilities.
+#
+# Algorithm-specific primitives live in submodules such as
+# [`crypto.ed25519`](crypto.ed25519). For unkeyed hashing and checksums, use
+# [`digest`](digest).
+
+@check strict
+
+# Compares two byte sequences in constant time.
+#
+# Returns `true` if `a` and `b` have the same length and identical bytes, and
+# `false` otherwise. Unlike `==`, when both inputs have the same length,
+# comparison time does not depend on where they first differ.
+#
+# ## Example
+#
+# ```playground
+# #> import crypto:
+# #>   - constant_time_eq
+# #> import test:
+# #>   - assert
+# assert (constant_time_eq b"secret" b"secret")
+# assert (!(constant_time_eq b"secret" b"Secret"))
+# assert (constant_time_eq "abc" b"abc")
+# ```
+pub def constant_time_eq
+  # First byte sequence.
+  a @ (Str | Bin)
+  # Second byte sequence.
+  b @ (Str | Bin)
+do -> Bool
+  ...
