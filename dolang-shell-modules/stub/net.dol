@@ -420,6 +420,12 @@ pub class TcpStream: Stream
   pub def keepalive self value @ (Duration | Int | Float | nil)
     ...
 
+  # Closes the connection abruptly with a TCP reset (`RST`) instead of a
+  # normal `FIN`, discarding any buffered data. Does nothing if the stream is
+  # already closed.
+  pub def reset self
+    ...
+
 # A listening TCP socket. Iterating it accepts connections.
 #
 # Iteration ends once the listener is shut down or closed. A failure to accept

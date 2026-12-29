@@ -89,7 +89,7 @@ impl<T: Transport> Socket<T> {
 
     /// Ends every operation, and returns the transport unless it was closed
     /// before.
-    fn take(&self) -> Option<T> {
+    pub(crate) fn take(&self) -> Option<T> {
         let stream = self.stream.write().expect("no operation panics").take();
         self.read_waker.wake();
         self.write_waker.wake();

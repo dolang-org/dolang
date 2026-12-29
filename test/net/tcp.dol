@@ -321,3 +321,13 @@ def timeout_interrupts_waits()
     assert_throws $TimedOutError do timeout 0.05 do listener.accept()
     # The interrupted accept takes no connection with it.
     connect $listener.address do |_client| listener.accept().close()
+
+#[test]
+def reset_sends_tcp_rst()
+  with_pair do |client server|
+    server.reset()
+    assert $!server.readable
+    assert $!server.writable
+    # Calling reset on an already-closed stream is a no-op.
+    server.reset()
+    assert_throws $sys.ConnectionResetError do client.read_some 16

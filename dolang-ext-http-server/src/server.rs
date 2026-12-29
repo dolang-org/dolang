@@ -3,7 +3,7 @@
 
 use std::{
     borrow::Cow,
-    cell::RefCell,
+    cell::{Cell, RefCell},
     future::poll_fn,
     io,
     marker::PhantomData,
@@ -28,7 +28,7 @@ use dolang::runtime::{
     vm::ModuleBuilder,
     with_instance, with_interrupt_mask, with_interrupt_token, with_slots,
 };
-use dolang_ext_net::claim_accepted;
+use dolang_ext_net::{claim_accepted, open_tcp_stream};
 use dolang_ext_time::{as_datetime, datetime};
 use dolang_ext_url::create_url;
 use futures::{
@@ -45,25 +45,60 @@ use http::{
 use hyper::body::{Body as _, Incoming};
 use tokio::{
     net::TcpStream,
-    sync::{Mutex, mpsc, oneshot},
+    sync::{Mutex, mpsc, oneshot, watch},
 };
 
 use crate::{
-    conn::{self, Exchange, Reply, ReplyBody, Source},
+    conn::{self, Exchange, Reclaimable, Reply, ReplyBody, Source},
     global::Global,
 };
 
 /// Requests a connection can hold between hyper and its iteration.
 const ADMIT_QUEUE: usize = 1;
 
+/// Runs `block` with an already-disconnected `Connection` (yields no requests,
+/// and `unwrap` raises `StateError`), used when an `Accepted` was closed
+/// before being claimed.
+async fn serve_closed<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    global: State<'v, Global<'v>>,
+    block: &Value<'v>,
+    out: Slot<'v, '_>,
+) -> Result<'v, 's, ()> {
+    let (abort, _registration) = AbortHandle::new_pair();
+    let (_done, finished) = watch::channel(true);
+    let zero: SocketAddr = ([0, 0, 0, 0], 0).into();
+    with_slots!(strand, |mut connection| {
+        global.types.connection.create_with_annex(
+            strand,
+            Connection,
+            ConnectionAnnex {
+                global,
+                local: zero,
+                peer: zero,
+                admitted: Rc::new(Mutex::new(None)),
+                pending: Rc::new(RefCell::new(Vec::new())),
+                abort,
+                finished,
+                reclaimed: Rc::new(RefCell::new(None)),
+                unwrapped: Rc::new(Cell::new(false)),
+                closed: Rc::new(Cell::new(true)),
+            },
+            &mut connection,
+        );
+        call!(strand, block, &connection, out)
+    })
+}
+
 /// Runs `block` with a `Connection` serving `stream`, which is closed by the
-/// time this returns. On a normal exit or any non-abort error, shuts down the
-/// connection gracefully and drains under `InterruptMask::DO`; an abort cuts
-/// the connection off immediately.
+/// time this returns unless unwrapped. On a normal exit or any non-abort error,
+/// shuts down the connection gracefully and drains under `InterruptMask::DO`;
+/// an abort cuts the connection off immediately.
 async fn serve<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, Global<'v>>,
     stream: TcpStream,
+    peer: SocketAddr,
     block: &Value<'v>,
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
@@ -71,11 +106,22 @@ async fn serve<'v, 's>(
     let (admit, admitted) = mpsc::channel(ADMIT_QUEUE);
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let (abort, registration) = AbortHandle::new_pair();
-    let (done, mut finished) = oneshot::channel::<()>();
-    let task = Abortable::new(conn::drive(stream, admit, shutdown_rx), registration);
+    let (done, mut finished) = watch::channel(false);
+    let reclaimed = Rc::new(RefCell::new(None));
+    let unwrapped = Rc::new(Cell::new(false));
+    let closed = Rc::new(Cell::new(false));
+    let task = Abortable::new(
+        conn::drive(
+            Reclaimable::new(stream, reclaimed.clone()),
+            admit,
+            shutdown_rx,
+            unwrapped.clone(),
+        ),
+        registration,
+    );
     strand.vm().spawn_task(async move {
         let _ = task.await;
-        drop(done);
+        let _ = done.send(true);
     });
     let admitted = Rc::new(Mutex::new(Some(admitted)));
     let pending = Rc::new(RefCell::new(Vec::<Weak<Exchange>>::new()));
@@ -86,8 +132,14 @@ async fn serve<'v, 's>(
             ConnectionAnnex {
                 global,
                 local,
+                peer,
                 admitted: admitted.clone(),
                 pending: pending.clone(),
+                abort: abort.clone(),
+                finished: finished.clone(),
+                reclaimed: reclaimed.clone(),
+                unwrapped: unwrapped.clone(),
+                closed: closed.clone(),
             },
             &mut connection,
         );
@@ -97,6 +149,14 @@ async fn serve<'v, 's>(
         with_interrupt_mask!(strand, InterruptMask::all(), {
             admitted.lock().await.take();
         });
+        if unwrapped.get() {
+            // `unwrap` already aborted hyper and took ownership of the stream.
+            closed.set(true);
+            with_interrupt_mask!(strand, InterruptMask::all(), {
+                let _ = finished.wait_for(|&done| done).await;
+            });
+            return res;
+        }
         for weak in pending.take() {
             if let Some(exchange) = weak.upgrade()
                 && !exchange.is_finished()
@@ -111,7 +171,7 @@ async fn serve<'v, 's>(
             with_interrupt_mask!(strand, InterruptMask::DO, {
                 strand
                     .interrupt_guard(async |_strand| {
-                        let _ = (&mut finished).await;
+                        let _ = finished.wait_for(|&done| done).await;
                         Ok(())
                     })
                     .await
@@ -122,9 +182,12 @@ async fn serve<'v, 's>(
         if aborted || drained.is_err() {
             abort.abort();
             with_interrupt_mask!(strand, InterruptMask::all(), {
-                let _ = finished.await;
+                let _ = finished.wait_for(|&done| done).await;
             });
         }
+        closed.set(true);
+        // Close the underlying stream if it was never unwrapped.
+        reclaimed.borrow_mut().take();
         drained?;
         res
     })
@@ -136,11 +199,23 @@ pub(crate) struct ConnectionAnnex<'v> {
     global: State<'v, Global<'v>>,
     /// The address the connection was accepted on.
     local: SocketAddr,
+    /// The peer's address.
+    peer: SocketAddr,
     /// The requests hyper offers. A lock, so strands can share the iteration.
     admitted: Rc<Mutex<Option<mpsc::Receiver<Rc<Exchange>>>>>,
     /// Exchanges handed out by `next`, so leaving `serve` can finish any that
     /// were never claimed.
     pending: Rc<RefCell<Vec<Weak<Exchange>>>>,
+    /// Aborts hyper's connection task.
+    abort: AbortHandle,
+    /// Signals when `conn::drive` has dropped and deposited the stream.
+    finished: watch::Receiver<bool>,
+    /// Holds the reclaimed stream once `conn::drive` drops.
+    reclaimed: Rc<RefCell<Option<TcpStream>>>,
+    /// Set once `unwrap` has claimed the stream.
+    unwrapped: Rc<Cell<bool>>,
+    /// Set once `serve` has exited.
+    closed: Rc<Cell<bool>>,
 }
 
 impl<'v> Object<'v> for Connection {
@@ -158,6 +233,28 @@ impl<'v> Object<'v> for Connection {
                 unpack!(strand, args =>);
                 strand.store(out, this);
                 Ok(())
+            })
+            .method("unwrap", async move |this, strand, args, out| {
+                unpack!(strand, args => ?block);
+                let annex = this.annex();
+                if annex.closed.get() {
+                    return Err(Error::state_error(strand, "connection closed"));
+                }
+                if annex.unwrapped.replace(true) {
+                    return Err(Error::state_error(strand, "connection already unwrapped"));
+                }
+                // Abort hyper before awaiting anything: this drops `admit`
+                // immediately so any strand waiting in `Connection.next`
+                // wakes up without deadlocking.
+                annex.abort.abort();
+                let mut finished = annex.finished.clone();
+                with_interrupt_mask!(strand, InterruptMask::all(), {
+                    let _ = finished.wait_for(|&done| done).await;
+                });
+                let Some(stream) = annex.reclaimed.borrow_mut().take() else {
+                    return Err(Error::state_error(strand, "connection closed"));
+                };
+                open_tcp_stream(strand, stream, annex.peer, block.as_deref(), out).await
             })
     }
 
@@ -889,7 +986,9 @@ pub(crate) fn configure<'v, 'a>(
             {
                 return Err(Error::unsupported(strand, "TLS is not yet supported"));
             }
-            let (stream, _peer) = claim_accepted(strand, &accepted)?;
-            serve(strand, global, stream, &block, out).await
+            match claim_accepted(strand, &accepted)? {
+                Some((stream, peer)) => serve(strand, global, stream, peer, &block, out).await,
+                None => serve_closed(strand, global, &block, out).await,
+            }
         })
 }

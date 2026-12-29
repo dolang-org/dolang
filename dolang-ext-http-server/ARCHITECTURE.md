@@ -23,9 +23,10 @@ method taking a block claims it:
   runs a block with a `Response` to write the body.
 
 An unclaimed object is cleaned up when its parent goes away, and a claimed one
-when its block exits. A claim always runs its block or raises: claiming a
-connection its listener already closed is a `StateError`, as is claiming twice,
-since either is a mistake in the script's scoping.
+when its block exits. Claiming twice is a `StateError`; claiming an `Accepted`
+whose listener already closed runs its block with an already-disconnected
+`Connection` that yields no requests, so shutting down a listener concurrently
+with a worker pool does not turn a normal race into a `StateError`.
 
 ## Layers
 
@@ -53,8 +54,16 @@ promptly:
   On `ABORTED` (either from the block or arriving during the drain), it aborts
   `conn::drive` immediately and waits for it to finish under
   `InterruptMask::all()`. The task owns the stream and every hyper future of
-  the connection, including its HTTP/2 stream tasks (`LocalExec`, as in
-  `http.mock`), so aborting it drops them all.
+  the connection, including its HTTP/2 stream tasks (`LocalExec`), so aborting
+  it drops them all.
+- The stream is wrapped in `conn::Reclaimable`, which deposits the transport
+  into a shared slot when dropped instead of closing it. `Connection.unwrap`
+  sets an unwrapped flag, aborts `conn::drive`, awaits task drop under
+  `InterruptMask::all()`, and hands the reclaimed `Io` back (either transferring
+  ownership or closing it when a trailing block exits). When unwrapped,
+  `Guard::drop` suppresses `gone_notify` so an in-flight `Admitted.with` block
+  can use the reclaimed `Io` without being canceled, and `serve_stream` skips
+  graceful drain on exit.
 
 ## The exchange
 

@@ -14,6 +14,29 @@ pub class Connection: std.Iter[Admitted]
   pub def (next) self -> Admitted
     ...
 
+  # Aborts HTTP serving on this connection immediately and returns the
+  # underlying [`Io`](io.Io), transferring ownership to the caller.
+  #
+  # Leaving [`Accepted.with`](http.server.Accepted.with) afterward skips
+  # graceful shutdown and leaves the stream open for the caller to close.
+  # Any buffered read-ahead bytes hyper held are discarded.
+  @def unwrap self -> Io
+
+  # Aborts HTTP serving on this connection immediately, calls `block` with the
+  # underlying [`Io`](io.Io), and closes the stream when `block` exits.
+  @def unwrap[R]
+    self
+    # Called with the underlying stream.
+    block @ (Io -> R)
+  do -> R
+
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the connection was already unwrapped or
+  # closed.
+  pub def unwrap self block = ...
+    ...
+
 # A request that has arrived, which nothing handles yet.
 #
 # It belongs to its connection until

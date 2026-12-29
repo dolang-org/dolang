@@ -1,0 +1,858 @@
+# Mock HTTP server, for testing code that makes requests through the
+# [`http`](http) module.
+#
+# A [`Server`](http.mock.Server) binds a random local port; registering a mock on it
+# makes one matcher/response pair live, and the request under test goes over a
+# real socket to it.
+#
+# Starting a server follows the [network route](vfs.with_network), so outside
+# the host VFS context it throws [`UnsupportedError`](std.UnsupportedError)
+# unless split networking is selected.
+#
+# ```
+# http.mock.Server do |server|
+#   server.mock
+#     - method: GET
+#       path: /users/42
+#       respond:
+#         status: 200
+#         json: {id: 42, name: "Alice"}
+#     do |handle|
+#       let resp = http.get (server.url / "/users/42")
+#       assert_eq $resp.json()["name"] "Alice"
+# ```
+#
+# Matchers and responses can also be computed from the request itself:
+#
+# ```
+# server.mock
+#   - path: /echo
+#     respond: do |req| $
+#       status: 200
+#       body: $req.body()
+# ```
+
+@check strict
+
+import
+  http.server: {., @Connection, Listener, @Request: ServerRequest}
+  io: {., @Io}
+  json
+  net: {., @SockAddr}
+  regex: {Regex}
+  std:
+    - MissingKeyError
+    - MissingPosError
+    - RuntimeError
+    - StateError
+    - TypeError
+    - UnexpectedKeyError
+    - UnexpectedPosError
+    - ValueError
+  sys
+  test: {Assert}
+  time: {DateTime}
+  url: {Url}
+
+# A way a mock response breaks the connection, under its `fault:` key.
+pub @let Fault = (:RESET: | :CLOSE: | :GARBAGE: | :TRUNCATE: | :BAD_CHUNK:)
+
+# A response a mock item gives, under its `respond:` key.
+pub @let Reply = Map $
+  ?status: Int
+  ?headers: Map[Str | Sym, Str | DateTime]
+  ?body: (Str | Bin)
+  ?json: Value
+  ?fault: Fault
+
+# A mock item, as [`Server.mock`](http.mock.Server.mock) describes.
+pub @let Item = BaseDict $
+  ?method: Str
+  ?path: Str
+  ?path_regex: Str
+  ?headers: Map[Str | Sym, Str | DateTime]
+  ?query: Map[Str | Sym, Str]
+  ?body_json: Value
+  ?match: ((Request) -> Value)
+  respond:
+    | Reply
+    | ((Request) -> Reply)
+  ?expect: (Int | Range[Int])
+  ?name: Str
+
+let TOKEN_RE = Regex r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$"
+let BAD_HEADER_VALUE_RE = Regex r"[\x00-\x08\x0a-\x1f\x7f]"
+
+def format_header_value value @ Value -> Str
+  if let DateTime(dt) = value
+    dt.format "%a, %d %b %Y %H:%M:%S GMT"
+  else
+    str $value
+
+def validate_header_name raw @ Value -> Str
+  let name = str(raw).lower()
+  if (TOKEN_RE.match(name) == nil)
+    throw ValueError "invalid HTTP header name"
+  name
+
+def validate_header_value raw @ Value -> (Str | DateTime)
+  if let DateTime(dt) = raw
+    return dt
+  let text = str $raw
+  if (BAD_HEADER_VALUE_RE.match(text) != nil)
+    throw ValueError "invalid HTTP header value"
+  text
+
+def remove_identical[T] arr@Array[T] target@T
+  for i = (0..arr.len)
+    if (arr[i] == target)
+      arr.delete $i
+      return nil
+
+class ExpectRange
+  pub field min @ Int = 0
+  pub field max @ (Int | nil) = nil
+
+  def (init) self min@Int max@(Int | nil)
+    self.min = min
+    self.max = max
+
+  pub def format self -> Str
+    match self.max
+      Int(max) if (max == self.min) => str $self.min
+      Int(max) => "$(self.min)..=$max"
+      _ => "$(self.min).."
+
+  pub def satisfied self count@Int -> Bool
+    if (count < self.min)
+      return false
+    if let Int(max) = self.max
+      (count <= max)
+    else
+      true
+
+def parse_expect value @ Value -> ExpectRange
+  if let Int(n) = value
+    if (n < 0)
+      throw ValueError "expect must not be negative"
+    return ExpectRange $n $n
+  let Range(raw_r) = value
+  else throw TypeError "expect must be an integer or a range"
+  let r = (raw_r !@ Range[Int])
+  let step @ Value = r.step
+  if (step != nil && step != 1)
+    throw ValueError "expect range step must be 1 or unspecified"
+  let start_val @ Value = r.start
+  let min = match start_val
+    nil => 0
+    Int(s)
+      if (s < 0)
+        throw ValueError "expect range start must not be negative"
+      s
+    _ => throw TypeError "expect range start must be an integer"
+  let end_val @ Value = r.end
+  let max @ (Int | nil) = match end_val
+    nil => nil
+    Int(e)
+      if (e < 0)
+        throw ValueError "expect range end must not be negative"
+      e
+    _ => throw TypeError "expect range end must be an integer"
+  if let Int(m) = max
+    if (m < min)
+      throw ValueError "expect range end must not precede its start"
+  ExpectRange $min $max
+
+class ParsedReply
+  pub field status @ Int = 200
+  pub field headers @ Dict[Str | Sym, Str | DateTime] = {}
+  pub field body @ (Str | Bin) = ""
+  pub field fault @ (Fault | nil) = nil
+
+  def (init)
+    self
+    status @ Int
+    headers @ Dict[Str | Sym, Str | DateTime]
+    body @ (Str | Bin)
+    fault @ (Fault | nil)
+  do
+    self.status = status
+    self.headers = headers
+    self.body = body
+    self.fault = fault
+
+def parse_reply value @ Value -> ParsedReply
+  let dict = (value !@ Map[Value, Value])
+
+  let fault @ (Fault | nil) = if (dict.contains :fault:)
+    let raw = dict[:fault:]
+    match raw
+      :RESET: => :RESET:
+      :CLOSE: => :CLOSE:
+      :GARBAGE: => :GARBAGE:
+      :TRUNCATE: => :TRUNCATE:
+      :BAD_CHUNK: => :BAD_CHUNK:
+      _ => throw ValueError "respond.fault: expected :RESET:, :CLOSE:, :GARBAGE:, :TRUNCATE: or :BAD_CHUNK:"
+  else
+    nil
+
+  let status = if (dict.contains :status:)
+    let Int(n) = dict[:status:]
+    else throw TypeError "respond.status must be an integer"
+    if (n < 100 || n > 999)
+      throw ValueError "respond.status out of range"
+    n
+  else
+    200
+
+  let headers @ Dict[Str | Sym, Str | DateTime] = {}
+  if (dict.contains :headers:)
+    let hdict = (dict[:headers:] !@ Map[Value, Value])
+    for k v = hdict
+      let name = validate_header_name $k
+      headers[name] = validate_header_value $v
+
+  let body @ (Str | Bin) = ""
+  if (dict.contains :body:)
+    let raw = dict[:body:]
+    body = if let Bin(b) = raw
+      b
+    else
+      str $raw
+
+  if (dict.contains :json:)
+    body = json.encode (dict[:json:] !@ json.EncodeValue)
+    headers["content-type"] = "application/json"
+
+  ParsedReply $status $headers $body $fault
+
+class MockEntry
+  pub field method @ (Str | nil) = nil
+  pub field path @ (Str | nil) = nil
+  pub field path_regex @ (Regex | nil) = nil
+  pub field headers @ Array[Tuple[Str, Str]] = []
+  pub field query @ Array[Tuple[Str, Str]] = []
+  pub field has_body_json @ Bool = false
+  pub field body_json @ Value = nil
+  pub field match_cb @ (Func | nil) = nil
+  pub field reply @ (ParsedReply | nil) = nil
+  pub field respond_cb @ (Func | nil) = nil
+  pub field expect @ (ExpectRange | nil) = nil
+  pub field name @ (Str | nil) = nil
+  pub field count @ Int = 0
+
+  pub def matches_static self req@Request -> Bool
+    if let Str(m) = self.method
+      if (req.method != m) => return false
+    if let Str(p) = self.path
+      if (req.url.path != p) => return false
+    if let Regex(re) = self.path_regex
+      if (re.match(req.url.path) == nil) => return false
+    for h = self.headers
+      let name expected = h
+      let found = false
+      for k v = req.headers
+        if (k == name)
+          if (format_header_value(v) != expected)
+            return false
+          found = true
+      if !found => return false
+    for q = self.query
+      let qk qv = q
+      let found = false
+      for k v = req.url.query
+        if (k == qk && v == qv)
+          found = true
+          break
+      if !found => return false
+    if self.has_body_json
+      let matched = try
+        (json.decode(str(req.body())) == self.body_json)
+      catch _
+        false
+      if !matched => return false
+    true
+
+def parse_mock_entry spec @ Value -> MockEntry
+  let dict = (spec !@ Map[Value, Value])
+
+  let entry = MockEntry()
+
+  if (dict.contains :method:)
+    let m = str(dict[:method:]).upper()
+    if (TOKEN_RE.match(m) == nil)
+      throw ValueError "method: invalid HTTP method \"$m\""
+    entry.method = m
+
+  if (dict.contains :path:)
+    let p = str $dict[:path:]
+    if (p.contains "?")
+      throw ValueError "path: \"$p\" contains `?`; match query parameters with `query:`"
+    let has_host = try
+      (Url(p).host != nil)
+    catch _
+      false
+    if has_host
+      throw ValueError "path: \"$p\" must not include a host"
+    entry.path = if p.starts_with("/")
+      p
+    else
+      "/$p"
+
+  if (dict.contains :path_regex:)
+    entry.path_regex = Regex (str dict[:path_regex:])
+
+  if (dict.contains :headers:)
+    let hdict = (dict[:headers:] !@ Map[Value, Value])
+    for k v = hdict
+      let name = validate_header_name $k
+      let val = validate_header_value $v
+      entry.headers.push (name, format_header_value(val))
+
+  if (dict.contains :query:)
+    let qdict = (dict[:query:] !@ Map[Value, Value])
+    for k v = qdict
+      entry.query.push (str(k), str(v))
+
+  if (dict.contains :body_json:)
+    entry.has_body_json = true
+    entry.body_json = json.decode (json.encode (dict[:body_json:] !@ json.EncodeValue))
+
+  if (dict.contains :match:)
+    let Func(cb) = dict[:match:]
+    else throw TypeError "match must be a function"
+    entry.match_cb = cb
+
+  if (dict.contains :expect:)
+    entry.expect = parse_expect $dict[:expect:]
+
+  if (dict.contains :name:)
+    entry.name = str $dict[:name:]
+
+  if !(dict.contains :respond:)
+    throw MissingKeyError :respond:
+
+  let respond = dict[:respond:]
+  if let Func(cb) = respond
+    entry.respond_cb = cb
+  else
+    entry.reply = parse_reply $respond
+
+  entry
+
+def finish_fault stream@Io bytes@Bin
+  try
+    if (bytes.len > 0)
+      stream.write $bytes
+    if let net.Stream(sock) = stream
+      sock.shutdown_write()
+      # Send the FIN, then hold the socket until the client hangs up. Closing
+      # it outright can reset the connection instead (Windows does so whenever
+      # the receive buffer holds unread data), and a reset discards the FIN
+      # and any bytes the client has yet to read.
+      let _ = io.copy $stream $std.null
+  catch sys.Error: _ => nil
+  catch StateError: _ => nil
+
+def inject_fault conn@Connection fault@Fault
+  conn.unwrap do |stream|
+    match fault
+      :RESET:
+        if let net.TcpStream(tcp) = stream
+          tcp.reset()
+        else
+          stream.close()
+      :CLOSE: => finish_fault $stream b""
+      :GARBAGE: => finish_fault $stream b"not http\r\n\r\n"
+      :TRUNCATE: => finish_fault $stream b"HTTP/1.1 200 OK\r\ncontent-length: 100\r\n\r\npartial"
+      :BAD_CHUNK: => finish_fault $stream b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\nzz\r\n"
+
+# A request the mock server received.
+#
+# Returned by [`Mock.received`](http.mock.Mock.received) and
+# [`Server.received_requests`](http.mock.Server.received_requests), and passed to a
+# `match:` or `respond:` callback.
+pub class Request
+  field method_val @ Str = ""
+  field url_val @ Url = Url "http://127.0.0.1/"
+  field headers_val @ Map[Str, Str | DateTime] = {}
+  field body_val @ Bin = b""
+
+  def (init)
+    self
+    method @ Str
+    url @ Url
+    headers @ Map[Str, Str | DateTime]
+    body @ Bin
+  do
+    self.#method_val = method
+    self.#url_val = url
+    self.#headers_val = headers
+    self.#body_val = body
+
+  # The request method, such as `"GET"`.
+  #[getter]
+  pub def method self -> Str
+    self.#method_val
+
+  # The full request URL.
+  #[getter]
+  pub def url self -> Url
+    self.#url_val
+
+  # The raw request body.
+  pub def body self -> Bin
+    self.#body_val
+
+  # The request headers.
+  #
+  # ## Example
+  #
+  # ```
+  # server.mock
+  #   - match: do |req|
+  #       req.headers["x-trace"] == "abc"
+  #     respond:
+  #       status: 200
+  # ```
+  #[getter]
+  pub def headers self -> Map[Str, Str | DateTime]
+    self.#headers_val
+
+class MockState
+  pub field entries @ Array[MockEntry] = []
+  pub field mounted @ Bool = true
+  pub field matched @ Array[Request] = []
+  pub field on_unmount @ (MockState -> nil) = (do |_| nil)
+
+  def (init) self entries@Array[MockEntry] on_unmount@((MockState, <Value, >Value) -> nil)
+    self.entries = entries
+    self.mounted = true
+    self.matched = []
+    self.on_unmount = on_unmount
+
+  pub def unmount self
+    self.mounted = false
+    self.matched = []
+    (self.on_unmount) $self
+
+  pub def verify self
+    let messages @ Array[Str] = []
+    for entry = self.entries
+      let ExpectRange(expect) = entry.expect
+      else continue
+      let label = (entry.name || "mock")
+      if !self.mounted
+        messages.push "$label: unmounted"
+      else if !expect.satisfied(entry.count)
+        messages.push "$label: expected $(expect.format()) matching request(s), received $(entry.count)"
+    if (messages.len > 0)
+      throw Assert ("\n".join messages)
+
+  pub def try_respond self req@Request -> (ParsedReply | nil)
+    for entry = self.entries
+      if !self.mounted
+        return nil
+      if !entry.matches_static(req)
+        continue
+      if let Func(cb) = entry.match_cb
+        let matched = try
+          bool ((cb !@ (Request -> Value)) req)
+        catch _
+          false
+        if !matched
+          continue
+      if !self.mounted
+        return nil
+      entry.count = (entry.count + 1)
+      self.matched.push $req
+      if let ParsedReply(reply) = entry.reply
+        return reply
+      if let Func(cb) = entry.respond_cb
+        let raw = ((cb !@ (Request -> Value)) req)
+        return parse_reply $raw
+    nil
+
+# A handle to the mocks one [`Server.mock`](http.mock.Server.mock) call registered.
+#
+# One call may register several items; this handle covers all of them, and its
+# methods act on the whole set.
+pub class Mock
+  field state @ MockState = (nil !@ MockState)
+
+  def (init) self state@Value
+    self.#state = (state !@ MockState)
+
+  # Every request any of this handle's mocks matched, in the order received.
+  #
+  # ## Example
+  #
+  # ```
+  # server.mock
+  #   - method: POST
+  #     path: /users
+  #     respond:
+  #       status: 201
+  #   do |handle|
+  #     http.post (server.url / "/users") body: hello
+  #     let reqs = handle.received()
+  #     assert_eq $reqs.len 1
+  #     assert_eq $reqs[0].method "POST"
+  # ```
+  pub def received self -> Seq[Request]
+    Tuple $self.#state.matched
+
+  # Re-checks every `expect:` this handle's items carry against the requests
+  # received so far.
+  #
+  # This is the check a scoped `mock` block runs on exit, available early.
+  #
+  # ## Errors
+  #
+  # [`Assert`](test.Assert) when any item's `expect:` is unsatisfied. The
+  # message lists every unsatisfied item, one per line.
+  pub def verify self
+    self.#state.verify()
+
+  # Unmounts every mock this handle registered, so they match nothing further.
+  #
+  # Unmounting does not check `expect:`; call [`verify`](http.mock.Mock.verify)
+  # first for that. Unmounting already-unmounted mocks does nothing.
+  pub def unmount self
+    self.#state.unmount()
+
+# A running mock HTTP server, bound to a random local port.
+pub class Server
+  field listener @ (Listener | nil) = nil
+  field task @ (strand.Task[nil] | nil) = nil
+  field active_conns @ Array[Connection] = []
+  field mocks @ Array[MockState] = []
+  field received @ Array[Request] = []
+  field closed @ Bool = false
+
+  # Starts a server.
+  @def (call) cls -> Server
+
+  # Starts a server and calls `func` with it. The server is shut down when
+  # `func` returns.
+  #
+  # ## Example
+  #
+  # ```
+  # http.mock.Server do |server|
+  #   echo $server.url
+  # ```
+  @def (call)[R]
+    cls
+    # Called with the `Server`.
+    func @ (Server -> R)
+  do -> R
+
+  #[class]
+  pub def (call) _cls func = nil
+    let server = impl(std.Type).(call) $Server
+    if let Func(f) = func
+      try
+        f $server
+      finally
+        server.close()
+    else
+      server
+
+  pub def (init) self
+    let listener = http.server.listen host: "127.0.0.1" port: 0
+    self.#listener = listener
+    self.#task = spawn do self.#serve()
+
+  def check_open self
+    if self.#closed
+      throw StateError "server closed"
+
+  def serve self
+    let Listener(listener) = self.#listener
+    else return nil
+    strand.scope do |s|
+      for accepted = listener
+        s.launch do
+          try
+            accepted.with do |conn|
+              self.#active_conns.push $conn
+              try
+                for admitted = conn
+                  s.launch do
+                    try
+                      admitted.with do |req|
+                        self.#handle $conn $req
+                    catch sys.BrokenPipeError: _ => nil
+                    catch std.CanceledError: _ => nil
+                    catch RuntimeError: _ => nil
+              finally
+                remove_identical $self.#active_conns $conn
+          catch std.CanceledError: _ => nil
+          catch RuntimeError: _ => nil
+
+  def handle self conn@Connection server_req@ServerRequest
+    let body = try
+      server_req.body()
+    catch _
+      return nil
+    let req = Request $server_req.method $server_req.url $server_req.headers $body
+    self.#received.push $req
+
+    # Mocks can unmount while a callback runs, so walk a snapshot.
+    let mocks = [...self.#mocks]
+    let reply @ (ParsedReply | nil) = try
+      let found @ (ParsedReply | nil) = nil
+      for mock = mocks
+        let r = mock.try_respond $req
+        if (r != nil)
+          found = r
+          break
+      found
+    catch RuntimeError: err
+      ParsedReply 500 {} "http.mock: $err" nil
+
+    match reply
+      ParsedReply(r) => match r.fault
+        nil => server_req.respond $r.body status: $r.status headers: $r.headers
+        fault => inject_fault $conn $fault
+      nil => server_req.respond "" status: 404
+
+  # The server's base URL. Use `/` to build request paths: the URL's string
+  # form ends in `/`, so `"$(server.url)/users"` has a double slash.
+  #
+  # ## Example
+  #
+  # ```
+  # http.mock.Server do |server|
+  #   http.get (server.url / "/users/42")
+  # ```
+  #[getter]
+  pub def url self -> Url
+    self.#check_open()
+    let Listener(listener) = self.#listener
+    else throw StateError "server closed"
+    listener.url
+
+  # The bound socket address, such as
+  # `127.0.0.1:41823`.
+  #[getter]
+  pub def address self -> SockAddr
+    self.#check_open()
+    let Listener(listener) = self.#listener
+    else throw StateError "server closed"
+    listener.address
+
+  # Registers one or more mocks.
+  #
+  # Each item is a dict pairing a request matcher with the response to return
+  # when it matches.
+  #
+  # ## Matching
+  #
+  # | Key          | Type                             | Matches                                                      |
+  # | ------------ | -------------------------------- | ------------------------------------------------------------ |
+  # | `method`     | [`Str`](std.Str)           | The HTTP method, case-insensitively                          |
+  # | `path`       | [`Str`](std.Str)           | The request path exactly                                     |
+  # | `path_regex` | [`Str`](std.Str)           | The request path against a regex                             |
+  # | `headers`    | [`Dict`](std.Dict)         | Header name/value pairs that must all be present and equal   |
+  # | `query`      | [`Dict`](std.Dict)         | Query parameter name/value pairs that must all be equal      |
+  # | `body_json`  |                                  | A JSON value the body must deserialize to and equal          |
+  # | `match`      | [`Func`](std.Func)               | A `do |req| ...` callback returning a truthy value           |
+  #
+  # An item with none of these matches every request. Every matcher on one item
+  # must match for that item to match, and each item registers a separate mock,
+  # first-registered winning on overlap -- which is how a specific matcher and
+  # a fallback for the same path are expressed together.
+  #
+  # ## Responding
+  #
+  # `respond:` is required. It takes either a dict or a `do |req| ...` callback
+  # returning one, built from the request that matched.
+  #
+  # | Key       | Type                                           | Meaning                        |
+  # | --------- | ---------------------------------------------- | ------------------------------ |
+  # | `status`  | [`Int`](std.Int)                         | Status code, defaulting to 200 |
+  # | `headers` | [`Dict`](std.Dict)                       | Response headers               |
+  # | `body`    | [`Str`](std.Str)\|[`Bin`](std.Bin) | Raw response body              |
+  # | `json`    |                                                | Response body, JSON-serialized |
+  # | `fault`   | [`Sym`](std.Sym)                         | Break the connection instead   |
+  #
+  # `fault:` breaks the connection after the request is read, to exercise a
+  # client's error handling. The other keys are ignored.
+  #
+  # | Fault          | Effect                                                            |
+  # | -------------- | ----------------------------------------------------------------- |
+  # | `:RESET:`      | Resets the connection                                             |
+  # | `:CLOSE:`      | Closes the connection without a response                          |
+  # | `:GARBAGE:`    | Sends bytes that are not an HTTP response                         |
+  # | `:TRUNCATE:`   | Sends a head promising a longer body than follows, then closes    |
+  # | `:BAD_CHUNK:`  | Sends a chunked head followed by a malformed chunk                |
+  #
+  # ## Expectations
+  #
+  # `expect:` states how many matching requests the item should receive, as an
+  # [`Int`](std.Int) or a range, and `name:` labels the item in the
+  # resulting failure message. The count is checked at the end of a scoped
+  # block, and on demand via [`Mock.verify`](http.mock.Mock.verify).
+  #
+  # The returned [`Mock`](http.mock.Mock) covers every item this call
+  # registered.
+  #
+  # ## Errors
+  #
+  # | Error                                    | Condition                                       |
+  # | ---------------------------------------- | ----------------------------------------------- |
+  # | [`MissingPosError`](std.MissingPosError) | No items were given                             |
+  # | [`MissingKeyError`](std.MissingKeyError) | An item has no `respond:`                       |
+  # | [`ValueError`](std.ValueError)           | An item's `path_regex` is invalid               |
+  # | [`ValueError`](std.ValueError)           | An item's `method` is not a valid HTTP method   |
+  # | [`ValueError`](std.ValueError)           | An item's `path` contains `?` or a host         |
+  # | [`ValueError`](std.ValueError)           | A header name or value is invalid               |
+  # | [`ValueError`](std.ValueError)           | An item's `fault:` is not one of the above      |
+  # | [`Assert`](test.Assert)                  | An item's `expect:` is unsatisfied at block end |
+  #
+  # ## Example
+  #
+  # ```
+  # server.mock
+  #   - method: POST
+  #     path: /echo
+  #     respond: do |req| $
+  #       status: 200
+  #       body: $req.body()
+  # ```
+  #
+  # Two items in one call, the specific one first:
+  #
+  # ```
+  # server.mock
+  #   - method: GET
+  #     path: /users/42
+  #     headers:
+  #       authorization: "Bearer valid"
+  #     respond:
+  #       status: 200
+  #   - method: GET
+  #     path: /users/42
+  #     respond:
+  #       status: 401
+  # ```
+  #
+  # The script owns the returned handle:
+  #
+  # ```
+  # let handle = server.mock
+  #   - method: GET
+  #     path: /users/42
+  #     respond:
+  #       status: 200
+  #
+  # http.get (server.url / "/users/42")
+  # handle.unmount()
+  # ```
+  @def mock
+    self
+    # Mock items, as described above.
+    ...items @ Item
+  do -> Mock
+
+  # Registers mocks for the duration of a block, which is called with the
+  # [`Mock`](http.mock.Mock) handle. The mocks are unmounted when the block
+  # returns, however it exits.
+  #
+  # The items are those of the form without a block, and the block is written
+  # last at the call site, as a trailing `do` block.
+  #
+  # ```
+  # server.mock
+  #   - method: GET
+  #     path: /health
+  #     respond:
+  #       status: 200
+  #   do |handle|
+  #     http.get (server.url / "/health")
+  #     handle.verify()
+  # ```
+  @def mock[R]
+    self
+    # Mock items followed by the block.
+    ...args @ {*Item, (Mock -> R)}
+  do -> R
+
+  pub def mock self *args **kw
+    for k _ = kw
+      throw UnexpectedKeyError $k
+
+    let specs @ Array[Value] = []
+    let block @ (Func | nil) = nil
+    for arg = args
+      if let Func(f) = arg
+        if (block != nil)
+          throw UnexpectedPosError (specs.len + 1)
+        block = f
+      else
+        if (block != nil)
+          throw UnexpectedPosError (specs.len + 1)
+        specs.push $arg
+
+    if (specs.len == 0)
+      throw MissingPosError 0
+
+    self.#check_open()
+
+    let entries @ Array[MockEntry] = []
+    for spec = specs
+      entries.push $ parse_mock_entry $spec
+
+    let state = MockState $entries (do |s| remove_identical self.#mocks s)
+    let mock = Mock $state
+    self.#mocks.push $state
+
+    if let Func(f) = block
+      try
+        let result = ((f !@ (Mock -> Value)) mock !@ std.Unknown)
+        mock.verify()
+        result
+      finally
+        mock.unmount()
+    else
+      (mock !@ std.Unknown)
+
+  # Every request the server received, whichever mock matched it -- or none.
+  #
+  # Use [`Mock.received`](http.mock.Mock.received) to scope this to one `mock` call.
+  pub def received_requests self -> Seq[Request]
+    self.#check_open()
+    Tuple $self.#received
+
+  # Unmounts every mock registered on the server, scoped or not, and forgets
+  # every request it received.
+  #
+  # Their [`Mock`](http.mock.Mock) handles then report no requests, and
+  # [`Mock.verify`](http.mock.Mock.verify) fails for items with `expect:`.
+  pub def reset self
+    self.#check_open()
+    let mocks = self.#mocks
+    self.#mocks = []
+    self.#received = []
+    for mock = mocks
+      mock.unmount()
+
+  # Shuts the server down. Requests to its address then fail.
+  pub def close self
+    if self.#closed
+      return nil
+    self.#closed = true
+    if let Listener(listener) = self.#listener
+      listener.close()
+    let conns = [...self.#active_conns]
+    for conn = conns
+      try
+        conn.unwrap().close()
+      catch StateError: _ => nil
+    if let strand.Task(task) = self.#task
+      task.cancel()
+      task.wait()
+    self.#listener = nil
+    self.#task = nil

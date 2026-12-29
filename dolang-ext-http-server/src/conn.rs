@@ -28,9 +28,75 @@ use hyper::{
 };
 use hyper_util::{rt::TokioIo, server::conn::auto};
 use tokio::{
+    io::{AsyncRead as TokioAsyncRead, AsyncWrite as TokioAsyncWrite, ReadBuf},
     net::TcpStream,
     sync::{Notify, mpsc, oneshot},
 };
+
+/// Wraps a transport so that dropping it (when hyper finishes or its task is
+/// aborted) deposits the underlying transport into `slot` instead of closing
+/// it, allowing `Connection.unwrap` to reclaim it without cloning.
+pub(crate) struct Reclaimable<T> {
+    inner: Option<T>,
+    slot: Rc<RefCell<Option<T>>>,
+}
+
+impl<T> Reclaimable<T> {
+    pub(crate) fn new(inner: T, slot: Rc<RefCell<Option<T>>>) -> Self {
+        Self {
+            inner: Some(inner),
+            slot,
+        }
+    }
+}
+
+impl<T> Drop for Reclaimable<T> {
+    fn drop(&mut self) {
+        if let Some(inner) = self.inner.take() {
+            *self.slot.borrow_mut() = Some(inner);
+        }
+    }
+}
+
+impl<T: TokioAsyncRead + Unpin> TokioAsyncRead for Reclaimable<T> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(self.inner.as_mut().expect("reclaimed")).poll_read(cx, buf)
+    }
+}
+
+impl<T: TokioAsyncWrite + Unpin> TokioAsyncWrite for Reclaimable<T> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(self.inner.as_mut().expect("reclaimed")).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(self.inner.as_mut().expect("reclaimed")).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(self.inner.as_mut().expect("reclaimed")).poll_shutdown(cx)
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[io::IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        Pin::new(self.inner.as_mut().expect("reclaimed")).poll_write_vectored(cx, bufs)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.inner.as_ref().expect("reclaimed").is_write_vectored()
+    }
+}
 
 /// The head and body of a response, as the VM hands them to the task.
 pub(crate) struct Reply {
@@ -130,6 +196,9 @@ pub(crate) struct Exchange {
     aborted: Cell<bool>,
     /// The peer or the connection went away before the response completed.
     gone: Cell<bool>,
+    /// The connection was unwrapped, so `gone()` must not cancel an in-flight
+    /// `Admitted.with` block.
+    unwrapped: Rc<Cell<bool>>,
     gone_notify: Notify,
 }
 
@@ -146,20 +215,32 @@ impl Exchange {
         self.responded.get()
     }
 
-    /// Resolves once the exchange is gone.
+    /// Resolves once the exchange is gone due to the peer leaving or an abort,
+    /// but stays pending if the connection was unwrapped.
     pub(crate) async fn gone(&self) {
-        let notified = self.gone_notify.notified();
-        if !self.gone.get() {
+        loop {
+            let notified = self.gone_notify.notified();
+            if self.gone.get() {
+                if self.unwrapped.get() {
+                    std::future::pending::<()>().await;
+                }
+                return;
+            }
             notified.await;
         }
     }
 
-    /// Marks the peer gone and drops what the task lent the VM.
-    fn sever(&self) {
+    /// Marks the peer gone and drops what the task lent the VM. When `notify`
+    /// is false (the connection was unwrapped), waiters are not woken so an
+    /// in-flight `Admitted.with` block is not canceled while using the
+    /// reclaimed `Io`.
+    fn sever(&self, notify: bool) {
         self.gone.set(true);
         self.body.take();
         self.reply.take();
-        self.gone_notify.notify_waiters();
+        if notify {
+            self.gone_notify.notify_waiters();
+        }
     }
 
     /// Sends the response. Fails if the peer is gone.
@@ -196,18 +277,21 @@ impl Exchange {
 /// Severs its exchange when dropped, which happens when hyper gives up on
 /// the request: the peer reset the stream, the connection ended, or the task
 /// was aborted.
-struct Guard(Option<Rc<Exchange>>);
+struct Guard {
+    exchange: Option<Rc<Exchange>>,
+    unwrapped: Rc<Cell<bool>>,
+}
 
 impl Guard {
     fn disarm(mut self) {
-        self.0 = None;
+        self.exchange = None;
     }
 }
 
 impl Drop for Guard {
     fn drop(&mut self) {
-        if let Some(exchange) = &self.0 {
-            exchange.sever();
+        if let Some(exchange) = &self.exchange {
+            exchange.sever(!self.unwrapped.get());
         }
     }
 }
@@ -334,6 +418,7 @@ fn status_only(status: StatusCode) -> hyper::Response<Outgoing> {
 async fn exchange(
     request: hyper::Request<Incoming>,
     admit: mpsc::Sender<Rc<Exchange>>,
+    unwrapped: Rc<Cell<bool>>,
 ) -> Result<hyper::Response<Outgoing>, Infallible> {
     let (head, body) = request.into_parts();
     let (reply, replied) = oneshot::channel();
@@ -345,9 +430,13 @@ async fn exchange(
         finished: Cell::new(false),
         aborted: Cell::new(false),
         gone: Cell::new(false),
+        unwrapped: unwrapped.clone(),
         gone_notify: Notify::new(),
     });
-    let guard = Guard(Some(exchange.clone()));
+    let guard = Guard {
+        exchange: Some(exchange.clone()),
+        unwrapped,
+    };
     if admit.send(exchange.clone()).await.is_err() {
         return Ok(status_only(StatusCode::SERVICE_UNAVAILABLE));
     }
@@ -382,13 +471,14 @@ impl<F: Future<Output = ()> + 'static> Executor<F> for LocalExec {
 /// Serves one connection until it ends, offering each request on `admit`.
 /// Once `shutdown` fires, the connection shuts down gracefully.
 pub(crate) async fn drive(
-    stream: TcpStream,
+    stream: Reclaimable<TcpStream>,
     admit: mpsc::Sender<Rc<Exchange>>,
     mut shutdown: oneshot::Receiver<()>,
+    unwrapped: Rc<Cell<bool>>,
 ) {
     let (exec_tx, mut exec_rx) = local::unbounded();
     let builder = auto::Builder::new(LocalExec(exec_tx));
-    let service = service_fn(move |request| exchange(request, admit.clone()));
+    let service = service_fn(move |request| exchange(request, admit.clone(), unwrapped.clone()));
     let mut conn = pin!(builder.serve_connection(TokioIo::new(stream), service));
     let mut tasks = FuturesUnordered::<LocalBoxFuture<'static, ()>>::new();
     let mut stopping = false;

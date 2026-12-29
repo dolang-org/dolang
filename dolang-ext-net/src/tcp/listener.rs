@@ -23,19 +23,22 @@ use crate::{
     sock_addr::value_to_port,
 };
 
-/// Claims the connection of a Do `net.Accepted`, as its `with` method does, and
-/// returns it with its peer's address. The caller owns the connection.
+/// Claims the connection of a Do `net.Accepted`, returning `Ok(None)` if it
+/// was already closed (before claiming) and `StateError` if it was already
+/// claimed. When `Some`, the caller owns the connection.
 pub fn claim_accepted<'v, 's>(
     strand: &mut Strand<'v, 's>,
     value: &Value<'v>,
-) -> Result<'v, 's, (net::TcpStream, SocketAddr)> {
+) -> Result<'v, 's, Option<(net::TcpStream, SocketAddr)>> {
     let global = strand.force_state::<Tag>();
     let Some(accepted) = global.tcp.types.accepted.cast(value) else {
         return Err(Error::type_error(strand, "expected net.Accepted"));
     };
     with_instance!(strand, accepted, |accepted| {
         let annex = accepted.annex();
-        Ok((annex.claim(strand)?, annex.peer))
+        Ok(annex
+            .claim_optional(strand)?
+            .map(|stream| (stream, annex.peer)))
     })
 }
 

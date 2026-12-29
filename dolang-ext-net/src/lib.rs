@@ -35,7 +35,7 @@ mod windows;
 pub use self::addr::{cast_ip_addr, create_ip_addr};
 pub use self::sock_addr::create_sock_addr;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub use self::tcp::claim_accepted;
+pub use self::tcp::{claim_accepted, open_tcp_stream};
 #[cfg(windows)]
 pub use self::windows::resolve_pipe_name;
 

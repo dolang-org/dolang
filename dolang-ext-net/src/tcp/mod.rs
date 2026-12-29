@@ -17,6 +17,7 @@ use dolang::runtime::{
 use tokio::net;
 
 pub use self::listener::claim_accepted;
+pub use self::stream::open_tcp_stream;
 use crate::{
     base::BaseStream,
     family::{Family, Types},

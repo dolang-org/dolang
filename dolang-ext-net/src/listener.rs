@@ -265,6 +265,20 @@ impl<F: Family> AcceptedAnnex<'_, F> {
         let claimed = self.pending.borrow_mut().claim();
         claimed.map_err(|reason| Error::state_error(strand, reason))
     }
+
+    /// Claims the connection, returning `Ok(None)` if it was already closed,
+    /// and `StateError` if it was already claimed.
+    pub(crate) fn claim_optional<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+    ) -> Result<'v, 's, Option<F::Stream>> {
+        let mut pending = self.pending.borrow_mut();
+        match mem::replace(&mut *pending, Unclaimed::Claimed) {
+            Unclaimed::Open(stream) => Ok(Some(stream)),
+            Unclaimed::Closed => Ok(None),
+            Unclaimed::Claimed => Err(Error::state_error(strand, "connection already claimed")),
+        }
+    }
 }
 
 impl<'v, F: Family> Object<'v> for Accepted<F> {
