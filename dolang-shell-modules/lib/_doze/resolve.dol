@@ -101,6 +101,28 @@ do -> Resolution
     fetched: $state.fetched
     :lock_updated
 
+# Rejects a lockfile that resolves the same git repository (and optional subdir)
+# to two different revisions, which cannot coexist in a flat module namespace.
+pub def check_flat_conflicts lock @ Lockfile
+  let seen @ Dict[Str, LockedPackage] = {}
+  for pkg = lock.packages
+    if (pkg.source != "git")
+      continue
+    let Str(url) = pkg.git
+    else continue
+    let Str(rev) = pkg.rev
+    else continue
+    let key = "$url#$(pkg.subdir || "")"
+    if let LockedPackage(prev) = seen.get(key)
+      if (prev.rev != rev)
+        let loc = if let Str(sub) = pkg.subdir
+          "$url#$sub"
+        else
+          url
+        throw ProjectError "conflicting versions for git dependency `$(pkg.name)` ($loc): $(prev.rev || "") vs $rev (multiple versions are not supported in the flat namespace)"
+    else
+      seen[key] = pkg
+
 # Stateful recursive resolver.
 class Resolver
   field root @ Path

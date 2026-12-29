@@ -119,6 +119,8 @@ do -> Path
       :exports
   let path = (doze_dir / MANIFEST_FILE)
   let text = "$(json.encode data indent: 2)\n"
+  if (path.exists() && path.read_str() == text)
+    return path
   fs.replace $path resolve: :LINK: do |file|
     file.write $text
   path

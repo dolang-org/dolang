@@ -1,6 +1,6 @@
 @check strict
 
-import compile fs json proc shlex sys zip
+import _bundle compile fs json proc shlex sys zip
   fs:
     - @Path
   fs.unix: unix_fs
@@ -1226,7 +1226,7 @@ def fetch_pins_lock_and_update_advances_it <ScriptIn >ScriptOut
     else fail "pkg isn't an object"
     assert_eq $p0["rev"] $sha1
     # --frozen and --offline both succeed against locked checkout
-    let output rc = doze --project $app fetch --frozen --offline
+    let output rc = doze --project $app --frozen --offline fetch
     assert_eq $rc 0 $output
     # `doze update` advances to sha2
     let output rc = doze --project $app update
@@ -1258,11 +1258,11 @@ def fetch_frozen_and_offline_errors <ScriptIn >ScriptOut
       [dependencies]
       m = { git = "$url", branch = "main" }
     # --frozen fails when doze.lock is missing
-    let output rc = doze --project $app fetch --frozen
+    let output rc = doze --project $app --frozen fetch
     assert_eq $rc 1 $output
     assert $output.contains("doze.lock is missing") $output
     # --offline fails when checkout is missing
-    let output rc = doze --project $app fetch --offline
+    let output rc = doze --project $app --offline fetch
     assert_eq $rc 1 $output
     assert $output.contains("offline mode") $output
     # Fetch normally, then add a new dep and verify --frozen rejects drift
@@ -1276,7 +1276,7 @@ def fetch_frozen_and_offline_errors <ScriptIn >ScriptOut
       [dependencies]
       m = { git = "$url", branch = "main" }
       extra = { path = "../extra" }
-    let output rc = doze --project $app fetch --frozen
+    let output rc = doze --project $app --frozen fetch
     assert_eq $rc 1 $output
     assert $output.contains("out of date") $output
 
@@ -1356,3 +1356,310 @@ def fetch_rejects_invalid_dep_specs <ScriptIn >ScriptOut
       (dir / "doze.toml").write $cfg
       let output rc = doze --project $dir fetch
       assert_eq $rc 1 "expected failure for: $cfg\noutput: $output"
+
+#[test]
+def run_and_test_with_dependencies <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    # Transitive git dep
+    let git_dep = (parent / "git-dep")
+    (git_dep / "lib").create_dir all: true
+    (git_dep / "lib/gbase.dol").write "pub let base = 100\n"
+    let _ = init_git_repo $git_dep
+    let url = git_url $git_dep
+    # Local path dep depending on git_dep
+    let mid = (parent / "mid")
+    (mid / "lib").create_dir all: true
+    (mid / "doze.toml").write |
+      [project]
+      name = "mid"
+      [dependencies]
+      gbase = { git = "$url", branch = "main" }
+    (mid / "lib/mid.dol").write |
+      import gbase
+      pub def total x@Int -> Int
+        (gbase.base + x)
+    # Dev-only dep for tests
+    let dev_helper = (parent / "dev-helper")
+    (dev_helper / "lib").create_dir all: true
+    (dev_helper / "lib/dev_util.dol").write "pub let expected = 107\n"
+    # Root app
+    let app = (parent / "app")
+    (app / "lib").create_dir all: true
+    (app / "test").create_dir all: true
+    (app / "doze.toml").write |
+      [project]
+      name = "app"
+      [dependencies]
+      mid = { path = "../mid" }
+      [dev-dependencies]
+      dev_util = { path = "../dev-helper" }
+    (app / "main.dol").write r|
+      import mid shell
+      let arg = (shell.args.len > 0 && shell.args[0] || "none")
+      echo "$(mid.total(7)) $arg"
+    (app / "test/app_test.dol").write r|
+      import mid dev_util
+        test: {assert_eq, test}
+      #[test]
+      def uses_runtime_and_dev_deps()
+        assert_eq (mid.total(7)) $dev_util.expected
+    # `doze run` resolves automatically and passes runtime + transitive deps
+    let output rc = doze --project $app run hi
+    assert_eq $rc 0 $output
+    assert_eq $output "107 hi\n"
+    # Subsequent `--frozen --offline` run succeeds without network or lock edits
+    let output rc = doze --project $app --frozen --offline run ok
+    assert_eq $rc 0 $output
+    assert_eq $output "107 ok\n"
+    # `doze test` passes runtime + dev deps
+    let output rc = doze --project $app --frozen --offline test
+    assert_eq $rc 0 $output
+
+#[test]
+def check_with_dependencies_and_dev_boundary <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    let dep = (parent / "dep")
+    (dep / "lib").create_dir all: true
+    (dep / "lib/dep.dol").write |
+      @check strict
+      pub def add_one x@Int -> Int
+        (x + 1)
+    let dev = (parent / "dev")
+    (dev / "lib").create_dir all: true
+    (dev / "lib/dev_only.dol").write "pub let secret = 9\n"
+    let app = (parent / "app")
+    (app / "lib").create_dir all: true
+    (app / "test").create_dir all: true
+    (app / "doze.toml").write |
+      [project]
+      name = "app"
+      [dependencies]
+      dep = { path = "../dep" }
+      [dev-dependencies]
+      dev = { path = "../dev" }
+    (app / "main.dol").write |
+      @check strict
+      import dep
+      let _ = dep.add_one 41
+    (app / "test/t.dol").write |
+      @check strict
+      import dep dev_only
+        test: {assert_eq, test}
+      #[test]
+      def t()
+        assert_eq (dep.add_one(dev_only.secret)) 10
+    # Valid project passes check
+    let output rc = doze --project $app check
+    assert_eq $rc 0 $output
+    # Type error across dependency boundary fails check
+    (app / "main.dol").write |
+      @check strict
+      import dep
+      let _ = dep.add_one "wrong"
+    let output rc = doze --project $app check
+    assert_eq $rc 1 $output
+    # Importing a dev-dependency from `main.dol` fails check
+    (app / "main.dol").write |
+      @check strict
+      import dev_only
+      let _ = dev_only.secret
+    let output rc = doze --project $app check
+    assert_eq $rc 1 $output
+    assert $output.contains("dev-dependency module dev_only") $output
+
+#[test]
+def check_rejects_module_collisions_and_version_conflicts <ScriptIn >ScriptOut
+  # 1. Module-name collision between project and dependency
+  fs.with_temp_dir do |parent|
+    let dep = (parent / "dep")
+    (dep / "lib").create_dir all: true
+    (dep / "lib/shared.dol").write "pub let x = 1\n"
+    let app = (parent / "app")
+    (app / "lib").create_dir all: true
+    (app / "lib/shared.dol").write "pub let x = 2\n"
+    (app / "doze.toml").write |
+      [project]
+      name = "app"
+      [dependencies]
+      dep = { path = "../dep" }
+    let output rc = doze --project $app check
+    assert_eq $rc 1 $output
+    assert $output.contains("module shared given by both") $output
+  # 2. Conflicting git versions for the same repo in flat namespace
+  fs.with_temp_dir do |parent|
+    let repo = (parent / "repo")
+    (repo / "lib").create_dir all: true
+    (repo / "lib/v1.dol").write "pub let x = 1\n"
+    let _ = init_git_repo $repo
+    let _ = git_in $repo tag v1.0
+    (repo / "lib/v1.dol").remove()
+    (repo / "lib/v2.dol").write "pub let x = 2\n"
+    let _ = git_in $repo add -A
+    let _ = git_in $repo commit -m "v2"
+    let _ = git_in $repo tag v2.0
+    let url = git_url $repo
+    let other = (parent / "other")
+    (other / "lib").create_dir all: true
+    (other / "doze.toml").write |
+      [project]
+      name = "other"
+      [dependencies]
+      repo = { git = "$url", tag = "v2.0" }
+    let app = (parent / "app")
+    (app / "lib").create_dir all: true
+    (app / "doze.toml").write |
+      [project]
+      name = "app"
+      [dependencies]
+      repo = { git = "$url", tag = "v1.0" }
+      other = { path = "../other" }
+    let output rc = doze --project $app check
+    assert_eq $rc 1 $output
+    assert $output.contains("conflicting versions for git dependency") $output
+
+#[test]
+def bundle_and_install_with_dependencies <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    let git_dep = (parent / "git-dep")
+    (git_dep / "lib").create_dir all: true
+    (git_dep / "lib/leaf.dol").write "pub let base = 30\n"
+    let _ = init_git_repo $git_dep
+    let url = git_url $git_dep
+    let local_dep = (parent / "local-dep")
+    (local_dep / "lib").create_dir all: true
+    (local_dep / "doze.toml").write |
+      [project]
+      name = "local_dep"
+      [dependencies]
+      leaf = { git = "$url", branch = "main" }
+    (local_dep / "lib/local_mod.dol").write |
+      import leaf
+      pub def value() -> Int
+        (leaf.base + 12)
+    let dev_dep = (parent / "dev-dep")
+    (dev_dep / "lib").create_dir all: true
+    (dev_dep / "lib/dev_only.dol").write "pub let unused = 0\n"
+    let app = (parent / "app")
+    app.create_dir all: true
+    (app / "doze.toml").write |
+      [project]
+      name = "depapp"
+      [dependencies]
+      local_dep = { path = "../local-dep" }
+      [dev-dependencies]
+      dev_dep = { path = "../dev-dep" }
+    (app / "main.dol").write r|
+      import local_mod
+      put "$(local_mod.value())\n"
+    # Bundle packs runtime + transitive deps and excludes dev-dependencies
+    let bundle = (parent / "depapp.dolz")
+    let output rc = doze --project $app bundle -o $bundle
+    assert_eq $rc 0 $output
+    let names = zip.open $bundle r do |archive|
+      [for e = archive.entries => str(e.name)]
+    assert $names.contains("lib/local_mod.dol") "$names"
+    assert $names.contains("lib/leaf.dol") "$names"
+    assert (!names.contains("lib/dev_only.dol")) "$names"
+    assert_eq (run_bundle(bundle)) "42\n"
+    # Editable install includes local path dep and `.doze/deps/` checkout in link manifest
+    let prefix = (parent / "prefix")
+    let output rc = install $app $prefix --editable
+    assert_eq $rc 0 $output
+    let link = (prefix / "share/dolang/site/pkg/depapp.json")
+    assert $link.exists()
+    let manifest = _bundle.read_link $link
+    assert $manifest.module_path.contains(str((local_dep / "lib").canonical())) "$(manifest.module_path)"
+    assert_eq $manifest.module_path.len 2
+    let site = str(prefix / "share/dolang/site")
+    assert_eq (run_main("--site-dir", site, "depapp")) ("42\n", 0)
+    # Live edits to local path dep take effect without reinstalling
+    (local_dep / "lib/local_mod.dol").write |
+      import leaf
+      pub def value() -> Int
+        (leaf.base + 70)
+    assert_eq (run_main("--site-dir", site, "depapp")) ("100\n", 0)
+    # Non-editable install works standalone even if the project's `.doze/` is removed afterward
+    let output rc = install $app $prefix
+    assert_eq $rc 0 $output
+    (app / ".doze").remove all: true
+    assert_eq (run_main("--site-dir", site, "depapp")) ("100\n", 0)
+
+#[test]
+def exports_and_stubs_with_dependencies <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    let dep = (parent / "dep")
+    (dep / "lib").create_dir all: true
+    (dep / "stub").create_dir all: true
+    (dep / "lib/dep_api.dol").write |
+      @check strict
+      pub let answer @ Int = 42
+    (dep / "stub/dep_types.dol").write |
+      @check strict
+      pub @let Answer = Int
+    let dev = (parent / "dev")
+    (dev / "lib").create_dir all: true
+    (dev / "lib/dev_mod.dol").write "pub let x = 1\n"
+    let app = (parent / "app")
+    (app / "lib").create_dir all: true
+    (app / "lib/app_api.dol").write |
+      @check strict
+      import dep_api
+      @import dep_types
+      pub def get() -> dep_types.Answer
+        dep_api.answer
+    (app / "main.dol").write r|
+      @check strict
+      import app_api
+      put "$(app_api.get())\n"
+    # 1. Exporting app_api without exporting dep_api / dep_types fails check_export_imports
+    (app / "doze.toml").write |
+      [project]
+      name = "expapp"
+      exports = ["app_api"]
+      [dependencies]
+      dep = { path = "../dep" }
+      [dev-dependencies]
+      dev = { path = "../dev" }
+    let output rc = doze --project $app check
+    assert_eq $rc 1 $output
+    assert $output.contains("which the project doesn't export") $output
+    # 2. Exporting a dev-dependency module is rejected
+    (app / "doze.toml").write |
+      [project]
+      name = "expapp"
+      exports = ["dev_mod"]
+      [dependencies]
+      dep = { path = "../dep" }
+      [dev-dependencies]
+      dev = { path = "../dev" }
+    let output rc = doze --project $app check
+    assert_eq $rc 1 $output
+    assert $output.contains("`project.exports` names no module: dev_mod") $output
+    # 3. Explicitly re-exporting dep_api and dep_types passes check and bundles stubs + typelibs
+    (app / "doze.toml").write |
+      [project]
+      name = "expapp"
+      exports = ["app_api", "dep_api", "dep_types"]
+      [dependencies]
+      dep = { path = "../dep" }
+      [dev-dependencies]
+      dev = { path = "../dev" }
+    let output rc = doze --project $app check
+    assert_eq $rc 0 $output
+    let bundle = (parent / "expapp.dolz")
+    let output rc = doze --project $app bundle -o $bundle
+    assert_eq $rc 0 $output
+    let names = zip.open $bundle r do |archive|
+      [for e = archive.entries => str(e.name)]
+    assert $names.contains("lib/app_api.dolt") "$names"
+    assert $names.contains("lib/dep_api.dolt") "$names"
+    assert $names.contains("stub/dep_types.dol") "$names"
+    assert $names.contains("stub/dep_types.dolt") "$names"
+    assert (!names.contains("stub/dep_types.dolc")) "$names"
+    assert_eq (run_bundle(bundle)) "42\n"
+    # 4. Editable install records dependency stub/ in stub_path
+    let prefix = (parent / "prefix")
+    let output rc = install $app $prefix --editable
+    assert_eq $rc 0 $output
+    let manifest = _bundle.read_link (prefix / "share/dolang/site/pkg/expapp.json")
+    assert $manifest.stub_path.contains(str((dep / "stub").canonical())) "$(manifest.stub_path)"
