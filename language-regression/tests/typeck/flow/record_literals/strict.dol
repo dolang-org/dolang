@@ -1,0 +1,13 @@
+@check strict
+
+pub def strict_computed_keys
+  sym @ Sym
+  mixed @ (Sym | Str)
+do
+  let _ = {1, $sym: "x"}
+  let _ = {1, $mixed: "x"}
+  # error: `Str | Sym` is not a `Sym`
+  #   --> strict.dol:LL:LL
+  #    |
+  # LL |   let _ = {1, $mixed: "x"}
+  #    |                ^^^^^

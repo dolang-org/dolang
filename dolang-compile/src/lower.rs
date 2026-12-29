@@ -1127,8 +1127,10 @@ impl<'a, 'c> Scope<'a, 'c> {
         })
     }
 
-    /// Lowers an item of a record literal as an argument: keys are written
-    /// symbols, which [`crate::elab`] checks
+    /// Lowers an item of a record literal as an argument: static symbol keys
+    /// lower directly to `sig::Arg::Key`, and computed keys lower to a
+    /// single-entry dict spread so the runtime validates that the key is a
+    /// symbol.
     fn lower_record_elem(&mut self, elem: &'a DictElem) -> Result<sig::Arg> {
         Ok(match elem {
             DictElem::Single(Single { expr, .. }) => {
@@ -1143,9 +1145,19 @@ impl<'a, 'c> Scope<'a, 'c> {
                 )
             }
             DictElem::Pair(pair) => {
-                let key_span = pair.sym_key().expect("a record literal's key is a symbol");
-                self.lower_expr(&pair.value)?;
-                sig::Arg::Key(self.symtab.id(&self.bintab.id_str(self.file.str(key_span))))
+                if let Some(key_span) = pair.sym_key() {
+                    self.lower_expr(&pair.value)?;
+                    sig::Arg::Key(self.symtab.id(&self.bintab.id_str(self.file.str(key_span))))
+                } else {
+                    self.lower_expr(&pair.key)?;
+                    self.lower_expr(&pair.value)?;
+                    let sig = sig::Pack::new([sig::Arg::Value, sig::Arg::Value].into_iter());
+                    self.block.insts.push(Inst(
+                        InstInfo::Builtin(builtin::DICT, self.packtab.id(&sig)),
+                        pair.span(),
+                    ));
+                    sig::Arg::Pack
+                }
             }
             DictElem::Expand(Expand { expr, .. }) => {
                 self.lower_expr(expr)?;

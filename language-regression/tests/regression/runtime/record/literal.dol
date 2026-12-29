@@ -24,24 +24,41 @@ let dashes = $
   - 2
 assert (type dashes Array)
 
-# Keys are written symbols, in any of their forms
+# Written and computed symbol keys work in brace and vertical literals
 let k = :b:
 let c = 4
 assert_eq {1, :c, :k:: 5} (record 1 c: 4 k: 5)
+assert_eq {1, $k: 4, (k): 5} (record 1 b: 4 b: 5)
+let v_computed = $
+  - 1
+  $k: 4
+assert_eq $v_computed (record 1 b: 4)
+assert_throws $std.UnexpectedKeyError do {1, "s": 2}
+assert_throws $std.UnexpectedKeyError do {1, 0: 2}
+assert_throws $std.UnexpectedKeyError do $
+  - 1
+  "s": 2
 
 # Spreads give positional items positionally and symbol keys as keys, as into
 # a call
 assert_eq {1, ...[2, 3], ...{$k: 4}, ...(5, z: 6)} (record 1 2 3 b: 4 5 z: 6)
 assert_throws $std.UnexpectedKeyError do {1, ...{"s": 2}}
 
-# A comprehension contributes items of both kinds
+# A comprehension contributes items of both kinds, including computed keys
 let comp = $
   - 0
   for x = [1, 2]
     - $x
   if true
     z: 9
-assert_eq $comp (record 0 1 2 z: 9)
+  for k v = [(:x:, 10), (:y:, 20)]
+    $k: $v
+assert_eq $comp (record 0 1 2 z: 9 x: 10 y: 20)
+
+let hcomp = {0, for k v = [(:a:, 1), (:b:, 2)] => (k): v, if true => (k): 3}
+assert_eq $hcomp (record 0 a: 1 b: 2 b: 3)
+assert_throws $std.UnexpectedKeyError do {0, for k v = [("s", 1)] => (k): v}
+assert_throws $std.UnexpectedKeyError do {0, if true => "s": 1}
 
 # A record's debug output reads back as an equal record
 assert_eq (str {1, a: 2}) "{1, a: 2}"

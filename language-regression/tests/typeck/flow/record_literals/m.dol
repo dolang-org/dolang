@@ -64,3 +64,85 @@ pub def item_arguments()
 #    |         ^^^^^^^^^^^
 #    |
 #    = note: `2` does not fit `Str`
+
+pub def takes_any_keys r @ Record[Int, **Str]
+  let _ = r
+
+pub def computed_keys
+  sym @ Sym
+  tag @ :tag:
+  pair_sym @ (:a: | :b:)
+  str_key @ Str
+  bad_union @ (Int | Str)
+  pairs @ Array[(Sym, Str)]
+  bad_pairs @ Array[(Str, Str)]
+  flag @ Bool
+do
+  let a = {1, $sym: "x"}
+  let _ = a
+  #       ^: flow std.Record[*std.Int, **std.Str]
+  let b = {1, $pair_sym: "x"}
+  let _ = b
+  #       ^: flow std.Record[*std.Int, *(:a: | :b:): std.Str]
+  let c = {1, for k v = pairs => (k): v}
+  let _ = c
+  #       ^: flow std.Record[*std.Int, **std.Str]
+  let d = {1, if flag => (sym): "x"}
+  let _ = d
+  #       ^: flow std.Record[*std.Int, **std.Str]
+
+  fixed {1, $tag: "t"}
+  takes_any_keys {1, $sym: "t"}
+  takes_any_keys {1, for k v = pairs => (k): v}
+
+  fixed {1, $sym: "t"}
+  # error: expected `{Int, tag: Str}`, found `{1, (Sym): "t"}`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   fixed {1, $sym: "t"}
+  #    |         ^^^^^^^^^^^^^^
+  #    |
+  #    = note: `{1, (Sym): "t"}` may be missing `tag: Str`
+
+  let _ = {1, "s": "x"}
+  # error: `"s"` is not a `Sym`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = {1, "s": "x"}
+  #    |               ^^^
+  let _ = {1, 0: "x"}
+  # error: `0` is not a `Sym`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = {1, 0: "x"}
+  #    |               ^
+  let _ = {1, $str_key: "x"}
+  # error: `Str` is not a `Sym`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = {1, $str_key: "x"}
+  #    |                ^^^^^^^
+  let _ = {1, $bad_union: "x"}
+  # error: `Int | Str` is not a `Sym`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = {1, $bad_union: "x"}
+  #    |                ^^^^^^^^^
+  let _ = {1, for k v = bad_pairs => (k): v}
+  # error: `Str` is not a `Sym`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = {1, for k v = bad_pairs => (k): v}
+  #    |                                       ^
+  let _ = {1, if flag => (str_key): "x"}
+  # error: `Str` is not a `Sym`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = {1, if flag => (str_key): "x"}
+  #    |                           ^^^^^^^
+  let _ = {1, "s": do |x @ Int| x + 1}
+  # error: `"s"` is not a `Sym`
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   let _ = {1, "s": do |x @ Int| x + 1}
+  #    |               ^^^

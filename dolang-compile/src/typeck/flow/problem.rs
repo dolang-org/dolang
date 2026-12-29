@@ -286,6 +286,8 @@ pub(crate) enum Misfit {
     Binary,
     /// A format specification's width or precision
     Int,
+    /// A computed key in a record literal
+    Sym,
     Spreadable,
     Unpackable,
     /// A part of an unquoted word
@@ -545,6 +547,7 @@ impl Report for Problem {
                 let required = match misfit {
                     Misfit::Binary => "binary",
                     Misfit::Int => "an `Int`",
+                    Misfit::Sym => "a `Sym`",
                     Misfit::Spreadable => "spreadable",
                     Misfit::Unpackable => "unpackable",
                     Misfit::Verbatim => "`Verbatim`",

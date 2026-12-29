@@ -1,7 +1,7 @@
 //! Collection literal rules: arrays, dicts, records, tuples, and packs.
 
 use super::{
-    super::{At, Eval, Flow},
+    super::{At, Eval, Flow, problem::Misfit},
     Holes, Rule, actual, applied_term,
     call::Params,
     checked_item, default_where, expectation,
@@ -60,8 +60,12 @@ pub(super) enum Shape {
     SoftChosen(Term, Term),
     /// A tuple or `Pack` whose schema is chosen: its type
     Fitted(Term),
-    /// A dict with the lanes its items can fill, positional then keyed
-    Dict(bool, bool),
+    /// A dict or record with the lanes its items can fill, positional then keyed
+    Dict {
+        positional: bool,
+        keyed: bool,
+        record: bool,
+    },
     /// An empty dict, whose schema is left to what it's in, so long as it admits
     /// no items
     Empty,
@@ -257,7 +261,11 @@ impl Flow<'_, '_> {
                             has_positional = false;
                         }
                         has_keyed |= !has_positional;
-                        Shape::Dict(has_positional, has_keyed)
+                        Shape::Dict {
+                            positional: has_positional,
+                            keyed: has_keyed,
+                            record: kind == Collection::Record,
+                        }
                     }
                 }
             }
@@ -405,10 +413,11 @@ impl Flow<'_, '_> {
         if candidates.is_empty() || values.never {
             return None;
         }
+        let _ = span;
         // Two survivors are as many as it takes to choose none
         let mut chosen = Vec::new();
         for &candidate in candidates {
-            if self.shape_fits(rule, class, candidate, values, span) {
+            if self.shape_fits(rule, class, candidate, values) {
                 chosen.push(candidate);
                 if chosen.len() == 2 {
                     break;
@@ -446,14 +455,13 @@ impl Flow<'_, '_> {
         class: DeclId,
         candidate: Candidate,
         values: &'p Values,
-        span: Span,
     ) -> bool {
         let spread = self.designated(Designated::Spread);
         let (db, gas) = (rule.db, &Gas::default());
         let mut fork = rule.solver.fork(gas);
         let mut probe = Rule::new(&mut fork, db, gas);
         let (_, schema) = self.candidate(&mut probe, class, candidate);
-        let (mut arguments, _) = probe.arguments(values, spread, span);
+        let (mut arguments, _) = probe.arguments(values, spread);
         let mut constants = Vec::new();
         for (_, argument) in &mut arguments {
             match argument {
@@ -842,7 +850,7 @@ pub(super) fn collection_constraint<'p>(
                         let term = rule.lambda(lambda, span);
                         let element = match at {
                             ItemAt::Positional => element,
-                            ItemAt::Keyword(_) | ItemAt::Pair(_) => rule.closed(unknown),
+                            ItemAt::Keyword(_) | ItemAt::Pair(..) => rule.closed(unknown),
                         };
                         rule.constrain(term, element, checked(span));
                     }
@@ -867,7 +875,7 @@ pub(super) fn collection_constraint<'p>(
                         let term = rule.hold(&values.held[index], placed.group.is_some());
                         let element = match at {
                             ItemAt::Positional => element,
-                            ItemAt::Keyword(_) | ItemAt::Pair(_) => rule.closed(unknown),
+                            ItemAt::Keyword(_) | ItemAt::Pair(..) => rule.closed(unknown),
                         };
                         rule.constrain(term, element, checked(span));
                     }
@@ -881,13 +889,13 @@ pub(super) fn collection_constraint<'p>(
         // What's expected of a dict checks its items one by one, where joining
         // them would lose which is where
         Shape::Chosen(ty, schema) => {
-            let (arguments, _) = rule.arguments(values, spread, span);
+            let (arguments, _) = rule.arguments(values, spread);
             let exact = rule.solver.arguments_schema(&arguments);
             rule.constrain(exact, schema, checked_item(span));
             ty
         }
         Shape::SoftChosen(ty, schema) => {
-            let (arguments, _) = rule.arguments(values, spread, span);
+            let (arguments, _) = rule.arguments(values, spread);
             let exact = rule.solver.arguments_schema(&arguments);
             rule.constrain(exact, schema, Provenance::relayed());
             ty
@@ -895,7 +903,7 @@ pub(super) fn collection_constraint<'p>(
         // A tuple's or `Pack`'s items are its schema's, which is reported as
         // the collection it is
         Shape::Fitted(ty) => {
-            let (arguments, _) = rule.arguments(values, spread, span);
+            let (arguments, _) = rule.arguments(values, spread);
             let exact = rule.solver.arguments_schema(&arguments);
             let found = rule.term(|holes| {
                 let schema = holes.hole(exact, Kind::Schema);
@@ -914,14 +922,30 @@ pub(super) fn collection_constraint<'p>(
         }
         // Positional items stay positional, as they were written: only an
         // explicit key is a key
-        Shape::Dict(has_positional, has_keyed) => {
+        Shape::Dict {
+            positional: has_positional,
+            keyed: has_keyed,
+            record,
+        } => {
             let positional = rule.solver.infer();
             let keys = rule.solver.infer();
             let entries = rule.solver.infer();
+            let sym = record.then(|| rule.db.intrinsic(Intrinsic::Sym)).flatten();
             let entry = |rule: &mut Rule<'_, '_, '_>, key: TypeId, value: Term| {
                 rule.constrain(rule.closed(key), keys, Provenance::relayed());
                 rule.constrain(value, entries, Provenance::relayed());
             };
+            let checked_entry =
+                |rule: &mut Rule<'_, '_, '_>, key: TypeId, key_span: Span, value: Term| {
+                    if let Some(sym) = sym {
+                        rule.constrain(
+                            rule.closed(key),
+                            rule.closed(sym),
+                            actual(OriginKind::Misfit(Misfit::Sym), key_span),
+                        );
+                    }
+                    entry(rule, key, value);
+                };
             let lanes = |holes: &mut Holes<'_>, has_positional: bool, has_keyed: bool| {
                 let mut items = Vec::new();
                 if has_positional {
@@ -947,7 +971,9 @@ pub(super) fn collection_constraint<'p>(
                         let term = rule.positional(values, &placed.value, placed.group.is_some());
                         rule.constrain(term, positional, Provenance::relayed());
                     }
-                    Value::Pair(key_type, ty) => entry(rule, key_type, rule.closed(ty)),
+                    Value::Pair(key_type, ty, key_span) => {
+                        checked_entry(rule, key_type, key_span, rule.closed(ty))
+                    }
                     Value::Lambda(at, ref lambda, span) => {
                         let term = rule.lambda(lambda, span);
                         match at {
@@ -955,7 +981,7 @@ pub(super) fn collection_constraint<'p>(
                                 rule.constrain(term, positional, Provenance::relayed())
                             }
                             ItemAt::Keyword(key) => entry(rule, symbol(key), term),
-                            ItemAt::Pair(key) => entry(rule, key, term),
+                            ItemAt::Pair(key, key_span) => checked_entry(rule, key, key_span, term),
                         }
                     }
                     // A record literal always has a positional lane, and a
@@ -971,7 +997,7 @@ pub(super) fn collection_constraint<'p>(
                                 rule.constrain(term, positional, Provenance::relayed())
                             }
                             ItemAt::Keyword(key) => entry(rule, symbol(key), term),
-                            ItemAt::Pair(key) => entry(rule, key, term),
+                            ItemAt::Pair(key, key_span) => checked_entry(rule, key, key_span, term),
                         }
                     }
                 }
@@ -989,7 +1015,7 @@ pub(super) fn collection_constraint<'p>(
                         let key = match at {
                             ItemAt::Positional => None,
                             ItemAt::Keyword(key) => Some(key),
-                            ItemAt::Pair(_) => unreachable!("a tuple or `Pack` has no pairs"),
+                            ItemAt::Pair(..) => unreachable!("a tuple or `Pack` has no pairs"),
                         };
                         elements.push((key, rule.lambda(lambda, span), Kind::Type));
                     }
@@ -1015,7 +1041,7 @@ pub(super) fn collection_constraint<'p>(
                         let key = match at {
                             ItemAt::Positional => None,
                             ItemAt::Keyword(key) => Some(key),
-                            ItemAt::Pair(_) => unreachable!("a tuple or `Pack` has no pairs"),
+                            ItemAt::Pair(..) => unreachable!("a tuple or `Pack` has no pairs"),
                         };
                         elements.push((key, var, Kind::Type));
                     }

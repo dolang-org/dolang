@@ -380,7 +380,7 @@ impl Flow<'_, '_> {
             };
             values.iter().any(|value| match *value {
                 Value::Pos(ty, _) | Value::Key(_, ty, _) | Value::Spread(ty, _) => literal(ty),
-                Value::Pair(key, ty) => literal(key) || literal(ty),
+                Value::Pair(key, ty, _) => literal(key) || literal(ty),
                 Value::Lambda(..) | Value::Held(..) | Value::Alike(..) => false,
             })
         });
@@ -1173,7 +1173,7 @@ impl Eval<'_, '_, '_> {
         }
         let spread = self.flow.designated(Designated::Spread);
         self.flow.conclude(self.at, span, None, |_, rule| {
-            let (arguments, _) = rule.arguments(&values, spread, span);
+            let (arguments, _) = rule.arguments(&values, spread);
             let [(_, CallArgument::Positional(found))] = arguments[..] else {
                 unreachable!("one positional argument");
             };
@@ -1254,7 +1254,7 @@ fn call_constraint<'p>(
     input: Option<TypeId>,
     output: Ambient,
 ) -> (Term, crate::typeck::solver::ObligationId) {
-    let (arguments, spans) = rule.arguments(values, spread, span);
+    let (arguments, spans) = rule.arguments(values, spread);
     let result = rule.solver.infer_result();
     let input = input.map(|ty| rule.closed(ty));
     let (output, open) = match (output, &rule.state.output) {
