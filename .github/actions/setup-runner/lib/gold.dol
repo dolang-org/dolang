@@ -278,6 +278,7 @@ pub def build()
         - curl
         - llvm19
         - sudo
+        - git-tiny
     # A top-level `add:` rather than an `init:` one: this runs once SSH is up,
     # so the user exists and the file is written through the guest's VFS with
     # the right ownership
