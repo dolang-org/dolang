@@ -207,7 +207,7 @@ impl<'v> Object<'v> for MacosAceObject {
                     unpack!(strand, args => principal, ?mask_sym: mask, ?flags_sym: flags);
                     let global = strand.state::<MacosSecurityTag>();
                     let qualifier =
-                        dolang_ext_uuid::cast_uuid(strand, &principal).ok_or_else(|| {
+                        dolang_ext_core::uuid::cast_uuid(strand, &principal).ok_or_else(|| {
                             Error::type_error(strand, "principal: expected uuid.Uuid")
                         })?;
                     let mask = macos_ace_mask(strand, global, mask.as_deref()).await?;
@@ -236,7 +236,7 @@ impl<'v> Object<'v> for MacosAceObject {
                 Ok(())
             })
             .get("principal", move |this, strand, out| {
-                dolang_ext_uuid::create_uuid(strand, this.annex().qualifier(), out);
+                dolang_ext_core::uuid::create_uuid(strand, this.annex().qualifier(), out);
                 Ok(())
             })
             .get("mask", |this, strand, out| {
@@ -325,13 +325,14 @@ async fn coerce_ace<'v, 's>(
                     } else {
                         VfsMacosAceType::Deny
                     });
-                    principal =
-                        Some(dolang_ext_uuid::value_to_uuid(strand, &entry).map_err(|_| {
+                    principal = Some(
+                        dolang_ext_core::uuid::value_to_uuid(strand, &entry).map_err(|_| {
                             Error::type_error(
                                 strand,
                                 format!("{}: expected uuid.Uuid, Str, or Bin", path.key(name)),
                             )
-                        })?);
+                        })?,
+                    );
                 }
                 "mask" => {
                     if mask.is_some() {
@@ -419,7 +420,7 @@ async fn ace_from_args<'v, 's>(
             ));
         }
     };
-    let principal = dolang_ext_uuid::value_to_uuid(strand, &principal)?;
+    let principal = dolang_ext_core::uuid::value_to_uuid(strand, &principal)?;
     let mask = coerce_mask(strand, global, &mask, &SpecPath::root("ace.mask")).await?;
     let flags = coerce_flags(
         strand,
@@ -439,7 +440,7 @@ pub(super) async fn resolve_uid_or_gid_arg<'v, 's>(
     value: &Value<'v>,
     want: VfsPrincipalIdKind,
 ) -> Result<'v, 's, u32> {
-    let Some(uuid) = dolang_ext_uuid::cast_uuid(strand, value) else {
+    let Some(uuid) = dolang_ext_core::uuid::cast_uuid(strand, value) else {
         return value.to_u32(strand);
     };
     if local.get(strand).target().os() != OperatingSystem::Macos {
@@ -523,7 +524,7 @@ pub(crate) fn configure_vm<'v>(
             let VfsPrincipalId::Uuid(uuid) = id else {
                 unreachable!("resolve_principal_id(_, Uuid) returned a non-Uuid PrincipalId")
             };
-            dolang_ext_uuid::create_uuid(strand, uuid, out);
+            dolang_ext_core::uuid::create_uuid(strand, uuid, out);
             Ok(())
         })
         .function("uuid_for_gid", async move |strand, args, out| {
@@ -544,7 +545,7 @@ pub(crate) fn configure_vm<'v>(
             let VfsPrincipalId::Uuid(uuid) = id else {
                 unreachable!("resolve_principal_id(_, Uuid) returned a non-Uuid PrincipalId")
             };
-            dolang_ext_uuid::create_uuid(strand, uuid, out);
+            dolang_ext_core::uuid::create_uuid(strand, uuid, out);
             Ok(())
         })
         .function("id_for_uuid", async move |strand, args, out| {
@@ -555,7 +556,7 @@ pub(crate) fn configure_vm<'v>(
                     "`id_for_uuid` is only supported on macOS",
                 ));
             }
-            let uuid = dolang_ext_uuid::value_to_uuid(strand, &uuid)?;
+            let uuid = dolang_ext_core::uuid::value_to_uuid(strand, &uuid)?;
             let vfs = global.local.get(strand).vfs();
             let id = error::io_result(
                 strand,

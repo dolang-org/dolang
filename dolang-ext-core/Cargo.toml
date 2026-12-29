@@ -1,0 +1,91 @@
+[package]
+name = "dolang-ext-core"
+version = "0.1.1"
+description = "Core non-shell extensions (compile, load, time, uuid) for the Do language."
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+
+[lib]
+test = false
+doctest = false
+
+
+[features]
+default = []
+compile = ["dep:dolang-util", "dep:futures", "dep:tokio", "tokio?/rt"]
+diagnostic-rendering = ["compile", "dep:annotate-snippets", "dep:console"]
+load = ["dep:futures"]
+time = [
+  "dep:futures",
+  "dep:jiff",
+  "dep:web-time",
+  "dep:tokio",
+  "tokio?/time",
+  "dep:gloo-timers",
+]
+uuid = ["dep:uuid", "dep:dolang-winterop"]
+
+
+[dependencies.dolang]
+workspace = true
+
+
+[dependencies.annotate-snippets]
+workspace = true
+optional = true
+
+
+[dependencies.console]
+workspace = true
+optional = true
+
+
+[dependencies.dolang-util]
+workspace = true
+optional = true
+
+
+[dependencies.dolang-winterop]
+workspace = true
+optional = true
+
+
+[dependencies.futures]
+workspace = true
+optional = true
+
+
+[dependencies.jiff]
+version = "0.2"
+optional = true
+
+
+[dependencies.uuid]
+workspace = true
+features = ["v4"]
+optional = true
+
+
+[dependencies.web-time]
+version = "1.1"
+optional = true
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.tokio]
+workspace = true
+optional = true
+
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies.jiff]
+version = "0.2"
+features = ["js"]
+optional = true
+
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies.gloo-timers]
+version = "0.3"
+features = ["futures"]
+optional = true

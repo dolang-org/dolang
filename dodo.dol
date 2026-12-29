@@ -393,7 +393,7 @@ def typecheck spec rest :all = false
   let sources = $
     if all
       - dolang-shell-modules/resource/windows-libvirt-provision.dol
-      ...glob("dolang-shell/entrypoint/*.dol")
+      ...glob("dolang-shell-modules/entrypoint/*.dol")
       ...glob("testlib/testlib/*.dol")
       ...glob("test/**/*.dol")
   with_build_env $spec do
@@ -889,9 +889,8 @@ dodo.rules $
       # Not `--all-targets`: the Criterion bench is native-only.
       spec.cargo clippy -p dolang-vfs --lib --tests -- -D warnings
       spec.cargo clippy -p dolang-ext-shell --lib -- -D warnings
-      spec.cargo clippy
-        -p dolang-ext-compress -p dolang-ext-patch -p dolang-ext-progress
-        -p dolang-ext-tar -p dolang-ext-zip --lib -- -D warnings
+      spec.cargo clippy -p dolang-ext-extra
+        --features compress,patch,progress,tar,zip --lib -- -D warnings
 
   "syntax-test":
     help: test TextMate/Vim highlighting and VS Code editing rules (requires npm

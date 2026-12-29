@@ -1,7 +1,7 @@
 # dolang-shell Architecture
 
-Stock `dolang` binary. Process lifecycle lives in `dolang-shell-main`, bundled
-modules in `dolang-shell-modules`, and stock entrypoints here.
+Stock `dolang` binary and reusable process lifecycle library (`lib.rs`). Bundled
+modules and stock entrypoints live in `dolang-shell-modules`.
 
 - **Boot**: `entrypoint/boot.dol` parses CLI arguments and selects script,
   check, or bundled-entrypoint execution. With no target it selects

@@ -39,8 +39,12 @@ workspace = true
 workspace = true
 
 
-[dependencies.shlex]
-version = "2.0"
+[dependencies.unicode-segmentation]
+workspace = true
+
+
+[dependencies.unicode-width]
+workspace = true
 
 
 [dependencies.annotate-snippets]
@@ -75,9 +79,9 @@ features = ["compat"]
 workspace = true
 
 
-[dependencies.dolang-ext-compile]
+[dependencies.dolang-ext-core]
 workspace = true
-features = ["diagnostic-rendering"]
+features = ["compile", "diagnostic-rendering", "time", "uuid"]
 
 
 [dependencies.dolang-vfs]
@@ -89,18 +93,6 @@ workspace = true
 
 
 [dependencies.dolang-winterop]
-workspace = true
-
-
-[dependencies.dolang-ext-uuid]
-workspace = true
-
-
-[dependencies.dolang-ext-time]
-workspace = true
-
-
-[dependencies.dolang-ext-term]
 workspace = true
 
 

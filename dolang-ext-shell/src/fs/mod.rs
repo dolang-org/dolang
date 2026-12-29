@@ -987,7 +987,7 @@ fn parse_timestamp_arg<'v, 's>(
     let Some(value) = value else {
         return Ok(None);
     };
-    dolang_ext_time::datetime_to_unix_nanos(strand, &value)
+    dolang_ext_core::time::datetime_to_unix_nanos(strand, &value)
         .map(Some)
         .map_err(|_| Error::type_error(strand, format!("{name}: expected DateTime")))
 }

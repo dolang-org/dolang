@@ -1,0 +1,1226 @@
+use crate::http::global::Tag;
+
+use std::{borrow::Cow, mem, result, str};
+
+use dolang::runtime::AllocExt;
+use dolang::runtime::value::fmt::Format;
+
+use dolang::runtime::{object::fmt, strand::InterruptMask};
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use dolang::runtime::value::View;
+use dolang::runtime::{
+    Arg, Args, Error, Instance, Object, Result, Slot, State, Strand, Sym, Type, Value, call,
+    error::ResultExt as _,
+    method,
+    object::{DictLike, DictViewSink, Mut, TypeBuilder},
+    unpack,
+    value::{Nil, TypeObject},
+    vm::Register,
+    with_instance, with_interrupt_mask, with_slots,
+};
+use dolang_ext_core::time::{as_datetime, datetime};
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use reqwest::tls::{Certificate, Identity};
+use reqwest::{
+    Method, StatusCode,
+    header::{HeaderMap, HeaderName, HeaderValue},
+    multipart,
+};
+
+use crate::url::{create_url, value_to_url};
+use bytes::Bytes;
+use futures::stream::StreamExt as _;
+
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use crate::http::error;
+use crate::http::{
+    body::{Bodies, Content, send_block},
+    body_io::{self, ByteStream},
+    global::Global,
+    sse::{EventIter, SseParser},
+};
+
+pub(crate) struct Client {
+    inner: Option<reqwest::Client>,
+}
+
+pub(crate) struct StatusObject;
+
+pub(crate) struct StatusAnnex {
+    message: String,
+    url: Option<url::Url>,
+    status: u16,
+    headers: HeaderMap,
+    body: Vec<u8>,
+    truncated: bool,
+}
+
+pub(crate) struct ClientAnnex<'v> {
+    global: State<'v, Global<'v>>,
+}
+
+const STATUS_BODY_LIMIT: usize = 64 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StatusPolicy {
+    Check,
+    Ignore,
+}
+
+fn output_url<'v, 's>(strand: &mut Strand<'v, 's>, url: Option<&url::Url>, out: Slot<'v, '_>) {
+    if let Some(url) = url {
+        create_url(strand, url.clone(), out);
+    }
+}
+
+fn header_value_to_str(value: &HeaderValue) -> Cow<'_, str> {
+    match value.to_str() {
+        Ok(value) => Cow::Borrowed(value),
+        Err(_) => String::from_utf8_lossy(value.as_bytes()),
+    }
+}
+
+fn header_value_from_slot<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+) -> Result<'v, 's, HeaderValue> {
+    if let Some(time) = as_datetime(strand, value) {
+        return Ok(HeaderValue::from_str(&httpdate::fmt_http_date(time))
+            .expect("an HTTP date is a valid header value"));
+    }
+
+    HeaderValue::from_bytes(value.to_string(strand)?.as_bytes()).into_do_value(strand)
+}
+
+fn header_value_or_datetime<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &HeaderValue,
+    mut out: Slot<'v, '_>,
+) -> Result<'v, 's, ()> {
+    let value_str = header_value_to_str(value);
+    if let Ok(time) = httpdate::parse_http_date(value_str.as_ref()) {
+        datetime(strand, time, &mut out).map_err(|err| Error::runtime(strand, err))
+    } else {
+        strand.store(&mut out, value_str.as_ref());
+        Ok(())
+    }
+}
+
+fn header_get<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    headers: &HeaderMap,
+    key: &Value<'v>,
+    instance: i64,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, bool> {
+    let Some(key) = key.as_str(strand) else {
+        return Ok(false);
+    };
+    let Some(name) = strand.access(|x| HeaderName::from_bytes(key.as_str(x).as_bytes()).ok())
+    else {
+        return Ok(false);
+    };
+    let mut values = headers.get_all(&name).iter();
+    let found = if instance >= 0 {
+        values.nth(instance as usize)
+    } else {
+        let values: Vec<_> = values.collect();
+        let index = values.len().checked_sub(instance.unsigned_abs() as usize);
+        index.and_then(|index| values.get(index).copied())
+    };
+    match found {
+        Some(value) => {
+            header_value_or_datetime(strand, value, out)?;
+            Ok(true)
+        }
+        None => Ok(false),
+    }
+}
+
+fn header_flatten<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    headers: &HeaderMap,
+    sink: &mut DictViewSink<'v, '_>,
+) -> Result<'v, 's, ()> {
+    for (name, value) in headers {
+        with_slots!(strand, |mut tmp| {
+            header_value_or_datetime(strand, value, Slot::reborrow(&mut tmp))?;
+            sink.push(strand, name.as_str(), &tmp);
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+/// Lazy [`DictView`] projection over a [`StatusAnnex`]'s headers.
+struct StatusHeaders;
+
+impl<'v> DictLike<'v> for StatusHeaders {
+    type Object = StatusObject;
+    const MODULE: &'v str = "http";
+    const NAME: &'v str = "Headers";
+
+    fn len(&self, this: Instance<'v, '_, StatusObject>, _strand: &mut Strand<'v, '_>) -> usize {
+        this.annex().headers.iter().count()
+    }
+
+    fn get<'a, 's>(
+        &self,
+        this: Instance<'v, '_, StatusObject>,
+        strand: &'a mut Strand<'v, 's>,
+        key: &Value<'v>,
+        instance: i64,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, bool> {
+        header_get(strand, &this.annex().headers, key, instance, out)
+    }
+
+    fn flatten<'s>(
+        &self,
+        this: Instance<'v, '_, StatusObject>,
+        strand: &mut Strand<'v, 's>,
+        sink: &mut DictViewSink<'v, '_>,
+    ) -> Result<'v, 's, ()> {
+        header_flatten(strand, &this.annex().headers, sink)
+    }
+}
+
+/// Lazy [`DictView`] projection over a [`Response`]'s headers.
+struct ResponseHeaders;
+
+impl<'v> DictLike<'v> for ResponseHeaders {
+    type Object = Response;
+    const MODULE: &'v str = "http";
+    const NAME: &'v str = "Headers";
+
+    fn len(&self, this: Instance<'v, '_, Response>, strand: &mut Strand<'v, '_>) -> usize {
+        this.borrow(strand)
+            .ok()
+            .and_then(|borrow| {
+                borrow
+                    .inner
+                    .as_ref()
+                    .map(|inner| inner.headers.iter().count())
+            })
+            .unwrap_or(0)
+    }
+
+    fn get<'a, 's>(
+        &self,
+        this: Instance<'v, '_, Response>,
+        strand: &'a mut Strand<'v, 's>,
+        key: &Value<'v>,
+        instance: i64,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, bool> {
+        let borrow = this.borrow(strand)?;
+        let inner = borrow
+            .inner
+            .as_ref()
+            .ok_or_else(|| Error::state_error(strand, "closed"))?;
+        header_get(strand, &inner.headers, key, instance, out)
+    }
+
+    fn flatten<'s>(
+        &self,
+        this: Instance<'v, '_, Response>,
+        strand: &mut Strand<'v, 's>,
+        sink: &mut DictViewSink<'v, '_>,
+    ) -> Result<'v, 's, ()> {
+        let borrow = this.borrow(strand)?;
+        let inner = borrow
+            .inner
+            .as_ref()
+            .ok_or_else(|| Error::state_error(strand, "closed"))?;
+        header_flatten(strand, &inner.headers, sink)
+    }
+}
+
+fn status_message(status: reqwest::StatusCode, url: Option<&url::Url>) -> String {
+    let prefix = if status.is_informational() {
+        "HTTP status informational"
+    } else if status.is_redirection() {
+        "HTTP status redirection"
+    } else if status.is_client_error() {
+        "HTTP status client error"
+    } else if status.is_server_error() {
+        "HTTP status server error"
+    } else {
+        "HTTP status error"
+    };
+
+    let status_text = if let Some(reason) = status.canonical_reason() {
+        format!("{} {}", status.as_u16(), reason)
+    } else {
+        status.as_u16().to_string()
+    };
+
+    let mut message = format!("{prefix} ({status_text})");
+    if let Some(url) = url {
+        message.push_str(" for url (");
+        message.push_str(url.as_str());
+        message.push(')');
+    }
+    message
+}
+
+fn invalid_status_policy<'v, 's>(strand: &mut Strand<'v, 's>) -> Error<'v, 's> {
+    Error::type_error(strand, "status: expected :IGNORE:")
+}
+
+fn parse_status_policy<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    global: State<'v, Global<'v>>,
+    value: &Value<'v>,
+) -> Result<'v, 's, StatusPolicy> {
+    if value.as_sym(strand) == Some(global.syms.ignore) {
+        Ok(StatusPolicy::Ignore)
+    } else {
+        Err(invalid_status_policy(strand))
+    }
+}
+
+async fn status_error<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    global: State<'v, Global<'v>>,
+    mut response: ResponseParts,
+) -> Error<'v, 's> {
+    let status = response.status;
+    let url = Some(response.url.clone());
+    let headers = mem::take(&mut response.headers);
+    let message = response
+        .error_message
+        .take()
+        .unwrap_or_else(|| status_message(status, url.as_ref()));
+
+    let mut body = Vec::new();
+    // A script may have read the body before calling `throw_for_status`.
+    let mut stream = response.body.take();
+    let mut truncated = stream.is_none();
+    while let Some(stream) = &mut stream {
+        if body.len() >= STATUS_BODY_LIMIT {
+            match chunk(stream).await {
+                Ok(Some(_)) => truncated = true,
+                Ok(None) => {}
+                Err(_) => truncated = true,
+            }
+            break;
+        }
+
+        match chunk(stream).await {
+            Ok(Some(chunk)) => {
+                let remaining = STATUS_BODY_LIMIT - body.len();
+                if chunk.len() > remaining {
+                    body.extend_from_slice(&chunk[..remaining]);
+                    truncated = true;
+                    break;
+                }
+                body.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(_) => {
+                truncated = true;
+                break;
+            }
+        }
+    }
+
+    Error::object_with_annex(
+        strand,
+        global.types.status,
+        StatusObject,
+        StatusAnnex {
+            message,
+            url,
+            status: status.as_u16(),
+            headers,
+            body,
+            truncated,
+        },
+    )
+}
+
+fn status_text<'v, 's, 'a>(
+    strand: &mut Strand<'v, 's>,
+    annex: &'a StatusAnnex,
+) -> Result<'v, 's, &'a str> {
+    str::from_utf8(&annex.body).map_err(|_| Error::data(strand, "invalid UTF-8"))
+}
+
+impl<'v> Object<'v> for StatusObject {
+    const NAME: &'v str = "StatusError";
+    const MODULE: &'v str = "http";
+    type Annex = StatusAnnex;
+    type Type = ();
+    type TypeAnnex = ();
+
+    fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
+        #[cfg(feature = "json")]
+        let mut builder = builder;
+
+        #[cfg(feature = "json")]
+        let decode = builder.sym("decode");
+
+        #[cfg(feature = "json")]
+        let builder =
+            builder.method_with_slots("json", async move |this, strand, args, out, [mut json]| {
+                unpack!(strand, args =>);
+                let annex = this.annex();
+                let text = status_text(strand, &annex)?;
+                strand.import("json", &mut json).await?;
+                method!(strand, json, decode, text, out)
+            });
+
+        builder
+            .get("url", |this, strand, out| {
+                output_url(strand, this.annex().url.as_ref(), out);
+                Ok(())
+            })
+            .get("cause", |_this, strand, out| {
+                strand.store(out, Nil);
+                Ok(())
+            })
+            .get("status", |this, strand, out| {
+                strand.store(out, i64::from(this.annex().status));
+                Ok(())
+            })
+            .get("headers", |this, strand, out| {
+                strand.dict_view(this, StatusHeaders, out);
+                Ok(())
+            })
+            .get("truncated", |this, strand, out| {
+                strand.store(out, this.annex().truncated);
+                Ok(())
+            })
+            .method("body", async move |this, strand, args, out| {
+                unpack!(strand, args =>);
+                strand.store(out, this.annex().body.as_slice());
+                Ok(())
+            })
+            .method("text", async move |this, strand, args, out| {
+                unpack!(strand, args =>);
+                let annex = this.annex();
+                let input = status_text(strand, &annex)?;
+                strand.store(out, input);
+                Ok(())
+            })
+    }
+
+    fn display<'a, 's>(
+        this: Instance<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        w: &mut dyn Format<'v>,
+    ) -> Result<'v, 's, ()> {
+        fmt!(strand, w, "{}", this.annex().message)
+    }
+
+    fn debug<'a, 's>(
+        this: Instance<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        w: &mut dyn Format<'v>,
+    ) -> Result<'v, 's, ()> {
+        fmt!(strand, w, "<http.StatusError ")?;
+        Self::display(this, strand, w)?;
+        fmt!(strand, w, ">")
+    }
+}
+
+trait ErrorExt {
+    fn into_http<'v, 's>(self, strand: &mut Strand<'v, 's>) -> Error<'v, 's>;
+}
+
+impl ErrorExt for reqwest::Error {
+    fn into_http<'v, 's>(self, strand: &mut Strand<'v, 's>) -> Error<'v, 's> {
+        crate::http::error::raise(strand, self)
+    }
+}
+
+pub(crate) trait ResultExt<T> {
+    fn into_http<'v, 's>(self, strand: &mut Strand<'v, 's>) -> Result<'v, 's, T>;
+}
+
+impl<T> ResultExt<T> for result::Result<T, reqwest::Error> {
+    fn into_http<'v, 's>(self, strand: &mut Strand<'v, 's>) -> Result<'v, 's, T> {
+        self.map_err(|error| error.into_http(strand))
+    }
+}
+
+fn multipart_text_field<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: Option<&Value<'v>>,
+    key: Sym<'v, '_>,
+) -> Result<'v, 's, String> {
+    let value = value.ok_or_else(|| Error::missing_key(strand, key))?;
+    value
+        .as_str(strand)
+        .map(|value| value.to_string())
+        .ok_or_else(|| {
+            Error::type_error(
+                strand,
+                format!("multipart part {}: expected Str", key.as_str(strand.vm())),
+            )
+        })
+}
+
+/// Parses the name of a request method.
+fn parse_method<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> Result<'v, 's, Method> {
+    let name = value
+        .as_str(strand)
+        .ok_or_else(|| Error::type_error(strand, "method: expected Str"))?
+        .to_string();
+    Method::from_bytes(name.as_bytes()).into_do_value(strand)
+}
+
+async fn multipart_part<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    global: State<'v, Global<'v>>,
+    part_spec: &Value<'v>,
+    bodies: &mut Bodies,
+) -> Result<'v, 's, (String, multipart::Part)> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum BodyKind {
+        Body,
+        #[cfg(feature = "json")]
+        Json,
+    }
+
+    #[cfg(not(feature = "json"))]
+    let _ = global;
+    with_slots!(strand, |mut iter,
+                         mut item,
+                         mut key,
+                         mut value,
+                         mut body| {
+        let mut name = None;
+        let mut body_kind = None;
+        let mut filename = None;
+        let mut content_type = None;
+
+        part_spec.iter(strand, &mut iter).await?;
+        while iter.next(strand, &mut item).await? {
+            item.index(strand, 0, &mut key)?;
+            item.index(strand, 1, &mut value)?;
+            let key_sym = key
+                .as_sym(strand.vm())
+                .ok_or_else(|| Error::type_error(strand, "multipart part keys must be symbols"))?;
+            if key_sym == global.syms.name {
+                name = Some(multipart_text_field(
+                    strand,
+                    Some(&value),
+                    global.syms.name,
+                )?);
+            } else if key_sym == global.syms.body {
+                #[cfg(feature = "json")]
+                if body_kind == Some(BodyKind::Json) {
+                    return Err(Error::value(
+                        strand,
+                        "multipart part may specify at most one of `body` or `json`",
+                    ));
+                }
+                strand.store(&mut body, &value);
+                body_kind = Some(BodyKind::Body);
+            } else if key_sym == global.syms.filename {
+                filename = Some(multipart_text_field(
+                    strand,
+                    Some(&value),
+                    global.syms.filename,
+                )?);
+            } else if key_sym == global.syms.content_type {
+                content_type = Some(multipart_text_field(
+                    strand,
+                    Some(&value),
+                    global.syms.content_type,
+                )?);
+            } else {
+                #[cfg(feature = "json")]
+                if key_sym == global.syms.json {
+                    if body_kind == Some(BodyKind::Body) {
+                        return Err(Error::value(
+                            strand,
+                            "multipart part may specify at most one of `body` or `json`",
+                        ));
+                    }
+                    strand.store(&mut body, &value);
+                    body_kind = Some(BodyKind::Json);
+                    continue;
+                }
+                return Err(Error::unexpected_key(strand, &key));
+            }
+        }
+
+        let name = name.ok_or_else(|| Error::missing_key(strand, global.syms.name))?;
+        if body_kind.is_none() {
+            return Err(Error::missing_key(strand, global.syms.body));
+        }
+
+        #[cfg(feature = "json")]
+        if body_kind == Some(BodyKind::Json) {
+            with_slots!(strand, |mut json_mod, mut json_text| {
+                strand.import("json", &mut json_mod).await?;
+                let encode = global.syms.encode;
+                method!(strand, json_mod, encode, &mut body, &mut json_text)?;
+                strand.store(&mut body, &json_text);
+                Ok(())
+            })?;
+            if content_type.is_none() {
+                content_type = Some("application/json".to_owned());
+            }
+        }
+
+        let mut part = match Content::new(strand, &body)? {
+            // In the browser, only a text part goes without a file name.
+            Content::Text(text) => multipart::Part::text(text),
+            Content::Bytes(bytes) => multipart::Part::bytes(bytes),
+            Content::Stream(reader) => multipart::Part::stream(bodies.add(strand, reader).await?),
+            Content::Block => {
+                return Err(Error::type_error(
+                    strand,
+                    "multipart part body: expected Str, Bin or Io",
+                ));
+            }
+        };
+
+        if let Some(filename) = filename {
+            part = part.file_name(filename);
+        }
+        if let Some(content_type) = content_type {
+            part = part.mime_str(&content_type).map_err(|err| {
+                Error::value(strand, format!("multipart part content_type: {err}"))
+            })?;
+        }
+
+        Ok((name, part))
+    })
+}
+
+/// Makes a request. Without a `method`, the first positional argument names it.
+async fn request<'v, 's>(
+    client: &reqwest::Client,
+    global: State<'v, Global<'v>>,
+    st: &mut Strand<'v, 's>,
+    mut method: Option<Method>,
+    args: Args<'v, '_>,
+    out: Slot<'v, '_>,
+) -> Result<'v, 's, ()> {
+    with_slots!(st, |mut iter, mut item, mut key, mut value, mut tmp| {
+        let mut url = None;
+        let mut thunk = None;
+        let mut body = None;
+        let mut multipart = None;
+        let mut status = StatusPolicy::Check;
+        #[cfg(feature = "json")]
+        let mut json = None;
+        let mut headers = HeaderMap::new();
+        let mut queries = Vec::new();
+        let max = if method.is_none() { 3 } else { 2 };
+        for arg in args {
+            match arg {
+                Arg::Pos(slot) => {
+                    if method.is_none() {
+                        method = Some(parse_method(st, &slot)?);
+                    } else if url.is_none() {
+                        url = Some(slot)
+                    } else if thunk.is_none() {
+                        thunk = Some(slot)
+                    } else {
+                        return Err(Error::unexpected_positional(st, max));
+                    }
+                }
+                Arg::Key(sym, slot) if sym == global.syms.body => body = Some(slot),
+                Arg::Key(sym, slot) if sym == global.syms.multipart => multipart = Some(slot),
+                #[cfg(feature = "json")]
+                Arg::Key(sym, slot) if sym == global.syms.json => json = Some(slot),
+                Arg::Key(sym, slot) if sym == global.syms.headers => {
+                    slot.iter(st, &mut iter).await?;
+                    while iter.next(st, &mut item).await? {
+                        item.index(st, 0, &mut key)?;
+                        item.index(st, 1, &mut value)?;
+                        let name = HeaderName::from_bytes(key.to_string(st)?.as_bytes())
+                            .into_do_value(st)?;
+                        let value = header_value_from_slot(st, &value)?;
+                        headers.append(name, value);
+                    }
+                }
+                Arg::Key(sym, slot) if sym == global.syms.query => {
+                    slot.iter(st, &mut iter).await?;
+                    while iter.next(st, &mut item).await? {
+                        item.index(st, 0, &mut key)?;
+                        item.index(st, 1, &mut value)?;
+                        queries.push((key.to_string(st)?, value.to_string(st)?));
+                    }
+                }
+                Arg::Key(sym, slot) if sym == global.syms.status => {
+                    status = parse_status_policy(st, global, &slot)?
+                }
+                Arg::Key(sym, _) => return Err(Error::unexpected_key(st, sym)),
+            }
+        }
+        #[cfg(feature = "json")]
+        if body.is_some() as usize + json.is_some() as usize + multipart.is_some() as usize > 1 {
+            return Err(Error::value(
+                st,
+                "at most one of `body`, `json`, or `multipart` arguments may be specified",
+            ));
+        }
+        #[cfg(not(feature = "json"))]
+        if body.is_some() as usize + multipart.is_some() as usize > 1 {
+            return Err(Error::value(
+                st,
+                "at most one of `body` or `multipart` arguments may be specified",
+            ));
+        }
+        let method = method.ok_or_else(|| Error::missing_positional(st, 0))?;
+        let url = url.ok_or_else(|| Error::missing_positional(st, max - 2))?;
+        let url = value_to_url(st, &url)?;
+        let mut builder = client.request(method, url);
+
+        let mut bodies = Bodies::new();
+
+        let mut block = None;
+        if let Some(body) = body {
+            match Content::new(st, &body)? {
+                Content::Text(text) => builder = builder.body(text),
+                Content::Bytes(bytes) => builder = builder.body(bytes),
+                Content::Stream(reader) => builder = builder.body(bodies.add(st, reader).await?),
+                Content::Block => block = Some(body),
+            }
+        }
+
+        #[cfg(feature = "json")]
+        if let Some(json) = json {
+            st.import("json", &mut key).await?;
+            let encode = global.syms.encode;
+            method!(st, key, encode, json, &mut value)?;
+            builder = builder
+                .body(value.to_string(st)?)
+                .header("content-type", "application/json");
+        }
+
+        if let Some(multipart) = multipart {
+            if headers.contains_key("content-type") {
+                return Err(Error::value(
+                    st,
+                    "multipart requests must not set content-type manually",
+                ));
+            }
+
+            let mut form = multipart::Form::new();
+            multipart.iter(st, &mut iter).await?;
+            while iter.next(st, &mut item).await? {
+                let (name, part) = multipart_part(st, global, &item, &mut bodies).await?;
+                form = form.part(name, part);
+            }
+            builder = builder.multipart(form);
+        }
+
+        if !queries.is_empty() {
+            builder = builder.query(&queries);
+        }
+        builder = builder.headers(headers);
+
+        let response = match block {
+            Some(block) => send_block(st, global, builder, &block).await?,
+            None => bodies.send(st, builder).await?,
+        };
+        let response = ResponseParts::new(response);
+        if status == StatusPolicy::Check && !response.status.is_success() {
+            return Err(status_error(st, global, response).await);
+        }
+        let response = Response {
+            inner: Some(response),
+        };
+        global
+            .types
+            .response
+            .create_with_annex(st, response, global, &mut value);
+        if let Some(thunk) = thunk {
+            let res = call!(st, thunk, &value, out);
+            let _ = with_interrupt_mask!(st, InterruptMask::DO, {
+                method!(st, value, global.syms.close, &mut tmp)
+            });
+            res
+        } else {
+            st.store(out, value);
+            Ok(())
+        }
+    })
+}
+
+impl<'v> Object<'v> for Client {
+    const NAME: &'v str = "Client";
+    const MODULE: &'v str = "http";
+    type Annex = ClientAnnex<'v>;
+    type Type = ();
+    type TypeAnnex = ();
+
+    async fn new<'a, 's>(
+        this: Type<'v, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        let global = strand.state::<Tag>();
+        unpack!(strand, args =>
+            ?func,
+            ?(global.syms.unix_socket): unix_socket,
+            ?(global.syms.named_pipe): named_pipe,
+            ?(global.syms.proxy): proxy,
+            ?(global.syms.cookies): cookies,
+            ?(global.syms.ca_cert): ca_cert,
+            ?(global.syms.identity): identity,
+            ?(global.syms.password): password,
+            ?(global.syms.invalid_certs): invalid_certs
+        );
+        // A client holds a connection pool, so it opens on the host or not at
+        // all; once built it's usable from any context.
+        dolang_ext_shell::require_host_network(strand)?;
+        // Fetch has no equivalent for these options.
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        let builder = {
+            let options = [
+                ("unix_socket", unix_socket),
+                ("named_pipe", named_pipe),
+                ("proxy", proxy),
+                ("cookies", cookies),
+                ("ca_cert", ca_cert),
+                ("identity", identity),
+                ("password", password),
+                ("invalid_certs", invalid_certs),
+            ];
+            if let Some((name, _)) = options.into_iter().find(|(_, value)| value.is_some()) {
+                return Err(Error::unsupported(
+                    strand,
+                    format!("`{name}` in the browser"),
+                ));
+            }
+            reqwest::ClientBuilder::new()
+        };
+
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        let builder = {
+            if unix_socket.is_some() && named_pipe.is_some() {
+                return Err(Error::value(
+                    strand,
+                    "cannot specify both `unix_socket` and `named_pipe`",
+                ));
+            }
+
+            let mut builder = reqwest::ClientBuilder::new();
+
+            builder = if let Some(unix_socket) = unix_socket {
+                #[cfg(unix)]
+                {
+                    builder.unix_socket(
+                        unix_socket
+                            .as_str(strand)
+                            .ok_or_else(|| Error::type_error(strand, "unix_socket: expected Str"))?
+                            .to_string(),
+                    )
+                }
+                #[cfg(not(unix))]
+                {
+                    let _ = unix_socket;
+                    return Err(Error::unsupported(strand, "`unix_socket` outside Unix"));
+                }
+            } else {
+                builder
+            };
+
+            builder = if let Some(named_pipe) = named_pipe {
+                #[cfg(windows)]
+                {
+                    let pipe = named_pipe
+                        .as_str(strand)
+                        .ok_or_else(|| Error::type_error(strand, "named_pipe: expected Str"))?;
+                    let pipe = strand
+                        .access(|x| crate::net::resolve_pipe_name(pipe.as_str(x)))
+                        .map_err(|reason| Error::value(strand, reason))?;
+                    builder
+                        .connector_layer(crate::http::named_pipe::WaitNamedPipeLayer::new(&pipe))
+                        .retry(crate::http::named_pipe::retry_policy())
+                        .windows_named_pipe(pipe)
+                }
+                #[cfg(not(windows))]
+                {
+                    let _ = named_pipe;
+                    return Err(Error::unsupported(strand, "`named_pipe` outside Windows"));
+                }
+            } else {
+                builder
+            };
+
+            if let Some(proxy) = proxy {
+                if proxy.is_nil() {
+                    builder = builder.no_proxy();
+                } else {
+                    let url = value_to_url(strand, &proxy)?;
+                    builder = builder.proxy(
+                        reqwest::Proxy::all(url.as_str())
+                            .map_err(|err| Error::value(strand, error::message(&err)))?,
+                    );
+                }
+            }
+
+            if let Some(cookies) = cookies {
+                builder = builder.cookie_store(
+                    cookies
+                        .as_bool(strand)
+                        .ok_or_else(|| Error::type_error(strand, "cookies: expected Bool"))?,
+                );
+            }
+
+            if let Some(ca_cert) = ca_cert {
+                let cert = match ca_cert.view(strand) {
+                    View::Str(s) => {
+                        strand.access(|x| Certificate::from_pem(s.as_str(x).as_bytes()))
+                    }
+                    View::Bin(b) => strand.access(|x| Certificate::from_pem(b.as_slice(x))),
+                    _ => return Err(Error::type_error(strand, "ca_cert: expected Str or Bin")),
+                }
+                .map_err(|err| Error::data(strand, error::message(&err)))?;
+                builder = builder.add_root_certificate(cert);
+            }
+
+            if let Some(identity) = identity {
+                let id_bytes = identity
+                    .as_bin(strand)
+                    .ok_or_else(|| Error::type_error(strand, "identity: expected Str or Bin"))?;
+                let pass = match password {
+                    Some(p) => p
+                        .as_str(strand)
+                        .ok_or_else(|| Error::type_error(strand, "password: expected Str"))?
+                        .to_string(),
+                    None => String::new(),
+                };
+                let id = strand
+                    .access(|x| Identity::from_pkcs12_der(id_bytes.as_slice(x), &pass))
+                    .map_err(|err| Error::data(strand, error::message(&err)))?;
+                builder = builder.identity(id);
+            } else if password.is_some() {
+                return Err(Error::value(strand, "password requires identity"));
+            }
+
+            if let Some(invalid_certs) = invalid_certs {
+                let sym = invalid_certs
+                    .as_sym(strand.vm())
+                    .ok_or_else(|| Error::type_error(strand, "invalid_certs: expected symbol"))?;
+                if sym != global.syms.danger_accept {
+                    return Err(Error::value(
+                        strand,
+                        "invalid_certs: expected :DANGER_ACCEPT:",
+                    ));
+                }
+                builder = builder.danger_accept_invalid_certs(true);
+            }
+
+            builder
+        };
+
+        if let Some(func) = func {
+            with_slots!(strand, |mut client, tmp| {
+                let value = Client {
+                    inner: Some(builder.build().into_http(strand)?),
+                };
+                this.create_with_annex(strand, value, ClientAnnex { global }, &mut client);
+                let res = call!(strand, func, &client, out);
+                let _ = with_interrupt_mask!(strand, InterruptMask::DO, {
+                    method!(strand, client, global.syms.close, tmp)
+                });
+                res
+            })
+        } else {
+            let value = Client {
+                inner: Some(builder.build().into_http(strand)?),
+            };
+            this.create_with_annex(strand, value, ClientAnnex { global }, out);
+            Ok(())
+        }
+    }
+
+    fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
+        builder.supertype(TypeObject::Func).method(
+            "close",
+            async move |this, strand, args, _out| {
+                unpack!(strand, args =>);
+                drop(this.borrow_mut(strand)?.inner.take());
+                Ok(())
+            },
+        )
+    }
+
+    async fn method<'a, 's>(
+        this: Instance<'v, 'a, Self>,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        let annex = this.annex();
+        let client = this
+            .borrow(strand)?
+            .inner
+            .clone()
+            .ok_or_else(|| Error::state_error(strand, "client closed"))?;
+        let method = if method == annex.global.syms.request {
+            None
+        } else if let Some(method) = annex.global.http_methods.get(&method) {
+            Some(method.clone())
+        } else {
+            return Err(Error::field(strand, method));
+        };
+        request(&client, annex.global, strand, method, args, out).await
+    }
+}
+
+pub(crate) struct Response {
+    pub(crate) inner: Option<ResponseParts>,
+}
+
+/// An open response: its metadata and unread body.
+///
+/// The body is read through `bytes_stream`, the one body API that reqwest's
+/// native and browser backends share.
+pub(crate) struct ResponseParts {
+    status: StatusCode,
+    url: url::Url,
+    headers: HeaderMap,
+    /// reqwest's message for a failure status, captured before the body is taken.
+    error_message: Option<String>,
+    /// The body, until something takes it to read.
+    body: Option<ByteStream>,
+    /// The body, once `events()` has taken it.
+    pub(crate) events: Option<ByteStream>,
+}
+
+impl ResponseParts {
+    fn new(mut response: reqwest::Response) -> Self {
+        let error_message = response
+            .error_for_status_ref()
+            .err()
+            .map(|err| err.to_string());
+        Self {
+            status: response.status(),
+            url: response.url().clone(),
+            headers: mem::take(response.headers_mut()),
+            error_message,
+            body: Some(Box::pin(response.bytes_stream())),
+            events: None,
+        }
+    }
+}
+
+/// Reads the next chunk of `body`, or `None` at its end.
+pub(crate) async fn chunk(body: &mut ByteStream) -> reqwest::Result<Option<Bytes>> {
+    body.next().await.transpose()
+}
+
+/// Reads the rest of `body`.
+async fn bytes(mut body: ByteStream) -> reqwest::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    while let Some(chunk) = chunk(&mut body).await? {
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+/// Reads the rest of `body` as text.
+async fn text<'v, 's>(strand: &mut Strand<'v, 's>, body: ByteStream) -> Result<'v, 's, String> {
+    let bytes = bytes(body).await.into_http(strand)?;
+    String::from_utf8(bytes).map_err(|_| Error::data(strand, "invalid UTF-8"))
+}
+
+/// Takes the unread body of an open response.
+fn take_body<'v, 's>(
+    this: Instance<'v, '_, Response>,
+    strand: &mut Strand<'v, 's>,
+) -> Result<'v, 's, ByteStream> {
+    let mut borrow = this.borrow_mut(strand)?;
+    let Some(inner) = borrow.inner.as_mut() else {
+        return Err(Error::state_error(strand, "closed"));
+    };
+    let body = inner.body.take();
+    body.ok_or_else(|| Error::state_error(strand, "body already read"))
+}
+
+/// Takes the unread body as an `Io`, which closing the response also closes.
+fn take_io<'v, 's>(
+    this: Instance<'v, '_, Response>,
+    strand: &mut Strand<'v, 's>,
+    mut out: Slot<'v, '_>,
+) -> Result<'v, 's, ()> {
+    let body = take_body(this, strand)?;
+    body_io::create(strand, *this.annex(), body, Slot::reborrow(&mut out));
+    let mut borrow = this.borrow_mut(strand)?;
+    strand.store(Mut::slot_mut::<0>(&mut borrow), &out);
+    Ok(())
+}
+
+impl<'v> Object<'v> for Response {
+    const NAME: &'v str = "Response";
+    const MODULE: &'v str = "http";
+    const SLOTS: usize = 1;
+    type Annex = State<'v, Global<'v>>;
+    type Type = ();
+    type TypeAnnex = ();
+
+    fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
+        #[cfg(feature = "json")]
+        let mut builder = builder;
+
+        #[cfg(feature = "json")]
+        let decode = builder.sym("decode");
+
+        #[cfg(feature = "json")]
+        let builder =
+            builder.method_with_slots("json", async move |this, strand, args, out, [mut json]| {
+                unpack!(strand, args =>);
+                let body = take_body(this, strand)?;
+                let text = text(strand, body).await?;
+                strand.import("json", &mut json).await?;
+                method!(strand, json, decode, text.as_str(), out)
+            });
+
+        builder
+            .get("url", |this, strand, out| {
+                let borrow = this.borrow(strand)?;
+                let inner = borrow
+                    .inner
+                    .as_ref()
+                    .ok_or_else(|| Error::state_error(strand, "closed"))?;
+                create_url(strand, inner.url.clone(), out);
+                Ok(())
+            })
+            .get("status", |this, strand, out| {
+                let borrow = this.borrow(strand)?;
+                if borrow.inner.is_none() {
+                    return Err(Error::state_error(strand, "closed"));
+                }
+                strand.store(out, borrow.inner.as_ref().unwrap().status.as_u16());
+                Ok(())
+            })
+            .get("headers", |this, strand, out| {
+                strand.dict_view(this, ResponseHeaders, out);
+                Ok(())
+            })
+            .method("body", async move |this, strand, args, out| {
+                unpack!(strand, args =>);
+                let body = take_body(this, strand)?;
+                let res = bytes(body).await.into_http(strand)?;
+                strand.store(out, res.as_slice());
+                Ok(())
+            })
+            .method("text", async move |this, strand, args, out| {
+                unpack!(strand, args =>);
+                let body = take_body(this, strand)?;
+                let res = text(strand, body).await?;
+                strand.store(out, res.as_str());
+                Ok(())
+            })
+            .method("throw_for_status", async move |this, strand, args, _out| {
+                unpack!(strand, args =>);
+                let global = *this.annex();
+                let mut borrow = this.borrow_mut(strand)?;
+                let Some(inner) = borrow.inner.take() else {
+                    return Err(Error::state_error(strand, "closed"));
+                };
+                if inner.status.is_success() {
+                    borrow.inner = Some(inner);
+                    drop(borrow);
+                    Ok(())
+                } else {
+                    drop(borrow);
+                    Err(status_error(strand, global, inner).await)
+                }
+            })
+            .method("io", async move |this, strand, args, out| {
+                unpack!(strand, args =>);
+                take_io(this, strand, out)
+            })
+            .method_with_slots(
+                "events",
+                async move |this, strand, args, out, [mut iter]| {
+                    unpack!(strand, args =>);
+                    let global = *this.annex();
+                    let body = take_body(this, strand)?;
+                    if let Some(inner) = &mut this.borrow_mut(strand)?.inner {
+                        inner.events = Some(body);
+                    }
+                    global.types.event_iter.create_with_annex(
+                        strand,
+                        EventIter {
+                            parser: SseParser::default(),
+                        },
+                        global,
+                        &mut iter,
+                    );
+                    with_instance!(
+                        strand,
+                        global.types.event_iter.cast(&iter).unwrap(),
+                        |iterator| {
+                            let mut iter_borrow = iterator.borrow_mut(strand)?;
+                            strand.store(Mut::slot_mut::<0>(&mut iter_borrow), this);
+                            Ok(())
+                        }
+                    )?;
+                    strand.store(out, iter);
+                    Ok(())
+                },
+            )
+            .method_with_slots(
+                "close",
+                async move |this, strand, args, _out, [mut io, tmp]| {
+                    unpack!(strand, args =>);
+                    let global = *this.annex();
+                    {
+                        let mut borrow = this.borrow_mut(strand)?;
+                        drop(borrow.inner.take());
+                        strand.store(&mut io, Mut::slot::<0>(&borrow));
+                        strand.store(Mut::slot_mut::<0>(&mut borrow), Nil);
+                    }
+                    if io.is_nil() {
+                        return Ok(());
+                    }
+                    method!(strand, io, global.syms.close, tmp)
+                },
+            )
+    }
+}
+
+pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Global<'v>>) {
+    let mut http = builder.module("http");
+
+    http = http
+        .value("Client", global.types.client)
+        .value("DataError", global.types.data)
+        .value("Error", global.types.error)
+        .value("Event", global.types.event)
+        .value("RequestError", global.types.request)
+        .value("Response", global.types.response)
+        .value("StatusError", global.types.status)
+        .value("TransportError", global.types.transport);
+
+    for method in global.http_methods.values() {
+        let name = method.as_str().to_ascii_lowercase();
+        let method = method.clone();
+        http = http.function(&name, async move |strand, args, out| {
+            dolang_ext_shell::require_host_network(strand)?;
+            request(
+                &reqwest::Client::new(),
+                global,
+                strand,
+                Some(method.clone()),
+                args,
+                out,
+            )
+            .await
+        })
+    }
+
+    http = http.function("request", async move |strand, args, out| {
+        dolang_ext_shell::require_host_network(strand)?;
+        request(&reqwest::Client::new(), global, strand, None, args, out).await
+    });
+
+    http.commit();
+}

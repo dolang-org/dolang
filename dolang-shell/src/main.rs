@@ -5,56 +5,9 @@ use std::process;
 #[cfg(windows)]
 use std::ffi::OsString;
 
-mod resources;
-
+extern crate dolang_ext_core;
+extern crate dolang_ext_extra;
 extern crate dolang_shell_modules;
-
-extern crate dolang_ext_compile;
-extern crate dolang_ext_load;
-extern crate dolang_ext_zip;
-
-#[cfg(feature = "base64")]
-extern crate dolang_ext_base64;
-#[cfg(feature = "compress")]
-extern crate dolang_ext_compress;
-#[cfg(feature = "crypto")]
-extern crate dolang_ext_crypto;
-extern crate dolang_ext_digest;
-#[cfg(feature = "glob")]
-extern crate dolang_ext_glob;
-#[cfg(feature = "http")]
-extern crate dolang_ext_http;
-#[cfg(feature = "http_server")]
-extern crate dolang_ext_http_server;
-#[cfg(feature = "ini")]
-extern crate dolang_ext_ini;
-#[cfg(feature = "json")]
-extern crate dolang_ext_json;
-extern crate dolang_ext_net;
-#[cfg(feature = "patch")]
-extern crate dolang_ext_patch;
-#[cfg(feature = "progress")]
-extern crate dolang_ext_progress;
-#[cfg(feature = "rand")]
-extern crate dolang_ext_rand;
-#[cfg(feature = "regex")]
-extern crate dolang_ext_regex;
-#[cfg(feature = "sqlite")]
-extern crate dolang_ext_sqlite;
-#[cfg(feature = "tar")]
-extern crate dolang_ext_tar;
-#[cfg(feature = "toml")]
-extern crate dolang_ext_toml;
-#[cfg(feature = "winnet")]
-extern crate dolang_ext_winnet;
-#[cfg(feature = "winreg")]
-extern crate dolang_ext_winreg;
-#[cfg(feature = "winscm")]
-extern crate dolang_ext_winscm;
-#[cfg(feature = "xml")]
-extern crate dolang_ext_xml;
-#[cfg(feature = "yaml")]
-extern crate dolang_ext_yaml;
 
 #[cfg(not(asan))]
 #[global_allocator]
@@ -69,7 +22,7 @@ fn main() {
         process::exit(code);
     }
 
-    process::exit(dolang_shell_main::main());
+    process::exit(dolang_shell::main());
 }
 
 #[cfg(windows)]

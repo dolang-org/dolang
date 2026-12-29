@@ -1,0 +1,302 @@
+//! `winscm.Service` — an open handle to a specific service.
+
+use crate::winscm::global::Tag;
+
+use dolang::runtime::{
+    Error, Object, Result, Slot, State, Strand, call, method,
+    object::{FlagsTypeExt, TypeBuilder},
+    unpack, with_slots,
+};
+use dolang_ext_shell::ResultExt;
+use dolang_vfs_ext::winscm::ServiceConfigUpdate;
+use dolang_winterop::security::SecInfo;
+
+use crate::winscm::{
+    config::{Config, ConfigAnnex},
+    convert,
+    global::Global,
+    manager::{binary_path_from_value, expect_str, expect_str_iterable},
+    status,
+};
+
+pub(crate) struct Service(pub(crate) Option<dolang_vfs_ext::winscm::Service>);
+
+/// Wraps a freshly opened/created [`dolang_vfs_ext::winscm::Service`] into a
+/// `winscm.Service`. With a trailing block, the block is called with the
+/// handle and the service is auto-closed afterward; without one, the
+/// handle is returned directly and the caller owns it. Mirrors
+/// `dolang-ext-winreg::key::finish_open`.
+pub(crate) async fn finish_open_service<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    global: State<'v, Global<'v>>,
+    inner: dolang_vfs_ext::winscm::Service,
+    block: Option<Slot<'v, '_>>,
+    out: Slot<'v, '_>,
+) -> Result<'v, 's, ()> {
+    if let Some(block) = block {
+        with_slots!(strand, |mut handle, mut tmp| {
+            global
+                .types
+                .service
+                .create(strand, Service(Some(inner)), &mut handle);
+            let result = call!(strand, block, &handle, out);
+            let _ = method!(strand, &handle, global.syms.close, &mut tmp);
+            result
+        })
+    } else {
+        global
+            .types
+            .service
+            .create(strand, Service(Some(inner)), out);
+        Ok(())
+    }
+}
+
+/// Builds the `owner`/`group`/`dacl`/`sacl` security-information mask from
+/// `Service.sec_desc()`'s boolean keyword arguments. Owner/group/dacl
+/// default `true`, sacl defaults `false` (needs an explicit opt-in). Copied
+/// from `dolang-ext-winreg::key::sec_desc_mask` — not shared via
+/// `dolang-ext-shell`, since it isn't exposed there either.
+fn sec_desc_mask<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    owner: Option<Slot<'v, '_>>,
+    group: Option<Slot<'v, '_>>,
+    dacl: Option<Slot<'v, '_>>,
+    sacl: Option<Slot<'v, '_>>,
+) -> Result<'v, 's, u32> {
+    fn selected<'v, 's>(
+        strand: &mut Strand<'v, 's>,
+        value: Option<Slot<'v, '_>>,
+        default: bool,
+    ) -> Result<'v, 's, bool> {
+        value
+            .map(|value| {
+                value.as_bool(strand).ok_or_else(|| {
+                    Error::type_error(strand, "security descriptor component: expected Bool")
+                })
+            })
+            .transpose()
+            .map(|value| value.unwrap_or(default))
+    }
+    let mut mask = 0;
+    if selected(strand, owner, true)? {
+        mask |= SecInfo::OWNER.bits();
+    }
+    if selected(strand, group, true)? {
+        mask |= SecInfo::GROUP.bits();
+    }
+    if selected(strand, dacl, true)? {
+        mask |= SecInfo::DACL.bits();
+    }
+    if selected(strand, sacl, false)? {
+        mask |= SecInfo::SACL.bits();
+    }
+    Ok(mask)
+}
+
+impl<'v> Object<'v> for Service {
+    const NAME: &'v str = "Service";
+    const MODULE: &'v str = "winscm";
+    type Annex = ();
+    type Type = ();
+    type TypeAnnex = ();
+
+    fn build<'a>(mut builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
+        let owner = builder.sym("owner");
+        let group = builder.sym("group");
+        let dacl = builder.sym("dacl");
+        let sacl = builder.sym("sacl");
+        builder
+            .method("delete", async move |this, strand, args, _out| {
+                unpack!(strand, args =>);
+                let borrow = this.borrow(strand)?;
+                let service = borrow
+                    .0
+                    .as_ref()
+                    .ok_or_else(|| Error::state_error(strand, "service is closed"))?;
+                service.delete().await.into_sys(strand)
+            })
+            .method("close", async move |this, strand, args, _out| {
+                unpack!(strand, args =>);
+                let inner = this.borrow_mut(strand)?.0.take();
+                match inner {
+                    Some(inner) => inner.close().await.into_sys(strand),
+                    None => Ok(()),
+                }
+            })
+            .method("start", async move |this, strand, args, _out| {
+                unpack!(strand, args => *rest);
+                let mut start_args = Vec::with_capacity(rest.len());
+                for value in rest {
+                    start_args.push(expect_str(strand, value, "start argument")?);
+                }
+                let borrow = this.borrow(strand)?;
+                let service = borrow
+                    .0
+                    .as_ref()
+                    .ok_or_else(|| Error::state_error(strand, "service is closed"))?;
+                service.start_with_args(&start_args).await.into_sys(strand)
+            })
+            .method("control", async move |this, strand, args, out| {
+                let global = strand.state::<Tag>();
+                unpack!(strand, args => control);
+                let control = convert::service_control_from_sym(strand, global, control)?;
+                let status = {
+                    let borrow = this.borrow(strand)?;
+                    let service = borrow
+                        .0
+                        .as_ref()
+                        .ok_or_else(|| Error::state_error(strand, "service is closed"))?;
+                    service.control(control).await.into_sys(strand)?
+                };
+                status::create_status(strand, global, status, out);
+                Ok(())
+            })
+            .method("query_status", async move |this, strand, args, out| {
+                let global = strand.state::<Tag>();
+                unpack!(strand, args =>);
+                let status = {
+                    let borrow = this.borrow(strand)?;
+                    let service = borrow
+                        .0
+                        .as_ref()
+                        .ok_or_else(|| Error::state_error(strand, "service is closed"))?;
+                    service.query_status().await.into_sys(strand)?
+                };
+                status::create_status(strand, global, status, out);
+                Ok(())
+            })
+            .method("config", async move |this, strand, args, out| {
+                let global = strand.state::<Tag>();
+                unpack!(strand, args =>);
+                let config = {
+                    let borrow = this.borrow(strand)?;
+                    let service = borrow
+                        .0
+                        .as_ref()
+                        .ok_or_else(|| Error::state_error(strand, "service is closed"))?;
+                    service.config().await.into_sys(strand)?
+                };
+                global.types.config.create_with_annex(
+                    strand,
+                    Config,
+                    ConfigAnnex { global, config },
+                    out,
+                );
+                Ok(())
+            })
+            .method("update_config", async move |this, strand, args, _out| {
+                let global = strand.state::<Tag>();
+                unpack!(strand, args =>
+                    ?(global.syms.service_type): service_type,
+                    ?(global.syms.start_type): start_type,
+                    ?(global.syms.error_control): error_control,
+                    ?(global.syms.binary_path): binary_path,
+                    ?(global.syms.load_order_group): load_order_group,
+                    ?(global.syms.dependencies): dependencies,
+                    ?(global.syms.service_start_name): service_start_name,
+                    ?(global.syms.password): password,
+                    ?(global.syms.display_name): display_name
+                );
+                let service_type = match service_type {
+                    Some(value) => Some(global.types.service_type.coerce(strand, &value).await?),
+                    None => None,
+                };
+                let start_type = match start_type {
+                    Some(value) => Some(convert::start_type_from_sym(
+                        strand,
+                        global,
+                        Some(value),
+                        dolang_vfs_ext::winscm::StartType::DEMAND_START,
+                    )?),
+                    None => None,
+                };
+                let error_control = match error_control {
+                    Some(value) => Some(convert::error_control_from_sym(
+                        strand,
+                        global,
+                        Some(value),
+                        dolang_vfs_ext::winscm::ErrorControl::NORMAL,
+                    )?),
+                    None => None,
+                };
+                let dependencies = match dependencies {
+                    Some(value) => Some(expect_str_iterable(strand, value, "dependencies").await?),
+                    None => None,
+                };
+                let update = ServiceConfigUpdate {
+                    service_type: service_type.map(Into::into),
+                    start_type,
+                    error_control,
+                    binary_path: match binary_path {
+                        Some(value) => Some(binary_path_from_value(strand, value).await?),
+                        None => None,
+                    },
+                    load_order_group: load_order_group
+                        .map(|value| expect_str(strand, value, "load_order_group"))
+                        .transpose()?,
+                    dependencies,
+                    service_start_name: service_start_name
+                        .map(|value| expect_str(strand, value, "service_start_name"))
+                        .transpose()?,
+                    password: password
+                        .map(|value| expect_str(strand, value, "password"))
+                        .transpose()?,
+                    display_name: display_name
+                        .map(|value| expect_str(strand, value, "display_name"))
+                        .transpose()?,
+                };
+                let borrow = this.borrow(strand)?;
+                let service = borrow
+                    .0
+                    .as_ref()
+                    .ok_or_else(|| Error::state_error(strand, "service is closed"))?;
+                service.update_config(update).await.into_sys(strand)
+            })
+            .method(
+                "wait_for_status_change",
+                async move |this, strand, args, out| {
+                    let global = strand.state::<Tag>();
+                    unpack!(strand, args => mask);
+                    let mask = global.types.notify_mask.coerce(strand, &mask).await?;
+                    let status = {
+                        let borrow = this.borrow(strand)?;
+                        let service = borrow
+                            .0
+                            .as_ref()
+                            .ok_or_else(|| Error::state_error(strand, "service is closed"))?;
+                        service
+                            .wait_for_status_change(mask.into())
+                            .await
+                            .into_sys(strand)?
+                    };
+                    status::create_status(strand, global, status, out);
+                    Ok(())
+                },
+            )
+            .method("sec_desc", async move |this, strand, args, out| {
+                unpack!(strand, args => ?:owner, ?:group, ?:dacl, ?:sacl);
+                let mask = sec_desc_mask(strand, owner, group, dacl, sacl)?;
+                let descriptor = {
+                    let borrow = this.borrow(strand)?;
+                    let service = borrow
+                        .0
+                        .as_ref()
+                        .ok_or_else(|| Error::state_error(strand, "service is closed"))?;
+                    service.sec_desc(mask).await.into_sys(strand)?
+                };
+                dolang_ext_shell::create_sec_desc(strand, descriptor, out);
+                Ok(())
+            })
+            .method("update_sec_desc", async move |this, strand, args, _out| {
+                let descriptor =
+                    dolang_ext_shell::sec_desc_from_args(strand, args, "update_sec_desc").await?;
+                let borrow = this.borrow(strand)?;
+                let service = borrow
+                    .0
+                    .as_ref()
+                    .ok_or_else(|| Error::state_error(strand, "service is closed"))?;
+                service.update_sec_desc(&descriptor).await.into_sys(strand)
+            })
+    }
+}

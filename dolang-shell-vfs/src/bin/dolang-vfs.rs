@@ -1,11 +1,7 @@
 #![deny(warnings)]
 
-#[cfg(feature = "winnet")]
-extern crate dolang_vfs_winnet;
-#[cfg(feature = "winreg")]
-extern crate dolang_vfs_winreg;
-#[cfg(feature = "winscm")]
-extern crate dolang_vfs_winscm;
+#[cfg(any(feature = "winnet", feature = "winreg", feature = "winscm"))]
+extern crate dolang_vfs_ext;
 
 #[cfg(not(asan))]
 #[global_allocator]

@@ -158,7 +158,7 @@ fn write_timestamp<'v, 's>(
     nanos: i64,
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
-    dolang_ext_time::create_datetime(strand, timestamp_nanos(secs, nanos), out)
+    dolang_ext_core::time::create_datetime(strand, timestamp_nanos(secs, nanos), out)
 }
 
 fn attr_field<'v, 's, const FAMILY: u8>(

@@ -192,65 +192,80 @@ fn run_frame(source: &str, offsets: &Offsets, frame: impl Frame) -> RunFrame {
 
 fn config() -> Config<'static> {
     let mut config = Config::new();
-    dolang_ext_base64::Base64Ext
+    dolang_ext_extra::base64::Base64Ext
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_compile::CompileExt
+    dolang_ext_core::compile::CompileExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_digest::DigestExt
+    dolang_ext_extra::digest::DigestExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_glob::GlobExt
+    dolang_ext_extra::glob::GlobExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_http::HttpExt
+    dolang_ext_extra::http::HttpExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_load::LoadExt
+    dolang_ext_core::load::LoadExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_rand::RandExt
+    dolang_ext_extra::rand::RandExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_regex::RegexExt
+    dolang_ext_extra::regex::RegexExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_term::TermExt
+    dolang_ext_extra::shlex::ShlexExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_time::TimeExt
+    dolang_ext_shell::term::TermExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_core::time::TimeExt
         .apply_compiler(&mut config)
         .unwrap();
     dolang_ext_shell::Shell.apply_compiler(&mut config).unwrap();
-    dolang_ext_compress::CompressExt
+    dolang_ext_extra::compress::CompressExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_crypto::CryptoExt
+    dolang_ext_extra::crypto::CryptoExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_patch::PatchExt
+    dolang_ext_extra::patch::PatchExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_progress::IndicatifExt
+    dolang_ext_extra::progress::IndicatifExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_tar::TarExt.apply_compiler(&mut config).unwrap();
-    dolang_ext_zip::ZipExt.apply_compiler(&mut config).unwrap();
-    dolang_ext_toml::TomlExt
+    dolang_ext_extra::tar::TarExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_url::UrlExt.apply_compiler(&mut config).unwrap();
-    dolang_ext_uuid::UuidExt
+    dolang_ext_extra::zip::ZipExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_net::NetExt.apply_compiler(&mut config).unwrap();
-    dolang_ext_xml::XmlExt.apply_compiler(&mut config).unwrap();
-    dolang_ext_ini::IniExt.apply_compiler(&mut config).unwrap();
-    dolang_ext_json::JsonExt
+    dolang_ext_extra::toml::TomlExt
         .apply_compiler(&mut config)
         .unwrap();
-    dolang_ext_yaml::YamlExt
+    dolang_ext_extra::url::UrlExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_core::uuid::UuidExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_extra::net::NetExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_extra::xml::XmlExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_extra::ini::IniExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_extra::json::JsonExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_extra::yaml::YamlExt
         .apply_compiler(&mut config)
         .unwrap();
     config
@@ -279,31 +294,44 @@ async fn execute(
     let source = source.as_str();
     let offsets = &Offsets::new(source);
     let result = Builder::build(async move |builder| {
-        dolang_ext_base64::Base64Ext.apply_vm(builder).unwrap();
-        dolang_ext_compile::CompileExt.apply_vm(builder).unwrap();
-        dolang_ext_digest::DigestExt.apply_vm(builder).unwrap();
-        dolang_ext_glob::GlobExt.apply_vm(builder).unwrap();
-        dolang_ext_http::HttpExt.apply_vm(builder).unwrap();
-        dolang_ext_load::LoadExt.apply_vm(builder).unwrap();
-        dolang_ext_rand::RandExt.apply_vm(builder).unwrap();
-        dolang_ext_regex::RegexExt.apply_vm(builder).unwrap();
-        dolang_ext_term::TermExt.apply_vm(builder).unwrap();
-        dolang_ext_time::TimeExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::base64::Base64Ext
+            .apply_vm(builder)
+            .unwrap();
+        dolang_ext_core::compile::CompileExt
+            .apply_vm(builder)
+            .unwrap();
+        dolang_ext_extra::digest::DigestExt
+            .apply_vm(builder)
+            .unwrap();
+        dolang_ext_extra::glob::GlobExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::http::HttpExt.apply_vm(builder).unwrap();
+        dolang_ext_core::load::LoadExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::rand::RandExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::regex::RegexExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::shlex::ShlexExt.apply_vm(builder).unwrap();
+        dolang_ext_shell::term::TermExt.apply_vm(builder).unwrap();
+        dolang_ext_core::time::TimeExt.apply_vm(builder).unwrap();
         dolang_ext_shell::Shell.apply_vm(builder).unwrap();
-        dolang_ext_compress::CompressExt.apply_vm(builder).unwrap();
-        dolang_ext_crypto::CryptoExt.apply_vm(builder).unwrap();
-        dolang_ext_patch::PatchExt.apply_vm(builder).unwrap();
-        dolang_ext_progress::IndicatifExt.apply_vm(builder).unwrap();
-        dolang_ext_tar::TarExt.apply_vm(builder).unwrap();
-        dolang_ext_zip::ZipExt.apply_vm(builder).unwrap();
-        dolang_ext_toml::TomlExt.apply_vm(builder).unwrap();
-        dolang_ext_url::UrlExt.apply_vm(builder).unwrap();
-        dolang_ext_uuid::UuidExt.apply_vm(builder).unwrap();
-        dolang_ext_net::NetExt.apply_vm(builder).unwrap();
-        dolang_ext_xml::XmlExt.apply_vm(builder).unwrap();
-        dolang_ext_ini::IniExt.apply_vm(builder).unwrap();
-        dolang_ext_json::JsonExt.apply_vm(builder).unwrap();
-        dolang_ext_yaml::YamlExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::compress::CompressExt
+            .apply_vm(builder)
+            .unwrap();
+        dolang_ext_extra::crypto::CryptoExt
+            .apply_vm(builder)
+            .unwrap();
+        dolang_ext_extra::patch::PatchExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::progress::IndicatifExt
+            .apply_vm(builder)
+            .unwrap();
+        dolang_ext_extra::tar::TarExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::zip::ZipExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::toml::TomlExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::url::UrlExt.apply_vm(builder).unwrap();
+        dolang_ext_core::uuid::UuidExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::net::NetExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::xml::XmlExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::ini::IniExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::json::JsonExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::yaml::YamlExt.apply_vm(builder).unwrap();
         // The shell's console is the page's.
         let size: Host = host.clone().unchecked_into();
         dolang_ext_shell::install_terminal(

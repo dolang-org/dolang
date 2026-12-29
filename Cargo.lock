@@ -864,189 +864,87 @@ dependencies = [
 ]
 
 [[package]]
-name = "dolang-ext-base64"
-version = "0.1.1"
-dependencies = [
- "base64 0.22.1",
- "dolang",
-]
-
-[[package]]
-name = "dolang-ext-compile"
+name = "dolang-ext-core"
 version = "0.1.1"
 dependencies = [
  "annotate-snippets",
  "console",
  "dolang",
  "dolang-private-util",
- "futures",
- "tokio",
-]
-
-[[package]]
-name = "dolang-ext-compress"
-version = "0.1.1"
-dependencies = [
- "async-compression",
- "dolang",
- "dolang-ext-shell",
- "futures-lite",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "dolang-ext-crypto"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "ed25519-dalek",
- "getrandom 0.4.3",
- "subtle",
- "zeroize",
-]
-
-[[package]]
-name = "dolang-ext-digest"
-version = "0.1.1"
-dependencies = [
- "blake3",
- "digest 0.11.3",
- "dolang",
- "futures",
- "md-5",
- "sha1",
- "sha2 0.11.1",
- "tokio",
-]
-
-[[package]]
-name = "dolang-ext-glob"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "dolang-vfs",
-]
-
-[[package]]
-name = "dolang-ext-http"
-version = "0.1.1"
-dependencies = [
- "bytes",
- "dolang",
- "dolang-ext-json",
- "dolang-ext-net",
- "dolang-ext-shell",
- "dolang-ext-time",
- "dolang-ext-url",
- "futures",
- "httpdate",
- "hyper",
- "native-tls",
- "reqwest",
- "tokio",
- "tower-layer",
- "tower-service",
- "url",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "dolang-ext-http-server"
-version = "0.1.1"
-dependencies = [
- "bytes",
- "dolang",
- "dolang-ext-net",
- "dolang-ext-time",
- "dolang-ext-url",
- "futures",
- "http",
- "httpdate",
- "hyper",
- "hyper-util",
- "tokio",
- "url",
-]
-
-[[package]]
-name = "dolang-ext-ini"
-version = "0.1.1"
-dependencies = [
- "dolang",
-]
-
-[[package]]
-name = "dolang-ext-json"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "dolang-ext-load"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "futures",
-]
-
-[[package]]
-name = "dolang-ext-net"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "dolang-ext-shell",
- "dolang-ext-time",
  "dolang-winterop",
  "futures",
- "nix",
- "socket2",
+ "gloo-timers",
+ "jiff",
  "tokio",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "dolang-ext-patch"
-version = "0.1.1"
-dependencies = [
- "bstr",
- "diffy",
- "dolang",
- "dolang-ext-shell",
-]
-
-[[package]]
-name = "dolang-ext-progress"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "dolang-ext-shell",
- "dolang-ext-term",
- "dolang-ext-time",
- "futures",
- "indicatif",
- "tokio",
- "unicode-width",
+ "uuid",
  "web-time",
 ]
 
 [[package]]
-name = "dolang-ext-rand"
+name = "dolang-ext-extra"
 version = "0.1.1"
 dependencies = [
+ "astral_async_zip",
+ "async-compression",
+ "base64 0.22.1",
+ "bindgen",
+ "bitvec",
+ "blake3",
+ "bstr",
+ "bytes",
+ "diffy",
+ "digest 0.11.3",
  "dolang",
+ "dolang-ext-core",
+ "dolang-ext-shell",
+ "dolang-private-util",
+ "dolang-vfs",
+ "dolang-vfs-ext",
+ "dolang-winterop",
+ "ed25519-dalek",
+ "futures",
+ "futures-lite",
+ "getrandom 0.4.3",
+ "http",
+ "httpdate",
+ "hyper",
+ "hyper-util",
+ "indicatif",
+ "jiff",
+ "libc",
+ "libsqlite3-sys",
+ "md-5",
+ "native-tls",
+ "nix",
+ "ordered-float",
+ "percent-encoding",
+ "quick-xml",
  "rand",
-]
-
-[[package]]
-name = "dolang-ext-regex"
-version = "0.1.1"
-dependencies = [
- "dolang",
  "regex",
+ "regex-automata",
+ "reqwest",
+ "saphyr",
+ "saphyr-parser",
+ "serde",
+ "serde_json",
+ "sha1",
+ "sha2 0.11.1",
+ "shlex 2.0.1",
+ "socket2",
+ "sqlite-plugin",
+ "subtle",
+ "tar-framing",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "toml_writer",
+ "tower-layer",
+ "tower-service",
+ "unicode-width",
+ "url",
+ "web-time",
+ "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -1059,10 +957,7 @@ dependencies = [
  "bytes",
  "console",
  "dolang",
- "dolang-ext-compile",
- "dolang-ext-term",
- "dolang-ext-time",
- "dolang-ext-uuid",
+ "dolang-ext-core",
  "dolang-private-util",
  "dolang-vfs",
  "dolang-winterop",
@@ -1073,155 +968,10 @@ dependencies = [
  "nix",
  "phf",
  "rand",
- "shlex 2.0.1",
  "tokio",
  "tokio-util",
-]
-
-[[package]]
-name = "dolang-ext-sqlite"
-version = "0.1.1"
-dependencies = [
- "bindgen",
- "bitvec",
- "dolang",
- "dolang-ext-shell",
- "dolang-vfs",
- "libc",
- "libsqlite3-sys",
- "sqlite-plugin",
- "tokio",
-]
-
-[[package]]
-name = "dolang-ext-tar"
-version = "0.1.1"
-dependencies = [
- "async-compression",
- "dolang",
- "dolang-ext-shell",
- "dolang-ext-time",
- "dolang-private-util",
- "tar-framing",
- "tokio",
- "tokio-util",
-]
-
-[[package]]
-name = "dolang-ext-term"
-version = "0.1.1"
-dependencies = [
- "dolang",
  "unicode-segmentation",
  "unicode-width",
-]
-
-[[package]]
-name = "dolang-ext-time"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "futures",
- "gloo-timers",
- "jiff",
- "tokio",
- "web-time",
-]
-
-[[package]]
-name = "dolang-ext-toml"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "serde",
- "toml",
- "toml_writer",
-]
-
-[[package]]
-name = "dolang-ext-url"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "dolang-ext-net",
- "percent-encoding",
- "url",
-]
-
-[[package]]
-name = "dolang-ext-uuid"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "dolang-winterop",
- "uuid",
-]
-
-[[package]]
-name = "dolang-ext-winnet"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "dolang-ext-shell",
- "dolang-ext-time",
- "dolang-vfs",
- "dolang-vfs-winnet",
- "dolang-winterop",
-]
-
-[[package]]
-name = "dolang-ext-winreg"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "dolang-ext-shell",
- "dolang-vfs",
- "dolang-vfs-winreg",
- "dolang-winterop",
-]
-
-[[package]]
-name = "dolang-ext-winscm"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "dolang-ext-shell",
- "dolang-vfs",
- "dolang-vfs-winscm",
- "dolang-winterop",
-]
-
-[[package]]
-name = "dolang-ext-xml"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "futures",
- "quick-xml",
-]
-
-[[package]]
-name = "dolang-ext-yaml"
-version = "0.1.1"
-dependencies = [
- "dolang",
- "ordered-float",
- "saphyr",
- "saphyr-parser",
-]
-
-[[package]]
-name = "dolang-ext-zip"
-version = "0.1.1"
-dependencies = [
- "astral_async_zip",
- "dolang",
- "dolang-ext-shell",
- "dolang-ext-time",
- "futures-lite",
- "jiff",
- "tokio",
- "tokio-util",
 ]
 
 [[package]]
@@ -1264,26 +1014,6 @@ dependencies = [
 [[package]]
 name = "dolang-private-build"
 version = "0.1.1"
-
-[[package]]
-name = "dolang-private-bundle"
-version = "0.1.1"
-dependencies = [
- "annotate-snippets",
- "anstyle",
- "bitflags",
- "dolang-compile",
- "fastrand",
- "futures-channel",
- "futures-core",
- "futures-io",
- "futures-sink",
- "libc",
- "regex",
- "regex-automata",
- "slab",
- "thiserror",
-]
 
 [[package]]
 name = "dolang-private-ide"
@@ -1357,55 +1087,20 @@ dependencies = [
 name = "dolang-shell"
 version = "0.1.1"
 dependencies = [
- "dolang",
- "dolang-ext-base64",
- "dolang-ext-compile",
- "dolang-ext-compress",
- "dolang-ext-crypto",
- "dolang-ext-digest",
- "dolang-ext-glob",
- "dolang-ext-http",
- "dolang-ext-http-server",
- "dolang-ext-ini",
- "dolang-ext-json",
- "dolang-ext-load",
- "dolang-ext-net",
- "dolang-ext-patch",
- "dolang-ext-progress",
- "dolang-ext-rand",
- "dolang-ext-regex",
- "dolang-ext-sqlite",
- "dolang-ext-tar",
- "dolang-ext-toml",
- "dolang-ext-url",
- "dolang-ext-winnet",
- "dolang-ext-winreg",
- "dolang-ext-winscm",
- "dolang-ext-xml",
- "dolang-ext-yaml",
- "dolang-ext-zip",
- "dolang-private-bundle",
- "dolang-shell-main",
- "dolang-shell-modules",
- "dolang-shell-vfs",
- "dolang-vfs",
- "mimalloc",
-]
-
-[[package]]
-name = "dolang-shell-main"
-version = "0.1.1"
-dependencies = [
  "anstyle",
  "console",
  "crossterm",
  "dolang",
- "dolang-ext-compile",
- "dolang-ext-load",
+ "dolang-ext-core",
+ "dolang-ext-extra",
  "dolang-ext-shell",
  "dolang-private-util",
+ "dolang-shell-modules",
+ "dolang-shell-vfs",
+ "dolang-vfs",
  "futures",
  "libc",
+ "mimalloc",
  "rustyline",
  "signal-hook-registry",
  "tokio",
@@ -1416,8 +1111,18 @@ dependencies = [
 name = "dolang-shell-modules"
 version = "0.1.1"
 dependencies = [
+ "annotate-snippets",
+ "anstyle",
+ "bitflags",
  "dolang",
- "dolang-private-bundle",
+ "dolang-compile",
+ "fastrand",
+ "futures-channel",
+ "futures-core",
+ "futures-io",
+ "futures-sink",
+ "slab",
+ "thiserror",
 ]
 
 [[package]]
@@ -1427,9 +1132,7 @@ dependencies = [
  "base64 0.22.1",
  "dolang-rpc",
  "dolang-vfs",
- "dolang-vfs-winnet",
- "dolang-vfs-winreg",
- "dolang-vfs-winscm",
+ "dolang-vfs-ext",
  "libc",
  "mimalloc",
  "nix",
@@ -1480,30 +1183,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "dolang-vfs-winnet"
-version = "0.1.1"
-dependencies = [
- "bitflags",
- "dolang-vfs",
- "dolang-winterop",
- "serde",
- "tokio",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "dolang-vfs-winreg"
-version = "0.1.1"
-dependencies = [
- "dolang-vfs",
- "dolang-winterop",
- "serde",
- "tokio",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "dolang-vfs-winscm"
+name = "dolang-vfs-ext"
 version = "0.1.1"
 dependencies = [
  "bitflags",
@@ -1520,31 +1200,9 @@ name = "dolang-wasm"
 version = "0.1.0"
 dependencies = [
  "dolang",
- "dolang-ext-base64",
- "dolang-ext-compile",
- "dolang-ext-compress",
- "dolang-ext-crypto",
- "dolang-ext-digest",
- "dolang-ext-glob",
- "dolang-ext-http",
- "dolang-ext-ini",
- "dolang-ext-json",
- "dolang-ext-load",
- "dolang-ext-net",
- "dolang-ext-patch",
- "dolang-ext-progress",
- "dolang-ext-rand",
- "dolang-ext-regex",
+ "dolang-ext-core",
+ "dolang-ext-extra",
  "dolang-ext-shell",
- "dolang-ext-tar",
- "dolang-ext-term",
- "dolang-ext-time",
- "dolang-ext-toml",
- "dolang-ext-url",
- "dolang-ext-uuid",
- "dolang-ext-xml",
- "dolang-ext-yaml",
- "dolang-ext-zip",
  "dolang-private-ide",
  "dolang-private-util",
  "dolang-shell-modules",
@@ -2437,7 +2095,6 @@ dependencies = [
  "criterion",
  "dolang",
  "dolang-private-build",
- "dolang-private-bundle",
  "dolang-private-test",
  "futures",
  "mimalloc",

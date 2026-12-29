@@ -33,14 +33,14 @@ impl<'v> Object<'v> for HostConsole {
         builder
             .supertype(TypeObject::Io)
             .method("write", async move |_this, strand, args, out| {
-                let bytes = dolang_ext_term::write_data(strand, args)?;
+                let bytes = crate::term::write_data(strand, args)?;
                 write_host(strand, &bytes).await?;
                 strand.store(out, bytes.len());
                 Ok(())
             })
             // A write takes all of it, so `write_some` is `write`.
             .method("write_some", async move |_this, strand, args, out| {
-                let bytes = dolang_ext_term::write_data(strand, args)?;
+                let bytes = crate::term::write_data(strand, args)?;
                 write_host(strand, &bytes).await?;
                 strand.store(out, bytes.len());
                 Ok(())
@@ -82,12 +82,7 @@ impl<'v> Object<'v> for HostConsole {
             .method("geometry", async move |_this, strand, args, out| {
                 unpack!(strand, args =>);
                 let (rows, cols) = strand.state::<Tag>().terminal.geometry();
-                dolang_ext_term::create_geometry(
-                    strand,
-                    rows.map(u32::from),
-                    cols.map(u32::from),
-                    out,
-                );
+                crate::term::create_geometry(strand, rows.map(u32::from), cols.map(u32::from), out);
                 Ok(())
             })
     }
@@ -129,5 +124,5 @@ pub(crate) fn install<'v>(builder: &mut Builder<'v>, global: State<'v, Global<'v
         .types
         .host_console
         .create(builder, HostConsole, &mut console);
-    dolang_ext_term::install_console(builder, &*console, global.terminal.ansi.get(), LINE_ENDING);
+    crate::term::install_console(builder, &*console, global.terminal.ansi.get(), LINE_ENDING);
 }

@@ -6,7 +6,7 @@ edition = "2024"
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-publish = true
+publish = false
 
 
 [lib]

@@ -15,10 +15,10 @@ use crate::{
     global::{
         ErrorGlobal, ErrorTag, FsGlobal, FsTag, Global, MacosSecurityGlobal, MacosSecurityTag,
         Nfs4SecurityGlobal, Nfs4SecurityTag, PipeGlobal, PipeTag, ProcGlobal, ProcTag, SecurityTag,
-        ShellGlobal, ShellTag, ShlexTag, SysGlobal, SysTag, Tag, UnixSecurityGlobal,
-        UnixSecurityTag, VfsGlobal, VfsTag, WindowsSecurityGlobal, WindowsSecurityTag,
+        ShellGlobal, ShellTag, SysGlobal, SysTag, Tag, UnixSecurityGlobal, UnixSecurityTag,
+        VfsGlobal, VfsTag, WindowsSecurityGlobal, WindowsSecurityTag,
     },
-    pipe_channel, platform, proc, security, shell, shlex, sys, vfs,
+    pipe_channel, platform, proc, security, shell, sys, vfs,
 };
 
 /// Shell extension
@@ -41,8 +41,8 @@ impl Extension for Shell {
     const VERSION: Version = dolang::package_version!();
     const DESCRIPTION: &str = "Do Shell Extension";
     const DEPENDS: &'static [&'static str] = &[
-        <dolang_ext_time::TimeExt as Extension>::NAME,
-        <dolang_ext_term::TermExt as Extension>::NAME,
+        <dolang_ext_core::time::TimeExt as Extension>::NAME,
+        <crate::term::TermExt as Extension>::NAME,
     ];
 
     fn apply_compiler(&self, config: &mut Config) -> Result<(), Infallible> {
@@ -50,7 +50,6 @@ impl Extension for Shell {
         security::configure_compiler(config);
         sys::configure_compiler(config);
         proc::configure_compiler(config);
-        shlex::configure_compiler(config);
         Ok(())
     }
 
@@ -130,10 +129,6 @@ impl Extension for Shell {
             let state = WindowsSecurityGlobal::new(reg, local);
             let state = reg.register_state::<WindowsSecurityTag>(state);
             security::windows::configure_vm(reg, state);
-        });
-        builder.lazy::<ShlexTag>(&["shlex"], |reg| {
-            reg.register_state::<ShlexTag>(());
-            shlex::configure_vm(reg);
         });
         Ok(())
     }
