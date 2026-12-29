@@ -58,8 +58,8 @@ def loads_bytecode_from_the_stream_position <ScriptIn >ScriptOut
 
 #[test]
 def guest_provisioning_source_is_complete_text()
-  let source = contents dolang-shell-modules provision.dol
-  assert_eq $source $Path("dolang-shell-modules/resource/provision.dol").read()
+  let source = contents dolang-shell-modules windows-libvirt-provision.dol
+  assert_eq $source $Path("dolang-shell-modules/resource/windows-libvirt-provision.dol").read()
   assert_eq (source.ends_with b"\n") true
   # Provisioning writes these bytes directly onto the disc, preserving the
   # newline and all source bytes for the guest's released interpreter.

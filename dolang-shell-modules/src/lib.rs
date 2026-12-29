@@ -11,8 +11,10 @@ dolang::resources!(RESOURCES);
 #[cfg(provision)]
 static PROVISION: &[Resource] = &[Resource {
     namespace: "dolang-shell-modules",
-    name: "provision.dol",
-    payload: dolang::resource::Payload::Text(include_str!("../resource/provision.dol")),
+    name: "windows-libvirt-provision.dol",
+    payload: dolang::resource::Payload::Text(include_str!(
+        "../resource/windows-libvirt-provision.dol"
+    )),
 }];
 
 #[cfg(provision)]
