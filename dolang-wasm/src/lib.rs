@@ -226,6 +226,9 @@ fn config() -> Config<'static> {
     dolang_ext_compress::CompressExt
         .apply_compiler(&mut config)
         .unwrap();
+    dolang_ext_crypto::CryptoExt
+        .apply_compiler(&mut config)
+        .unwrap();
     dolang_ext_patch::PatchExt
         .apply_compiler(&mut config)
         .unwrap();
@@ -288,6 +291,7 @@ async fn execute(
         dolang_ext_time::TimeExt.apply_vm(builder).unwrap();
         dolang_ext_shell::Shell.apply_vm(builder).unwrap();
         dolang_ext_compress::CompressExt.apply_vm(builder).unwrap();
+        dolang_ext_crypto::CryptoExt.apply_vm(builder).unwrap();
         dolang_ext_patch::PatchExt.apply_vm(builder).unwrap();
         dolang_ext_progress::IndicatifExt.apply_vm(builder).unwrap();
         dolang_ext_tar::TarExt.apply_vm(builder).unwrap();

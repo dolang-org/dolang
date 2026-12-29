@@ -26,6 +26,7 @@ workspace = true
 debug = ["dolang-private-bundle/debug"]
 base64 = []
 compress = []
+crypto = []
 glob = []
 http = []
 http_server = []

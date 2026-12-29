@@ -17,6 +17,8 @@ extern crate dolang_ext_zip;
 extern crate dolang_ext_base64;
 #[cfg(feature = "compress")]
 extern crate dolang_ext_compress;
+#[cfg(feature = "crypto")]
+extern crate dolang_ext_crypto;
 extern crate dolang_ext_digest;
 #[cfg(feature = "glob")]
 extern crate dolang_ext_glob;
