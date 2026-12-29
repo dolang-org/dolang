@@ -15,6 +15,16 @@ use std::{
     time::SystemTime,
 };
 
+use serde_json::Value;
+
+/// The project-local state directory managed by `doze`
+pub(crate) const DOZE_DIR: &str = ".doze";
+/// The resolved project manifest under `.doze/`
+pub(crate) const DOZE_MANIFEST_FILE: &str = "manifest.json";
+/// The largest `.doze/manifest.json` read
+const MAX_MANIFEST_BYTES: u64 = 256 << 10;
+/// The newest `.doze/manifest.json` format read
+const MANIFEST_FORMAT: i64 = 1;
 /// The most roots a configuration's wildcards may expand to
 const MAX_ROOTS: usize = 256;
 /// The largest module source read from a root
@@ -36,14 +46,22 @@ impl Stamp {
             len: meta.len(),
         }
     }
+
+    pub(crate) fn of_file(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        meta.is_file().then(|| Self::of(&meta))
+    }
 }
 
-/// The directories searched for modules, in order, all under `base`.
+/// The directories searched for modules, in order, contained under `base`
+/// when `Some`.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ModulePath {
-    /// The configuration's canonical directory
-    base: PathBuf,
-    /// Canonical, each once
+    /// The configuration's canonical directory, when roots must stay inside
+    /// it; `None` for a locally generated `.doze/manifest.json`, which may
+    /// reference local path dependencies outside the project root
+    base: Option<PathBuf>,
+    /// Canonical (or expected project `lib/` / `stub/`), each once
     roots: Vec<PathBuf>,
     /// How many of `roots`, from the first, a program also searches when it
     /// runs; the rest hold checker-only stub modules
@@ -68,7 +86,7 @@ impl ModulePath {
             }
         }
         Ok(Self {
-            base,
+            base: Some(base),
             run_roots: roots.len(),
             roots,
             bundled,
@@ -85,7 +103,110 @@ impl ModulePath {
         Ok(Self {
             roots: vec![base.join("lib"), base.join("stub")],
             run_roots: 1,
-            base,
+            base: Some(base),
+            bundled: true,
+        })
+    }
+
+    /// The module path of a `doze` project at `root` from its resolved
+    /// `.doze/manifest.json` at `manifest`.
+    ///
+    /// Includes the project's `lib/` and `stub/` even if they don't exist
+    /// yet, followed by resolved runtime and dev dependency roots in order.
+    /// Unknown keys are ignored for forward compatibility.
+    pub(crate) fn from_manifest(root: &Path, manifest: &Path) -> Result<Self, String> {
+        let base = dunce::canonicalize(root)
+            .map_err(|err| format!("cannot resolve {}: {err}", root.display()))?;
+        let file = open_nonblocking(manifest).map_err(|err| err.to_string())?;
+        if !file.metadata().is_ok_and(|meta| meta.is_file()) {
+            return Err("not a regular file".into());
+        }
+        let mut data = Vec::new();
+        file.take(MAX_MANIFEST_BYTES + 1)
+            .read_to_end(&mut data)
+            .map_err(|err| err.to_string())?;
+        if data.len() as u64 > MAX_MANIFEST_BYTES {
+            return Err(format!("larger than {MAX_MANIFEST_BYTES} bytes"));
+        }
+        let value: Value =
+            serde_json::from_slice(&data).map_err(|err| format!("invalid JSON: {err}"))?;
+        let Value::Object(fields) = value else {
+            return Err("expected a JSON object".into());
+        };
+        let format = fields
+            .get("format")
+            .and_then(Value::as_i64)
+            .ok_or_else(|| "missing integer `format`".to_owned())?;
+        if !(1..=MANIFEST_FORMAT).contains(&format) {
+            return Err(format!(
+                "manifest format {format} is unsupported (expected 1..={MANIFEST_FORMAT})"
+            ));
+        }
+        let strings = |key: &str| -> Result<Vec<String>, String> {
+            match fields.get(key) {
+                None | Some(Value::Null) => Ok(Vec::new()),
+                Some(Value::Array(items)) => items
+                    .iter()
+                    .map(|item| item.as_str().map(str::to_owned))
+                    .collect::<Option<_>>()
+                    .ok_or_else(|| format!("`{key}` must be an array of strings")),
+                Some(_) => Err(format!("`{key}` must be an array")),
+            }
+        };
+        let module_path = strings("module_path")?;
+        let stub_path = strings("stub_path")?;
+        let dev_module_path = strings("dev_module_path")?;
+        let dev_stub_path = strings("dev_stub_path")?;
+        for (key, entries) in [
+            ("module_path", &module_path),
+            ("stub_path", &stub_path),
+            ("dev_module_path", &dev_module_path),
+            ("dev_stub_path", &dev_stub_path),
+        ] {
+            if let Some(bad) = entries.iter().find(|dir| !Path::new(dir).is_absolute()) {
+                return Err(format!("`{key}` holds a relative path: {bad}"));
+            }
+        }
+        let mut roots = Vec::new();
+        let push_convention = |roots: &mut Vec<PathBuf>, sub: &str| {
+            let path = base.join(sub);
+            let dir = dunce::canonicalize(&path)
+                .ok()
+                .filter(|dir| dir.is_dir())
+                .unwrap_or(path);
+            if !roots.contains(&dir) && roots.len() < MAX_ROOTS {
+                roots.push(dir);
+            }
+        };
+        let push_manifest_dirs = |roots: &mut Vec<PathBuf>, entries: &[String]| {
+            for entry in entries {
+                let Ok(dir) = dunce::canonicalize(entry) else {
+                    continue;
+                };
+                if !dir.is_dir() || roots.contains(&dir) {
+                    continue;
+                }
+                if roots.len() >= MAX_ROOTS {
+                    log::error!(
+                        "manifest {} has more than {MAX_ROOTS} roots",
+                        manifest.display()
+                    );
+                    break;
+                }
+                roots.push(dir);
+            }
+        };
+        push_convention(&mut roots, "lib");
+        push_manifest_dirs(&mut roots, &module_path);
+        push_manifest_dirs(&mut roots, &dev_module_path);
+        let run_roots = roots.len();
+        push_convention(&mut roots, "stub");
+        push_manifest_dirs(&mut roots, &stub_path);
+        push_manifest_dirs(&mut roots, &dev_stub_path);
+        Ok(Self {
+            base: None,
+            roots,
+            run_roots,
             bundled: true,
         })
     }
@@ -172,13 +293,22 @@ impl ModulePath {
         self.roots
             .iter()
             .filter_map(|root| match dunce::canonicalize(root) {
-                Ok(canonical) if canonical.starts_with(&self.base) => Some(canonical),
+                Ok(canonical)
+                    if self
+                        .base
+                        .as_ref()
+                        .is_none_or(|base| canonical.starts_with(base)) =>
+                {
+                    Some(canonical)
+                }
                 Ok(canonical) => {
-                    log::error!(
-                        "module root {} now resolves outside {}",
-                        canonical.display(),
-                        self.base.display()
-                    );
+                    if let Some(base) = &self.base {
+                        log::error!(
+                            "module root {} now resolves outside {}",
+                            canonical.display(),
+                            base.display()
+                        );
+                    }
                     None
                 }
                 Err(_) => None,
@@ -716,6 +846,116 @@ pub(crate) mod tests {
             assert_eq!(unsafe { libc::mkfifo(c_path.as_ptr(), 0o600) }, 0);
             let path = load(&tree.0, &["lib"]);
             assert_eq!(path.open("m"), None);
+        }
+
+        #[test]
+        fn manifest_symlinked_module_outside_dep_root_is_rejected() {
+            let outside = Directory::new();
+            let secret = outside.write("s.dol", "secret");
+            let dep = Directory::new();
+            let dep_lib = dep.dir("lib");
+            symlink(&secret, dep_lib.join("s.dol")).unwrap();
+            let project = Directory::new();
+            let manifest = project.write(
+                ".doze/manifest.json",
+                &serde_json::json!({
+                    "format": 1,
+                    "module_path": [dep_lib],
+                })
+                .to_string(),
+            );
+            let path = ModulePath::from_manifest(&project.0, &manifest).unwrap();
+            assert_eq!(path.open("s"), None);
+        }
+    }
+
+    #[test]
+    fn from_manifest_loads_project_and_external_dep_roots() {
+        let project = Directory::new();
+        let dep = Directory::new();
+        let dev = Directory::new();
+        let dep_lib = dep.dir("lib");
+        let dep_stub = dep.dir("stub");
+        let dev_lib = dev.dir("lib");
+        let dev_stub = dev.dir("stub");
+        let dep_mod = dep.write("lib/util.dol", "dep");
+        let dep_s = dep.write("stub/api.dol", "stub");
+        let dev_mod = dev.write("lib/helper.dol", "dev");
+        let dev_s = dev.write("stub/dev_api.dol", "dev_stub");
+        // Shadowing check: runtime dep wins over dev dep, lib wins over stub
+        dep.write("lib/shared.dol", "from_dep");
+        dev.write("lib/shared.dol", "from_dev");
+        dev.write("stub/util.dol", "stub_util");
+
+        let manifest = project.write(
+            ".doze/manifest.json",
+            &serde_json::json!({
+                "format": 1,
+                "module_path": [dep_lib, dep_lib],
+                "stub_path": [dep_stub],
+                "dev_module_path": [dev_lib],
+                "dev_stub_path": [dev_stub],
+                "name": "app",
+                "unknown_future_field": {"nested": [1, 2, 3]},
+            })
+            .to_string(),
+        );
+        let path = ModulePath::from_manifest(&project.0, &manifest).unwrap();
+        assert!(path.bundled);
+        assert_eq!(opened(&path, "util"), Some((dep_mod.clone(), "dep".into())));
+        assert_eq!(opened(&path, "api"), Some((dep_s, "stub".into())));
+        assert_eq!(opened(&path, "helper"), Some((dev_mod, "dev".into())));
+        assert_eq!(opened(&path, "dev_api"), Some((dev_s, "dev_stub".into())));
+        assert_eq!(
+            opened(&path, "shared"),
+            Some((dep_lib.join("shared.dol"), "from_dep".into()))
+        );
+        assert_eq!(path.module_of(&dep_mod).as_deref(), Some("util"));
+        assert_eq!(
+            path.run_roots(),
+            [project.0.join("lib"), dep_lib.clone(), dev_lib.clone()]
+        );
+
+        // Project `lib/` and `stub/` work even if created after the manifest loaded
+        let local = project.write("lib/util.dol", "local");
+        assert_eq!(opened(&path, "util"), Some((local, "local".into())));
+        let local_stub = project.write("stub/local_s.dol", "ls");
+        assert_eq!(opened(&path, "local_s"), Some((local_stub, "ls".into())));
+    }
+
+    #[test]
+    fn from_manifest_rejects_invalid_manifests() {
+        let project = Directory::new();
+        for (name, body, expected) in [
+            ("bad_json.json", "{", "invalid JSON"),
+            ("array.json", "[]", "JSON object"),
+            ("no_format.json", "{}", "missing integer `format`"),
+            ("newer.json", r#"{"format": 2}"#, "unsupported"),
+            ("zero.json", r#"{"format": 0}"#, "unsupported"),
+            (
+                "relative.json",
+                r#"{"format": 1, "module_path": ["lib"]}"#,
+                "relative path",
+            ),
+            (
+                "relative_dev.json",
+                r#"{"format": 1, "dev_stub_path": ["stub"]}"#,
+                "relative path",
+            ),
+            (
+                "bad_type.json",
+                r#"{"format": 1, "module_path": "lib"}"#,
+                "must be an array",
+            ),
+            (
+                "bad_item.json",
+                r#"{"format": 1, "stub_path": [1]}"#,
+                "array of strings",
+            ),
+        ] {
+            let manifest = project.write(name, body);
+            let err = ModulePath::from_manifest(&project.0, &manifest).unwrap_err();
+            assert!(err.contains(expected), "{name}: {err}");
         }
     }
 }

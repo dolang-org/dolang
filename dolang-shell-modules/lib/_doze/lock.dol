@@ -1,0 +1,151 @@
+# Lockfile (`doze.lock`) reading and writing in versioned JSON format.
+
+@check strict
+
+import fs json
+  fs:
+    - @Path
+  _doze.config:
+    - ProjectError
+
+# The lockfile name at the project root.
+pub let LOCK_FILE @ Str = "doze.lock"
+
+# The lockfile format version this version writes and reads.
+pub let LOCK_FORMAT @ Int = 1
+
+# One resolved package entry in `doze.lock`.
+#[final]
+pub class LockedPackage
+  pub field id @ Str
+  pub field name @ Str
+  pub field source @ Str
+  pub field path @ (Str | nil) = nil
+  pub field git @ (Str | nil) = nil
+  pub field rev @ (Str | nil) = nil
+  pub field ref @ (Str | nil) = nil
+  pub field subdir @ (Str | nil) = nil
+  pub field dependencies @ Array[Str] = []
+
+  def (init)
+    self
+    id @ Str
+    name @ Str
+    source @ Str
+    :path @ (Str | nil) = nil
+    :git @ (Str | nil) = nil
+    :rev @ (Str | nil) = nil
+    :ref @ (Str | nil) = nil
+    :subdir @ (Str | nil) = nil
+    :dependencies @ Array[Str] = []
+  do
+    self.id = id
+    self.name = name
+    self.source = source
+    self.path = path
+    self.git = git
+    self.rev = rev
+    self.ref = ref
+    self.subdir = subdir
+    self.dependencies = dependencies
+
+  # Encodes this entry as a JSON-ready dict.
+  pub def to_json self -> Dict[Sym, json.EncodeValue]
+    let :id :name :source :path :git :rev :ref :subdir :dependencies = fields $self
+    let deps = dependencies.copy()
+    deps.sort()
+    $
+      :id :name :source
+      if (path != nil)
+        :path
+      if (git != nil)
+        :git
+      if (rev != nil)
+        :rev
+      if (ref != nil)
+        :ref
+      if (subdir != nil)
+        :subdir
+      dependencies: $deps
+
+# A parsed or constructed `doze.lock`.
+#[final]
+pub class Lockfile
+  pub field packages @ Array[LockedPackage] = []
+
+  def (init) self packages @ Array[LockedPackage] = []
+    self.packages = packages
+
+  # Finds a locked git package matching `(git, ref, subdir)`.
+  pub def find_git self url@Str ref_key@Str subdir@(Str | nil) -> (LockedPackage | nil)
+    for pkg = self.packages
+      if (pkg.source == "git" && pkg.git == url && pkg.ref == ref_key && pkg.subdir == subdir)
+        return pkg
+    nil
+
+  # Encodes the lockfile as deterministic pretty-printed JSON with a trailing
+  # newline.
+  pub def encode self -> Str
+    let sorted = self.packages.copy()
+    sorted.sort key: (do |p| p.id)
+    let items @ Array[json.EncodeValue] = $
+      for pkg = sorted
+        - $pkg.to_json()
+    let data @ Dict[Sym, json.EncodeValue] = $
+      format: $LOCK_FORMAT
+      packages: $items
+    "$(json.encode(data, indent: 2))\n"
+
+# Reads `doze.lock` at `path`, returning `nil` if it does not exist.
+pub def read_lock path @ Path -> (Lockfile | nil)
+  if !path.exists()
+    return nil
+  let decoded = try
+    json.decode $path.read_str()
+  catch std.DataError: e
+    throw ProjectError "invalid JSON in $path: $e"
+  let Dict(doc) = decoded
+  else throw ProjectError "invalid lockfile $path: expected JSON object"
+  let Int(format) = doc.get("format")
+  else throw ProjectError "invalid lockfile $path: missing integer `format`"
+  if (format > LOCK_FORMAT)
+    throw ProjectError "lockfile $path uses format $format, which needs a newer doze (up to $LOCK_FORMAT)"
+  bind doc
+    "packages": Array(raw_pkgs)
+    ...
+  else throw ProjectError "invalid lockfile $path: missing `packages` array"
+  let packages @ Array[LockedPackage] = []
+  for item = raw_pkgs
+    let Dict(fields) = item
+    else throw ProjectError "invalid lockfile $path: each entry in `packages` must be an object"
+    bind fields
+      "id": Str(id)
+      "name": Str(name)
+      "source": Str(source)
+      ?"path": Str(dep_path = nil)
+      ?"git": Str(dep_git = nil)
+      ?"rev": Str(dep_rev = nil)
+      ?"ref": Str(dep_ref = nil)
+      ?"subdir": Str(dep_subdir = nil)
+      ?"dependencies": Array(raw_deps = [])
+      ...
+    else throw ProjectError "invalid lockfile $path: malformed package entry"
+    let deps @ Array[Str] = []
+    for d = raw_deps
+      let Str(ds) = d
+      else throw ProjectError "invalid lockfile $path: package `$id` `dependencies` must contain strings"
+      deps.push $ds
+    packages.push $ LockedPackage $id $name $source
+      path: $dep_path
+      git: $dep_git
+      rev: $dep_rev
+      ref: $dep_ref
+      subdir: $dep_subdir
+      dependencies: $deps
+  Lockfile $packages
+
+# Atomically writes `lock` to `path`.
+pub def write_lock path@Path lock@Lockfile
+  let text = lock.encode()
+  fs.replace $path resolve: :LINK: do |file|
+    let _ = file.write $text

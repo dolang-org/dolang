@@ -251,6 +251,74 @@ suite("Integration", () => {
             api.doze.diagnostics.forEach(() => entries++);
             assert.strictEqual(entries, 0);
         });
+
+        test("fetching dependencies primes an unprimed project and reloads the language server", async () => {
+            const depDir = path.join(root, "dep_pkg");
+            const subDir = path.join(root, "subproj");
+            const subMain = path.join(subDir, "main.dol");
+            const manifest = path.join(subDir, ".doze", "manifest.json");
+            await fs.mkdir(path.join(depDir, "lib"), { recursive: true });
+            await fs.mkdir(subDir, { recursive: true });
+            await fs.writeFile(path.join(depDir, "doze.toml"), '[project]\nname = "dep_pkg"\n');
+            await fs.writeFile(
+                path.join(depDir, "lib", "greet_dep.dol"),
+                'pub def greet_from_dep()\n  "hi from dep"\n'
+            );
+            await fs.writeFile(
+                path.join(subDir, "doze.toml"),
+                '[project]\nname = "subproj"\n\n[dependencies]\ndep_pkg = { path = "../dep_pkg" }\n'
+            );
+            await fs.writeFile(subMain, "import greet_dep\n\necho $greet_dep.greet_from_dep()\n");
+            try {
+                const before = await api.languageServer.modulePathArgs(vscode.Uri.file(subMain));
+                assert.ok(
+                    !before.some(arg => arg.includes("dep_pkg")),
+                    `expected no dep_pkg before fetch: ${JSON.stringify(before)}`
+                );
+
+                const ok = await api.fetcher.run("fetch", vscode.Uri.file(subMain));
+                assert.strictEqual(ok, true);
+                await fs.access(manifest);
+
+                const depLib = await fs.realpath(path.join(depDir, "lib"));
+                await waitFor("language server to pick up dep_pkg/lib", async () => {
+                    const args = await api.languageServer.modulePathArgs(vscode.Uri.file(subMain));
+                    for (let i = 1; i < args.length; i++) {
+                        if (args[i - 1] === "--module-path") {
+                            try {
+                                if ((await fs.realpath(args[i])) === depLib) {
+                                    return args;
+                                }
+                            } catch {
+                                // Ignore missing paths
+                            }
+                        }
+                    }
+                    return undefined;
+                });
+
+                // Removing the manifest and setting autoFetch=auto should prime it automatically
+                await fs.rm(manifest, { force: true });
+                const config = vscode.workspace.getConfiguration("dolang");
+                const prev = config.inspect<string>("doze.autoFetch")?.globalValue;
+                await config.update("doze.autoFetch", "auto", vscode.ConfigurationTarget.Global);
+                try {
+                    const realSubDir = await fs.realpath(subDir);
+                    const primed = await api.fetcher.primeWorkspace();
+                    const primedReal = await Promise.all(primed.map(p => fs.realpath(p)));
+                    assert.ok(
+                        primedReal.includes(realSubDir),
+                        `expected ${realSubDir} in ${JSON.stringify(primedReal)}`
+                    );
+                    await fs.access(manifest);
+                } finally {
+                    await config.update("doze.autoFetch", prev, vscode.ConfigurationTarget.Global);
+                }
+            } finally {
+                await fs.rm(subDir, { recursive: true, force: true });
+                await fs.rm(depDir, { recursive: true, force: true });
+            }
+        });
     });
 
     suite("Test Explorer", () => {

@@ -75,6 +75,22 @@
                     "default": "",
                     "description": "Absolute path to the `dolang-lsp` executable. When unset, the extension tries PATH and then downloads a GitHub release bundle."
                 },
+                "dolang.doze.autoFetch": {
+                    "type": "string",
+                    "scope": "machine",
+                    "enum": [
+                        "auto",
+                        "prompt",
+                        "off"
+                    ],
+                    "default": "prompt",
+                    "enumDescriptions": [
+                        "Automatically run `doze fetch` for unprimed projects declaring dependencies when a trusted workspace opens",
+                        "Ask before running `doze fetch` for unprimed projects declaring dependencies when a trusted workspace opens",
+                        "Do not automatically run `doze fetch`"
+                    ],
+                    "description": "Controls automatic fetching of `doze` project dependencies when opening a trusted workspace"
+                },
                 "dolang.trace.server": {
                     "type": "string",
                     "scope": "window",
@@ -132,6 +148,16 @@
             {
                 "command": "dolang.checkProject",
                 "title": "Check Project",
+                "category": "Do"
+            },
+            {
+                "command": "dolang.dozeFetch",
+                "title": "Fetch Dependencies",
+                "category": "Do"
+            },
+            {
+                "command": "dolang.dozeUpdate",
+                "title": "Update Dependencies",
                 "category": "Do"
             },
             {
@@ -197,6 +223,16 @@
                     "command": "dolang.checkProject",
                     "when": "(explorerResourceIsFolder || resourceLangId == dolang) && isWorkspaceTrusted",
                     "group": "dolang"
+                },
+                {
+                    "command": "dolang.dozeFetch",
+                    "when": "(explorerResourceIsFolder || resourceLangId == dolang) && isWorkspaceTrusted",
+                    "group": "dolang"
+                },
+                {
+                    "command": "dolang.dozeUpdate",
+                    "when": "(explorerResourceIsFolder || resourceLangId == dolang) && isWorkspaceTrusted",
+                    "group": "dolang"
                 }
             ],
             "commandPalette": [
@@ -230,6 +266,14 @@
                 },
                 {
                     "command": "dolang.checkProject",
+                    "when": "isWorkspaceTrusted"
+                },
+                {
+                    "command": "dolang.dozeFetch",
+                    "when": "isWorkspaceTrusted"
+                },
+                {
+                    "command": "dolang.dozeUpdate",
                     "when": "isWorkspaceTrusted"
                 }
             ]
@@ -305,6 +349,7 @@
         "test:version": "node --test test/version.test.mjs"
     },
     "dependencies": {
+        "smol-toml": "^1.9.1",
         "tar": "^8.0.2",
         "vscode-languageclient": "^12.0.0"
     },

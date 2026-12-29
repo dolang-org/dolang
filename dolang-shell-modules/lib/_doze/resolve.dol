@@ -1,0 +1,347 @@
+# Transitive dependency resolution for `doze`.
+
+@check strict
+
+import
+  fs:
+    - @Path
+  _doze.config:
+    - @Config
+    - @DepSpec
+    - ProjectError
+    - read_config
+  _doze.git:
+    - ensure_checkout
+    - resolve_remote
+  _doze.lock:
+    - LOCK_FILE
+    - LockedPackage
+    - Lockfile
+    - read_lock
+    - write_lock
+  _doze.manifest:
+    - DOZE_DIR
+    - ensure_doze_dir
+    - write_manifest
+
+# The outcome of resolving a project's dependencies.
+#[final]
+pub class Resolution
+  pub field lock @ Lockfile
+  pub field dep_roots @ Array[Path]
+  pub field dev_dep_roots @ Array[Path]
+  pub field fetched @ Int
+  pub field lock_updated @ Bool
+
+  def (init)
+    self
+    :lock @ Lockfile
+    :dep_roots @ Array[Path]
+    :dev_dep_roots @ Array[Path]
+    :fetched @ Int
+    :lock_updated @ Bool
+  do
+    self.lock = lock
+    self.dep_roots = dep_roots
+    self.dev_dep_roots = dev_dep_roots
+    self.fetched = fetched
+    self.lock_updated = lock_updated
+
+# Resolves dependencies for the project at `root`, checks out git dependencies
+# under `.doze/deps/`, updates `doze.lock` (unless `frozen`), and writes
+# `.doze/manifest.json`.
+pub def resolve
+  root @ Path
+  :update @ Bool = false
+  :update_names @ Array[Str] = []
+  :frozen @ Bool = false
+  :offline @ Bool = false
+do -> Resolution
+  if (update && frozen)
+    throw ProjectError "cannot combine `update` with `--frozen`"
+  if (!root.exists() || root.metadata().type != :DIR:)
+    throw ProjectError "not a directory: $root"
+  let root_canon = root.canonical()
+  let config = read_config $root_canon
+  for name = update_names
+    if !(config.dependencies.contains(name) || config.dev_dependencies.contains(name))
+      throw ProjectError "unknown dependency `$name` in $(root / "doze.toml")"
+  let lock_path = (root_canon / LOCK_FILE)
+  let existing_lock = read_lock $lock_path
+  let has_deps = (config.dependencies.len > 0 || config.dev_dependencies.len > 0)
+  if (frozen && has_deps && existing_lock == nil)
+    throw ProjectError "$LOCK_FILE is missing (--frozen requires an up-to-date lockfile)"
+  let deps_dir = (root_canon / DOZE_DIR / "deps")
+  let state = Resolver root: $root_canon :deps_dir :existing_lock :update :update_names :frozen :offline
+  let root_key = str $root_canon
+  state.visit_root $root_key $config
+  let new_lock = Lockfile $state.packages()
+  let lock_updated = false
+  if frozen
+    if let Lockfile(prev) = existing_lock
+      if (prev.encode() != new_lock.encode())
+        throw ProjectError "$LOCK_FILE is out of date (--frozen); run `doze fetch` to update it"
+  else if (new_lock.packages.len > 0 || lock_path.exists())
+    let new_text = new_lock.encode()
+    let prev_text = if let Lockfile(prev) = existing_lock
+      prev.encode()
+    else
+      nil
+    if (prev_text != new_text)
+      write_lock $lock_path $new_lock
+      lock_updated = true
+  prune_unused $deps_dir $state.used_checkouts
+  let main_file = (root_canon / "main.dol")
+  let main = (main_file.exists() && main_file || nil)
+  let _ = write_manifest $root_canon $config $main $state.dep_roots $state.dev_dep_roots
+  Resolution
+    lock: $new_lock
+    dep_roots: $state.dep_roots
+    dev_dep_roots: $state.dev_dep_roots
+    fetched: $state.fetched
+    :lock_updated
+
+# Rejects a lockfile that resolves the same git repository (and optional subdir)
+# to two different revisions, which cannot coexist in a flat module namespace.
+pub def check_flat_conflicts lock @ Lockfile
+  let seen @ Dict[Str, LockedPackage] = {}
+  for pkg = lock.packages
+    if (pkg.source != "git")
+      continue
+    let Str(url) = pkg.git
+    else continue
+    let Str(rev) = pkg.rev
+    else continue
+    let key = "$url#$(pkg.subdir || "")"
+    if let LockedPackage(prev) = seen.get(key)
+      if (prev.rev != rev)
+        let loc = if let Str(sub) = pkg.subdir
+          "$url#$sub"
+        else
+          url
+        throw ProjectError "conflicting versions for git dependency `$(pkg.name)` ($loc): $(prev.rev || "") vs $rev (multiple versions are not supported in the flat namespace)"
+    else
+      seen[key] = pkg
+
+# Stateful recursive resolver.
+class Resolver
+  field root @ Path
+  field deps_dir @ Path
+  field existing_lock @ (Lockfile | nil)
+  field update @ Bool
+  field update_names @ Set[Str]
+  field frozen @ Bool
+  field offline @ Bool
+  # Canonical directory stack for cycle detection.
+  field stack @ Array[Str] = []
+  # Friendly label for each entry in `stack`.
+  field stack_names @ Array[Str] = []
+  # Resolved packages by unique `id`.
+  field resolved @ Dict[Str, LockedPackage] = {}
+  # Resolved runtime dep roots, in discovery order.
+  pub field dep_roots @ Array[Path] = []
+  field seen_dep_roots @ Set[Str] = Set()
+  # Resolved dev-only dep roots, in discovery order.
+  pub field dev_dep_roots @ Array[Path] = []
+  field seen_dev_roots @ Set[Str] = Set()
+  # Checkout directory names under `.doze/deps/` still in use.
+  pub field used_checkouts @ Set[Str] = Set()
+  pub field fetched @ Int = 0
+
+  def (init)
+    self
+    :root @ Path
+    :deps_dir @ Path
+    :existing_lock @ (Lockfile | nil)
+    :update @ Bool
+    :update_names @ Array[Str]
+    :frozen @ Bool
+    :offline @ Bool
+  do
+    self.#root = root
+    self.#deps_dir = deps_dir
+    self.#existing_lock = existing_lock
+    self.#update = update
+    self.#update_names = Set $update_names
+    self.#frozen = frozen
+    self.#offline = offline
+
+  pub def packages self -> Array[LockedPackage]
+    let out @ Array[LockedPackage] = []
+    for _ pkg = self.#resolved
+      out.push $pkg
+    out
+
+  pub def visit_root self root_key@Str config@Config
+    self.#stack.push $root_key
+    self.#stack_names.push $config.name
+    try
+      let dep_keys = sorted_keys $config.dependencies
+      for name = dep_keys
+        let _ = self.#resolve_dep $self.#root $config.dependencies[name] false true
+      let dev_keys = sorted_keys $config.dev_dependencies
+      for name = dev_keys
+        let _ = self.#resolve_dep $self.#root $config.dev_dependencies[name] true true
+    finally
+      let _ = self.#stack.pop()
+      let _ = self.#stack_names.pop()
+
+  def should_update self name@Str is_direct@Bool -> Bool
+    if !self.#update
+      return false
+    if (self.#update_names.len == 0)
+      return true
+    (is_direct && self.#update_names.contains(name))
+
+  def resolve_dep
+    self
+    declaring_root @ Path
+    spec @ DepSpec
+    is_dev @ Bool
+    is_direct @ Bool
+  do -> Str
+    match spec.kind
+      :PATH:
+        self.#resolve_path $declaring_root $spec $is_dev
+      :GIT:
+        self.#resolve_git $spec $is_dev $is_direct
+
+  def resolve_path self declaring_root@Path spec@DepSpec is_dev@Bool -> Str
+    let Str(raw_path) = spec.path
+    else throw ProjectError "missing path for dependency `$(spec.name)`"
+    let candidate = (declaring_root / raw_path)
+    if (!candidate.exists() || candidate.metadata().type != :DIR:)
+      throw ProjectError "path dependency `$(spec.name)` not found or not a directory: $candidate"
+    let dep_root = candidate.canonical()
+    let rel = normalize_slashes $str(dep_root.relative(self.#root))
+    let id = "path:$rel"
+    self.#record_and_recurse $id $dep_root $spec $is_dev do |dep_name dep_ids|
+      LockedPackage $id $dep_name "path" path: $rel dependencies: $dep_ids
+
+  def resolve_git self spec@DepSpec is_dev@Bool is_direct@Bool -> Str
+    let Str(url) = spec.git
+    else throw ProjectError "missing git URL for dependency `$(spec.name)`"
+    let ref_key = spec.ref_key()
+    let do_update = self.#should_update(spec.name, is_direct)
+    let locked_rev @ (Str | nil) = if (!do_update)
+      if let Lockfile(prev) = self.#existing_lock
+        if let LockedPackage(entry) = prev.find_git(url, ref_key, spec.subdir)
+          entry.rev
+        else
+          nil
+      else
+        nil
+    else
+      nil
+    if (self.#frozen && locked_rev == nil)
+      throw ProjectError "$LOCK_FILE has no locked entry for git dependency `$(spec.name)` ($url, $ref_key) (--frozen)"
+    let target_rev = if do_update
+      if (spec.ref_kind == :REV:)
+        spec.ref_value
+      else
+        resolve_remote $url $spec.ref_kind $spec.ref_value offline: $self.#offline
+    else
+      locked_rev
+    let _ = ensure_doze_dir $self.#root
+    let checkout = ensure_checkout $self.#deps_dir
+      name: $spec.name
+      :url
+      ref_kind: $spec.ref_kind
+      ref_value: $spec.ref_value
+      locked_rev: $target_rev
+      offline: $self.#offline
+    let rev = checkout.rev
+    if checkout.fetched
+      self.fetched = (self.fetched + 1)
+    if let Str(dir_name) = checkout.path.name
+      self.used_checkouts.add $dir_name
+    let dep_root = if let Str(sub) = spec.subdir
+      let sub_path = (checkout.path / sub)
+      if (!sub_path.exists() || sub_path.metadata().type != :DIR:)
+        throw ProjectError "subdir `$sub` not found in git dependency `$(spec.name)` ($url)"
+      sub_path.canonical()
+    else
+      checkout.path.canonical()
+    let id = if let Str(sub) = spec.subdir
+      "git:$url@$rev#$sub"
+    else
+      "git:$url@$rev"
+    self.#record_and_recurse $id $dep_root $spec $is_dev do |dep_name dep_ids|
+      LockedPackage $id $dep_name "git"
+        git: $url
+        rev: $rev
+        ref: $ref_key
+        subdir: $spec.subdir
+        dependencies: $dep_ids
+
+  def record_and_recurse
+    self
+    id @ Str
+    dep_root @ Path
+    spec @ DepSpec
+    is_dev @ Bool
+    make_pkg @ ((Str, Array[Str]) -> LockedPackage)
+  do -> Str
+    let root_key = str $dep_root
+    # Check cycle on active stack.
+    for i = (0..self.#stack.len)
+      if (self.#stack[i] == root_key)
+        let cycle = [...self.#stack_names[i..], spec.name]
+        throw ProjectError "dependency cycle detected: $(" -> ".join(cycle))"
+    # Track runtime vs dev root ordering.
+    if !is_dev
+      if !self.#seen_dep_roots.contains(root_key)
+        self.#seen_dep_roots.add $root_key
+        self.dep_roots.push $dep_root
+    else if (!self.#seen_dep_roots.contains(root_key) && !self.#seen_dev_roots.contains(root_key))
+      self.#seen_dev_roots.add $root_key
+      self.dev_dep_roots.push $dep_root
+    # If already resolved, don't re-traverse its transitive deps unless needed
+    # for runtime root promotion (a dep first visited as dev, later as runtime).
+    if self.#resolved.contains(id)
+      if !is_dev
+        self.#promote_transitive $dep_root
+      return id
+    let dep_config = read_config $dep_root default_name: $spec.name
+    self.#stack.push $root_key
+    self.#stack_names.push $dep_config.name
+    let child_ids @ Array[Str] = []
+    try
+      let keys = sorted_keys $dep_config.dependencies
+      for child_name = keys
+        let child_id = self.#resolve_dep $dep_root $dep_config.dependencies[child_name] $is_dev false
+        child_ids.push $child_id
+    finally
+      let _ = self.#stack.pop()
+      let _ = self.#stack_names.pop()
+    self.#resolved[id] = make_pkg(dep_config.name, child_ids)
+    id
+
+  # If a package was first discovered via `[dev-dependencies]` and is later
+  # required by `[dependencies]`, ensure its transitive deps are also promoted
+  # into `dep_roots`.
+  def promote_transitive self dep_root @ Path
+    let dep_config = read_config $dep_root
+    let keys = sorted_keys $dep_config.dependencies
+    for child_name = keys
+      let _ = self.#resolve_dep $dep_root $dep_config.dependencies[child_name] false false
+
+# Removes stale checkout directories under `deps_dir` that are no longer
+# referenced by the current resolution.
+def prune_unused deps_dir@Path used@Set[Str]
+  if !deps_dir.exists()
+    return
+  for entry = deps_dir.entries()
+    let name = entry.name
+    if name.starts_with(".tmp-")
+      continue
+    if !used.contains(name)
+      (deps_dir / name).remove all: true ignore: true
+
+def sorted_keys[V] dict @ Dict[Str, V] -> Array[Str]
+  let keys @ Array[Str] = [...dict.keys()]
+  keys.sort()
+  keys
+
+def normalize_slashes text @ Str -> Str
+  text.replace "\\" "/"

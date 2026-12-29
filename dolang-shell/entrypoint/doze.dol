@@ -5,27 +5,25 @@
 # tests, `dolang -m doze bundle` packs its program into a bundle, and
 # `dolang -m doze install` installs that bundle as a program.
 
-import _bundle _script _shell args compile fs io json regex shell shlex sys toml xdg
+import _bundle _script _shell args compile fs io json regex shell shlex sys xdg
+  _doze.config:
+    - CONFIG_FILE
+    - ProjectError
+    - read_config
+  _doze.resolve:
+    - check_flat_conflicts
+    - resolve
   fs:
     - Path
     - @Resolve
 
 let IDENTIFIER = regex.Regex r"^[A-Za-z_][A-Za-z0-9_]*$"
 
-# The project's configuration file, at its root.
-let CONFIG_FILE = "doze.toml"
-
 # The line that marks a shim written by `doze install`, after its `#!` line.
 let SHIM_MARKER = "# Installed by doze"
 
 # The most a shim's file can hold.
 let SHIM_SIZE = 4096
-
-# Raised for a project that isn't laid out as `doze` expects.
-#[final]
-class ProjectError: std.RuntimeError
-  def (init) self message @ Str
-    impl(std.RuntimeError).(init) $self $message
 
 # What compiling, and possibly checking, a project's sources found.
 #[final]
@@ -293,25 +291,39 @@ class Project
   field modules @ Dict[Str, Path] = {}
   # Each stub module's source, by module name.
   field stubs @ Dict[Str, Path] = {}
+  # Resolved runtime dependency roots.
+  field dep_roots @ Array[Path] = []
+  # Resolved dev-only dependency roots.
+  field dev_dep_roots @ Array[Path] = []
+  # Each runtime dependency module's source, by module name.
+  field dep_modules @ Dict[Str, Path] = {}
+  # Each runtime dependency stub module's source, by module name.
+  field dep_stubs @ Dict[Str, Path] = {}
+  # Each dev-only dependency module's source, by module name.
+  field dev_modules @ Dict[Str, Path] = {}
+  # Each dev-only dependency stub module's source, by module name.
+  field dev_stubs @ Dict[Str, Path] = {}
   # The tests' sources.
   field tests @ Array[Path] = []
 
   # The project at `root`. Never searches its parents.
-  def (init) self root @ Path
+  def (init) self root @ Path :frozen @ Bool = false :offline @ Bool = false
     if (!root.exists() || root.metadata().type != :DIR:)
       throw ProjectError "not a directory: $root"
     self.#root = root
     self.#name = (root.canonical().name || "project")
-    self.#configure()
+    self.#configure :frozen :offline
     self.#discover()
     self.#check_exports()
 
   # Checks the types of the project's sources, its tests included. Once they
-  # pass, rejects an export that imports a module the project doesn't export.
+  # pass, rejects runtime code importing dev-only dependencies, and rejects an
+  # export that imports a module the project doesn't export.
   pub def check self :fail @ compile.Severity = :ERROR: -> Report
-    let compiler = self.#compile check: true :fail tests: true typelibs: false
+    let compiler = self.#compile check: true :fail tests: true dev: true typelibs: false
     let report = compiler.check()
     if report.passed
+      self.#check_dev_imports $compiler
       self.#check_export_imports $compiler
     report
 
@@ -439,20 +451,17 @@ class Project
   def link self path@Path :check@Bool :fail@compile.Severity -> Report
     let Path(main) = self.#main
     else throw ProjectError "no main.dol in $(self.#root)"
-    let compiler = self.#compile :check :fail tests: false typelibs: false
+    let compiler = self.#compile :check :fail tests: false dev: false typelibs: false
     let report = compiler.check()
     if !report.passed
       return report
     if check
       self.#check_export_imports $compiler
-    # Only the directories the project has
-    let root = self.#root.absolute()
-    let lib = (root / "lib")
-    let stub = (root / "stub")
+    # Only the directories the project and its runtime dependencies have
     let manifest = _bundle.Manifest
       main: $str(main.absolute())
-      module_path: [if lib.exists() => str(lib)]
-      stub_path: [if stub.exists() => str(stub)]
+      module_path: $self.#runtime_dirs("lib")
+      stub_path: $self.#runtime_dirs("stub")
       name: $self.#name
       version: $self.#version
       description: $self.#description
@@ -479,7 +488,7 @@ class Project
   do -> Report
     let Path(main) = self.#main
     else throw ProjectError "no main.dol in $(self.#root)"
-    let compiler = self.#compile :check :fail tests: false typelibs: $check
+    let compiler = self.#compile :check :fail tests: false dev: false typelibs: $check
     let report = compiler.check()
     if !report.passed
       return report
@@ -492,16 +501,18 @@ class Project
           compiler.typelib $self.#source(export)
         catch std.CompileError: e
           throw ProjectError "can't write the typelib of $export: $e"
+    let all_modules @ Dict[Str, Path] = {...self.#modules, ...self.#dep_modules}
+    let all_stubs @ Dict[Str, Path] = {...self.#stubs, ...self.#dep_stubs}
     let program = (source: compiler.source(main), bytecode: compiler.unit(main).emit())
     let modules @ Dict[Str, _bundle.Program] = $
-      for name path = self.#modules
+      for name path = all_modules
         $name: (source: compiler.source(path), bytecode: compiler.unit(path).emit())
     let stubs @ Dict[Str, Str] = $
-      for name path = self.#stubs
+      for name path = all_stubs
         $name: $compiler.source(path)
     let manifest = _bundle.Manifest
-      module_path: [if (self.#modules.len > 0) => "lib"]
-      stub_path: [if (self.#stubs.len > 0) => "stub"]
+      module_path: [if (all_modules.len > 0) => "lib"]
+      stub_path: [if (all_stubs.len > 0) => "stub"]
       name: $self.#name
       version: $self.#version
       description: $self.#description
@@ -511,119 +522,174 @@ class Project
     _bundle.write $dest() $program $modules :shebang :resolve :manifest :stubs :typelibs
     report
 
-  # Runs `main.dol` with `lib/` on the module path, passing `program` to it.
-  # Keeps the current directory. Replaces the running program.
+  # Runs `main.dol` with `lib/` and runtime dependencies' `lib/` on the module
+  # path, passing `program` to it. Keeps the current directory. Replaces the
+  # running program.
   pub def run self program @ Array[Str] -> Never
     let Path(main) = self.#main
     else throw ProjectError "no main.dol in $(self.#root)"
     let exe = shell.exe.absolute()
-    shell.exec $exe --module-path $self.#lib_dir().absolute() $main.absolute() ...program
+    let path_args = self.#module_path_args $self.#dep_roots
+    shell.exec $exe --module-path $self.#lib_dir().absolute() ...path_args $main.absolute() ...program
 
-  # Runs the tests under `test/` with `dolang -m test`, with `lib/` on the
-  # module path, passing `harness` to it. Runs from the project's directory, so
-  # test IDs don't depend on how the project was named. Replaces the running
-  # program.
+  # Runs the tests under `test/` with `dolang -m test`, with `lib/` and
+  # runtime + dev dependencies' `lib/` on the module path, passing `harness` to
+  # it. Runs from the project's directory, so test IDs don't depend on how the
+  # project was named. Replaces the running program.
   pub def test self harness @ Array[Str] -> Never
     if !self.#test_dir().exists()
       throw ProjectError "no test directory in $(self.#root)"
     let exe = shell.exe.absolute()
+    let path_args = self.#module_path_args [...self.#dep_roots, ...self.#dev_dep_roots]
     shell.cd $self.#root do
-      shell.exec $exe --module-path lib -m test test ...harness
+      shell.exec $exe --module-path lib ...path_args -m test test ...harness
 
-  # Reads `doze.toml`, if the project has one.
-  def configure self
-    let file = (self.#root / CONFIG_FILE)
-    if !file.exists()
-      return
-    let doc = try
-      toml.decode $file.read_str()
-    catch std.DataError: e
-      throw ProjectError "invalid TOML in $file: $e"
-    # A document is always a table
-    let Dict(table) = doc
-    else throw std.RuntimeError "TOML document isn't a table: $file"
-    bind table
-      "project": project = {}
-      **rest
-    unknown $file "" $rest
-    let Dict(project) = project
-    else throw ProjectError "$file: `project` must be a table"
-    bind project
-      "name": name = nil
-      "version": version = nil
-      "authors": authors = nil
-      "license": license = nil
-      "description": description = nil
-      "exports": exports = nil
-      **rest
-    unknown $file "project." $rest
-    if let Str(name) = config_str(file, "project.name", name)
-      if (name == "" || name == "." || name == ".." || name.contains("/") || name.contains("\\") || name.contains("\0"))
-        throw ProjectError "$file: `project.name` can't name a file: `$name`"
-      self.#name = name
-    self.#version = config_str $file project.version $version
-    self.#license = config_str $file project.license $license
-    self.#description = config_str $file project.description $description
-    if (authors != nil)
-      let Array(items) = authors
-      else throw ProjectError "$file: `project.authors` must be an array of strings"
-      for item = items
-        let Str(author) = item
-        else throw ProjectError "$file: `project.authors` must be an array of strings"
-        self.#authors.push $author
-    if (exports != nil)
-      let Array(items) = exports
-      else throw ProjectError "$file: `project.exports` must be an array of strings"
-      for item = items
-        let Str(export) = item
-        else throw ProjectError "$file: `project.exports` must be an array of strings"
-        self.#exports.push $export
+  # Reads `doze.toml`, if the project has one, and resolves any declared
+  # dependencies.
+  def configure self :frozen@Bool :offline@Bool
+    let config = read_config $self.#root
+    self.#name = config.name
+    self.#version = config.version
+    self.#license = config.license
+    self.#description = config.description
+    self.#authors = config.authors
+    self.#exports = config.exports
+    if (config.dependencies.len > 0 || config.dev_dependencies.len > 0)
+      let res = resolve $self.#root :frozen :offline
+      check_flat_conflicts $res.lock
+      self.#dep_roots = res.dep_roots
+      self.#dev_dep_roots = res.dev_dep_roots
 
-  # Rejects an export that names no module of the project, or names one twice.
+  # Whether `name` is a runtime module or stub (owned by the project or a
+  # runtime dependency).
+  def has_runtime_module self name @ Str -> Bool
+    (self.#modules.contains(name) || self.#stubs.contains(name) || self.#dep_modules.contains(name) || self.#dep_stubs.contains(name))
+
+  # Whether `name` is a dev-only dependency module or stub.
+  def has_dev_module self name @ Str -> Bool
+    (self.#dev_modules.contains(name) || self.#dev_stubs.contains(name))
+
+  # Whether `name` is any project or dependency module or stub.
+  def has_any_module self name @ Str -> Bool
+    (self.#has_runtime_module(name) || self.#has_dev_module(name))
+
+  # Rejects an export that names no runtime module of the project or its
+  # runtime dependencies, or names one twice.
   def check_exports self
     let file = (self.#root / CONFIG_FILE)
     let seen @ Set[Str] = Set()
     for export = self.#exports
-      if !(self.#modules.contains(export) || self.#stubs.contains(export))
+      if !self.#has_runtime_module(export)
         throw ProjectError "$file: `project.exports` names no module: $export"
       if seen.contains(export)
         throw ProjectError "$file: `project.exports` names $export twice"
       seen.add $export
 
-  # Rejects an export that imports a module of the project that isn't
+  # Rejects an export that imports a project or dependency module that isn't
   # exported. The sources' types must be checked.
   def check_export_imports self compiler @ Compiler
     let exports = self.#exports
     for export = exports
       for module = compiler.imports(self.#source(export))
-        if ((self.#modules.contains(module) || self.#stubs.contains(module)) && !exports.contains(module))
+        if (self.#has_any_module(module) && !exports.contains(module))
           throw ProjectError "export $export imports $module, which the project doesn't export"
 
-  # The source of the module or stub module `name`.
+  # Rejects runtime sources (`main.dol`, project `lib/`/`stub/`, and runtime
+  # dependencies) that import a `[dev-dependencies]`-only module or stub.
+  def check_dev_imports self compiler @ Compiler
+    if (self.#dev_modules.len == 0 && self.#dev_stubs.len == 0)
+      return
+    let runtime_sources @ Array[Path] = []
+    if let Path(main) = self.#main
+      runtime_sources.push $main
+    for _ path = self.#modules
+      runtime_sources.push $path
+    for _ path = self.#stubs
+      runtime_sources.push $path
+    for _ path = self.#dep_modules
+      runtime_sources.push $path
+    for _ path = self.#dep_stubs
+      runtime_sources.push $path
+    for path = runtime_sources
+      for module = compiler.imports(path)
+        if self.#has_dev_module(module)
+          throw ProjectError "$path imports dev-dependency module $module, which is only available to tests"
+
+  # The source of the runtime module or stub module `name`.
   def source self name @ Str -> Path
     if let Path(path) = self.#modules.get(name)
       path
+    else if let Path(path) = self.#stubs.get(name)
+      path
+    else if let Path(path) = self.#dep_modules.get(name)
+      path
     else
-      self.#stubs[name]
+      self.#dep_stubs[name]
 
-  # Finds the program, the modules and the stub modules.
+  # Finds the program, the modules, the stub modules, dependency modules, and
+  # tests, failing on any module-name collision in the flat namespace.
   def discover self
     let main = (self.#root / "main.dol")
     if main.exists()
       self.#main = main
-    for dir sources = [(self.#lib_dir(), self.#modules), ((self.#root / "stub"), self.#stubs)]
-      if !dir.exists()
-        continue
-      for file = dir.glob "**/*.dol"
-        let name = module_name $dir $file
-        let other = (self.#modules.get(name) || self.#stubs.get(name))
-        if let Path(other) = other
-          throw ProjectError "module $name given by both $other and $file"
-        sources[name] = file
+    let seen @ Dict[Str, Path] = {}
+    self.#discover_tree $self.#root $self.#modules $self.#stubs $seen
+    for dep_root = self.#dep_roots
+      self.#discover_tree $dep_root $self.#dep_modules $self.#dep_stubs $seen
+    for dep_root = self.#dev_dep_roots
+      self.#discover_tree $dep_root $self.#dev_modules $self.#dev_stubs $seen
     let tests = self.#test_dir()
     if tests.exists()
       for file = tests.glob "**/*.dol"
         self.#tests.push $file
+
+  def discover_tree
+    _self
+    root @ Path
+    modules @ Dict[Str, Path]
+    stubs @ Dict[Str, Path]
+    seen @ Dict[Str, Path]
+  do
+    for dir sources = [((root / "lib"), modules), ((root / "stub"), stubs)]
+      if !dir.exists()
+        continue
+      for file = dir.glob "**/*.dol"
+        let name = module_name $dir $file
+        if let Path(other) = seen.get(name)
+          throw ProjectError "module $name given by both $other and $file"
+        seen[name] = file
+        sources[name] = file
+
+  # Existing `sub` (`"lib"` or `"stub"`) directories for the project and its
+  # runtime dependencies, as deduplicated absolute path strings.
+  def runtime_dirs self sub @ Str -> Array[Str]
+    let out @ Array[Str] = []
+    let seen @ Set[Str] = Set()
+    for root = [self.#root.absolute(), ...self.#dep_roots]
+      let dir = (root / sub)
+      if !dir.exists()
+        continue
+      let text = str $dir.absolute()
+      if !seen.contains(text)
+        seen.add $text
+        out.push $text
+    out
+
+  # `--module-path <dir>` argument pairs for existing `lib/` directories of
+  # `roots`, excluding the project's own `lib/` directory.
+  def module_path_args self roots @ Array[Path] -> Array[Str]
+    let out @ Array[Str] = []
+    let seen @ Set[Str] = Set [str(self.#lib_dir().absolute())]
+    for root = roots
+      let lib = (root / "lib")
+      if !lib.exists()
+        continue
+      let text = str $lib.absolute()
+      if !seen.contains(text)
+        seen.add $text
+        out.push "--module-path"
+        out.push $text
+    out
 
   # The directory of the project's modules.
   def lib_dir self -> Path
@@ -634,8 +700,9 @@ class Project
     (self.#root / "test")
 
 
-  # The project's sources, compiled together, with its tests if `tests` is true.
-  def compile self :check@Bool :fail@compile.Severity :tests@Bool :typelibs@Bool -> Compiler
+  # The project's sources, compiled together, with dev dependencies if `dev` is
+  # true and tests if `tests` is true.
+  def compile self :check@Bool :fail@compile.Severity :tests@Bool :dev@Bool :typelibs@Bool -> Compiler
     let compiler = Compiler :check :fail :typelibs
     let main = self.#main
     if let Path(main) = main
@@ -644,6 +711,15 @@ class Project
       compiler.add_module $name $path
     for name path = self.#stubs
       compiler.add_module $name $path
+    for name path = self.#dep_modules
+      compiler.add_module $name $path
+    for name path = self.#dep_stubs
+      compiler.add_module $name $path
+    if dev
+      for name path = self.#dev_modules
+        compiler.add_module $name $path
+      for name path = self.#dev_stubs
+        compiler.add_module $name $path
     if tests
       for path = self.#tests
         compiler.add_script $path
@@ -660,22 +736,6 @@ def module_name dir@Path file@Path -> Str
   if (parts.len == 0 || parts.any(do |part| part == "_" || IDENTIFIER.match(part) == nil))
     throw ProjectError "invalid module path: $file"
   ".".join $parts
-
-# A string read from `key` in the configuration `file`, or nil if absent.
-def config_str file@Path key@Str value@(toml.DecodeValue | nil) -> (Str | nil)
-  if (value == nil)
-    return nil
-  let Str(text) = value
-  else throw ProjectError "$file: `$key` must be a string"
-  text
-
-# Rejects the keys left in `rest`, under `prefix`, in the configuration `file`.
-def unknown file@Path prefix@Str rest@Iterable[(Str, toml.DecodeValue)]
-  let keys = $
-    for key _ = rest
-      - "`$prefix$key`"
-  if (keys.len > 0)
-    throw ProjectError "$file: unknown keys: $(", ".join(keys))"
 
 # Renders the diagnostics of `report` at or above `diagnose`, or that fail it,
 # and a summary, then exits with failure unless it passed.
@@ -697,12 +757,23 @@ def with_project
   diagnose @ compile.Severity
   fail @ compile.Severity
   command @ ((Project) -> Report)
+  :frozen @ Bool = false
+  :offline @ Bool = false
 do
   try
-    let result = command(Project(Path(path || ".")))
+    let result = command(Project(Path(path || "."), :frozen, :offline))
     if let Str(file) = report
       Path(file).write $json.encode(result.json(), indent: 2)
     finish $result $diagnose $fail
+  catch ProjectError: e
+    echo "error: $e"
+    shell.exit 1
+
+# Runs an action on the project directory `path` (the current directory by
+# default), reporting a `ProjectError` as its failure.
+def with_dir path@(Str | nil) action@(Path -> nil)
+  try
+    action(Path(path || "."))
   catch ProjectError: e
     echo "error: $e"
     shell.exit 1
@@ -721,6 +792,13 @@ args.with
     kind: :OPT:
     default: nil
     help: The project directory; by default, the current directory
+  frozen:
+    kind: :FLAG:
+    help: Require an up-to-date `doze.lock` and refuse to modify it
+  offline:
+    kind: :FLAG:
+    help: Do not access the network; fail if a git dependency is not already
+      checked out locally
   - cmd: check
     help: Check the types of the project's modules under `lib/` and `stub/`, its
       `main.dol`, and its tests under `test/`, and that its exports import only
@@ -743,9 +821,11 @@ args.with
       help: File to also write the report to, as JSON
     do |p|
       let :diagnose :fail :json ... = p
-      with_project $p.parent.project $json $diagnose $fail do |it| it.check(:fail)
+      let :project :frozen :offline ... = p.parent
+      with_project $project $json $diagnose $fail :frozen :offline do |it| it.check(:fail)
   - cmd: run
-    help: Run the project's `main.dol`, with `lib/` on the module path.
+    help: Run the project's `main.dol`, with `lib/` and runtime dependencies on
+      the module path.
     divider: true
     program:
       kind: :ARG:
@@ -753,10 +833,11 @@ args.with
       help: Arguments to `main.dol`
     do |p|
       let :program ... = p
-      with_project $p.parent.project nil :WARNING: :ERROR: do |it| it.run $program
+      let :project :frozen :offline ... = p.parent
+      with_project $project nil :WARNING: :ERROR: :frozen :offline do |it| it.run $program
   - cmd: test
     help: Run the project's tests under `test/` with `dolang -m test`, with
-      `lib/` on the module path.
+      `lib/` and runtime + dev dependencies on the module path.
     divider: true
     harness:
       kind: :ARG:
@@ -764,10 +845,12 @@ args.with
       help: Arguments to `dolang -m test`
     do |p|
       let :harness ... = p
-      with_project $p.parent.project nil :WARNING: :ERROR: do |it| it.test $harness
+      let :project :frozen :offline ... = p.parent
+      with_project $project nil :WARNING: :ERROR: :frozen :offline do |it| it.test $harness
   - cmd: bundle
     help: Check the project, then pack `main.dol` and every module under `lib/`
-      and `stub/` into a bundle, with its exports' typelibs.
+      and `stub/` (including runtime dependencies) into a bundle, with its
+      exports' typelibs.
     diagnose:
       kind: :OPT:
       parse: $parse_level
@@ -801,13 +884,14 @@ args.with
         the bundle is then made executable where the platform allows
     do |p|
       let :diagnose :fail :no_check :output :shebang :json ... = p
+      let :project :frozen :offline ... = p.parent
       if (shebang != nil && shebang.contains("\n"))
         throw args.Error "--shebang must be a single line"
       let out = if (output != nil)
         Path $output
       else
         nil
-      with_project $p.parent.project $json $diagnose $fail do |it|
+      with_project $project $json $diagnose $fail :frozen :offline do |it|
         it.bundle(output: out, check: !no_check, :fail, :shebang)
   - cmd: install
     help: Check and bundle the project as `bundle` does, then install the bundle
@@ -849,9 +933,31 @@ args.with
         instead of a bundle; edits take effect without reinstalling
     do |p|
       let :diagnose :fail :no_check :prefix :force :editable :json ... = p
+      let :project :frozen :offline ... = p.parent
       let dir = if (prefix != nil)
         Path $prefix
       else
         nil
-      with_project $p.parent.project $json $diagnose $fail do |it|
+      with_project $project $json $diagnose $fail :frozen :offline do |it|
         it.install(prefix: dir, check: !no_check, :fail, :force, :editable)
+  - cmd: fetch
+    help: Resolve dependencies from `doze.toml` and `doze.lock`, check out git
+      dependencies into `.doze/`, and write `.doze/manifest.json`.
+    do |p|
+      let :project :frozen :offline ... = p.parent
+      with_dir $project do |root|
+        let res = resolve $root :frozen :offline
+        echo "resolved $(res.lock.packages.len) dependencies (fetched $(res.fetched))"
+  - cmd: update
+    help: Re-resolve git dependencies to their latest commits, update
+      `doze.lock`, check them out into `.doze/`, and write `.doze/manifest.json`.
+    deps:
+      kind: :ARG:
+      collect: true
+      help: Specific dependencies to update; updates all if omitted
+    do |p|
+      let :deps ... = p
+      let :project :frozen :offline ... = p.parent
+      with_dir $project do |root|
+        let res = resolve $root update: true update_names: $deps :frozen :offline
+        echo "updated $(res.lock.packages.len) dependencies (fetched $(res.fetched))"

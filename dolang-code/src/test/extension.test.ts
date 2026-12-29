@@ -273,6 +273,19 @@ suite("Extension Manifest", () => {
         );
     });
 
+    test("declares the doze autoFetch setting as machine-scoped with prompt default", () => {
+        assert.ok(manifest);
+        const setting = manifest.contributes.configuration.properties["dolang.doze.autoFetch"];
+        assert.deepStrictEqual(setting.enum, ["auto", "prompt", "off"]);
+        assert.strictEqual(setting.default, "prompt");
+        assert.strictEqual(setting.scope, "machine");
+        const commands = (manifest.contributes.commands as { command: string }[]).map(
+            entry => entry.command
+        );
+        assert.ok(commands.includes("dolang.dozeFetch"));
+        assert.ok(commands.includes("dolang.dozeUpdate"));
+    });
+
     test("restricts tool paths in untrusted workspaces", () => {
         assert.ok(manifest);
         assert.strictEqual(manifest.capabilities.untrustedWorkspaces.supported, "limited");

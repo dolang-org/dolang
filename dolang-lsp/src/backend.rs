@@ -126,6 +126,7 @@ use crate::{
     doc_markdown,
     interface::{self, Parsed},
     lookup::{self, Module, Modules, Name, Target},
+    module_path::{DOZE_DIR, DOZE_MANIFEST_FILE},
     settings::{self, CONFIG_FILE_NAME, Import, PROJECT_FILE_NAME},
     signature, site,
     workspace::{Check, Key, Member, Round, Typelibs, Workspace, Workspaces},
@@ -2039,12 +2040,55 @@ impl Backend {
     /// projection.
     fn revise(&self, uri: &Uri, version: i32, text: String) -> Option<Revision> {
         let mut documents = self.documents();
+        if let Some(root) = documents
+            .handles
+            .get(uri)
+            .filter(|handle| handle.workspace.manifest_stale())
+            .map(|handle| handle.workspace.root().to_owned())
+        {
+            self.retire_workspaces(&mut documents, &[root]);
+        }
         let handle = documents.handles.get_mut(uri)?;
         let key = handle.key.clone();
         let member = handle.workspace.revise(uri.clone(), key, version, text)?;
         handle.revision = self.submit(uri, &handle.workspace, &member, &handle.encoding);
         handle.member = member;
         Some(handle.revision.clone())
+    }
+
+    /// Retires the workspaces affected by configuration or manifest changes in
+    /// `dirs`, moving their open documents to the workspaces they belong to
+    /// now and re-submitting them for checking.
+    fn retire_workspaces(&self, documents: &mut Documents, dirs: &[PathBuf]) {
+        if dirs.is_empty() {
+            return;
+        }
+        let Documents {
+            handles,
+            workspaces,
+            ..
+        } = documents;
+        for dir in dirs {
+            workspaces.retire(dir);
+        }
+        for (uri, handle) in handles {
+            if workspaces.current(&handle.workspace) {
+                continue;
+            }
+            handle.workspace.close(&handle.key);
+            let workspace = workspaces.of(&handle.key);
+            let (key, member) = (handle.key.clone(), &handle.member);
+            let (Some(version), Some(text)) = (member.version(), member.text()) else {
+                continue;
+            };
+            let text = text.to_owned();
+            let Some(member) = workspace.revise(uri.clone(), key, version, text) else {
+                continue;
+            };
+            handle.revision = self.submit(uri, &workspace, &member, &handle.encoding);
+            handle.workspace = workspace;
+            handle.member = member;
+        }
     }
 
     fn send(&self, request: Request) {
@@ -2323,9 +2367,14 @@ impl LanguageServer for Backend {
         if !config.watch {
             return;
         }
-        let mut watchers: Vec<_> = ["**/*.dol", "**/.dolang-lsp.toml", "**/doze.toml"]
-            .map(|pattern| GlobPattern::String(pattern.to_owned()))
-            .into();
+        let mut watchers: Vec<_> = [
+            "**/*.dol",
+            "**/.dolang-lsp.toml",
+            "**/doze.toml",
+            "**/.doze/manifest.json",
+        ]
+        .map(|pattern| GlobPattern::String(pattern.to_owned()))
+        .into();
         // A reinstall replaces a bundle or link file in the site directory,
         // whose exports a check reads again; without a watcher, the next
         // check does
@@ -2525,48 +2574,25 @@ impl LanguageServer for Backend {
             let Some(path) = uri_to_file_path(&event.uri).map(Cow::into_owned) else {
                 continue;
             };
-            // A project file moves a root, and a configuration changes a
-            // workspace's settings
+            // A project file moves a root, and a configuration or resolved
+            // manifest changes a workspace's settings
             if path
                 .file_name()
                 .is_some_and(|name| name == CONFIG_FILE_NAME || name == PROJECT_FILE_NAME)
             {
                 configs.extend(path.parent().map(Path::to_owned));
+            } else if is_doze_manifest(&path) {
+                configs.extend(path.parent().and_then(Path::parent).map(Path::to_owned));
             }
         }
         let mut documents = self.documents();
-        let Documents {
-            handles,
-            workspaces,
-            ..
-        } = &mut *documents;
         // A check looks at the files its workspace loaded or looked for
-        for workspace in workspaces.live() {
+        for workspace in documents.workspaces.live() {
             self.send(Request::Due(workspace));
         }
-        // A changed configuration moves the documents of the workspaces it
-        // affects to the workspaces they have now
-        for dir in &configs {
-            workspaces.retire(dir);
-        }
-        for (uri, handle) in handles {
-            if workspaces.current(&handle.workspace) {
-                continue;
-            }
-            handle.workspace.close(&handle.key);
-            let workspace = workspaces.of(&handle.key);
-            let (key, member) = (handle.key.clone(), &handle.member);
-            let (Some(version), Some(text)) = (member.version(), member.text()) else {
-                continue;
-            };
-            let text = text.to_owned();
-            let Some(member) = workspace.revise(uri.clone(), key, version, text) else {
-                continue;
-            };
-            handle.revision = self.submit(uri, &workspace, &member, &handle.encoding);
-            handle.workspace = workspace;
-            handle.member = member;
-        }
+        // A changed configuration or manifest moves the documents of the
+        // workspaces it affects to the workspaces they have now
+        self.retire_workspaces(&mut documents, &configs);
     }
 
     async fn goto_definition(
@@ -2843,6 +2869,16 @@ fn uri_to_file_path(uri: &Uri) -> Option<Cow<'_, Path>> {
     (uri.scheme().as_str() == "file")
         .then_some(())
         .and_then(|()| uri.to_file_path())
+}
+
+/// Whether `path` is a project's `.doze/manifest.json`.
+fn is_doze_manifest(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name == DOZE_MANIFEST_FILE)
+        && path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|name| name == DOZE_DIR)
 }
 
 /// What a workspace knows a document the client opens by: a file, or a
@@ -5876,8 +5912,13 @@ pub def area d @ a.D
             dynamic_registration: Some(true),
             ..Default::default()
         };
-        let sources = ["**/*.dol", "**/.dolang-lsp.toml", "**/doze.toml"]
-            .map(|pattern| GlobPattern::String(pattern.into()));
+        let sources = [
+            "**/*.dol",
+            "**/.dolang-lsp.toml",
+            "**/doze.toml",
+            "**/.doze/manifest.json",
+        ]
+        .map(|pattern| GlobPattern::String(pattern.into()));
         assert_eq!(registered(Harness::new(), watched).await, sources);
 
         // With relative patterns, the site directory's bundles and link files
@@ -6321,6 +6362,137 @@ pub def f x @ Int -> Int
             .await
             .unwrap();
         assert!(!inlay_hints(&mut harness, uri).await.is_empty());
+        harness.quiet().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn doze_manifest_resolves_dependencies_and_reloads_on_change() {
+        let project = Directory::new();
+        let external_dep = Directory::new();
+        let dev_dep = Directory::new();
+        project.write(PROJECT_FILE_NAME, "");
+        let local_lib = project.dir("lib");
+        let ext_lib = external_dep.dir("lib");
+        let ext_mod = external_dep.write("lib/ext_util.dol", "pub def add x y\n  (x + y)\n");
+        let dev_lib = dev_dep.dir("lib");
+        dev_dep.write("lib/dev_helper.dol", "pub def check x\n  x\n");
+        let main = project.write("main.dol", "import ext_util\next_util.add 1 2\n");
+        let main_uri = Uri::from_file_path(&main).unwrap();
+
+        let mut harness = Harness::checking(Duration::from_millis(10));
+        harness.initialize(vec![PositionEncodingKind::UTF16]).await;
+
+        // Unprimed project: `ext_util` is unresolved
+        harness
+            .open(main_uri.clone(), "import ext_util\next_util.add 1 2\n", 1)
+            .await;
+        let checked = harness.next_publish_for(&main_uri).await;
+        assert_eq!(checked.diagnostics.len(), 1);
+        assert_eq!(
+            harness.module_path(&main).await,
+            (project.0.clone(), vec![local_lib.clone()])
+        );
+
+        // Priming writes `.doze/manifest.json` and notifies via watched files
+        let manifest = project.write(
+            ".doze/manifest.json",
+            &serde_json::json!({
+                "format": 1,
+                "module_path": [local_lib, ext_lib],
+                "dev_module_path": [dev_lib],
+            })
+            .to_string(),
+        );
+        harness
+            .watched(&[(&manifest, FileChangeType::CREATED)])
+            .await;
+        // First publish is compilation, second is typechecking
+        let _ = harness.next_publish_for(&main_uri).await;
+        let checked = harness.next_publish_for(&main_uri).await;
+        assert_eq!(checked.diagnostics, []);
+        assert_eq!(
+            harness.module_path(&main).await,
+            (
+                project.0.clone(),
+                vec![local_lib.clone(), ext_lib.clone(), dev_lib.clone()]
+            )
+        );
+
+        // Go-to-definition resolves into the external dependency file
+        let response = harness
+            .send_request::<request::GotoDefinition>(GotoDefinitionParams {
+                text_document_position_params: TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier {
+                        uri: main_uri.clone(),
+                    },
+                    position: Position::new(1, 10),
+                },
+                work_done_progress_params: Default::default(),
+                partial_result_params: Default::default(),
+            })
+            .await;
+        let Some(GotoDefinitionResponse::Scalar(location)) = response else {
+            panic!("expected scalar goto_definition location: {response:?}");
+        };
+        assert_eq!(location.uri, Uri::from_file_path(&ext_mod).unwrap());
+
+        // Removing `.doze/manifest.json` falls back to local `lib/`
+        fs::remove_file(&manifest).unwrap();
+        harness
+            .watched(&[(&manifest, FileChangeType::DELETED)])
+            .await;
+        let _ = harness.next_publish_for(&main_uri).await;
+        let checked = harness.next_publish_for(&main_uri).await;
+        assert_eq!(checked.diagnostics.len(), 1);
+        assert_eq!(
+            harness.module_path(&main).await,
+            (project.0.clone(), vec![local_lib])
+        );
+        harness.quiet().await;
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn doze_manifest_reloads_without_file_watcher() {
+        let project = Directory::new();
+        let dep = Directory::new();
+        project.write(PROJECT_FILE_NAME, "");
+        let local_lib = project.dir("lib");
+        let dep_lib = dep.dir("lib");
+        dep.write("lib/ext_util.dol", "pub def add x y\n  (x + y)\n");
+        let main = project.write("main.dol", "import ext_util\next_util.add 1 2\n");
+        let main_uri = Uri::from_file_path(&main).unwrap();
+
+        let mut harness = Harness::checking(Duration::from_millis(10));
+        harness.initialize(vec![PositionEncodingKind::UTF16]).await;
+
+        harness
+            .open(main_uri.clone(), "import ext_util\next_util.add 1 2\n", 1)
+            .await;
+        let checked = harness.next_publish_for(&main_uri).await;
+        assert_eq!(checked.diagnostics.len(), 1);
+
+        // Write `.doze/manifest.json` without sending any `didChangeWatchedFiles`
+        project.write(
+            ".doze/manifest.json",
+            &serde_json::json!({
+                "format": 1,
+                "module_path": [local_lib, dep_lib],
+            })
+            .to_string(),
+        );
+        // `dolang/modulePath` immediately sees the updated manifest
+        assert_eq!(
+            harness.module_path(&main).await,
+            (project.0.clone(), vec![local_lib, dep_lib])
+        );
+
+        // Editing the open document reloads the workspace and clears the diagnostic
+        harness
+            .change(main_uri.clone(), "import ext_util\next_util.add 1 3\n", 2)
+            .await;
+        let _ = harness.next_publish_for(&main_uri).await;
+        let checked = harness.next_publish_for(&main_uri).await;
+        assert_eq!(checked.diagnostics, []);
         harness.quiet().await;
     }
 }
