@@ -9,7 +9,7 @@ use crate::{
     },
     strand::Strand,
     unpack,
-    value::{StrEmbryo, Value},
+    value::{Nil, StrEmbryo, Value},
     vm::{AllocExt, Builder},
     with_str,
 };
@@ -340,6 +340,10 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
             let mut format = StrEmbryo::new();
             value.debug(strand, &mut format)?;
             format.finish(strand, out);
+            Ok(())
+        })
+        .function("discard", async move |strand, _args, out| {
+            strand.store(out, Nil);
             Ok(())
         })
         .function("hash", async move |strand, args, out| {

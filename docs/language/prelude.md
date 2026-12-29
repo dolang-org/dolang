@@ -22,6 +22,7 @@ Embedded runtimes may provide a different additional prelude.
 | [`dbg`](std.dbg)               | Debug representation                                        |
 | [`Dict`](std.Dict)             | [`Dict`](std.Dict) type                                     |
 | [`dict`](std.dict)             | Dictionary factory from key arguments                       |
+| [`discard`](std.discard)       | Evaluates arguments and returns `nil`                       |
 | [`exhaustive`](std.exhaustive) | Decorator making a class's direct subclasses its only kinds |
 | [`fields`](std.fields)         | Proxy for a value's public fields                           |
 | [`final`](std.final)           | Decorator forbidding subclasses                             |

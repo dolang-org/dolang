@@ -155,6 +155,10 @@ pub def bool value @ Value -> Bool
 pub def dbg value @ Value -> Str
   ...
 
+# Evaluates its arguments and returns `nil`.
+pub def discard ...values @ Value -> nil
+  ...
+
 # Creates a dictionary from key arguments, which become symbol keys.
 #
 # The function-call syntax cannot specify other key types; use a [horizontal

@@ -737,6 +737,74 @@ def shadowed()
     }
 
     #[test]
+    fn prelude_discard_calls_are_pops() {
+        let count =
+            |insts: &[Inst], pred: fn(&Inst) -> bool| insts.iter().filter(|i| pred(i)).count();
+
+        // Statement-position direct calls emit no Call and no nil load.
+        let stmt_source = "\
+def f x
+  discard()
+  discard $x
+  discard 1 2 a: 3 :x
+  42
+";
+        let stmt_funcs = instructions(stmt_source);
+        let calls: usize = stmt_funcs
+            .iter()
+            .map(|insts| count(insts, |inst| matches!(inst, Inst::Call(..))))
+            .sum();
+        assert_eq!(calls, 0);
+        let f_insts = stmt_funcs
+            .iter()
+            .find(|insts| count(insts, |inst| matches!(inst, Inst::Pop)) == 5)
+            .expect("expected 5 pops for the 5 discarded arguments");
+        // Only 1, 2, 3, and 42 are loaded as constants (no nil load for discard).
+        assert_eq!(
+            count(f_insts, |inst| matches!(inst, Inst::LoadConst(..))),
+            4
+        );
+
+        // Value-position direct calls still push nil, with no Call.
+        let val_source = "\
+def g x -> nil
+  discard $x
+let r = discard 1
+";
+        let val_funcs = instructions(val_source);
+        let val_calls: usize = val_funcs
+            .iter()
+            .map(|insts| count(insts, |inst| matches!(inst, Inst::Call(..))))
+            .sum();
+        assert_eq!(val_calls, 0);
+        let g_insts = instructions("def g x -> nil\n  discard $x")
+            .into_iter()
+            .find(|insts| count(insts, |inst| matches!(inst, Inst::Pop)) == 1)
+            .expect("expected g with 1 pop");
+        assert_eq!(
+            count(&g_insts, |inst| matches!(inst, Inst::LoadConst(..))),
+            1
+        );
+
+        // First-class reads, spread args, and shadowed locals keep Call / load.
+        let fallback_source = "\
+let xs = [1, 2]
+discard ...xs
+let f = discard
+f 1 2
+def shadowed()
+  let discard = do |x| x
+  discard 1
+";
+        let fallback_funcs = instructions(fallback_source);
+        let fallback_calls: usize = fallback_funcs
+            .iter()
+            .map(|insts| count(insts, |inst| matches!(inst, Inst::Call(..))))
+            .sum();
+        assert_eq!(fallback_calls, 3);
+    }
+
+    #[test]
     fn functions_record_definition_spans() {
         let source = "\
 class Box
