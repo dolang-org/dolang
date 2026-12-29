@@ -3351,8 +3351,8 @@ class InstallerSource: Source
   do
     # The guest runs a released interpreter, so deliver source rather than
     # host bytecode or a module that would need to exist in that release.
-    let io.Io(provision_stream) = _shell.resource dolang-shell-modules provision.dol
-    else throw std.RuntimeError "libvirt: missing resource dolang-shell-modules/provision.dol"
+    let io.Io(provision_stream) = _shell.resource dolang-shell-modules windows-libvirt-provision.dol
+    else throw std.RuntimeError "libvirt: missing resource dolang-shell-modules/windows-libvirt-provision.dol"
     let provision_source = provision_stream.read_all()
     let media @ Array[Medium] = []
     # The installer boots first and the disk it writes boots after it; driver

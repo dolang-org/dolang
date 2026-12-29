@@ -166,22 +166,9 @@ dodo shell-test -- --tags parser test
 | `gen-typelib-fuzz-seeds`  | Generates the typelib fuzzer's seed corpus.                                                                                                              |
 | `fuzz-typelib`            | Regenerates the seed corpus and runs the typelib fuzzer.                                                                                                 |
 
-The build checks the modules it bundles from `dolang-shell-modules/lib` and
-`dolang-shell-modules/stub` together, and fails on any diagnostic.
-`dodo typecheck-test` builds the checkout’s compiler and checks what the build
-doesn't: `dolang-shell-modules/resource/provision.dol`, against the libraries
-and stubs from source. It requires zero diagnostics and a successful exit, and
-disables bundled typelib fallback. It runs first in `dodo test` and gates
-release packaging in CI. Release CI uses
-`dodo typecheck-test --profile dist` to reuse the distribution build.
-
 `vscode-test` needs the extension's npm dependencies
-(`npm --prefix dolang-code ci`). When `xvfb-run` is installed, it runs VS Code
-on Xvfb, hidden from any desktop session, with `dbus-run-session` when there is
-no session bus. It sets `DOLANG_CODE_DOLANG` and `DOLANG_CODE_LSP` to the debug
-binaries for `npm run test:integration` in `dolang-code`, which can also be run
-directly against other builds of the tools. Plain `npm test` there needs no
-tools.
+(`npm --prefix dolang-code ci`), plus `xvfb-run` and `dbus-run-session` to run
+headless without a desktop session.
 
 Passing explicit test-runner arguments to `shell-test` replaces its default
 tag selection. `test --release` also increases the integration-test timeout.
