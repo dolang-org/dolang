@@ -1690,3 +1690,136 @@ def exports_and_stubs_with_dependencies <ScriptIn >ScriptOut
     assert_eq $rc 0 $output
     let manifest = _bundle.read_link (installed_link(prefix, "expapp"))
     assert $manifest.stub_path.contains(str((dep / "stub").canonical())) "$(manifest.stub_path)"
+
+#[test]
+def init_creates_program_project <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "my-app")
+    let output rc = doze --project $dir init
+    assert_eq $rc 0 $output
+    let config = (dir / "doze.toml").read_str()
+    assert_eq $config |
+      [project]
+      name = "my-app"
+      version = "0.1.0"
+    assert ((dir / "main.dol").exists())
+    assert_eq ((dir / ".gitignore").read_str()) "build/\n"
+    assert (!(dir / "lib").exists())
+    assert (!(dir / "stub").exists())
+    assert (!(dir / "test").exists())
+    let check_out check_rc = doze --project $dir check
+    assert_eq $check_rc 0 $check_out
+    let run_out run_rc = doze --project $dir run
+    assert_eq $run_rc 0 $run_out
+    assert_eq $run_out "Hello, world!\n"
+
+#[test]
+def init_lib_sanitizes_module_name <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    let dir = (parent / "pkg1")
+    let output rc = doze --project $dir init --lib --name "123-my.app"
+    assert_eq $rc 0 $output
+    let config = (dir / "doze.toml").read_str()
+    assert_eq $config |
+      [project]
+      name = "123-my.app"
+      version = "0.1.0"
+    assert (!(dir / "main.dol").exists())
+    assert ((dir / "lib/_123_my_app.dol").exists())
+    let check_out check_rc = doze --project $dir check
+    assert_eq $check_rc 0 $check_out
+
+    let punct = (parent / "pkg2")
+    let output rc = doze --project $punct init --lib --name "---"
+    assert_eq $rc 0 $output
+    assert ((punct / "lib/lib.dol").exists())
+    let check_out check_rc = doze --project $punct check
+    assert_eq $check_rc 0 $check_out
+
+#[test]
+def init_respects_existing_files_and_infers_lib <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    # Existing main.dol is left unchanged
+    let app = (parent / "app")
+    app.create_dir()
+    (app / "main.dol").write "put \"custom\\n\"\n"
+    let output rc = doze --project $app init
+    assert_eq $rc 0 $output
+    assert_eq ((app / "main.dol").read_str()) "put \"custom\\n\"\n"
+    assert ((app / "doze.toml").exists())
+    assert ((app / ".gitignore").exists())
+
+    # Existing lib/ without main.dol is inferred as a library
+    let lib = (parent / "mylib")
+    (lib / "lib").create_dir all: true
+    (lib / "lib/existing.dol").write "pub let x = 1\n"
+    let output rc = doze --project $lib init
+    assert_eq $rc 0 $output
+    assert (!(lib / "main.dol").exists())
+    assert_eq ((lib / "lib/existing.dol").read_str()) "pub let x = 1\n"
+    assert ((lib / "doze.toml").exists())
+
+    # Existing doze.toml is not overwritten and warns if --name is passed
+    let original = "[project]\nname = \"kept\"\nversion = \"2.0.0\"\n"
+    (app / "doze.toml").write $original
+    let output rc = doze --project $app init --name override
+    assert_eq $rc 0 $output
+    assert_eq ((app / "doze.toml").read_str()) $original
+    assert $output.contains("already exists") $output
+
+#[test]
+def init_updates_gitignore_without_duplicates <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    # Appends missing build/ while preserving existing content without trailing newline
+    let dir = (parent / "app")
+    dir.create_dir()
+    (dir / ".gitignore").write "*.log"
+    let output rc = doze --project $dir init
+    assert_eq $rc 0 $output
+    assert_eq ((dir / ".gitignore").read_str()) "*.log\nbuild/\n"
+
+    # Equivalent patterns are left untouched
+    for pattern = ["build", "build/", "/build", "/build/"]
+      let pdir = (parent / "pat")
+      if pdir.exists()
+        pdir.remove all: true
+      pdir.create_dir()
+      (pdir / ".gitignore").write "$pattern\n"
+      let output rc = doze --project $pdir init
+      assert_eq $rc 0 $output
+      assert_eq ((pdir / ".gitignore").read_str()) "$pattern\n"
+
+    # Comment or negation does not count as ignoring build/
+    for pattern = ["# build/", "!build/"]
+      let pdir = (parent / "neg")
+      if pdir.exists()
+        pdir.remove all: true
+      pdir.create_dir()
+      (pdir / ".gitignore").write "$pattern\n"
+      let output rc = doze --project $pdir init
+      assert_eq $rc 0 $output
+      assert_eq ((pdir / ".gitignore").read_str()) "$pattern\nbuild/\n"
+
+#[test]
+def init_warns_on_builtin_entrypoint_and_rejects_bad_name <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    for reserved = ["boot", "test"]
+      let dir = (parent / "res-$reserved")
+      let output rc = doze --project $dir init --name $reserved
+      assert_eq $rc 0 $output
+      assert $output.contains("warning:") $output
+      assert $output.contains("built-in dolang entrypoint") $output
+
+    for bad = ["", "..", "a/b"]
+      let dir = (parent / "bad")
+      if dir.exists()
+        dir.remove all: true
+      let output rc = doze --project $dir init --name $bad
+      assert_eq $rc 1 $output
+      assert (!(dir / "doze.toml").exists())
+
+    let file = (parent / "not-a-dir")
+    file.write "hi"
+    let output rc = doze --project $file init
+    assert_eq $rc 1 $output
+    assert $output.contains("not a directory") $output

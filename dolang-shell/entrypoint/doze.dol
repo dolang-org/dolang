@@ -1,15 +1,18 @@
 @check strict
 
-# Project tooling: `dolang -m doze run` runs a project's program,
-# `dolang -m doze check` checks its sources, `dolang -m doze test` runs its
-# tests, `dolang -m doze bundle` packs its program into a bundle, and
-# `dolang -m doze install` installs that bundle as a program.
+# Project tooling: `dolang -m doze init` initializes a project,
+# `dolang -m doze run` runs its program, `dolang -m doze check` checks its
+# sources, `dolang -m doze test` runs its tests, `dolang -m doze bundle` packs
+# its program into a bundle, and `dolang -m doze install` installs that bundle
+# as a program.
 
-import _bundle _script _shell args compile fs io json regex shell shlex sys xdg
+import _bundle _script _shell args compile fs io json regex shell shlex sys toml xdg
   _doze.config:
     - CONFIG_FILE
     - ProjectError
+    - default_project_name
     - read_config
+    - validate_project_name
   _doze.resolve:
     - check_flat_conflicts
     - resolve
@@ -18,6 +21,119 @@ import _bundle _script _shell args compile fs io json regex shell shlex sys xdg
     - @Resolve
 
 let IDENTIFIER = regex.Regex r"^[A-Za-z_][A-Za-z0-9_]*$"
+let NON_IDENT_RUN = regex.Regex r"[^A-Za-z0-9_]+"
+let STARTS_DIGIT = regex.Regex r"^[0-9]"
+
+# Whether `name` collides with a built-in `dolang` entrypoint.
+def is_builtin_entrypoint name @ Str -> Bool
+  (name == "boot" || _shell.resource("dolang.entrypoint", name) != nil)
+
+# Converts a project name into a valid module filename stem matching
+# `IDENTIFIER` and not equal to `"_"`.
+def sanitize_module_name name @ Str -> Str
+  let stem = NON_IDENT_RUN.replace(name, "_")
+  let stem = if (STARTS_DIGIT.match(stem) != nil)
+    "_$stem"
+  else
+    stem
+  if (stem == "" || stem == "_" || IDENTIFIER.match(stem) == nil)
+    "lib"
+  else
+    stem
+
+# Normalizes a `.gitignore` pattern for exact equivalence checks (strips
+# optional leading and trailing `/`). Ignores blank lines, comments, and
+# negations.
+def normalize_ignore_pattern line @ Str -> (Str | nil)
+  let trimmed = line.trim_end("\r")
+  if (trimmed == "" || trimmed.starts_with("#") || trimmed.starts_with("!"))
+    return nil
+  let s = trimmed.without_prefix("/").without_suffix("/")
+  if (s == "")
+    nil
+  else
+    s
+
+# Ensures each entry in `entries` is present in `<root>/.gitignore`, creating
+# the file if absent and preserving existing lines untouched. Returns whether
+# the file was created or updated.
+def ensure_gitignore root@Path entries@Array[Str] -> Bool
+  let path = (root / ".gitignore")
+  let existing = if path.exists()
+    path.read_str()
+  else
+    ""
+  let covered @ Set[Str] = Set()
+  for line = existing.split("\n")
+    if let Str(norm) = normalize_ignore_pattern(line)
+      covered.add $norm
+  let missing @ Array[Str] = []
+  for entry = entries
+    if let Str(n) = normalize_ignore_pattern(entry)
+      if !covered.contains(n)
+        missing.push $entry
+  if (missing.len == 0 && path.exists())
+    return false
+  let prefix = if (existing == "")
+    ""
+  else if existing.ends_with("\n")
+    existing
+  else
+    "$existing\n"
+  let content = "$prefix$("\n".join(missing))\n"
+  fs.replace $path resolve: :LINK: do |file|
+    let _ = file.write $content
+  true
+
+# Initializes a Do project in `root` without overwriting existing files.
+def init_project root@Path :name@(Str | nil) = nil :lib@Bool = false
+  if root.exists()
+    if (root.metadata().type != :DIR:)
+      throw ProjectError "not a directory: $root"
+  else
+    root.create_dir all: true
+  let config_path = (root / CONFIG_FILE)
+  let project_name = if config_path.exists()
+    if (name != nil)
+      echo "warning: $config_path already exists; ignoring --name"
+    read_config(root).name
+  else
+    let resolved = if let Str(n) = name
+      n
+    else
+      default_project_name $root
+    validate_project_name "doze init" $resolved
+    let doc = toml.encode {project: {name: resolved, version: "0.1.0"}}
+    fs.replace $config_path resolve: :LINK: do |file|
+      let _ = file.write "$doc\n"
+    echo "created $config_path"
+    resolved
+  if is_builtin_entrypoint(project_name)
+    echo "warning: `$project_name` is a built-in dolang entrypoint; rename it in $CONFIG_FILE before running `doze install`"
+  let main_path = (root / "main.dol")
+  let lib_dir = (root / "lib")
+  let is_lib = (lib || (lib_dir.exists() && !main_path.exists()))
+  if is_lib
+    if (!lib_dir.exists() && lib)
+      lib_dir.create_dir all: true
+      let mod = sanitize_module_name $project_name
+      let mod_path = (lib_dir / "$mod.dol")
+      fs.replace $mod_path resolve: :LINK: do |file|
+        let _ = file.write r|
+          @check strict
+
+          pub def hello() -> Str
+            "Hello, world!"
+      echo "created $mod_path"
+  else if !main_path.exists()
+    fs.replace $main_path resolve: :LINK: do |file|
+      let _ = file.write r|
+        @check strict
+
+        put "Hello, world!\n"
+    echo "created $main_path"
+  if ensure_gitignore(root, ["build/"])
+    echo "updated $(root / ".gitignore")"
 
 # The line that marks a shim written by `doze install`, after its `#!` line.
 let SHIM_MARKER = "# Installed by doze"
@@ -459,7 +575,7 @@ class Project
     :editable @ Bool = false
   do -> Report
     let name = self.#name
-    if (name == "boot" || _shell.resource("dolang.entrypoint", name) != nil)
+    if is_builtin_entrypoint(name)
       throw ProjectError "$name is a built-in dolang entrypoint; rename the program in doze.toml"
     let is_win = (sys.os_info().family == :WINDOWS:)
     let bin site = if let Path(prefix) = prefix
@@ -867,7 +983,7 @@ def parse_level value @ Str -> compile.Severity
     _ => throw args.Error "expected lint, warning, or error"
 
 args.with
-  help: Run, check, test, bundle and install a Do project.
+  help: Initialize, run, check, test, bundle and install a Do project.
   project:
     kind: :OPT:
     default: nil
@@ -879,6 +995,22 @@ args.with
     kind: :FLAG:
     help: Do not access the network; fail if a git dependency is not already
       checked out locally
+  - cmd: init
+    help: Initialize a new Do project in the directory with `doze.toml`, a
+      starter `main.dol` (or `lib/` module with `--lib`), and `.gitignore`.
+    name:
+      kind: :OPT:
+      default: nil
+      meta: NAME
+      help: Project name; by default, the directory name
+    lib:
+      kind: :FLAG:
+      help: Initialize a library project under `lib/` instead of `main.dol`
+    do |p|
+      let :name :lib ... = p
+      let :project ... = p.parent
+      with_dir $project do |root|
+        init_project $root :name :lib
   - cmd: check
     help: Check the types of the project's modules under `lib/` and `stub/`, its
       `main.dol`, and its tests under `test/`, and that its exports import only
