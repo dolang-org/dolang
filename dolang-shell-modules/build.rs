@@ -96,16 +96,16 @@ const TABLE: &[Row] = &[
         sources: &["stub/http"],
     },
     Row {
-        when: &["shell", "http_mock", "url"],
-        sources: &["stub/http/mock"],
-    },
-    Row {
         when: &["shell", "http_server", "url"],
         sources: &["stub/http/_server"],
     },
     Row {
         when: &["!wasm", "http_server", "url"],
         sources: &["lib/http/server"],
+    },
+    Row {
+        when: &["!wasm", "http_server", "json", "progress", "regex", "url"],
+        sources: &["lib/http/mock"],
     },
     Row {
         when: &["ini"],

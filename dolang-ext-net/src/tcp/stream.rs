@@ -4,8 +4,8 @@
 use std::{io, net::SocketAddr, pin::pin, time::Duration};
 
 use dolang::runtime::{
-    AllocExt as _, Error, State, io::IoResultExt as _, object::TypeBuilder, unpack, value::Nil,
-    vm::ModuleBuilder,
+    AllocExt as _, Error, Result, Slot, State, Strand, Value, io::IoResultExt as _,
+    object::TypeBuilder, unpack, value::Nil, vm::ModuleBuilder,
 };
 use dolang_ext_time::{coerce_duration, duration};
 use futures::{StreamExt as _, stream::FuturesUnordered};
@@ -20,7 +20,7 @@ use super::{
     resolve::{Endpoint, resolve_error},
 };
 use crate::{
-    global::Global,
+    global::{Global, Tag},
     require_network,
     stream::{self, Stream},
 };
@@ -143,6 +143,28 @@ pub(super) fn members<'v, 'a>(
             annex.extra.options.set(idle);
             Ok(())
         })
+        .method("reset", async move |this, strand, args, _out| {
+            unpack!(strand, args =>);
+            let Some(stream) = this.annex().socket.take() else {
+                return Ok(());
+            };
+            let res = SockRef::from(&stream).set_linger(Some(Duration::ZERO));
+            drop(stream);
+            res.into_do_io(strand)
+        })
+}
+
+/// Wraps an owned `tokio::net::TcpStream` into a Do `net.TcpStream`, or, with
+/// a block, runs the block with it and closes it afterward.
+pub async fn open_tcp_stream<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    stream: net::TcpStream,
+    peer: SocketAddr,
+    block: Option<&Value<'v>>,
+    out: Slot<'v, '_>,
+) -> Result<'v, 's, ()> {
+    let global = strand.force_state::<Tag>();
+    stream::open::<TcpFamily>(strand, global, stream, peer, block, out).await
 }
 
 /// One round of `wait_port`: whether the port accepted a connection. An error

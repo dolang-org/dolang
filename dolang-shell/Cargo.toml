@@ -27,7 +27,6 @@ default = [
   "regex",
   "glob",
   "http",
-  "http_mock",
   "http_server",
   "tar",
   "compress",
@@ -48,14 +47,12 @@ ini = ["dep:dolang-ext-ini", "dolang-shell-modules/ini"]
 json = [
   "dep:dolang-ext-json",
   "dolang-ext-http?/json",
-  "dolang-ext-http-mock?/json",
   "dolang-shell-modules/json",
 ]
 regex = ["dep:dolang-ext-regex", "dolang-shell-modules/regex"]
 glob = ["dep:dolang-ext-glob", "dolang-shell-modules/glob"]
 url = ["dep:dolang-ext-url", "dolang-shell-modules/url"]
 http = ["dep:dolang-ext-http", "url", "dolang-shell-modules/http"]
-http_mock = ["dep:dolang-ext-http-mock", "url", "dolang-shell-modules/http_mock"]
 http_server = [
   "dep:dolang-ext-http-server",
   "url",
@@ -138,11 +135,6 @@ optional = true
 
 
 [dependencies.dolang-ext-http]
-workspace = true
-optional = true
-
-
-[dependencies.dolang-ext-http-mock]
 workspace = true
 optional = true
 

@@ -73,12 +73,14 @@ pub class Accepted
   # Leaving the block normally or with a non-abort error shuts the connection
   # down gracefully and drains responses in flight. An abort closes the
   # connection immediately. A failure the peer causes, such as a reset or a
-  # malformed request, ends the connection's iteration and raises nothing.
+  # malformed request, ends the connection's iteration and raises nothing. If
+  # the connection was closed before being claimed (for example, when its
+  # listener was closed), `block` still runs with an already-disconnected
+  # connection that yields no requests.
   #
   # ## Errors
   #
-  # [`StateError`](std.StateError) if the connection was claimed before, or was
-  # closed, as it is once its listener exits.
+  # [`StateError`](std.StateError) if the connection was claimed before.
   pub def with[R]
     self
     # Called with the connection.

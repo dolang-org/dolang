@@ -286,7 +286,7 @@ def unserved_accepted_closes_with_listener()
     assert_throws $http.Error do task.join()
 
 #[test]
-def serve_after_listener_close_raises()
+def serve_after_listener_close_yields_empty_connection()
   let ran = []
   strand.scope do |s|
     let accepted = listen do |listener|
@@ -298,8 +298,14 @@ def serve_after_listener_close_raises()
         catch _
           nil
       listener.accept()
-    assert_throws $StateError do accepted.with do |_conn| ran.push 1
-  assert_eq $ran []
+    accepted.with do |conn|
+      ran.push 1
+      for _ = conn
+        ran.push 2
+      assert_throws $StateError do conn.unwrap()
+    # A second claim still raises StateError.
+    assert_throws $StateError do accepted.with do |_conn| ran.push 3
+  assert_eq $ran [1]
 
 #[test]
 def strands_waiting_together_each_accept()
@@ -893,3 +899,61 @@ def serve_partial_bind_failure_closes_earlier_endpoints()
         do |_req| nil
     # The first endpoint was closed when binding the second failed.
     listen host: "127.0.0.1" port: $p1 reuse: false do |_| nil
+
+#[test]
+def connection_unwrap_block_inside_request()
+  listen do |listener|
+    let task = spawn do
+      listener.accept().with do |conn|
+        for admitted = conn
+          admitted.with do |req|
+            assert_eq $req.path "/raw"
+            conn.unwrap do |stream|
+              assert (type stream io.Io)
+              assert (type stream net.TcpStream)
+              stream.write "HTTP/1.1 200 OK\r\ncontent-length: 3\r\n\r\nraw"
+              if let net.Stream(sock) = stream
+                sock.shutdown_write()
+                while (stream.read_some(64).len > 0) => nil
+            # A second unwrap raises StateError.
+            assert_throws $StateError do conn.unwrap()
+    net.connect $listener.address do |client|
+      client.write "GET /raw HTTP/1.1\r\nhost: localhost\r\n\r\n"
+      let reply = client.read_all_str()
+      assert (reply.ends_with "\r\n\r\nraw")
+    task.join()
+
+#[test]
+def connection_unwrap_transfers_ownership()
+  listen do |listener|
+    let task = spawn do
+      let saved = nil
+      let stream = listener.accept().with do |conn|
+        saved = conn
+        conn.unwrap()
+      # Unwrapping after Accepted.with exits raises StateError.
+      assert_throws $StateError do saved.unwrap()
+      # The returned stream is still open after Accepted.with exited.
+      assert $stream.writable
+      stream.write "hello"
+      stream.close()
+    net.connect $listener.address do |client|
+      assert_eq $client.read_all_str() "hello"
+    task.join()
+
+#[test]
+def connection_unwrap_wakes_waiting_next()
+  listen do |listener|
+    let ready_tx ready_rx = strand.channel()
+    let task = spawn do
+      listener.accept().with do |conn|
+        ready_tx.put $conn
+        let count = 0
+        for _ = conn
+          count = (count + 1)
+        count
+    net.connect $listener.address do |_client|
+      let conn = ready_rx.next()
+      # Unwrapping from another strand while `for _ = conn` is waiting wakes it.
+      conn.unwrap().close()
+      assert_eq $task.join() 0
