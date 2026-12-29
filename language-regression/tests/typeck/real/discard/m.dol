@@ -1,0 +1,20 @@
+@check strict
+
+pub def side_effect -> Int
+  42
+
+pub def returns_nil xs @ Array[Int] -> nil
+  discard()
+  discard 1
+  discard 1 "two" a: true
+  discard ...xs
+  discard (side_effect())
+
+pub def value_position -> nil
+  let x @ nil = discard 1 a: "two"
+  let _ @ nil = x
+  discard $side_effect()
+
+pub def first_class -> nil
+  let f @ ((Int, Str) -> nil) = discard
+  f 1 "two"

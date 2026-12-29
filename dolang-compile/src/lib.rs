@@ -92,6 +92,7 @@ const STD_PRELUDE: &[&str] = &[
     "class",
     "dbg",
     "dict",
+    "discard",
     "exhaustive",
     "fields",
     "final",

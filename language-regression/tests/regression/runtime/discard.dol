@@ -1,0 +1,51 @@
+# Prelude `discard` evaluates arguments left-to-right and returns `nil`.
+
+# Basic call shapes (lowered to pops)
+assert_eq (discard()) nil
+assert_eq (discard 1) nil
+assert_eq (discard 1 2 3) nil
+assert_eq (discard a: 1 b: 2) nil
+let k = "value"
+assert_eq (discard :k 42 extra: true) nil
+
+# Tail position returns `nil`
+def only_side_effect log
+  log.push "ran"
+  discard 123
+
+let log = []
+assert_eq (only_side_effect log) nil
+assert_eq $log ["ran"]
+
+# Statement position and left-to-right evaluation order
+let order = []
+def record tag
+  order.push $tag
+  tag
+
+discard (record 1) (record 2) a: (record 3)
+assert_eq $order [1, 2, 3]
+
+# First-class use and qualified access use the runtime fallback
+let d = discard
+assert_eq (d()) nil
+assert_eq (d 1 2 a: 3) nil
+assert_eq (std.discard 1 2 a: 3) nil
+
+# Spread arguments use the runtime fallback and preserve spread errors
+let xs = [1, 2]
+assert_eq (discard ...xs) nil
+assert_eq (discard (record 4) ...xs) nil
+assert_eq $order [1, 2, 3, 4]
+assert_throws $std.TypeError do
+  discard ...42
+
+# Shadowing calls the local binding instead of lowering to pops
+let calls = []
+def test_shadow()
+  let discard = do |x|
+    calls.push $x
+    (x + 1)
+  assert_eq (discard 10) 11
+test_shadow()
+assert_eq $calls [10]

@@ -407,6 +407,41 @@ impl<'a, 'c> Scope<'a, 'c> {
         (&self.bintab[module] == "std" && &self.bintab[item] == "impl").then_some(&class.expr)
     }
 
+    /// The arguments of `expr` if it's a direct call to the prelude `std.discard`
+    /// with only positional and key arguments, which lower to pops with no call.
+    fn discard_call_args<'e>(&self, expr: &'e Expr) -> Option<&'e [Arg]> {
+        let Expr::Call { arg0, args, .. } = expr else {
+            return None;
+        };
+        let Expr::Ident(ident) = &**arg0 else {
+            return None;
+        };
+        let Origin::PreludeItem { module, item } = self.var_origin(ident.res.as_ref()?) else {
+            return None;
+        };
+        if &self.bintab[module] != "std" || &self.bintab[item] != "discard" {
+            return None;
+        }
+        args.iter()
+            .all(|arg| matches!(arg, Arg::Pos(_) | Arg::Key(_)))
+            .then_some(&args[..])
+    }
+
+    fn lower_discard_call(&mut self, args: &'a [Arg], span: Span, want_result: bool) -> Result<()> {
+        for arg in args {
+            let expr = match arg {
+                Arg::Pos(Single { expr, .. }) | Arg::Key(Key { expr, .. }) => expr,
+                _ => unreachable!(),
+            };
+            self.lower_expr(expr)?;
+            self.block.insts.push(Inst(InstInfo::Pop, expr.span()));
+        }
+        if want_result {
+            self.lower_load_nil(span);
+        }
+        Ok(())
+    }
+
     // The logic here is similar to the resolution algorithm above, but we only care about upvar
     // depth (for NL branch target calculation) and not resolving a particular variable
     fn scope_to_upvar_depth(&self, scope_depth: usize) -> usize {
@@ -825,45 +860,51 @@ impl<'a, 'c> Scope<'a, 'c> {
                 let span = do_span.map_or_else(|| func.span(), |s| func.do_head_span(s));
                 self.lower_closure(func, span, false)?;
             }
-            Expr::Call { arg0, args, .. } => match &**arg0 {
-                Expr::Get { object, field, .. } => {
-                    let sym = match field {
-                        GetVariant::Normal(span) => {
-                            self.symtab.id(&self.bintab.id_str(self.file.str(*span)))
+            Expr::Call { arg0, args, .. } => {
+                if let Some(discard_args) = self.discard_call_args(expr) {
+                    self.lower_discard_call(discard_args, expr.span(), true)?;
+                } else {
+                    match &**arg0 {
+                        Expr::Get { object, field, .. } => {
+                            let sym = match field {
+                                GetVariant::Normal(span) => {
+                                    self.symtab.id(&self.bintab.id_str(self.file.str(*span)))
+                                }
+                                GetVariant::SpecialMethod { method, .. } => {
+                                    self.symtab.id(&self.bintab.id_str(method.sym()))
+                                }
+                                GetVariant::Private { res: Some(id), .. } => *id,
+                                GetVariant::Private { res: None, .. } => unreachable!(),
+                            };
+                            // `impl(C).m x ...` runs `C`'s `m` without building the proxy
+                            let class = self.impl_class(object);
+                            self.lower_expr(class.unwrap_or(object))?;
+                            let mut sig = Vec::new();
+                            for arg in args.iter() {
+                                sig.push(self.lower_arg(arg)?);
+                            }
+                            let sig = sig::Pack::new(sig.into_iter());
+                            let sig = self.packtab.id(&sig);
+                            let inst = match class {
+                                Some(_) => InstInfo::TypeCall(sym, sig),
+                                None => InstInfo::MethodCall(sym, sig),
+                            };
+                            self.block.insts.push(Inst(inst, expr.span()));
                         }
-                        GetVariant::SpecialMethod { method, .. } => {
-                            self.symtab.id(&self.bintab.id_str(method.sym()))
+                        _ => {
+                            self.lower_expr(arg0)?;
+                            let mut sig = Vec::new();
+                            for arg in args.iter() {
+                                sig.push(self.lower_arg(arg)?);
+                            }
+                            let sig = sig::Pack::new(sig.into_iter());
+                            self.block
+                                .insts
+                                .push(Inst(InstInfo::Call(self.packtab.id(&sig)), expr.span()));
                         }
-                        GetVariant::Private { res: Some(id), .. } => *id,
-                        GetVariant::Private { res: None, .. } => unreachable!(),
-                    };
-                    // `impl(C).m x ...` runs `C`'s `m` without building the proxy
-                    let class = self.impl_class(object);
-                    self.lower_expr(class.unwrap_or(object))?;
-                    let mut sig = Vec::new();
-                    for arg in args.iter() {
-                        sig.push(self.lower_arg(arg)?);
                     }
-                    let sig = sig::Pack::new(sig.into_iter());
-                    let sig = self.packtab.id(&sig);
-                    let inst = match class {
-                        Some(_) => InstInfo::TypeCall(sym, sig),
-                        None => InstInfo::MethodCall(sym, sig),
-                    };
-                    self.block.insts.push(Inst(inst, expr.span()));
                 }
-                _ => {
-                    self.lower_expr(arg0)?;
-                    let mut sig = Vec::new();
-                    for arg in args.iter() {
-                        sig.push(self.lower_arg(arg)?);
-                    }
-                    let sig = sig::Pack::new(sig.into_iter());
-                    self.block
-                        .insts
-                        .push(Inst(InstInfo::Call(self.packtab.id(&sig)), expr.span()));
-                }
-            },
+            }
             Expr::Get { object, field, .. } => {
                 self.lower_expr(object)?;
                 let sym = match field {
@@ -3023,9 +3064,13 @@ impl<'a, 'c> Scope<'a, 'c> {
     fn lower_prim_stmt(&mut self, stmt: &'a PrimStmt, want_result: bool) -> Result<bool> {
         match stmt {
             PrimStmt::Expr(cmd) => {
-                self.lower_expr(cmd)?;
-                if !want_result {
-                    self.block.insts.push(Inst(InstInfo::Pop, cmd.span()));
+                if let Some(args) = self.discard_call_args(cmd) {
+                    self.lower_discard_call(args, cmd.span(), want_result)?;
+                } else {
+                    self.lower_expr(cmd)?;
+                    if !want_result {
+                        self.block.insts.push(Inst(InstInfo::Pop, cmd.span()));
+                    }
                 }
                 Ok(false)
             }
