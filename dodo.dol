@@ -166,6 +166,8 @@ class Spec
 
   pub def cargo_vfs self ...rest
     self.cargo build --bin dolang-vfs --bin dolang-private-polyfill
+    if (self.tuple.contains "-windows-")
+      self.cargo build --bin dolang-shim
     self.cargo ...rest
 
 # Stands in for parsed arguments where a spec or test run is built outside a
@@ -974,6 +976,7 @@ dodo.rules $
       let spec = Spec $args profile: dist
       let is_linux = spec.tuple.ends_with "-linux-gnu"
       let is_windows = spec.tuple.ends_with "-pc-windows-msvc"
+      let is_windows_target = spec.tuple.contains "-windows-"
       let is_mac = spec.tuple.ends_with "-darwin"
       let vfs_spec = if is_linux
         Spec $args
@@ -992,12 +995,15 @@ dodo.rules $
       # only.
       with_build_env $spec do
         vfs_spec.cargo build --bin dolang-vfs
+        if is_windows_target
+          spec.cargo build --bin dolang-shim
         with_lsp_bundle $spec do spec.cargo build -p dolang-lsp --bin dolang-lsp
 
       if is_windows
         verify_windows_crt $spec dolang
         verify_windows_crt $spec dolang-lsp
         verify_windows_crt $vfs_spec dolang-vfs
+        verify_windows_crt $spec dolang-shim
 
       if is_mac
         verify_macos_interpose $spec
@@ -1018,6 +1024,8 @@ dodo.rules $
           install_bin_symlink $spec $bin_dir dolang doze
           install_bin_symlink $spec $bin_dir dolang dolang-test
         install_bin $vfs_spec $bin_dir dolang-vfs
+        if is_windows_target
+          install_bin $spec $bin_dir dolang-shim
 
   publish:
     help: publish workspace crates

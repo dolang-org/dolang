@@ -32,10 +32,29 @@ def run_bundle *args@(Str | Path) <ScriptIn -> Str
   run $exe ...args stdout: $out mode: :CHUNK:
   Str $out.freeze()
 
+def is_windows() -> Bool
+  (sys.os_info().family == :WINDOWS:)
+
 # Skips a test of `doze install`, which needs Unix.
 def install_needs_unix()
   if (sys.os_info().family != :UNIX:)
     ignore "installing needs Unix"
+
+# The site directory under an explicit install root `prefix`.
+def install_site prefix @ Path -> Path
+  (prefix / (is_windows() && "site" || "share/dolang/site"))
+
+# The installed shim path for `name` under an explicit install root `prefix`.
+def installed_program prefix @ Path name @ Str -> Path
+  (prefix / "bin" / (is_windows() && "$name.exe" || name))
+
+# The marker embedded in `dolang-shim.exe`, decoded at runtime so the raw
+# bytes don't appear in `dolang.exe`.
+def win_shim_marker() -> Bin
+  let buf = BinBuf()
+  for b = [90, 30, 21, 22, 27, 20, 29, 5, 30, 21, 0, 31, 5, 9, 18, 19, 23, 5, 12, 107, 90]
+    buf.push (b ^ 0x5A)
+  buf.freeze()
 
 # Installs the project in `dir` into the install root `prefix`, returning the
 # output and exit code.
@@ -46,17 +65,18 @@ def install dir@Path prefix@Path *args@Str <ScriptIn -> Tuple[Str, Int | nil]
 # `dolang` under test on `PATH`.
 def run_program program@Path *args@Str <ScriptIn -> Str
   let out = BinBuf()
-  env PATH: "$(exe.parent):$(env["PATH"])" do
+  let path_sep = (is_windows() && ";" || ":")
+  env PATH: "$(exe.parent)$path_sep$(env["PATH"])" do
     run $program ...args stdout: $out mode: :CHUNK:
   Str $out.freeze()
 
 # The bundle of the package `name` installed into the root `prefix`.
 def installed_bundle prefix@Path name@Str -> Path
-  (prefix / "share/dolang/site/pkg/$name.dolz")
+  (install_site(prefix) / "pkg/$name.dolz")
 
 # The link file of the package `name` installed into the root `prefix`.
 def installed_link prefix@Path name@Str -> Path
-  (prefix / "share/dolang/site/pkg/$name.json")
+  (install_site(prefix) / "pkg/$name.json")
 
 # Writes a project into `dir`: a program whose main module imports `c`, which
 # imports `a.b`.
@@ -716,17 +736,21 @@ def example_project_passes <ScriptIn >ScriptOut
 
 #[test]
 def installs_a_project <ScriptIn >ScriptOut
-  install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
     write_project $dir
     let prefix = (parent / "prefix")
     let output rc = install $dir $prefix
     assert_eq $rc 0 $output
-    let program = (prefix / "bin/app")
-    let unix_fs.Metadata(meta) = program.metadata()
-    assert_eq (meta.mode.int & 0o111) 0o111
-    assert $program.read().starts_with(b"#!/bin/sh\n")
+    let program = installed_program $prefix app
+    if is_windows()
+      let marker = win_shim_marker()
+      assert $program.read().contains(marker)
+      assert (!(exe.read().contains(marker)))
+    else
+      let unix_fs.Metadata(meta) = program.metadata()
+      assert_eq (meta.mode.int & 0o111) 0o111
+      assert $program.read().starts_with(b"#!/bin/sh\n")
     let bundle = installed_bundle $prefix app
     assert $bundle.read().starts_with(b"PK")
     assert_eq (run_program(program, "world")) "42 world\n"
@@ -734,7 +758,6 @@ def installs_a_project <ScriptIn >ScriptOut
 
 #[test]
 def installs_under_the_configured_name <ScriptIn >ScriptOut
-  install_needs_unix()
   fs.with_temp_dir do |dir|
     write_project $dir
     (dir / "doze.toml").write "[project]\nname = \"tool\"\n"
@@ -742,11 +765,10 @@ def installs_under_the_configured_name <ScriptIn >ScriptOut
     let output rc = install $dir $prefix
     assert_eq $rc 0 $output
     assert $installed_bundle(prefix, "tool").exists()
-    assert_eq (run_program(prefix / "bin/tool", "x")) "42 x\n"
+    assert_eq (run_program(installed_program(prefix, "tool"), "x")) "42 x\n"
 
 #[test]
 def failed_checks_install_nothing <ScriptIn >ScriptOut
-  install_needs_unix()
   fs.with_temp_dir do |dir|
     write_project $dir
     (dir / "lib/e.dol").write $TYPE_ERROR
@@ -779,7 +801,6 @@ def installing_refuses_clashing_exports <ScriptIn >ScriptOut
 
 #[test]
 def reinstalling_replaces_the_program <ScriptIn >ScriptOut
-  install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
     write_project $dir
@@ -787,14 +808,19 @@ def reinstalling_replaces_the_program <ScriptIn >ScriptOut
     let output rc = install $dir $prefix
     assert_eq $rc 0 $output
     let bundle = installed_bundle $prefix app
-    let old = bundle.read()
-    bundle.open r do |file|
+    if is_windows()
       (dir / "lib/a/b.dol").write "pub let value = 50\n"
       let output rc = install $dir $prefix
       assert_eq $rc 0 $output
-      # The new bundle is a new file, so the old one is intact
-      assert_eq $file.read() $old
-    assert_eq (run_program(prefix / "bin/app", "x")) "52 x\n"
+    else
+      let old = bundle.read()
+      bundle.open r do |file|
+        (dir / "lib/a/b.dol").write "pub let value = 50\n"
+        let output rc = install $dir $prefix
+        assert_eq $rc 0 $output
+        # The new bundle is a new file, so the old one is intact
+        assert_eq $file.read() $old
+    assert_eq (run_program(installed_program(prefix, "app"), "x")) "52 x\n"
 
 #[test]
 def installing_refuses_a_link_without_force <ScriptIn >ScriptOut
@@ -817,12 +843,11 @@ def installing_refuses_a_link_without_force <ScriptIn >ScriptOut
 
 #[test]
 def installing_refuses_another_program_without_force <ScriptIn >ScriptOut
-  install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
     write_project $dir
     let prefix = (parent / "prefix")
-    let program = (prefix / "bin/app")
+    let program = installed_program $prefix app
     (prefix / "bin").create_dir all: true
     program.write "#!/bin/sh\necho other\n"
     let output rc = install $dir $prefix
@@ -852,12 +877,15 @@ def installs_into_the_default_root <ScriptIn >ScriptOut
     with_default_root $dir $parent do |site|
       let bundle = (site / "pkg/app.dolz")
       assert $bundle.exists()
-      assert_eq (run_program(parent / "home/.local/bin/app", "x")) "42 x\n"
+      let shim = (parent / "home/.local/bin/app")
+      let lines = [...shim.read_str().split("\n")]
+      assert_eq $lines[2] "exec dolang -m -- app \"\$@\""
+      assert_eq (run_program(shim, "x")) "42 x\n"
 
 # Installs the project in `dir` into the default root, with `HOME` and
 # `XDG_DATA_HOME` in `parent`, as a link file if `editable` is true, then calls
 # `func` with the site directory in that environment. The site directory is the
-# platform's data directory, which on macOS ignores `XDG_DATA_HOME`.
+# platform's local data directory, which on macOS ignores `XDG_DATA_HOME`.
 def with_default_root dir@Path parent@Path func@((Path) -> nil) :editable@Bool = false <ScriptIn
   let home = (parent / "home")
   home.create_dir()
@@ -867,7 +895,7 @@ def with_default_root dir@Path parent@Path func@((Path) -> nil) :editable@Bool =
       if editable
         - --editable
     assert_eq $rc 0 $output
-    func (fs.data_dir(app: "dolang") / "site")
+    func (fs.data_local_dir(app: "dolang") / "site")
 
 # Runs `dolang -m` with `args`, returning its standard output and exit code.
 def run_main *args@Str <ScriptIn -> Tuple[Str, Int | nil]
@@ -900,7 +928,6 @@ def main_runs_editable_installs <ScriptIn >ScriptOut
 
 #[test]
 def shims_run_the_program_from_their_site_directory <ScriptIn >ScriptOut
-  install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
     write_project $dir
@@ -908,9 +935,12 @@ def shims_run_the_program_from_their_site_directory <ScriptIn >ScriptOut
     for args = ([[], ["--editable"]] @ Array[Array[Str]])
       let output rc = install $dir $prefix ...args
       assert_eq $rc 0 $output
-      let site = (prefix / "share/dolang/site").absolute()
-      let lines = [...(prefix / "bin/app").read_str().split("\n")]
-      assert_eq $lines[2] "exec dolang --site-dir $(shlex.quote(str(site))) -m -- app \"\$@\""
+      let site = install_site(prefix).absolute()
+      let program = installed_program $prefix app
+      if !is_windows()
+        let lines = [...program.read_str().split("\n")]
+        assert_eq $lines[2] "exec dolang --site-dir $(shlex.quote(str(site))) -m -- app \"\$@\""
+      assert_eq (run_program(program, "x")) "42 x\n"
       assert_eq (run_main("--site-dir", str(site), "app", "x")) ("42 x\n", 0)
 
 #[test]
@@ -970,7 +1000,6 @@ def installing_refuses_built_in_names <ScriptIn >ScriptOut
 
 #[test]
 def editable_installs_run_the_sources <ScriptIn >ScriptOut
-  install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
     write_project $dir
@@ -988,7 +1017,7 @@ def editable_installs_run_the_sources <ScriptIn >ScriptOut
     assert_eq $fields["module_path"] [str(root / "lib")]
     # Only the directories the project has are recorded
     assert_eq $fields["stub_path"] ([] @ Array[Str])
-    let program = (prefix / "bin/app")
+    let program = installed_program $prefix app
     assert_eq (run_program(program, "x")) "42 x\n"
     # Edits take effect without a reinstall
     (dir / "lib/a/b.dol").write "pub let value = 50\n"
@@ -1008,7 +1037,6 @@ def editable_installs_run_the_sources <ScriptIn >ScriptOut
 
 #[test]
 def editable_installs_check_first <ScriptIn >ScriptOut
-  install_needs_unix()
   fs.with_temp_dir do |dir|
     write_project $dir
     (dir / "lib/e.dol").write $TYPE_ERROR
@@ -1020,7 +1048,6 @@ def editable_installs_check_first <ScriptIn >ScriptOut
 
 #[test]
 def installing_either_kind_replaces_the_other <ScriptIn >ScriptOut
-  install_needs_unix()
   fs.with_temp_dir do |parent|
     let dir = (parent / "app")
     write_project $dir
@@ -1035,7 +1062,7 @@ def installing_either_kind_replaces_the_other <ScriptIn >ScriptOut
     assert_eq $rc 0 $output
     assert $installed_bundle(prefix, "app").exists()
     assert (!installed_link(prefix, "app").exists())
-    assert_eq (run_program(prefix / "bin/app", "x")) "42 x\n"
+    assert_eq (run_program(installed_program(prefix, "app"), "x")) "42 x\n"
 
 #[test]
 def editable_installs_take_part_in_export_clashes <ScriptIn >ScriptOut
@@ -1565,12 +1592,12 @@ def bundle_and_install_with_dependencies <ScriptIn >ScriptOut
     let prefix = (parent / "prefix")
     let output rc = install $app $prefix --editable
     assert_eq $rc 0 $output
-    let link = (prefix / "share/dolang/site/pkg/depapp.json")
+    let link = installed_link $prefix depapp
     assert $link.exists()
     let manifest = _bundle.read_link $link
     assert $manifest.module_path.contains(str((local_dep / "lib").canonical())) "$(manifest.module_path)"
     assert_eq $manifest.module_path.len 2
-    let site = str(prefix / "share/dolang/site")
+    let site = str(install_site(prefix))
     assert_eq (run_main("--site-dir", site, "depapp")) ("42\n", 0)
     # Live edits to local path dep take effect without reinstalling
     (local_dep / "lib/local_mod.dol").write |
@@ -1661,5 +1688,5 @@ def exports_and_stubs_with_dependencies <ScriptIn >ScriptOut
     let prefix = (parent / "prefix")
     let output rc = install $app $prefix --editable
     assert_eq $rc 0 $output
-    let manifest = _bundle.read_link (prefix / "share/dolang/site/pkg/expapp.json")
+    let manifest = _bundle.read_link (installed_link(prefix, "expapp"))
     assert $manifest.stub_path.contains(str((dep / "stub").canonical())) "$(manifest.stub_path)"
