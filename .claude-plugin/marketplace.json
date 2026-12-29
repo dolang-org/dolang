@@ -1,0 +1,14 @@
+{
+  "name": "dolang",
+  "description": "Official Claude Code plugins for the Do scripting language.",
+  "owner": {
+    "name": "dolang-org"
+  },
+  "plugins": [
+    {
+      "name": "dolang",
+      "source": "./dolang-claude",
+      "description": "Do language support: dolang skill, dolang-lsp diagnostics, and code navigation for .dol files."
+    }
+  ]
+}

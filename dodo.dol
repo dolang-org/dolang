@@ -518,6 +518,59 @@ def build_pages wasm_spec
   playground_build $wasm_spec
   copy target/playground site/playground all: true
 
+let SKILLS_SOURCE = Path("agents/skills")
+let PLUGIN_SKILLS_DIRS = $
+  - dolang-claude/skills
+  - dolang-agy/skills
+let PLUGIN_ICON_SOURCE = Path("docs/dot.png")
+let PLUGIN_ICON_PATHS = $
+  - dolang-claude/.claude-plugin/icon.png
+  - dolang-agy/assets/logo.png
+
+def read_file_bytes path
+  # Older runtimes return text from `read` unless given `b`.
+  try
+    path.read "b"
+  catch std.UnexpectedPosError: _
+    path.read()
+
+def skill_file_map dir
+  let files = {}
+  if dir.exists()
+    for p = dir.glob("**/*", sorted: true)
+      if (p.metadata().type == :FILE:)
+        files[str(p.relative(dir))] = read_file_bytes $p
+  files
+
+def sync_skills :check = false
+  if check
+    let expected = skill_file_map $SKILLS_SOURCE
+    let expected_icon = read_file_bytes $PLUGIN_ICON_SOURCE
+    let drift = []
+    for target = PLUGIN_SKILLS_DIRS
+      let actual = skill_file_map $Path(target)
+      if (actual != expected)
+        drift.push $target
+    for target = PLUGIN_ICON_PATHS
+      let path = Path(target)
+      if (!path.exists() || read_file_bytes(path) != expected_icon)
+        drift.push $target
+    if (drift.len > 0)
+      for target = drift
+        echo "out of sync: $target"
+      throw std.RuntimeError "plugin assets are out of sync; run `dodo sync-skills`"
+    echo "plugin skills and icons match sources"
+  else
+    for target = PLUGIN_SKILLS_DIRS
+      remove $target all: true ignore: true
+      copy $SKILLS_SOURCE $target all: true
+      echo "synced: $target"
+    for target = PLUGIN_ICON_PATHS
+      let path = Path(target)
+      create_dir $path.parent all: true
+      copy $PLUGIN_ICON_SOURCE $path
+      echo "synced: $target"
+
 dodo.rules $
   common:
     target:
@@ -886,6 +939,14 @@ dodo.rules $
     help: check for Markdown errors in documentation
     do |_|
       dodo.show rumdl check
+
+  "sync-skills":
+    help: sync agents/skills into plugin directories (or verify with --check)
+    check:
+      kind: :FLAG:
+      help: fail if plugin skills differ from agents/skills without modifying files
+    do |args|
+      sync_skills check: $args.check
 
   deny:
     help: check dependencies against deny.toml (requires cargo-deny)
