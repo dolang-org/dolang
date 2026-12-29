@@ -6,7 +6,7 @@
 //! omitted ambient channel is an unbounded implicit binder of the signature,
 //! following its written binders, in either mode. An instance method's
 //! unannotated receiver is its class applied to the class's own binders, and a
-//! class method's is `Type` of that; an annotated instance method receiver
+//! class method's is `Type` of that; an annotated method receiver
 //! specializes an overload, and is checked, once the database is sealed.
 //!
 //! A strict unit must annotate its parameters, fields and exported variables

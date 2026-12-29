@@ -165,3 +165,186 @@ pub def called s @ Stream[Real]
   let _ = s.loud()
   #       ^~~~~~~~: value m.Real
   nil
+
+# Class methods relate their receiver to `Type[C]` in the same two directions:
+# an `@def` overload narrows below `Type[C]` (such as `Meta[C]` or a
+# specialized `Type[C[A]]`), while an implementation must accept every
+# `Type[C]` (itself or anything wider).
+pub class Crate[T]
+  #[class]
+  pub def default_cls _cls -> T
+    #     ^~~~~~~~~~~: decl [^T +, in -, out -] (std.Type[m.Crate[T]], <in, >out) -> T
+    ...
+
+  @def of_int _cls @ Type[Crate[Int]] -> T
+  #    ^~~~~~: decl [^T +, in -, out -] (std.Type[m.Crate[m.Int]], <in, >out) -> m.Int
+  #[class]
+  pub def of_int _cls
+    ...
+
+  @def exact_int _cls @ Meta[Crate[Int]] -> T
+  #    ^~~~~~~~~: decl [^T +, in -, out -] (std.Meta[m.Crate[m.Int]], <in, >out) -> m.Int
+  #[class]
+  pub def exact_int _cls
+    ...
+
+  @def exact_any _cls @ Meta[Crate[T]] -> T
+  #    ^~~~~~~~~: decl [^T, in -, out -] (std.Meta[m.Crate[T]], <in, >out) -> T
+  #[class]
+  pub def exact_any _cls
+    ...
+
+  @def nested_cls[U] _cls @ Meta[Crate[Array[U]]] -> T
+  #    ^~~~~~~~~~: decl [^T +, U, in -, out -] (std.Meta[m.Crate[m.Array[U]]], <in, >out) -> m.Array[U]
+  #[class]
+  pub def nested_cls _cls
+    ...
+
+  @def bounded_cls[N @ Meta[Crate[Int]]] _cls @ N -> T
+  #    ^~~~~~~~~~~: decl [^T +, N - @ std.Meta[m.Crate[m.Int]], in -, out -] (N, <in, >out) -> m.Int
+  #[class]
+  pub def bounded_cls _cls
+    ...
+
+  #[class]
+  pub def same_cls _cls @ Type[Crate[T]] -> T
+    #     ^~~~~~~~: decl [^T, in -, out -] (std.Type[m.Crate[T]], <in, >out) -> T
+    ...
+
+  #[class]
+  pub def wide_func _cls @ Func -> Int
+    ...
+
+  #[class]
+  pub def wide_val _cls @ Value -> Int
+    ...
+
+  #[class]
+  pub def wide_type _cls @ Type[Value] -> Int
+    ...
+
+  #[class]
+  pub def bad_meta _cls @ Meta[Crate[T]] -> T
+    #     ^~~~~~~~: decl [^T, in -, out -] (std.Meta[m.Crate[T]], <in, >out) -> T
+    # error: only an `@def` overload may narrow the receiver below `Type[Crate]`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def bad_meta _cls @ Meta[Crate[T]] -> T
+    #    |                           ^^^^^^^^^^^^^^
+    ...
+
+  #[class]
+  pub def bad_special _cls @ Type[Crate[Int]] -> T
+    #     ^~~~~~~~~~~: decl [^T +, in -, out -] (std.Type[m.Crate[m.Int]], <in, >out) -> T
+    # error: only an `@def` overload may narrow the receiver below `Type[Crate]`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def bad_special _cls @ Type[Crate[Int]] -> T
+    #    |                              ^^^^^^^^^^^^^^^^
+    ...
+
+  #[class]
+  pub def bad_unrelated _cls @ Int -> T
+    # error: the receiver must be a `Type[Crate]` or a supertype of it
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def bad_unrelated _cls @ Int -> T
+    #    |                                ^^^
+    ...
+
+  #[class]
+  pub def bad_instance _cls @ Crate[T] -> T
+    # error: the receiver must be a `Type[Crate]` or a supertype of it
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def bad_instance _cls @ Crate[T] -> T
+    #    |                               ^^^^^^^^
+    ...
+
+  @def bad_overload _cls @ Int -> T
+  # error: the receiver must be a `Type[Crate]` or a subtype of it
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   @def bad_overload _cls @ Int -> T
+  #    |                            ^^^
+  #[class]
+  pub def bad_overload _cls
+    ...
+
+  @def bad_overload_inst _cls @ Crate[Int] -> T
+  # error: the receiver must be a `Type[Crate]` or a subtype of it
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   @def bad_overload_inst _cls @ Crate[Int] -> T
+  #    |                                 ^^^^^^^^^^
+  #[class]
+  pub def bad_overload_inst _cls
+    ...
+
+pub class Parent
+  #[class]
+  pub def make[X @ Parent] _cls @ Type[X] -> X
+    ...
+
+  #[class]
+  pub def bad_exact _cls @ Meta[Parent] -> Int
+    # error: only an `@def` overload may narrow the receiver below `Type[Parent]`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def bad_exact _cls @ Meta[Parent] -> Int
+    #    |                            ^^^^^^^^^^^^
+    ...
+
+  #[class]
+  pub def bad_sub _cls @ Type[Child] -> Int
+    # error: only an `@def` overload may narrow the receiver below `Type[Parent]`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def bad_sub _cls @ Type[Child] -> Int
+    #    |                          ^^^^^^^^^^^
+    ...
+
+  #[class]
+  pub def bad_sub_binder[X @ Child] _cls @ Type[X] -> X
+    # error: only an `@def` overload may narrow the receiver below `Type[Parent]`
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def bad_sub_binder[X @ Child] _cls @ Type[X] -> X
+    #    |                                            ^^^^^^^
+    ...
+
+  @def exact_ok _cls @ Meta[Parent] -> Int
+  #[class]
+  pub def exact_ok _cls
+    ...
+
+  @def sub_ok _cls @ Meta[Child] -> Int
+  #[class]
+  pub def sub_ok _cls
+    ...
+
+pub class Child: Parent
+  #[class]
+  pub def wide_parent _cls @ Type[Parent] -> Int
+    ...
+
+# A class method implementation with a wider receiver bounds its overloads.
+pub class Source[T]: @Readable[T]
+  pub def read _self -> T
+    ...
+
+  @def loud_cls _cls @ Type[Readable[Real]] -> T
+  #    ^~~~~~~~: decl [^T, in -, out -] (std.Type[m.Readable[m.Real]], <in, >out) -> m.Real
+  #[class]
+  pub def loud_cls _cls @ Type[Readable[T]]
+    ...
+
+  @def stray_cls _cls @ Real -> T
+  # error: the receiver must be below the implementation's receiver
+  #   --> m.dol:LL:LL
+  #    |
+  # LL |   @def stray_cls _cls @ Real -> T
+  #    |                         ^^^^
+  #[class]
+  pub def stray_cls _cls @ Type[Readable[T]]
+    ...

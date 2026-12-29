@@ -20,4 +20,9 @@ pub class Made[T]
   #       ^~~~: decl [T -] nominal
   #[class]
   pub def make _cls @ T
+    # error: the receiver must be a `Type[Made]` or a supertype of it
+    #   --> m.dol:LL:LL
+    #    |
+    # LL |   pub def make _cls @ T
+    #    |                       ^
     nil

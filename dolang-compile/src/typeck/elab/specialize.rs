@@ -1,24 +1,28 @@
 //! Receiver checks and specialization, after the database is sealed.
 //!
-//! An instance method's receiver may be annotated `self @ U`, and the two kinds
-//! of signature relate `U` to the class `C` in opposite directions:
+//! A method's receiver may be annotated `self @ U` (or `cls @ U` on a
+//! `#[class]` method), and the two kinds of signature relate `U` to the
+//! method's natural receiver `R` — the class `C` for an instance method, or
+//! `Type[C]` for a class method — in opposite directions:
 //!
 //! - An `@def` overload narrows what callers may pass, so `U` must reach `C`
+//!   (through `Type` first for a class method, which `Meta[C]` widens to)
 //!   through the substitution-carrying ancestor walk, run under the method's
 //!   rigids. The overload is specialized: the arguments its receiver reaches the
-//!   class with replace the class's binders throughout its type. `self` keeps
-//!   `U` verbatim. The overload stays lifted over every class binder; a replaced
-//!   one is simply unused.
+//!   class with replace the class's binders throughout its type. The receiver
+//!   keeps `U` verbatim. The overload stays lifted over every class binder; a
+//!   replaced one is simply unused.
 //!   An overload whose receiver doesn't reach `C` may still be below its
 //!   implementation's receiver `W`, as `BaseIterable[Str]` is below
 //!   `BaseIterable[T]`. It's specialized by what the class's binders are solved
 //!   as for `U <: W`, and a binder that isn't solved stays as it is.
-//! - An implementation belongs to every instance, so `C` applied to its own
-//!   binders must be below `U` for some choice of the method's own binders:
-//!   the class itself or anything wider. `[X @ R] self @ X` holds when `C` is
-//!   below `R`, and `[V] self @ BaseIterable[V]` when the class is iterable,
-//!   since each call chooses those binders from its receiver. Nothing is
-//!   specialized.
+//! - An implementation belongs to every instance (or subclass object for a
+//!   class method), so `R` applied to the class's own binders must be below `U`
+//!   for some choice of the method's own binders: `R` itself or anything wider.
+//!   `[X @ R] self @ X` holds when `C` is below `R`, `[X @ C] cls @ Type[X]`
+//!   holds for a class method, and `[V] self @ BaseIterable[V]` when the class
+//!   is iterable, since each call chooses those binders from its receiver.
+//!   Nothing is specialized.
 //!
 //! A receiver that fails its check keeps the unspecialized type and is
 //! diagnosed. Only class supertypes and a method's own binder bounds are read,
@@ -28,8 +32,8 @@ use super::{DeclNode, Diag, ParamTy, Slot, Tables, UnitDiag, surface::SiteId};
 use crate::typeck::{
     solver::{Gas, Provenance, Reach, Solver, Status, Term},
     types::{
-        Argument, Binder, Binding, Database, DeclId, Element, Function, Kind, Rest, Scope, Type,
-        TypeId,
+        Argument, Binder, Binding, Database, DeclId, Element, Function, Intrinsic, Kind, Rest,
+        Scope, Type, TypeId,
     },
 };
 
@@ -43,8 +47,22 @@ pub(crate) fn specialize(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec
         };
         let (class_id, _) = decl.outer.expect("a method is declared in a class");
         for (sig, written) in methods.iter().enumerate() {
-            let Some(annot) = annotated(tables, (id, sig)) else {
+            let Some((annot, scope)) = annotated(tables, (id, sig)) else {
                 continue;
+            };
+            let class_type = match scope {
+                Scope::Instance => None,
+                Scope::Class => {
+                    // Without `std`, there is no `Type` to check against
+                    let Some(ty) = db.intrinsic(Intrinsic::Type) else {
+                        continue;
+                    };
+                    let Type::Decl(decl) = *db.ty(ty) else {
+                        continue;
+                    };
+                    Some((ty, decl))
+                }
+                Scope::Static => continue,
             };
             let method = tables
                 .sig_decl((id, sig))
@@ -64,11 +82,19 @@ pub(crate) fn specialize(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec
                 Diag::new(BadReceiver {
                     span,
                     class: class(),
+                    scope,
                     bound,
                     undecided,
                 })
             };
-            let walked = walk(db, tables, method, receiver, class_id);
+            let walked = walk(
+                db,
+                tables,
+                method,
+                receiver,
+                class_id,
+                class_type.map(|(_, decl)| decl),
+            );
             let diag = match walked {
                 Walk::Reached(args) if overload => {
                     rewrites.push((method, slots, args));
@@ -77,7 +103,7 @@ pub(crate) fn specialize(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec
                 Walk::Dynamic => continue,
                 Walk::Unreached | Walk::Undecided if overload => {
                     // An implementation whose receiver isn't annotated takes the
-                    // class, which the walk didn't reach
+                    // class (or `Type` of it), which the walk didn't reach
                     let implementation = methods
                         .iter()
                         .position(|written| !written.overload)
@@ -108,13 +134,22 @@ pub(crate) fn specialize(db: &mut Database, tables: &Tables<'_>, diags: &mut Vec
                         None => bad(ReceiverBound::Class, matches!(walked, Walk::Undecided)),
                     }
                 }
-                _ => match widens(db, tables, method, receiver, class_id, &slots) {
+                _ => match widens(
+                    db,
+                    tables,
+                    method,
+                    receiver,
+                    class_id,
+                    &slots,
+                    class_type.map(|(ty, _)| ty),
+                ) {
                     Status::Proven => continue,
                     Status::Unresolved => bad(ReceiverBound::Instances, true),
                     Status::Contradicted if matches!(walked, Walk::Reached(_)) => {
                         Diag::new(SpecializedReceiver {
                             span,
                             class: class(),
+                            scope,
                         })
                     }
                     Status::Contradicted => bad(ReceiverBound::Instances, false),
@@ -161,11 +196,25 @@ fn walk(
     method: DeclId,
     receiver: TypeId,
     class: DeclId,
+    class_type: Option<DeclId>,
 ) -> Walk {
     let gas = Gas::default();
     let mut solver = super::solver(db, tables, &gas);
     let environment = solver.rigid_environment(method);
-    match solver.reach(solver.view(receiver, environment), class) {
+    let term = solver.view(receiver, environment);
+    let target = match class_type {
+        Some(type_decl) => match solver.reach(term, type_decl) {
+            Ok(Reach::Reached(args)) => match args.as_slice() {
+                &[inner] => inner,
+                _ => return Walk::Unreached,
+            },
+            Ok(Reach::Dynamic) => return Walk::Dynamic,
+            Ok(Reach::Unreached) => return Walk::Unreached,
+            Err(_) => return Walk::Undecided,
+        },
+        None => term,
+    };
+    match solver.reach(target, class) {
         Ok(Reach::Reached(args)) => args
             .into_iter()
             .map(|arg| solver.reify(arg))
@@ -177,17 +226,16 @@ fn walk(
     }
 }
 
-/// The annotation on an instance method signature's receiver, if it has one
-fn annotated(tables: &Tables<'_>, sig: (DeclId, usize)) -> Option<SiteId> {
+/// The annotation and scope of a method signature's receiver, if it has one
+fn annotated(tables: &Tables<'_>, sig: (DeclId, usize)) -> Option<(SiteId, Scope)> {
     let completed = tables
         .sig(sig.0, sig.1)
         .expect("every def and method has a signature");
-    match completed.params.first() {
-        Some(&ParamTy::Single(Slot::Annot(annot)))
-            if completed.receiver == Some(Scope::Instance) =>
-        {
-            Some(annot)
-        }
+    match (completed.params.first(), completed.receiver) {
+        (
+            Some(&ParamTy::Single(Slot::Annot(annot))),
+            Some(scope @ (Scope::Instance | Scope::Class)),
+        ) => Some((annot, scope)),
         _ => None,
     }
 }
@@ -210,9 +258,9 @@ fn class_slots(tables: &Tables<'_>, sig: (DeclId, usize), class: DeclId) -> Vec<
 }
 
 /// Whether an implementation's receiver annotated `receiver`, in its group,
-/// takes every instance of `class` for some choice of the method's own binders:
-/// the class applied to its binders, at `slots` of the method's group, is
-/// below it
+/// takes every instance of `class` (or every `Type` of `class` for a class
+/// method) for some choice of the method's own binders: the class applied to
+/// its binders, at `slots` of the method's group, is below it
 fn widens(
     db: &Database,
     tables: &Tables<'_>,
@@ -220,6 +268,7 @@ fn widens(
     receiver: TypeId,
     class: DeclId,
     slots: &[usize],
+    class_type: Option<TypeId>,
 ) -> Status {
     let gas = Gas::default();
     let mut solver = super::solver(db, tables, &gas);
@@ -238,11 +287,19 @@ fn widens(
             kind: Kind::Type,
         }),
     };
+    let own = match class_type {
+        Some(base) => db.intern(Type::Apply {
+            base,
+            args: vec![Argument::Positional(instance)].into(),
+            kind: Kind::Type,
+        }),
+        None => instance,
+    };
     let fixed: Vec<_> = slots
         .iter()
         .map(|&slot| (slot, solver.closed(rigids[slot])))
         .collect();
-    let actual = solver.closed(instance);
+    let actual = solver.closed(own);
     match solve_receiver(db, &mut solver, method, receiver, actual, &fixed, &[]) {
         Ok(_) => Status::Proven,
         Err(status) => status,
@@ -421,6 +478,7 @@ use std::fmt::{self, Write};
 struct BadReceiver {
     span: Span,
     class: String,
+    scope: Scope,
     bound: ReceiverBound,
     /// The relation could not be decided either way
     undecided: bool,
@@ -444,26 +502,42 @@ impl Report for BadReceiver {
 
     fn message(&self, w: &mut dyn Write) -> fmt::Result {
         let class = &self.class;
+        let subject = match self.scope {
+            Scope::Class => "the receiver",
+            _ => "`self`",
+        };
         match (self.bound, self.undecided) {
-            (ReceiverBound::Implementation, false) => {
-                write!(w, "`self` must be below the implementation's `self`")
-            }
-            (ReceiverBound::Implementation, true) => {
-                write!(
+            (ReceiverBound::Implementation, false) => match self.scope {
+                Scope::Class => write!(
+                    w,
+                    "the receiver must be below the implementation's receiver"
+                ),
+                _ => write!(w, "`self` must be below the implementation's `self`"),
+            },
+            (ReceiverBound::Implementation, true) => match self.scope {
+                Scope::Class => write!(
+                    w,
+                    "cannot tell whether this is below the implementation's receiver"
+                ),
+                _ => write!(
                     w,
                     "cannot tell whether this is below the implementation's `self`"
-                )
-            }
+                ),
+            },
             (bound, undecided) => {
                 let relation = match bound {
                     ReceiverBound::Instances => "supertype",
                     _ => "subtype",
                 };
+                let expected = match self.scope {
+                    Scope::Class => format!("Type[{class}]"),
+                    _ => class.clone(),
+                };
                 match undecided {
-                    false => write!(w, "`self` must be a `{class}` or a {relation} of it"),
+                    false => write!(w, "{subject} must be a `{expected}` or a {relation} of it"),
                     true => write!(
                         w,
-                        "cannot tell whether this is a `{class}` or a {relation} of it"
+                        "cannot tell whether this is a `{expected}` or a {relation} of it"
                     ),
                 }
             }
@@ -480,6 +554,7 @@ impl Report for BadReceiver {
 struct SpecializedReceiver {
     span: Span,
     class: String,
+    scope: Scope,
 }
 
 impl Report for SpecializedReceiver {
@@ -488,11 +563,18 @@ impl Report for SpecializedReceiver {
     }
 
     fn message(&self, w: &mut dyn Write) -> fmt::Result {
-        write!(
-            w,
-            "only an `@def` overload may narrow `self` below a `{}`",
-            self.class
-        )
+        match self.scope {
+            Scope::Class => write!(
+                w,
+                "only an `@def` overload may narrow the receiver below `Type[{}]`",
+                self.class
+            ),
+            _ => write!(
+                w,
+                "only an `@def` overload may narrow `self` below a `{}`",
+                self.class
+            ),
+        }
     }
 
     fn span(&self) -> Span {
