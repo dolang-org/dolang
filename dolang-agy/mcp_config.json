@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "dolang-lsp": {
+      "command": "mcpls",
+      "args": ["--config", "${PLUGIN_ROOT}/mcpls.toml"]
+    }
+  }
+}

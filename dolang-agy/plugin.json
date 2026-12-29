@@ -1,0 +1,9 @@
+{
+  "name": "dolang",
+  "version": "0.1.1",
+  "description": "Do language support for Antigravity: dolang skill and dolang-lsp MCP bridge via mcpls for .dol files.",
+  "author": "dolang-org",
+  "logo": "assets/logo.png",
+  "homepage": "https://dolang-org.github.io/dolang/",
+  "repository": "https://github.com/dolang-org/dolang"
+}

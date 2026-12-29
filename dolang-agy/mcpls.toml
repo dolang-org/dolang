@@ -1,0 +1,6 @@
+[[lsp_servers]]
+language_id = "dolang"
+command = "dolang-lsp"
+args = []
+file_patterns = ["**/*.dol"]
+initialization_options = { checkDelayMs = 0 }
