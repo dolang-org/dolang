@@ -48,7 +48,7 @@ use crate::{
     backend::{Checked, compile_document},
     interface::{self, Interface, Parsed},
     lookup,
-    module_path::{ModulePath, Stamp},
+    module_path::{DOZE_DIR, DOZE_MANIFEST_FILE, ModulePath, Stamp},
     settings::{self, CONFIG_FILE_NAME, Import, PROJECT_FILE_NAME},
     site::Site,
     typelib_index,
@@ -146,7 +146,9 @@ impl Workspaces {
     /// The workspace of the documents in `dir`, created unless one is live.
     pub(crate) fn open_dir(&mut self, dir: &Path) -> Arc<Workspace> {
         let root = root(dir);
-        if let Some(workspace) = self.table.get(&root).and_then(Weak::upgrade) {
+        if let Some(workspace) = self.table.get(&root).and_then(Weak::upgrade)
+            && !workspace.manifest_stale()
+        {
             return workspace;
         }
         let config = root.join(CONFIG_FILE_NAME);
@@ -158,28 +160,51 @@ impl Workspaces {
                 .ok(),
             false => Some(settings::Settings::default()),
         };
+        let is_project = root.join(PROJECT_FILE_NAME).is_file();
         // An unreadable configuration leaves the workspace with nothing
-        let (prelude, modules) = match settings {
+        let (prelude, modules, manifest) = match settings {
             Some(settings) => {
                 let prelude = settings
                     .prelude_over(|| settings::default_prelude().into())
                     .unwrap_or_else(|| settings::default_prelude().into());
-                let modules = settings.modules.or_else(|| {
-                    ModulePath::convention(&root)
-                        .inspect_err(|err| log::error!("no module path: {err}"))
-                        .ok()
-                        .map(Arc::new)
-                });
-                (prelude, modules)
+                let (modules, manifest) = match settings.modules {
+                    Some(modules) => (Some(modules), None),
+                    None => {
+                        let (loaded, manifest) = if is_project {
+                            let path = root.join(DOZE_DIR).join(DOZE_MANIFEST_FILE);
+                            let stamp = Stamp::of_file(&path);
+                            let loaded = stamp.and_then(|_| {
+                                ModulePath::from_manifest(&root, &path)
+                                    .inspect_err(|err| {
+                                        log::error!("failed to load {}: {err}", path.display())
+                                    })
+                                    .ok()
+                            });
+                            (loaded, Some((path, stamp)))
+                        } else {
+                            (None, None)
+                        };
+                        let modules = loaded
+                            .or_else(|| {
+                                ModulePath::convention(&root)
+                                    .inspect_err(|err| log::error!("no module path: {err}"))
+                                    .ok()
+                            })
+                            .map(Arc::new);
+                        (modules, manifest)
+                    }
+                };
+                (prelude, modules, manifest)
             }
-            None => (Arc::default(), None),
+            None => (Arc::default(), None, None),
         };
         // Inside a project, only what `doze.toml` lists is in scope
-        let site = (!root.join(PROJECT_FILE_NAME).is_file()).then(|| self.site.clone());
+        let site = (!is_project).then(|| self.site.clone());
         let workspace = Arc::new(Workspace {
             root: root.clone(),
             prelude,
             modules,
+            manifest,
             preludes: Mutex::default(),
             bundled: self.bundled.clone(),
             site,
@@ -202,6 +227,7 @@ impl Workspaces {
             root: PathBuf::new(),
             prelude: settings::default_prelude().into(),
             modules: None,
+            manifest: None,
             preludes: Mutex::default(),
             bundled: self.bundled.clone(),
             site: Some(self.site.clone()),
@@ -263,6 +289,10 @@ pub(crate) struct Workspace {
     /// `None` when the root's configuration is unreadable, and for the
     /// detached workspace
     modules: Option<Arc<ModulePath>>,
+    /// The `.doze/manifest.json` path and stamp when loaded (or `None` stamp
+    /// when absent) for a `doze` project without a `.dolang-lsp.toml`
+    /// `[modules]` override
+    manifest: Option<(PathBuf, Option<Stamp>)>,
     /// The prelude of each directory below the root looked at so far
     preludes: Mutex<HashMap<PathBuf, Arc<[Import]>>>,
     bundled: Arc<Bundled>,
@@ -520,6 +550,15 @@ fn index<'a>(
 impl Workspace {
     pub(crate) fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Whether the project's `.doze/manifest.json` has been created,
+    /// changed, or deleted since this workspace loaded.
+    pub(crate) fn manifest_stale(&self) -> bool {
+        let Some((path, stamp)) = &self.manifest else {
+            return false;
+        };
+        Stamp::of_file(path) != *stamp
     }
 
     /// The directories of the module path that exist now, in order, leaving
@@ -1951,5 +1990,74 @@ mod tests {
             &workspace.unit(&opened)
         ));
         assert!(opened.checked().is_none());
+    }
+
+    #[test]
+    fn doze_project_reads_manifest_and_falls_back_when_absent_or_invalid() {
+        let project = Directory::new();
+        let dep = Directory::new();
+        let dev = Directory::new();
+        project.write(PROJECT_FILE_NAME, "");
+        let dep_lib = dep.dir("lib");
+        let dev_lib = dev.dir("lib");
+        dep.write("lib/dep_mod.dol", "pub def f()\n  1\n");
+        dev.write("lib/dev_mod.dol", "pub def g()\n  2\n");
+        project.write("lib/local.dol", "pub def h()\n  3\n");
+        let main = project.0.join("main.dol");
+
+        // Unprimed project: falls back to convention (local `lib/` only)
+        let mut workspaces = Workspaces::default();
+        let unprimed = workspaces.open(&main);
+        assert!(!unprimed.manifest_stale());
+        assert_eq!(unprimed.module_dirs(), [project.0.join("lib")]);
+
+        // Priming writes `.doze/manifest.json`: `open_dir` detects staleness and reloads
+        let manifest_path = project.write(
+            ".doze/manifest.json",
+            &serde_json::json!({
+                "format": 1,
+                "module_path": [project.0.join("lib"), dep_lib],
+                "dev_module_path": [dev_lib],
+            })
+            .to_string(),
+        );
+        assert!(unprimed.manifest_stale());
+        let primed = workspaces.open(&main);
+        assert!(!Arc::ptr_eq(&unprimed, &primed));
+        assert!(!primed.manifest_stale());
+        assert_eq!(
+            primed.module_dirs(),
+            [project.0.join("lib"), dep_lib.clone(), dev_lib.clone()]
+        );
+
+        // Corrupt manifest logs an error and falls back to convention
+        fs::write(&manifest_path, r#"{"format": 99}"#).unwrap();
+        assert!(primed.manifest_stale());
+        let fallback = workspaces.open(&main);
+        assert!(!Arc::ptr_eq(&primed, &fallback));
+        assert_eq!(fallback.module_dirs(), [project.0.join("lib")]);
+
+        // Deleting `.doze/manifest.json` also marks the workspace stale
+        fs::remove_file(&manifest_path).unwrap();
+        assert!(fallback.manifest_stale());
+        let removed = workspaces.open(&main);
+        assert!(!Arc::ptr_eq(&fallback, &removed));
+        assert_eq!(removed.module_dirs(), [project.0.join("lib")]);
+
+        // Explicit `.dolang-lsp.toml` `[modules]` overrides `.doze/manifest.json`
+        project.write(
+            ".doze/manifest.json",
+            &serde_json::json!({
+                "format": 1,
+                "module_path": [dep_lib],
+            })
+            .to_string(),
+        );
+        let custom = project.dir("src");
+        project.write(CONFIG_FILE_NAME, "[modules]\npath = [\"src\"]\n");
+        workspaces.retire(&project.0);
+        let overridden = workspaces.open(&main);
+        assert!(!overridden.manifest_stale());
+        assert_eq!(overridden.module_dirs(), [custom]);
     }
 }
