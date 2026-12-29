@@ -61,10 +61,10 @@ const MANIFEST: &str = "manifest.json";
 const FORMAT: i64 = 1;
 
 /// The site directory of the default install root, as `_script.site_dir`
-/// finds it: `site` in the platform's data directory for `dolang`, which
-/// `fs.data_dir` puts under `data` on Windows.  Keep the two in step.
+/// finds it: `site` in the platform's local data directory for `dolang`, which
+/// `fs.data_local_dir` puts under `data` on Windows.  Keep the two in step.
 pub(crate) fn default_dir() -> Option<PathBuf> {
-    let base = dirs::data_dir()?.join("dolang");
+    let base = dirs::data_local_dir()?.join("dolang");
     #[cfg(windows)]
     let base = base.join("data");
     Some(base.join("site"))

@@ -74,8 +74,17 @@ contents.
 ## Installing
 
 `doze install` installs the project into the site directory (or an alternate
-prefix). On Unix it also creates a shim script to run it, which runs
-`dolang --site-dir <site> -m -- <name>`.
+prefix) and places a shim in the corresponding `bin` directory:
+
+- On Unix, the default root is `~/.local/bin` and the user local data
+  directory; `--prefix DIR` uses `DIR/bin` and `DIR/share/dolang/site`. The
+  shim script runs `dolang -m -- <name>` for the default root, or
+  `dolang --site-dir <site> -m -- <name>` for `--prefix`.
+- On Windows, the default root is `%LOCALAPPDATA%\dolang\bin` and
+  `%LOCALAPPDATA%\dolang\data\site`; `--prefix DIR` uses `DIR\bin` and
+  `DIR\site`. Installing copies `dolang-shim.exe` to `bin\<name>.exe`, which
+  derives the program name from its own file name and passes `--site-dir` with
+  `..\site` when outside the default `bin` directory.
 
 ```bash
 doze install

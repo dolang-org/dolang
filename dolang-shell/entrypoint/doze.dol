@@ -22,8 +22,77 @@ let IDENTIFIER = regex.Regex r"^[A-Za-z_][A-Za-z0-9_]*$"
 # The line that marks a shim written by `doze install`, after its `#!` line.
 let SHIM_MARKER = "# Installed by doze"
 
-# The most a shim's file can hold.
+# The most a Unix shim's file can hold.
 let SHIM_SIZE = 4096
+
+# The most a Windows shim executable can hold (generous enough for debug builds).
+let SHIM_MAX_SIZE = (16 * 1024 * 1024)
+
+# XOR-encoded bytes of the marker embedded in `dolang-shim.exe`, kept encoded
+# here so the raw marker doesn't appear in `dolang.exe`'s bytecode or sources.
+let WIN_SHIM_MARKER_XOR = $
+  90 30 21 22 27 20 29 5 30 21 0 31 5 9 18 19 23 5 12 107 90
+
+def win_shim_marker() -> Bin
+  let buf = BinBuf()
+  for b = WIN_SHIM_MARKER_XOR
+    buf.push (b ^ 0x5A)
+  buf.freeze()
+
+# The default user `bin` directory: `%LOCALAPPDATA%\dolang\bin` on Windows,
+# `~/.local/bin` on Unix and macOS.
+def default_bin_dir() -> Path
+  if (sys.os_info().family == :WINDOWS:)
+    (fs.data_local_dir() / "dolang/bin")
+  else
+    xdg.bin_home()
+
+# The site directory under an explicit `--prefix`: `<prefix>\site` on Windows,
+# `<prefix>/share/dolang/site` on Unix and macOS.
+def prefix_site_dir prefix @ Path -> Path
+  if (sys.os_info().family == :WINDOWS:)
+    (prefix / "site")
+  else
+    (prefix / "share/dolang/site")
+
+# Finds the prebuilt `dolang-shim.exe` beside the running `dolang.exe`.
+def find_shim() -> Path
+  let bin = shell.exe.canonical().with_stem("dolang-shim")
+  let meta = try
+    bin.metadata(resolve: :LINK:)
+  catch sys.NotFoundError: _
+    throw ProjectError "Windows shim launcher not found: $bin"
+  if (meta.type != :FILE:)
+    throw ProjectError "Windows shim launcher is not a regular file: $bin"
+  bin
+
+# Copies `src` to `dst`, renaming a running Windows executable aside to `.old`
+# if replacing it directly fails with `PermissionDeniedError`.
+def install_win_shim src @ Path dst @ Path
+  let tmp = dst.add_ext tmp
+  let data = src.read()
+  fs.replace $tmp resolve: :LINK: do |file|
+    file.write $data
+  try
+    tmp.rename $dst
+    return
+  catch sys.PermissionDeniedError: _
+    nil
+  let old = dst.add_ext old
+  try
+    old.remove()
+  catch sys.NotFoundError: _
+    nil
+  catch sys.PermissionDeniedError: _
+    nil
+  dst.rename $old
+  tmp.rename $dst
+  try
+    old.remove()
+  catch sys.NotFoundError: _
+    nil
+  catch sys.PermissionDeniedError: _
+    nil
 
 # What compiling, and possibly checking, a project's sources found.
 #[final]
@@ -154,6 +223,10 @@ def replaceable path @ Path -> Bool
     path.metadata(resolve: :LINK:)
   catch sys.NotFoundError: _
     return true
+  if (sys.os_info().family == :WINDOWS:)
+    if (meta.type != :FILE: || meta.size > SHIM_MAX_SIZE)
+      return false
+    return path.read().contains(win_shim_marker())
   if (meta.type != :FILE: || meta.size > SHIM_SIZE)
     return false
   let lines = [...path.read().split(b"\n", limit: 3)]
@@ -354,10 +427,12 @@ class Project
         (build / "$name.dolz")
 
   # Bundles the program as `bundle` does, and installs it into an install root:
-  # the bundle as `pkg/<name>.dolz` in its site directory, and on Unix a shim
-  # `bin/<name>` that runs `dolang --site-dir <site> -m -- <name>` with
-  # `dolang` from `PATH`. Links at either path are replaced themselves. Nothing
-  # is written unless the report passes.
+  # the bundle as `pkg/<name>.dolz` in its site directory, and a shim that runs
+  # it with `dolang` from `PATH`. On Unix, the shim is `bin/<name>` running
+  # `dolang -m -- <name>` for the default root or `dolang --site-dir <site> -m
+  # -- <name>` for `--prefix`. On Windows, the shim is a copy of
+  # `dolang-shim.exe` at `bin/<name>.exe`. Links at either path are replaced
+  # themselves. Nothing is written unless the report passes.
   # A program can't export a module that another installed program exports.
   # A program can't take the name of an entrypoint bundled with `dolang`, which
   # `dolang -m` would run instead.
@@ -369,8 +444,10 @@ class Project
   pub def install
     self
     # The install root's prefix: shims in `<prefix>/bin`, packages in
-    # `<prefix>/share/dolang/site`. By default, the user's `~/.local/bin` and
-    # data directory.
+    # `<prefix>/share/dolang/site` on Unix or `<prefix>\site` on Windows. By
+    # default, `~/.local/bin` and the user local data directory on Unix, or
+    # `%LOCALAPPDATA%\dolang\bin` and `%LOCALAPPDATA%\dolang\data\site` on
+    # Windows.
     :prefix @ (Path | nil) = nil
     # Whether to check the sources' types first. True by default.
     :check @ Bool = true
@@ -384,17 +461,18 @@ class Project
     let name = self.#name
     if (name == "boot" || _shell.resource("dolang.entrypoint", name) != nil)
       throw ProjectError "$name is a built-in dolang entrypoint; rename the program in doze.toml"
+    let is_win = (sys.os_info().family == :WINDOWS:)
     let bin site = if let Path(prefix) = prefix
-      ((prefix / "bin"), (prefix / "share/dolang/site"))
+      ((prefix / "bin"), prefix_site_dir(prefix))
     else
-      (xdg.bin_home(), _script.site_dir())
-    let shim = if (sys.os_info().family == :UNIX:)
-      (bin / name)
+      (default_bin_dir(), _script.site_dir())
+    let shim = (bin / (is_win && "$name.exe" || name))
+    let win_shim = if is_win
+      find_shim()
     else
       nil
-    if let Path(shim) = shim
-      if (!force && !replaceable(shim))
-        throw ProjectError "$shim exists and wasn't installed by doze; pass --force to replace it"
+    if (!force && !replaceable(shim))
+      throw ProjectError "$shim exists and wasn't installed by doze; pass --force to replace it"
     let pkg = (site / "pkg")
     let bundle = (pkg / "$name.$(editable && "json" || "dolz")")
     let other = (pkg / "$name.$(editable && "dolz" || "json")")
@@ -411,16 +489,18 @@ class Project
       other.remove()
     catch sys.NotFoundError: _
       nil
-    if let Path(shim) = shim
-      bin.create_dir all: true
-      let command = shlex.join ["exec", "dolang", "--site-dir", site.absolute(), "-m", "--", name]
+    bin.create_dir all: true
+    if let Path(win_shim) = win_shim
+      install_win_shim $win_shim $shim
+    else
+      let args = if (prefix == nil)
+        ["exec", "dolang", "-m", "--", name]
+      else
+        ["exec", "dolang", "--site-dir", site.absolute(), "-m", "--", name]
+      let command = shlex.join $args
       fs.replace $shim resolve: :LINK: mode: 0o755 do |file|
         file.write "#!/bin/sh\n$SHIM_MARKER\n$command \"\$@\"\n"
-      echo "installed $shim"
-    else if (prefix == nil)
-      echo "installed $bundle; run it with `dolang -m $name`"
-    else
-      echo "installed $bundle; run it with `dolang --site-dir $site -m $name`"
+    echo "installed $shim"
     report
 
   # Rejects an export that a program installed in `dir` exports too, unless
@@ -895,8 +975,9 @@ args.with
         it.bundle(output: out, check: !no_check, :fail, :shebang)
   - cmd: install
     help: Check and bundle the project as `bundle` does, then install the bundle
-      in an install root, with a shim `bin/<name>` on Unix that runs it. Refuses
-      a module that another installed program exports already.
+      in an install root with a shim (`bin/<name>` on Unix, `bin\<name>.exe` on
+      Windows) that runs it. Refuses a module that another installed program
+      exports already.
     diagnose:
       kind: :OPT:
       parse: $parse_level
@@ -922,8 +1003,10 @@ args.with
       default: nil
       meta: DIR
       help: Install root, with shims in `DIR/bin` and packages in
-        `DIR/share/dolang/site`; by default, `~/.local/bin` and the user data
-        directory
+        `DIR/share/dolang/site` on Unix or `DIR\site` on Windows; by default,
+        `~/.local/bin` and the user local data directory on Unix, or
+        `%LOCALAPPDATA%\dolang\bin` and `%LOCALAPPDATA%\dolang\data\site` on
+        Windows
     force:
       kind: :FLAG:
       help: Replace a file at the shim's path that isn't a shim

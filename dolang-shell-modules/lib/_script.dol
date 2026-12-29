@@ -39,7 +39,7 @@ let caching = true
 # The site directory of the default install root, which holds installed
 # programs' bundles and link files under `pkg/`.
 pub def site_dir() -> fs.Path
-  (fs.data_dir(app: "dolang") / "site")
+  (fs.data_local_dir(app: "dolang") / "site")
 
 # The site directories searched for installed programs, in order: those
 # `--site-dir` gives, then the default install root's.
