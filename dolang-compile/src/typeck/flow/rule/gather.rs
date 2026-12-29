@@ -20,12 +20,11 @@ use crate::{
 };
 impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
     /// A call's arguments, or a collection's items, as often as each is passed,
-    /// with the span each is diagnosed at: its own, its group's, or `fallback`
+    /// with the span each is diagnosed at: its own or its group's
     pub(super) fn arguments(
         &mut self,
         values: &'p Values,
         spread: Option<DeclId>,
-        fallback: Span,
     ) -> (Vec<(Multiplicity, CallArgument)>, Vec<Span>) {
         let rule = self;
         // A spread's schema is the least its value spreads as, solved before the
@@ -79,7 +78,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
                 match placed.value {
                     Value::Pos(ty, _) => joined.positional.add(rule, Part::Closed(ty)),
                     Value::Key(key, ty, _) => joined.keyed(rule, symbol(key), Part::Closed(ty)),
-                    Value::Pair(key, ty) => {
+                    Value::Pair(key, ty, _) => {
                         joined.keyed(rule, rule.db.regular(key), Part::Closed(ty))
                     }
                     Value::Lambda(at, ref lambda, span) => {
@@ -87,7 +86,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
                         match at {
                             ItemAt::Positional => joined.positional.add(rule, term),
                             ItemAt::Keyword(key) => joined.keyed(rule, symbol(key), term),
-                            ItemAt::Pair(key) => joined.keyed(rule, rule.db.regular(key), term),
+                            ItemAt::Pair(key, _) => joined.keyed(rule, rule.db.regular(key), term),
                         }
                     }
                     Value::Held(at, index, _) => {
@@ -95,7 +94,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
                         match at {
                             ItemAt::Positional => joined.positional.add(rule, term),
                             ItemAt::Keyword(key) => joined.keyed(rule, symbol(key), term),
-                            ItemAt::Pair(key) => joined.keyed(rule, rule.db.regular(key), term),
+                            ItemAt::Pair(key, _) => joined.keyed(rule, rule.db.regular(key), term),
                         }
                     }
                     Value::Spread(..) => {
@@ -128,17 +127,17 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
                     )]
                 }
                 // A key passed is exact, as a keyword's is
-                Value::Pair(key, ty) => {
+                Value::Pair(key, ty, span) => {
                     let key = rule.closed(rule.db.regular(key));
                     let argument = CallArgument::Pair(key, rule.closed(ty));
-                    vec![(multiplicity, argument, fallback)]
+                    vec![(multiplicity, argument, span)]
                 }
                 Value::Lambda(at, ref lambda, span) => {
                     let term = rule.lambda(lambda, span);
                     let argument = match at {
                         ItemAt::Positional => CallArgument::Positional(term),
                         ItemAt::Keyword(key) => CallArgument::Keyword(key, term),
-                        ItemAt::Pair(key) => {
+                        ItemAt::Pair(key, _) => {
                             CallArgument::Pair(rule.closed(rule.db.regular(key)), term)
                         }
                     };
@@ -149,7 +148,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
                     let argument = match at {
                         ItemAt::Positional => CallArgument::Positional(term),
                         ItemAt::Keyword(key) => CallArgument::Keyword(key, term),
-                        ItemAt::Pair(key) => {
+                        ItemAt::Pair(key, _) => {
                             CallArgument::Pair(rule.closed(rule.db.regular(key)), term)
                         }
                     };
@@ -201,7 +200,7 @@ impl<'s, 'a, 'p> Rule<'s, 'a, 'p> {
 pub(super) enum Value {
     Pos(TypeId, Span),
     Key(SymbolId, TypeId, Span),
-    Pair(TypeId, TypeId),
+    Pair(TypeId, TypeId, Span),
     Spread(TypeId, Span),
     /// A `do` block that the rule types, positional or keyed
     Lambda(ItemAt, Lambda, Span),
@@ -239,8 +238,8 @@ impl Value {
 pub(super) enum ItemAt {
     Positional,
     Keyword(SymbolId),
-    /// Under an evaluated key
-    Pair(TypeId),
+    /// Under an evaluated key, with the key's span
+    Pair(TypeId, Span),
 }
 /// An evaluated item, and how often it occurs
 pub(super) struct Placed {
@@ -547,8 +546,8 @@ impl Flow<'_, '_> {
                     (Value::Key(k, x, _), Value::Key(_, y, _)) => {
                         Value::Key(k, self.lub(x, y), span)
                     }
-                    (Value::Pair(k, x), Value::Pair(l, y)) => {
-                        Value::Pair(self.lub(k, l), self.lub(x, y))
+                    (Value::Pair(k, x, _), Value::Pair(l, y, _)) => {
+                        Value::Pair(self.lub(k, l), self.lub(x, y), span)
                     }
                     (a, b) => {
                         let mut alternatives = a.alternatives();
@@ -716,20 +715,21 @@ impl Eval<'_, '_, '_> {
                         _ => None,
                     };
                     if let Some(lambda) = lambda {
-                        let lambda = Value::Lambda(ItemAt::Pair(key_type), lambda, value.span);
+                        let lambda =
+                            Value::Lambda(ItemAt::Pair(key_type, key.span), lambda, value.span);
                         out.push(placed(lambda));
                         continue;
                     }
                     match self.eval_or_hold(
                         values,
                         value,
-                        ItemAt::Pair(key_type),
+                        ItemAt::Pair(key_type, key.span),
                         None,
                         key_produced && hold(gathering, None, value),
                     ) {
                         Ok(held) => out.push(placed(held)),
                         Err(ty) if key_produced && produced(values, ty) => {
-                            out.push(placed(Value::Pair(key_type, ty)));
+                            out.push(placed(Value::Pair(key_type, ty, key.span)));
                         }
                         Err(_) => {}
                     }

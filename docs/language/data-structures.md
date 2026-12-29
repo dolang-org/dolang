@@ -193,14 +193,13 @@ A spread alone doesn't make a record, so `{...source}` is still a dict, which
 throws an error if `source` has positional items. Use `Record $source` for
 those.
 
-A record literal's keys must be written as symbols. Spread a dict to add a
-computed key:
+Computed keys work in record literals as in dicts, and must evaluate to symbols:
 
 ```playground
 #> import test:
 #>   - assert_eq
 let key = :tag:
-let r = {1, ...{$key: "x"}}
+let r = {1, $key: "x"}
 assert_eq $r {1, tag: "x"}
 ```
 
