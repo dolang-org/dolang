@@ -1058,3 +1058,301 @@ def editable_installs_take_part_in_export_clashes <ScriptIn >ScriptOut
     # Replacing the program that exports them is allowed, as either kind
     let output rc = install $app $prefix --force
     assert_eq $rc 0 $output
+
+# Runs git inside `dir`, returning trimmed stdout.
+def git_in dir@Path *args@(Str | Path) -> Str
+  let out = sub do run git -C $dir ...args stdin: $std.null stderr: :STDOUT:
+  out.trim()
+
+# Initializes a local git repository in `dir` with an initial commit on `main`
+# and returns its commit SHA.
+def init_git_repo dir@Path -> Str
+  dir.create_dir all: true
+  let _ = git_in $dir init -b main
+  let _ = git_in $dir config user.name "Test"
+  let _ = git_in $dir config user.email "test@example.com"
+  let _ = git_in $dir add -A
+  let _ = git_in $dir commit -m "initial"
+  git_in $dir rev-parse HEAD
+
+# A local git repository path formatted as a forward-slash URL/path safe for
+# TOML strings on both Unix and Windows.
+def git_url dir@Path -> Str
+  str(dir.canonical()).replace "\\" "/"
+
+# Reads `.doze/manifest.json` in `dir` as a JSON object.
+def read_doze_manifest dir@Path -> Dict[Str, json.DecodeValue]
+  let path = (dir / ".doze/manifest.json")
+  assert $path.exists() "missing $path"
+  let Dict(obj) = json.decode $path.read_str()
+  else fail "manifest isn't an object"
+  obj
+
+# Reads `doze.lock` in `dir` as a JSON object.
+def read_doze_lock dir@Path -> Dict[Str, json.DecodeValue]
+  let path = (dir / "doze.lock")
+  assert $path.exists() "missing $path"
+  let Dict(obj) = json.decode $path.read_str()
+  else fail "lockfile isn't an object"
+  obj
+
+#[test]
+def fetch_local_path_and_transitive_deps <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    let leaf = (parent / "leaf")
+    (leaf / "lib").create_dir all: true
+    (leaf / "lib/leaf.dol").write "pub let n = 1\n"
+    # Leaf has no doze.toml (optional for library deps)
+    let mid = (parent / "mid")
+    (mid / "lib").create_dir all: true
+    (mid / "lib/mid.dol").write "pub let n = 2\n"
+    (mid / "doze.toml").write |
+      [project]
+      name = "mid"
+      [dependencies]
+      leaf = { path = "../leaf" }
+    let app = (parent / "app")
+    write_project $app
+    (app / "doze.toml").write |
+      [project]
+      name = "app"
+      [dependencies]
+      mid = { path = "../mid" }
+    let output rc = doze --project $app fetch
+    assert_eq $rc 0 $output
+    assert ((app / ".doze/.gitignore").exists())
+    assert_eq ((app / ".doze/.gitignore").read_str()) "*\n"
+    let manifest = read_doze_manifest $app
+    assert_eq $manifest["format"] 1
+    assert_eq $manifest["main"] (str((app / "main.dol").canonical()))
+    assert_eq $manifest["module_path"] [
+      str((app / "lib").canonical()),
+      str((mid / "lib").canonical()),
+      str((leaf / "lib").canonical()),
+    ]
+    let lock = read_doze_lock $app
+    assert_eq $lock["format"] 1
+    let Array(pkgs) = lock["packages"]
+    else fail "packages isn't an array"
+    assert_eq $pkgs.len 2
+
+#[test]
+def fetch_git_deps_branch_tag_rev_and_subdir <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    # Repo 1: monorepo with a subdir package, tagged v1.0.0 and updated on main
+    let mono = (parent / "mono-repo")
+    (mono / "pkgs/sub/lib").create_dir all: true
+    (mono / "pkgs/sub/lib/sub.dol").write "pub let v = 1\n"
+    (mono / "pkgs/sub/doze.toml").write "[project]\nname = \"sub\"\n"
+    let sha1 = init_git_repo $mono
+    let _ = git_in $mono tag -a v1.0.0 -m "release 1"
+    (mono / "pkgs/sub/lib/sub.dol").write "pub let v = 2\n"
+    let _ = git_in $mono add -A
+    let _ = git_in $mono commit -m "bump to 2"
+    let sha2 = git_in $mono rev-parse HEAD
+    # Repo 2: pinned by rev
+    let pinned = (parent / "pinned-repo")
+    (pinned / "lib").create_dir all: true
+    (pinned / "lib/pin.dol").write "pub let ok = true\n"
+    let pin_sha = init_git_repo $pinned
+
+    let app = (parent / "app")
+    write_project $app
+    let mono_url = git_url $mono
+    let pin_url = git_url $pinned
+    (app / "doze.toml").write |
+      [project]
+      name = "app"
+      [dependencies]
+      sub_tag = { git = "$mono_url", tag = "v1.0.0", subdir = "pkgs/sub" }
+      sub_branch = { git = "$mono_url", branch = "main", subdir = "pkgs/sub" }
+      pinned = { git = "$pin_url", rev = "$pin_sha" }
+    let output rc = doze --project $app fetch
+    assert_eq $rc 0 $output
+    let lock = read_doze_lock $app
+    let Array(pkgs) = lock["packages"]
+    else fail "packages isn't an array"
+    assert_eq $pkgs.len 3
+    let revs @ Dict[Str, Str] = {}
+    for item = pkgs
+      let Dict(p) = item
+      else fail "pkg isn't an object"
+      let Str(ref) = p["ref"]
+      else fail "missing ref"
+      let Str(rev) = p["rev"]
+      else fail "missing rev"
+      revs[ref] = rev
+    assert_eq $revs["tag:v1.0.0"] $sha1
+    assert_eq $revs["branch:main"] $sha2
+    assert_eq $revs["rev:$pin_sha"] $pin_sha
+    let manifest = read_doze_manifest $app
+    let Array(mp) = manifest["module_path"]
+    else fail "module_path isn't an array"
+    # root lib + 3 git dep libs
+    assert_eq $mp.len 4
+
+#[test]
+def fetch_pins_lock_and_update_advances_it <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    let repo = (parent / "lib-repo")
+    (repo / "lib").create_dir all: true
+    (repo / "lib/m.dol").write "pub let v = 1\n"
+    let sha1 = init_git_repo $repo
+    let app = (parent / "app")
+    write_project $app
+    let url = git_url $repo
+    (app / "doze.toml").write |
+      [project]
+      name = "app"
+      [dependencies]
+      m = { git = "$url", branch = "main" }
+    # Initial fetch locks sha1
+    let output rc = doze --project $app fetch
+    assert_eq $rc 0 $output
+    assert $output.contains("fetched 1") $output
+    # Push a new commit to the remote repo
+    (repo / "lib/m.dol").write "pub let v = 2\n"
+    let _ = git_in $repo add -A
+    let _ = git_in $repo commit -m "v2"
+    let sha2 = git_in $repo rev-parse HEAD
+    # Subsequent fetch keeps locked sha1 and fetches 0
+    let output rc = doze --project $app fetch
+    assert_eq $rc 0 $output
+    assert $output.contains("fetched 0") $output
+    let lock = read_doze_lock $app
+    let Array(pkgs) = lock["packages"]
+    else fail "packages isn't an array"
+    let Dict(p0) = pkgs[0]
+    else fail "pkg isn't an object"
+    assert_eq $p0["rev"] $sha1
+    # --frozen and --offline both succeed against locked checkout
+    let output rc = doze --project $app fetch --frozen --offline
+    assert_eq $rc 0 $output
+    # `doze update` advances to sha2
+    let output rc = doze --project $app update
+    assert_eq $rc 0 $output
+    assert $output.contains("fetched 1") $output
+    let lock = read_doze_lock $app
+    let Array(pkgs) = lock["packages"]
+    else fail "packages isn't an array"
+    let Dict(p0) = pkgs[0]
+    else fail "pkg isn't an object"
+    assert_eq $p0["rev"] $sha2
+    # Old checkout dir was pruned
+    let entries = [for e = (app / ".doze/deps").entries() => e.name]
+    assert_eq $entries.len 1
+
+#[test]
+def fetch_frozen_and_offline_errors <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    let repo = (parent / "lib-repo")
+    (repo / "lib").create_dir all: true
+    (repo / "lib/m.dol").write "pub let v = 1\n"
+    let _ = init_git_repo $repo
+    let app = (parent / "app")
+    write_project $app
+    let url = git_url $repo
+    (app / "doze.toml").write |
+      [project]
+      name = "app"
+      [dependencies]
+      m = { git = "$url", branch = "main" }
+    # --frozen fails when doze.lock is missing
+    let output rc = doze --project $app fetch --frozen
+    assert_eq $rc 1 $output
+    assert $output.contains("doze.lock is missing") $output
+    # --offline fails when checkout is missing
+    let output rc = doze --project $app fetch --offline
+    assert_eq $rc 1 $output
+    assert $output.contains("offline mode") $output
+    # Fetch normally, then add a new dep and verify --frozen rejects drift
+    let output rc = doze --project $app fetch
+    assert_eq $rc 0 $output
+    let extra = (parent / "extra")
+    (extra / "lib").create_dir all: true
+    (app / "doze.toml").write |
+      [project]
+      name = "app"
+      [dependencies]
+      m = { git = "$url", branch = "main" }
+      extra = { path = "../extra" }
+    let output rc = doze --project $app fetch --frozen
+    assert_eq $rc 1 $output
+    assert $output.contains("out of date") $output
+
+#[test]
+def fetch_dev_dependencies_and_library_project <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    let helper = (parent / "helper")
+    (helper / "lib").create_dir all: true
+    let transitive_dev = (parent / "transitive_dev")
+    (transitive_dev / "lib").create_dir all: true
+    let dep = (parent / "dep")
+    (dep / "lib").create_dir all: true
+    # dep's dev-dependencies must NOT be pulled into root
+    (dep / "doze.toml").write |
+      [project]
+      name = "dep"
+      [dev-dependencies]
+      tdev = { path = "../transitive_dev" }
+    # Library-only root project (no main.dol)
+    let lib_proj = (parent / "mylib")
+    (lib_proj / "lib").create_dir all: true
+    (lib_proj / "lib/mylib.dol").write "pub let x = 1\n"
+    (lib_proj / "doze.toml").write |
+      [project]
+      name = "mylib"
+      [dependencies]
+      dep = { path = "../dep" }
+      [dev-dependencies]
+      helper = { path = "../helper" }
+    let output rc = doze --project $lib_proj fetch
+    assert_eq $rc 0 $output
+    let manifest = read_doze_manifest $lib_proj
+    assert_eq $manifest["format"] 1
+    assert (!manifest.contains("main"))
+    assert_eq $manifest["module_path"] [
+      str((lib_proj / "lib").canonical()),
+      str((dep / "lib").canonical()),
+    ]
+    assert_eq $manifest["dev_module_path"] [
+      str((helper / "lib").canonical()),
+    ]
+
+#[test]
+def fetch_detects_dependency_cycles <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    let a = (parent / "a")
+    let b = (parent / "b")
+    a.create_dir all: true
+    b.create_dir all: true
+    (a / "doze.toml").write |
+      [project]
+      name = "a"
+      [dependencies]
+      b = { path = "../b" }
+    (b / "doze.toml").write |
+      [project]
+      name = "b"
+      [dependencies]
+      a = { path = "../a" }
+    let output rc = doze --project $a fetch
+    assert_eq $rc 1 $output
+    assert $output.contains("dependency cycle") $output
+
+#[test]
+def fetch_rejects_invalid_dep_specs <ScriptIn >ScriptOut
+  let bad_configs = [
+    "[dependencies]\na = { path = \"../a\", git = \"https://x\" }\n",
+    "[dependencies]\na = {}\n",
+    "[dependencies]\na = { git = \"https://x\", branch = \"main\", tag = \"v1\" }\n",
+    "[dependencies]\na = { git = \"https://x\", subdir = \"../escape\" }\n",
+    "[dependencies]\na = { path = \"../a\", subdir = \"sub\" }\n",
+    "[dependencies]\na = { path = \"../a\" }\n[dev-dependencies]\na = { path = \"../a\" }\n",
+    "[dependencies]\na = { path = \"../missing\" }\n",
+  ]
+  for cfg = bad_configs
+    fs.with_temp_dir do |dir|
+      (dir / "doze.toml").write $cfg
+      let output rc = doze --project $dir fetch
+      assert_eq $rc 1 "expected failure for: $cfg\noutput: $output"

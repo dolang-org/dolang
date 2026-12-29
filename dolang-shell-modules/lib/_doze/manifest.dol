@@ -1,0 +1,178 @@
+# Writing and reading `.doze/manifest.json` in the versioned bundle/link
+# manifest format.
+
+@check strict
+
+import _bundle fs json
+  fs:
+    - Path
+  _doze.config:
+    - @Config
+    - ProjectError
+
+# The project-local state directory managed by `doze`.
+pub let DOZE_DIR @ Str = ".doze"
+
+# The resolved project manifest under `.doze/`.
+pub let MANIFEST_FILE @ Str = "manifest.json"
+
+# What `.doze/manifest.json` records.
+#[final]
+pub class ResolvedManifest
+  pub field main @ (Str | nil) = nil
+  pub field module_path @ Array[Str] = []
+  pub field stub_path @ Array[Str] = []
+  pub field dev_module_path @ Array[Str] = []
+  pub field dev_stub_path @ Array[Str] = []
+  pub field name @ (Str | nil) = nil
+  pub field version @ (Str | nil) = nil
+  pub field description @ (Str | nil) = nil
+  pub field authors @ Array[Str] = []
+  pub field license @ (Str | nil) = nil
+  pub field exports @ Array[Str] = []
+
+  def (init)
+    self
+    :main @ (Str | nil) = nil
+    :module_path @ Array[Str] = []
+    :stub_path @ Array[Str] = []
+    :dev_module_path @ Array[Str] = []
+    :dev_stub_path @ Array[Str] = []
+    :name @ (Str | nil) = nil
+    :version @ (Str | nil) = nil
+    :description @ (Str | nil) = nil
+    :authors @ Array[Str] = []
+    :license @ (Str | nil) = nil
+    :exports @ Array[Str] = []
+  do
+    self.main = main
+    self.module_path = module_path
+    self.stub_path = stub_path
+    self.dev_module_path = dev_module_path
+    self.dev_stub_path = dev_stub_path
+    self.name = name
+    self.version = version
+    self.description = description
+    self.authors = authors
+    self.license = license
+    self.exports = exports
+
+# Ensures `.doze/` and `.doze/.gitignore` exist under `root`.
+pub def ensure_doze_dir root @ Path -> Path
+  let dir = (root / DOZE_DIR)
+  dir.create_dir all: true
+  let gitignore = (dir / ".gitignore")
+  if !gitignore.exists()
+    fs.replace $gitignore resolve: :LINK: do |file|
+      file.write "*\n"
+      nil
+  dir
+
+# Writes `.doze/manifest.json` using the versioned link-manifest JSON schema
+# (`format: _bundle.FORMAT`), with absolute paths for the project and its
+# resolved dependencies.
+pub def write_manifest
+  root @ Path
+  config @ Config
+  main @ (Path | nil)
+  dep_roots @ Array[Path]
+  dev_dep_roots @ Array[Path]
+do -> Path
+  let doze_dir = ensure_doze_dir $root
+  let root_abs = root.absolute()
+  let module_path @ Array[Str] = []
+  let stub_path @ Array[Str] = []
+  let seen_lib @ Set[Str] = Set()
+  let seen_stub @ Set[Str] = Set()
+  for dir = [root_abs, ...dep_roots]
+    add_dir $dir "lib" $seen_lib $module_path
+    add_dir $dir "stub" $seen_stub $stub_path
+  let dev_module_path @ Array[Str] = []
+  let dev_stub_path @ Array[Str] = []
+  for dir = dev_dep_roots
+    add_dir $dir "lib" $seen_lib $dev_module_path
+    add_dir $dir "stub" $seen_stub $dev_stub_path
+  let main_str = if let Path(m) = main
+    str $m.absolute()
+  else
+    nil
+  let :name :version :description :authors :license :exports ... = fields $config
+  let data = $
+    format: $_bundle.FORMAT
+    if (main_str != nil)
+      main: $main_str
+    :module_path :stub_path
+    if (dev_module_path.len > 0)
+      :dev_module_path
+    if (dev_stub_path.len > 0)
+      :dev_stub_path
+    :name
+    if (version != nil)
+      :version
+    if (description != nil)
+      :description
+    if (authors.len > 0)
+      :authors
+    if (license != nil)
+      :license
+    if (exports.len > 0)
+      :exports
+  let path = (doze_dir / MANIFEST_FILE)
+  let text = "$(json.encode data indent: 2)\n"
+  fs.replace $path resolve: :LINK: do |file|
+    file.write $text
+  path
+
+# Reads `.doze/manifest.json` under `root`, or returns `nil` if absent.
+pub def read_manifest root @ Path -> (ResolvedManifest | nil)
+  let path = (root / DOZE_DIR / MANIFEST_FILE)
+  if !path.exists()
+    return nil
+  let decoded = try
+    json.decode $path.read_str()
+  catch std.DataError: e
+    throw ProjectError "invalid JSON in $path: $e"
+  let Dict(fields) = decoded
+  else throw ProjectError "invalid manifest $path: expected JSON object"
+  let Int(format) = fields.get("format")
+  else throw ProjectError "invalid manifest $path: missing integer `format`"
+  if (format > _bundle.FORMAT)
+    throw ProjectError "manifest $path uses format $format, which needs a newer doze (up to $(_bundle.FORMAT))"
+  bind fields
+    ?"main": Str(main = nil)
+    ?"module_path": Array(module_path = [])
+    ?"stub_path": Array(stub_path = [])
+    ?"dev_module_path": Array(dev_module_path = [])
+    ?"dev_stub_path": Array(dev_stub_path = [])
+    ?"name": Str(name = nil)
+    ?"version": Str(version = nil)
+    ?"description": Str(description = nil)
+    ?"authors": Array(authors = [])
+    ?"license": Str(license = nil)
+    ?"exports": Array(exports = [])
+    ...
+  else throw ProjectError "invalid manifest $path: key of the wrong type"
+  ResolvedManifest :main :name :version :description :license
+    module_path: $strings(path, "module_path", module_path)
+    stub_path: $strings(path, "stub_path", stub_path)
+    dev_module_path: $strings(path, "dev_module_path", dev_module_path)
+    dev_stub_path: $strings(path, "dev_stub_path", dev_stub_path)
+    authors: $strings(path, "authors", authors)
+    exports: $strings(path, "exports", exports)
+
+def add_dir base@Path sub@Str seen@Set[Str] out@Array[Str]
+  let dir = (base / sub)
+  if !dir.exists()
+    return
+  let text = str $dir.absolute()
+  if !seen.contains(text)
+    seen.add $text
+    out.push $text
+
+def strings path@Path key@Str items@Iterable[json.DecodeValue] -> Array[Str]
+  let out @ Array[Str] = []
+  for item = items
+    let Str(s) = item
+    else throw ProjectError "invalid manifest $path: `$key` must be an array of strings"
+    out.push $s
+  out

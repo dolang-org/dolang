@@ -1,0 +1,186 @@
+# Git dependency fetching and checkout management for `doze`.
+
+@check strict
+
+import digest fs proc regex shell sys
+  fs:
+    - @Path
+  _doze.config:
+    - ProjectError
+    - @GitRefKind
+
+let SAFE_CHARS = regex.Regex r"[^A-Za-z0-9._-]"
+let FULL_SHA = regex.Regex r"^[0-9a-fA-F]{40}$"
+
+# Deterministic checkout directory under `deps_dir` for a git dependency.
+pub def checkout_dir deps_dir@Path :name@Str :url@Str :rev@Str -> Path
+  let safe = SAFE_CHARS.replace(name, "_")
+  let hash = "${digest.blake3("$url\0$rev"):x}"[..12]
+  (deps_dir / "$safe-$hash")
+
+# Runs `git` with non-interactive prompts disabled, returning trimmed stdout.
+def run_git *args@(Str | Path) -> Str
+  let err = BinBuf()
+  try
+    let out = shell.env GIT_TERMINAL_PROMPT: "0" do
+      sub do run git ...args stderr: $err
+    out.trim()
+  catch proc.Error: e
+    let detail = err.freeze_str().trim_end()
+    let extra = if (detail != "")
+      ": $detail"
+    else
+      ": $e"
+    throw ProjectError "git failed$extra"
+  catch sys.Error: e
+    throw ProjectError "failed to run git: $e"
+
+# Returns the HEAD commit SHA of a git checkout, or `nil` if not a valid repo.
+pub def head_rev dir @ Path -> (Str | nil)
+  if !dir.exists()
+    return nil
+  try
+    let rev = run_git -C $dir rev-parse HEAD
+    if (FULL_SHA.match(rev) != nil)
+      rev
+    else
+      nil
+  catch ProjectError: _
+    nil
+
+# Queries the remote repository for the commit SHA of `ref_kind`/`ref_value`.
+pub def resolve_remote
+  url @ Str
+  ref_kind @ GitRefKind
+  ref_value @ (Str | nil)
+  :offline @ Bool = false
+do -> Str
+  if (ref_kind == :REV:)
+    if let Str(val) = ref_value
+      if (FULL_SHA.match(val) != nil)
+        return val.lower()
+  if offline
+    throw ProjectError "offline mode: cannot query remote git repository `$url`"
+  match ref_kind
+    :DEFAULT:
+      let out = run_git ls-remote $url HEAD
+      let sha = parse_ls_remote_first $out
+      if let Str(sha) = sha
+        sha
+      else
+        throw ProjectError "git repository `$url` has no HEAD ref"
+    :BRANCH:
+      let Str(branch) = ref_value
+      else throw ProjectError "missing branch name for `$url`"
+      let out = run_git ls-remote --heads $url "refs/heads/$branch"
+      let sha = parse_ls_remote_first $out
+      if let Str(sha) = sha
+        sha
+      else
+        throw ProjectError "branch `$branch` not found in `$url`"
+    :TAG:
+      let Str(tag) = ref_value
+      else throw ProjectError "missing tag name for `$url`"
+      let out = run_git ls-remote --tags $url "refs/tags/$tag" "refs/tags/$tag^{}"
+      let sha = parse_ls_remote_tag $out $tag
+      if let Str(sha) = sha
+        sha
+      else
+        throw ProjectError "tag `$tag` not found in `$url`"
+    :REV:
+      # Non-40-char rev (e.g. abbreviated SHA): resolve via clone in ensure_checkout.
+      let Str(val) = ref_value
+      else throw ProjectError "missing rev for `$url`"
+      val
+
+# Parses the SHA from the first line of `git ls-remote` output.
+def parse_ls_remote_first output @ Str -> (Str | nil)
+  for line = output.split("\n")
+    let trimmed = line.trim()
+    if (trimmed == "")
+      continue
+    let parts = [...trimmed.split("\t")]
+    if (parts.len >= 1 && FULL_SHA.match(parts[0]) != nil)
+      return parts[0].lower()
+
+# Parses `git ls-remote --tags` output, preferring a peeled `^{}` commit SHA
+# for annotated tags over the tag object SHA.
+def parse_ls_remote_tag output@Str tag@Str -> (Str | nil)
+  let peeled @ (Str | nil) = nil
+  let direct @ (Str | nil) = nil
+  let want_peeled = "refs/tags/$tag^{}"
+  let want_direct = "refs/tags/$tag"
+  for line = output.split("\n")
+    let trimmed = line.trim()
+    if (trimmed == "")
+      continue
+    let parts = [...trimmed.split("\t")]
+    if (parts.len < 2 || FULL_SHA.match(parts[0]) == nil)
+      continue
+    if (parts[1] == want_peeled)
+      peeled = parts[0].lower()
+    else if (parts[1] == want_direct)
+      direct = parts[0].lower()
+  (peeled || direct)
+
+# Result of checking out a git dependency.
+#[final]
+pub class Checkout
+  pub field rev @ Str
+  pub field path @ Path
+  pub field fetched @ Bool
+
+  def (init) self rev@Str path@Path fetched@Bool
+    self.rev = rev
+    self.path = path
+    self.fetched = fetched
+
+# Ensures a git checkout exists under `deps_dir` for `url` at `locked_rev` (or
+# the requested ref).
+pub def ensure_checkout
+  deps_dir @ Path
+  :name @ Str
+  :url @ Str
+  :ref_kind @ GitRefKind
+  :ref_value @ (Str | nil) = nil
+  :locked_rev @ (Str | nil) = nil
+  :offline @ Bool = false
+do -> Checkout
+  if let Str(rev) = locked_rev
+    let target = checkout_dir $deps_dir :name :url :rev
+    if (head_rev(target) == rev)
+      return Checkout $rev $target false
+  if offline
+    throw ProjectError "offline mode: git dependency `$name` ($url) is not checked out locally"
+  deps_dir.create_dir all: true
+  let stage = fs.create_temp_dir parent: $deps_dir prefix: ".tmp-"
+  let moved = false
+  try
+    let _ = run_git clone --no-checkout $url $stage
+    if let Str(rev) = locked_rev
+      let _ = run_git -C $stage checkout --detach $rev
+    else match ref_kind
+      :DEFAULT:
+        let _ = run_git -C $stage checkout --detach HEAD
+      :REV:
+        let Str(val) = ref_value
+        else throw ProjectError "missing rev for dependency `$name`"
+        let _ = run_git -C $stage checkout --detach $val
+      :TAG:
+        let Str(val) = ref_value
+        else throw ProjectError "missing tag for dependency `$name`"
+        let _ = run_git -C $stage checkout --detach "refs/tags/$val"
+      :BRANCH:
+        let Str(val) = ref_value
+        else throw ProjectError "missing branch for dependency `$name`"
+        let _ = run_git -C $stage checkout --detach "refs/remotes/origin/$val"
+    let rev = run_git -C $stage rev-parse HEAD
+    let target = checkout_dir $deps_dir :name :url :rev
+    if (head_rev(target) == rev)
+      return Checkout $rev $target false
+    if target.exists()
+      target.remove all: true ignore: true
+    stage.rename $target
+    moved = true
+    Checkout $rev $target true
+  finally if !moved => stage.remove all: true ignore: true

@@ -86,3 +86,26 @@ again.
 ```bash
 doze install --editable
 ```
+
+## Dependencies
+
+`doze fetch` resolves `[dependencies]` and `[dev-dependencies]` from
+[`doze.toml`](index.md#dependencies) and `doze.lock`, checks out any missing git
+dependencies under `.doze/deps/`, updates `doze.lock`, and writes
+`.doze/manifest.json`.
+
+```bash
+doze fetch
+doze fetch --frozen     # require an up-to-date doze.lock; fail instead of modifying it
+doze fetch --offline    # do not access the network; fail if a checkout is missing
+```
+
+`doze update` re-resolves git dependencies (all of them, or only the named ones)
+to the latest commits for their configured branch, tag, or `HEAD`, updates
+`doze.lock`, checks them out into `.doze/deps/`, and rewrites
+`.doze/manifest.json`.
+
+```bash
+doze update
+doze update http_kit
+```

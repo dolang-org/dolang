@@ -5,27 +5,24 @@
 # tests, `dolang -m doze bundle` packs its program into a bundle, and
 # `dolang -m doze install` installs that bundle as a program.
 
-import _bundle _script _shell args compile fs io json regex shell shlex sys toml xdg
+import _bundle _script _shell args compile fs io json regex shell shlex sys xdg
+  _doze.config:
+    - CONFIG_FILE
+    - ProjectError
+    - read_config
+  _doze.resolve:
+    - resolve
   fs:
     - Path
     - @Resolve
 
 let IDENTIFIER = regex.Regex r"^[A-Za-z_][A-Za-z0-9_]*$"
 
-# The project's configuration file, at its root.
-let CONFIG_FILE = "doze.toml"
-
 # The line that marks a shim written by `doze install`, after its `#!` line.
 let SHIM_MARKER = "# Installed by doze"
 
 # The most a shim's file can hold.
 let SHIM_SIZE = 4096
-
-# Raised for a project that isn't laid out as `doze` expects.
-#[final]
-class ProjectError: std.RuntimeError
-  def (init) self message @ Str
-    impl(std.RuntimeError).(init) $self $message
 
 # What compiling, and possibly checking, a project's sources found.
 #[final]
@@ -532,52 +529,13 @@ class Project
 
   # Reads `doze.toml`, if the project has one.
   def configure self
-    let file = (self.#root / CONFIG_FILE)
-    if !file.exists()
-      return
-    let doc = try
-      toml.decode $file.read_str()
-    catch std.DataError: e
-      throw ProjectError "invalid TOML in $file: $e"
-    # A document is always a table
-    let Dict(table) = doc
-    else throw std.RuntimeError "TOML document isn't a table: $file"
-    bind table
-      "project": project = {}
-      **rest
-    unknown $file "" $rest
-    let Dict(project) = project
-    else throw ProjectError "$file: `project` must be a table"
-    bind project
-      "name": name = nil
-      "version": version = nil
-      "authors": authors = nil
-      "license": license = nil
-      "description": description = nil
-      "exports": exports = nil
-      **rest
-    unknown $file "project." $rest
-    if let Str(name) = config_str(file, "project.name", name)
-      if (name == "" || name == "." || name == ".." || name.contains("/") || name.contains("\\") || name.contains("\0"))
-        throw ProjectError "$file: `project.name` can't name a file: `$name`"
-      self.#name = name
-    self.#version = config_str $file project.version $version
-    self.#license = config_str $file project.license $license
-    self.#description = config_str $file project.description $description
-    if (authors != nil)
-      let Array(items) = authors
-      else throw ProjectError "$file: `project.authors` must be an array of strings"
-      for item = items
-        let Str(author) = item
-        else throw ProjectError "$file: `project.authors` must be an array of strings"
-        self.#authors.push $author
-    if (exports != nil)
-      let Array(items) = exports
-      else throw ProjectError "$file: `project.exports` must be an array of strings"
-      for item = items
-        let Str(export) = item
-        else throw ProjectError "$file: `project.exports` must be an array of strings"
-        self.#exports.push $export
+    let config = read_config $self.#root
+    self.#name = config.name
+    self.#version = config.version
+    self.#license = config.license
+    self.#description = config.description
+    self.#authors = config.authors
+    self.#exports = config.exports
 
   # Rejects an export that names no module of the project, or names one twice.
   def check_exports self
@@ -661,22 +619,6 @@ def module_name dir@Path file@Path -> Str
     throw ProjectError "invalid module path: $file"
   ".".join $parts
 
-# A string read from `key` in the configuration `file`, or nil if absent.
-def config_str file@Path key@Str value@(toml.DecodeValue | nil) -> (Str | nil)
-  if (value == nil)
-    return nil
-  let Str(text) = value
-  else throw ProjectError "$file: `$key` must be a string"
-  text
-
-# Rejects the keys left in `rest`, under `prefix`, in the configuration `file`.
-def unknown file@Path prefix@Str rest@Iterable[(Str, toml.DecodeValue)]
-  let keys = $
-    for key _ = rest
-      - "`$prefix$key`"
-  if (keys.len > 0)
-    throw ProjectError "$file: unknown keys: $(", ".join(keys))"
-
 # Renders the diagnostics of `report` at or above `diagnose`, or that fail it,
 # and a summary, then exits with failure unless it passed.
 def finish report@Report diagnose@compile.Severity fail@compile.Severity
@@ -703,6 +645,15 @@ do
     if let Str(file) = report
       Path(file).write $json.encode(result.json(), indent: 2)
     finish $result $diagnose $fail
+  catch ProjectError: e
+    echo "error: $e"
+    shell.exit 1
+
+# Runs an action on the project directory `path` (the current directory by
+# default), reporting a `ProjectError` as its failure.
+def with_dir path@(Str | nil) action@(Path -> nil)
+  try
+    action(Path(path || "."))
   catch ProjectError: e
     echo "error: $e"
     shell.exit 1
@@ -855,3 +806,33 @@ args.with
         nil
       with_project $p.parent.project $json $diagnose $fail do |it|
         it.install(prefix: dir, check: !no_check, :fail, :force, :editable)
+  - cmd: fetch
+    help: Resolve dependencies from `doze.toml` and `doze.lock`, check out git
+      dependencies into `.doze/`, and write `.doze/manifest.json`.
+    frozen:
+      kind: :FLAG:
+      help: Require an up-to-date `doze.lock` and refuse to modify it
+    offline:
+      kind: :FLAG:
+      help: Do not access the network; fail if a git dependency is not already
+        checked out locally
+    do |p|
+      let :frozen :offline ... = p
+      with_dir $p.parent.project do |root|
+        let res = resolve $root :frozen :offline
+        echo "resolved $(res.lock.packages.len) dependencies (fetched $(res.fetched))"
+  - cmd: update
+    help: Re-resolve git dependencies to their latest commits, update
+      `doze.lock`, check them out into `.doze/`, and write `.doze/manifest.json`.
+    offline:
+      kind: :FLAG:
+      help: Do not access the network
+    deps:
+      kind: :ARG:
+      collect: true
+      help: Specific dependencies to update; updates all if omitted
+    do |p|
+      let :offline :deps ... = p
+      with_dir $p.parent.project do |root|
+        let res = resolve $root update: true update_names: $deps :offline
+        echo "updated $(res.lock.packages.len) dependencies (fetched $(res.fetched))"

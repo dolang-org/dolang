@@ -57,8 +57,8 @@ submodule or worktree, whose `.git` is a file.
 
 ## Configuration
 
-A `doze.toml` file at the root describes the project. It is optional: without
-it, the project is its layout alone.
+A `doze.toml` file at the root describes the project and its dependencies. It is
+optional: without it, the project is its layout alone.
 
 ```toml
 [project]
@@ -68,9 +68,16 @@ authors = ["A. Developer <dev@example.com>"]
 license = "MIT"
 description = "Deploys the app."
 exports = ["store"]
+
+[dependencies]
+utils = { path = "../utils" }
+http_kit = { git = "https://example.com/http-kit.git", tag = "v0.2.0" }
+
+[dev-dependencies]
+fixtures = { path = "../fixtures" }
 ```
 
-Every key in the `project` table is optional, as is the table itself:
+Every table and key in `doze.toml` is optional:
 
 | Key           | Value                                                                   |
 | ------------- | ----------------------------------------------------------------------- |
@@ -84,6 +91,27 @@ Every key in the `project` table is optional, as is the table itself:
 Only `name` and `exports` are used so far. A key or table `doze` doesn't know, a
 value of the wrong type, and a `name` that can't name a file, such as one with a
 `/`, are errors, so a misspelled key doesn't go unnoticed.
+
+### Dependencies
+
+`[dependencies]` declares packages the project depends on, and
+`[dev-dependencies]` declares packages needed only for tests (transitive
+`[dev-dependencies]` of dependencies are ignored). Each entry is a table with
+either `path` or `git`:
+
+- **Path dependency**: `{ path = "../utils" }`, resolved relative to the
+  directory containing the declaring `doze.toml` and referenced in place.
+- **Git dependency**:
+  `{ git = "https://...", rev / tag / branch, subdir = "..." }`. At most one
+  of `rev`, `tag`, or `branch` may be specified (omitting all three tracks the
+  remote's default branch `HEAD`). An optional `subdir` selects a package
+  nested inside a repository.
+
+Dependencies are resolved transitively by reading each dependency's `doze.toml`
+(which is optional for leaf libraries). Resolved git commit SHAs and the
+dependency graph are recorded in `doze.lock`, git checkouts are placed under
+`.doze/deps/`, and a versioned `.doze/manifest.json` records the resolved
+`module_path` and `stub_path` entries. See [`doze fetch`](doze.md#dependencies).
 
 ### Exports
 

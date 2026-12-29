@@ -1,0 +1,226 @@
+# Project configuration (`doze.toml`) and dependency specification parsing.
+
+@check strict
+
+import toml
+  fs:
+    - @Path
+
+# The project's configuration file, at its root.
+pub let CONFIG_FILE @ Str = "doze.toml"
+
+# Raised for a project or dependency that isn't laid out or configured as
+# `doze` expects.
+#[final]
+pub class ProjectError: std.RuntimeError
+  def (init) self message @ Str
+    impl(std.RuntimeError).(init) $self $message
+
+# How a dependency is sourced.
+pub @let DepKind = (:PATH: | :GIT:)
+
+# Which git ref selector a git dependency specifies.
+pub @let GitRefKind = (:REV: | :TAG: | :BRANCH: | :DEFAULT:)
+
+# A single dependency entry from `[dependencies]` or `[dev-dependencies]`.
+#[final]
+pub class DepSpec
+  # The dependency key in `doze.toml`.
+  pub field name @ Str
+  pub field kind @ DepKind
+  # Relative or absolute path for `:PATH:` dependencies.
+  pub field path @ (Str | nil) = nil
+  # Repository URL or path for `:GIT:` dependencies.
+  pub field git @ (Str | nil) = nil
+  pub field ref_kind @ GitRefKind = :DEFAULT:
+  pub field ref_value @ (Str | nil) = nil
+  # Optional relative subdirectory inside a git repository.
+  pub field subdir @ (Str | nil) = nil
+
+  def (init)
+    self
+    name @ Str
+    kind @ DepKind
+    :path @ (Str | nil) = nil
+    :git @ (Str | nil) = nil
+    :ref_kind @ GitRefKind = :DEFAULT:
+    :ref_value @ (Str | nil) = nil
+    :subdir @ (Str | nil) = nil
+  do
+    self.name = name
+    self.kind = kind
+    self.path = path
+    self.git = git
+    self.ref_kind = ref_kind
+    self.ref_value = ref_value
+    self.subdir = subdir
+
+  # Stable string identifying the requested git ref selector, stored in
+  # `doze.lock` to detect when `doze.toml` changes a dependency's ref.
+  pub def ref_key self -> Str
+    match self.ref_kind
+      :DEFAULT: => "default"
+      :REV: => "rev:$(self.ref_value || "")"
+      :TAG: => "tag:$(self.ref_value || "")"
+      :BRANCH: => "branch:$(self.ref_value || "")"
+
+# Parsed `doze.toml` configuration for a project or dependency.
+#[final]
+pub class Config
+  pub field name @ Str
+  pub field version @ (Str | nil) = nil
+  pub field authors @ Array[Str] = []
+  pub field license @ (Str | nil) = nil
+  pub field description @ (Str | nil) = nil
+  pub field exports @ Array[Str] = []
+  pub field dependencies @ Dict[Str, DepSpec] = {}
+  pub field dev_dependencies @ Dict[Str, DepSpec] = {}
+
+  def (init) self name @ Str
+    self.name = name
+
+# Reads `doze.toml` in `root`, if present. When absent, returns a default
+# configuration named after `default_name` or the directory itself.
+pub def read_config root@Path :default_name@(Str | nil) = nil -> Config
+  let fallback = if let Str(n) = default_name
+    n
+  else
+    (root.canonical().name || "project")
+  let config = Config $fallback
+  let file = (root / CONFIG_FILE)
+  if !file.exists()
+    return config
+  let doc = try
+    toml.decode $file.read_str()
+  catch std.DataError: e
+    throw ProjectError "invalid TOML in $file: $e"
+  let Dict(table) = doc
+  else throw std.RuntimeError "TOML document isn't a table: $file"
+  bind table
+    "project": project = {}
+    "dependencies": deps = {}
+    "dev-dependencies": dev_deps = {}
+    **rest
+  unknown $file "" $rest
+  parse_project $file $config $project
+  parse_deps $file "dependencies" $deps $config.dependencies
+  parse_deps $file "dev-dependencies" $dev_deps $config.dev_dependencies
+  for name _ = config.dev_dependencies
+    if config.dependencies.contains(name)
+      throw ProjectError "$file: dependency `$name` is listed in both `dependencies` and `dev-dependencies`"
+  config
+
+# Parses the `[project]` table into `config`.
+def parse_project file@Path config@Config value@toml.DecodeValue
+  let Dict(project) = value
+  else throw ProjectError "$file: `project` must be a table"
+  bind project
+    "name": name = nil
+    "version": version = nil
+    "authors": authors = nil
+    "license": license = nil
+    "description": description = nil
+    "exports": exports = nil
+    **rest
+  unknown $file "project." $rest
+  if let Str(name) = config_str(file, "project.name", name)
+    if (name == "" || name == "." || name == ".." || name.contains("/") || name.contains("\\") || name.contains("\0"))
+      throw ProjectError "$file: `project.name` can't name a file: `$name`"
+    config.name = name
+  config.version = config_str $file project.version $version
+  config.license = config_str $file project.license $license
+  config.description = config_str $file project.description $description
+  if (authors != nil)
+    let Array(items) = authors
+    else throw ProjectError "$file: `project.authors` must be an array of strings"
+    for item = items
+      let Str(author) = item
+      else throw ProjectError "$file: `project.authors` must be an array of strings"
+      config.authors.push $author
+  if (exports != nil)
+    let Array(items) = exports
+    else throw ProjectError "$file: `project.exports` must be an array of strings"
+    for item = items
+      let Str(export) = item
+      else throw ProjectError "$file: `project.exports` must be an array of strings"
+      config.exports.push $export
+
+# Parses `[dependencies]` or `[dev-dependencies]` into `out`.
+def parse_deps file@Path section@Str value@toml.DecodeValue out@Dict[Str, DepSpec]
+  let Dict(table) = value
+  else throw ProjectError "$file: `$section` must be a table"
+  for name entry = table
+    if (name == "" || name == "." || name == ".." || name.contains("/") || name.contains("\\") || name.contains("\0"))
+      throw ProjectError "$file: invalid dependency name `$name` in `$section`"
+    let Dict(fields) = entry
+    else throw ProjectError "$file: `$section.$name` must be a table"
+    bind fields
+      "path": path_val = nil
+      "git": git_val = nil
+      "rev": rev_val = nil
+      "tag": tag_val = nil
+      "branch": branch_val = nil
+      "subdir": subdir_val = nil
+      **rest
+    unknown $file "$section.$name." $rest
+    let path = config_str $file "$section.$name.path" $path_val
+    let git = config_str $file "$section.$name.git" $git_val
+    let rev = config_str $file "$section.$name.rev" $rev_val
+    let tag = config_str $file "$section.$name.tag" $tag_val
+    let branch = config_str $file "$section.$name.branch" $branch_val
+    let subdir = config_str $file "$section.$name.subdir" $subdir_val
+    if (path != nil && git != nil)
+      throw ProjectError "$file: `$section.$name` cannot specify both `path` and `git`"
+    if (path == nil && git == nil)
+      throw ProjectError "$file: `$section.$name` must specify either `path` or `git`"
+    if let Str(path) = path
+      if (path == "")
+        throw ProjectError "$file: `$section.$name.path` cannot be empty"
+      if (rev != nil || tag != nil || branch != nil || subdir != nil)
+        throw ProjectError "$file: `$section.$name` path dependency cannot specify `rev`, `tag`, `branch`, or `subdir`"
+      out[name] = DepSpec $name :PATH: :path
+    else if let Str(git) = git
+      if (git == "")
+        throw ProjectError "$file: `$section.$name.git` cannot be empty"
+      let refs = [(rev != nil), (tag != nil), (branch != nil)].filter(do |b| b).count()
+      if (refs > 1)
+        throw ProjectError "$file: `$section.$name` can specify at most one of `rev`, `tag`, or `branch`"
+      let ref_kind @ GitRefKind = if (rev != nil)
+        :REV:
+      else if (tag != nil)
+        :TAG:
+      else if (branch != nil)
+        :BRANCH:
+      else
+        :DEFAULT:
+      let ref_value = (rev || tag || branch)
+      if let Str(rv) = ref_value
+        if (rv == "")
+          throw ProjectError "$file: `$section.$name` git ref cannot be empty"
+      if let Str(sub) = subdir
+        validate_subdir $file "$section.$name.subdir" $sub
+      out[name] = DepSpec $name :GIT: :git :ref_kind :ref_value :subdir
+
+# Rejects a `subdir` that is empty, absolute, or escapes its repository root.
+def validate_subdir file@Path key@Str subdir@Str
+  if (subdir == "" || subdir.starts_with("/") || subdir.contains("\\") || subdir.contains("\0"))
+    throw ProjectError "$file: `$key` must be a relative path with `/` separators: `$subdir`"
+  for part = subdir.split("/")
+    if (part == "" || part == "." || part == "..")
+      throw ProjectError "$file: `$key` cannot contain empty, `.`, or `..` segments: `$subdir`"
+
+# A string read from `key` in the configuration `file`, or nil if absent.
+def config_str file@Path key@Str value@(toml.DecodeValue | nil) -> (Str | nil)
+  if (value == nil)
+    return nil
+  let Str(text) = value
+  else throw ProjectError "$file: `$key` must be a string"
+  text
+
+# Rejects the keys left in `rest`, under `prefix`, in the configuration `file`.
+def unknown file@Path prefix@Str rest@Iterable[(Str, toml.DecodeValue)]
+  let keys = $
+    for key _ = rest
+      - "`$prefix$key`"
+  if (keys.len > 0)
+    throw ProjectError "$file: unknown keys: $(", ".join(keys))"

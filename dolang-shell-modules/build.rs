@@ -168,6 +168,10 @@ const TABLE: &[Row] = &[
         sources: &["stub/yaml"],
     },
     Row {
+        when: &["!wasm", "json", "regex", "toml", "zip"],
+        sources: &["lib/_doze/"],
+    },
+    Row {
         when: &["!wasm", "url"],
         sources: &["lib/systemd"],
     },
