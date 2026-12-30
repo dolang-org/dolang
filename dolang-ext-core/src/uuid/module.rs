@@ -136,7 +136,7 @@ impl<'v> Object<'v> for Uuid {
         let variant_sym_kw = builder.sym("variant");
 
         builder
-            .get("bytes", |this, strand, out| {
+            .get("bin", |this, strand, out| {
                 strand.store(out, this.annex().inner.as_bytes().as_slice());
                 Ok(())
             })

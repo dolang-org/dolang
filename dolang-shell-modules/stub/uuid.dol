@@ -70,7 +70,7 @@ pub class Uuid
 
   # The raw 16-byte binary form.
   #[getter]
-  pub def bytes self -> Bin
+  pub def bin self -> Bin
     ...
 
   # The simple lowercase hexadecimal form without hyphens.
@@ -144,7 +144,7 @@ pub class Guid
 
   # The 16-byte binary form Windows uses for a GUID.
   #[getter]
-  pub def bytes self -> Bin
+  pub def bin self -> Bin
     ...
 
   # The `Data1` field.
