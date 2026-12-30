@@ -53,9 +53,9 @@ def ed25519_rfc8032_test1()
   let expected_sig = from_hex "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
 
   let sk = PrivateKey $seed
-  let pk = sk.public_key
-  assert_eq $pk.bytes $expected_pk
-  assert_eq $sk.to_bytes() $seed
+  let pk = sk.public_key()
+  assert_eq $pk.to_bin() $expected_pk
+  assert_eq $sk.to_bin() $seed
 
   let sig = sk.sign b""
   assert_eq $sig $expected_sig
@@ -74,11 +74,11 @@ def ed25519_rfc8032_test2()
   let expected_sig = from_hex "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"
 
   let sk = PrivateKey $seed
-  assert_eq $sk.public_key.bytes $expected_pk
+  assert_eq $sk.public_key().to_bin() $expected_pk
   let sig = sk.sign b"\x72"
   assert_eq $sig $expected_sig
-  assert (sk.public_key.verify b"\x72" sig)
-  assert (!(sk.public_key.verify b"\x73" sig))
+  assert (sk.public_key().verify b"\x72" sig)
+  assert (!(sk.public_key().verify b"\x73" sig))
 
 #[test]
 def ed25519_rfc8032_test3()
@@ -87,36 +87,36 @@ def ed25519_rfc8032_test3()
   let expected_sig = from_hex "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"
 
   let sk = PrivateKey $seed
-  assert_eq $sk.public_key.bytes $expected_pk
+  assert_eq $sk.public_key().to_bin() $expected_pk
   let sig = sk.sign b"\xaf\x82"
   assert_eq $sig $expected_sig
-  assert (sk.public_key.verify b"\xaf\x82" sig)
+  assert (sk.public_key().verify b"\xaf\x82" sig)
 
 #[test]
 def ed25519_generate_and_round_trip()
   let sk1 = PrivateKey.generate()
   let sk2 = PrivateKey.generate()
   assert (sk1 != sk2)
-  assert (sk1.public_key != sk2.public_key)
+  assert (sk1.public_key() != sk2.public_key())
 
   let msg = "release-v0.1.1\nsha256:abcdef\n"
   let sig = sk1.sign $msg
   assert_eq $sig.len 64
-  assert (sk1.public_key.verify msg sig)
-  assert (!(sk2.public_key.verify msg sig))
-  assert (!(sk1.public_key.verify "tampered" sig))
+  assert (sk1.public_key().verify msg sig)
+  assert (!(sk2.public_key().verify msg sig))
+  assert (!(sk1.public_key().verify "tampered" sig))
 
   # Tamper with one byte of signature.
   let buf = BinBuf $sig
   buf[0] = (buf[0] ^ 0xff)
   let bad_sig = buf.freeze()
-  assert (!(sk1.public_key.verify msg bad_sig))
+  assert (!(sk1.public_key().verify msg bad_sig))
 
   # Round-trip raw bytes and explicit format: :RAW:.
-  let sk1_copy = PrivateKey $sk1.to_bytes(format: :RAW:) format: :RAW:
+  let sk1_copy = PrivateKey $sk1.to_bin(format: :RAW:) format: :RAW:
   assert_eq $sk1_copy $sk1
-  let pk1_copy = PublicKey $sk1.public_key.bytes format: :RAW:
-  assert_eq $pk1_copy $sk1.public_key
+  let pk1_copy = PublicKey $sk1.public_key().to_bin(format: :RAW:) format: :RAW:
+  assert_eq $pk1_copy $sk1.public_key()
 
 #[test]
 def ed25519_strict_small_order_rejected()
@@ -132,8 +132,8 @@ def ed25519_hashing_and_redaction()
   let seed = from_hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
   let sk1 = PrivateKey $seed
   let sk2 = PrivateKey $seed
-  let pk1 = sk1.public_key
-  let pk2 = sk2.public_key
+  let pk1 = sk1.public_key()
+  let pk2 = sk2.public_key()
 
   # Equal keys work as dict keys with consistent hashes.
   let pub_map = {(pk1): "trusted"}
@@ -165,7 +165,7 @@ def ed25519_errors()
     PrivateKey b"short"
 
   # Invalid signature length.
-  let pk = PrivateKey.generate().public_key
+  let pk = PrivateKey.generate().public_key()
   assert_throws $DataError do
     pk.verify "msg" b""
   assert_throws $DataError do
@@ -176,9 +176,11 @@ def ed25519_errors()
   assert_throws $ValueError do
     PrivateKey $seed format: (:PEM: !@ std.Unknown)
   assert_throws $ValueError do
-    PublicKey $pk.bytes format: (:PEM: !@ std.Unknown)
+    PublicKey $pk.to_bin() format: (:PEM: !@ std.Unknown)
   assert_throws $ValueError do
-    (PrivateKey seed).to_bytes format: (:PEM: !@ std.Unknown)
+    (PrivateKey seed).to_bin format: (:PEM: !@ std.Unknown)
+  assert_throws $ValueError do
+    pk.to_bin format: (:PEM: !@ std.Unknown)
 
   # Type errors.
   assert_throws $TypeError do
@@ -186,15 +188,19 @@ def ed25519_errors()
   assert_throws $TypeError do
     PrivateKey ("not bin" !@ std.Unknown)
   assert_throws $TypeError do
-    pk.verify (123 !@ std.Unknown) $pk.bytes
+    pk.verify (123 !@ std.Unknown) $pk.to_bin()
   assert_throws $TypeError do
     pk.verify "msg" ("not bin" !@ std.Unknown)
   assert_throws $TypeError do
-    PublicKey $pk.bytes format: ("RAW" !@ std.Unknown)
+    PublicKey $pk.to_bin() format: ("RAW" !@ std.Unknown)
+  assert_throws $TypeError do
+    pk.to_bin format: ("RAW" !@ std.Unknown)
+  assert_throws $TypeError do
+    (PrivateKey seed).to_bin format: ("RAW" !@ std.Unknown)
 
 #[test]
 def embedded_verify_key_resource_is_valid()
   let io.Io(stream) = _shell.resource dolang-shell-modules verify-key-1
   else throw std.RuntimeError "missing embedded resource dolang-shell-modules/verify-key-1"
   let pk = PublicKey (base64.decode io.Buffered(stream).read_str().trim())
-  assert_eq $pk.bytes.len 32
+  assert_eq $pk.to_bin().len 32

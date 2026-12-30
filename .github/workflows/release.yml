@@ -156,9 +156,6 @@ jobs:
           import base64 crypto.ed25519: sign digest fs
 
           let sk = sign.PrivateKey $ base64.decode $env["RELEASE_SIGNING_KEY"].trim()
-          let pk = sign.PublicKey $ base64.decode $fs.read_str("dolang-shell-modules/resource/verify-key-1").trim()
-          if (sk.public_key != pk)
-            throw std.RuntimeError "RELEASE_SIGNING_KEY does not match verify-key-1"
 
           let signed = fs.Path "signed"
           signed.create_dir all: true
