@@ -1,6 +1,6 @@
 @check strict
 
-import digest libvirt progress rand regex std sys transfer
+import _release digest http.mock libvirt progress rand regex std sys transfer
   fs:
     - Path
     - with_temp_dir
@@ -16,17 +16,30 @@ import digest libvirt progress rand regex std sys transfer
 
 let FREEBSD_IMAGE = "https://download.freebsd.org/releases/VM-IMAGES/15.1-RELEASE/amd64/Latest/FreeBSD-15.1-RELEASE-amd64-BASIC-CLOUDINIT-ufs.raw.xz"
 let CACHE_DIR = Path(".cache").absolute()
-let DOLANG = if let archive = env.get "DOLANG_LIBVIRT_TEST_ARCHIVE"
-  Path $archive
-else
-  "bootstrap"
+
+def signed_archive env_var@Str -> libvirt.DolangSpec
+  let archive_str = env.get $env_var
+  if (archive_str == nil)
+    return "bootstrap"
+  let archive = Path $archive_str
+  let sums_path = env.get "DOLANG_LIBVIRT_TEST_SHA256SUMS"
+  let sig_path = env.get "DOLANG_LIBVIRT_TEST_SHA256SUMS_SIG"
+  if (sums_path != nil && sig_path != nil)
+    let name = archive.name
+    if (name == nil)
+      throw std.ValueError "archive path has no filename: $archive"
+    let digest = _release.verify_manifest
+      $Path(sums_path).read()
+      $Path(sig_path).read_str()
+      $name
+    return {source: archive, :digest}
+  archive
+
+let DOLANG = signed_archive "DOLANG_LIBVIRT_TEST_ARCHIVE"
 
 # The guest payload is a Windows archive, so it cannot come from
 # `DOLANG_LIBVIRT_TEST_ARCHIVE`, which is the host's own platform.
-let WINDOWS_DOLANG = if let archive = env.get "DOLANG_LIBVIRT_TEST_WINDOWS_ARCHIVE"
-  Path $archive
-else
-  "bootstrap"
+let WINDOWS_DOLANG = signed_archive "DOLANG_LIBVIRT_TEST_WINDOWS_ARCHIVE"
 
 let APP = "dolang-libvirt-test"
 
@@ -126,6 +139,57 @@ def artifacts_are_fetched_before_anything_is_created()
               source: $payload
               digest: $WRONG_DIGEST
       assert (!workdir.exists())
+
+# Runs the local release tarballs and signed `SHA256SUMS` / `SHA256SUMS.sig`
+# produced by CI's `sign` job through the same HTTP download-time verification
+# path (`_release.fetch_verified_digest` + `transfer.get`) used for release
+# downloads.
+#[test tags: ["release"]]
+def signed_release_artifacts_verify()
+  let sums_var = env.get "DOLANG_LIBVIRT_TEST_SHA256SUMS"
+  let sig_var = env.get "DOLANG_LIBVIRT_TEST_SHA256SUMS_SIG"
+  if (sums_var == nil || sig_var == nil)
+    skip "DOLANG_LIBVIRT_TEST_SHA256SUMS / DOLANG_LIBVIRT_TEST_SHA256SUMS_SIG not set"
+
+  let sums_bytes = Path(sums_var).read()
+  let sig_text = Path(sig_var).read_str()
+  let archives @ Array[Path] = []
+  for var = ["DOLANG_LIBVIRT_TEST_LINUX_ARCHIVE", "DOLANG_LIBVIRT_TEST_ARCHIVE", "DOLANG_LIBVIRT_TEST_WINDOWS_ARCHIVE"]
+    if let path = env.get $var
+      archives.push (Path path)
+  assert (archives.len > 0)
+
+  with_temp_dir do |cache|
+    http.mock.Server do |server|
+      let by_name @ Dict[Str, Path] = {}
+      for archive = archives
+        let name = archive.name
+        assert (name != nil)
+        if name
+          by_name[name] = archive
+      server.mock
+        - method: GET
+          respond: do |req|
+            let req_path = req.url.path
+            if (req_path == "/SHA256SUMS")
+              {status: 200, body: sums_bytes}
+            else if (req_path == "/SHA256SUMS.sig")
+              {status: 200, body: sig_text}
+            else
+              let name = req_path.without_prefix "/"
+              let file = by_name.get $name
+              if (file != nil)
+                {status: 200, body: file.read()}
+              else
+                {status: 404, body: "not found"}
+        do |_handle|
+          for name file = by_name
+            let expected = _release.fetch_verified_digest
+              (server.url / "/SHA256SUMS")
+              (server.url / "/SHA256SUMS.sig")
+              $name
+            let downloaded = transfer.get (server.url / "/$name") :cache digest: $expected
+            assert_eq $downloaded.metadata().size $file.metadata().size
 
 #[test tags: ["slow", "release"], cached]
 def freebsd <ScriptIn >ScriptOut
