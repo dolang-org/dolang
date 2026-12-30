@@ -13,6 +13,7 @@ use super::render;
 /// `shell`'s and `proc`'s (`configure_compiler` in `dolang-ext-term`'s
 /// `term.rs` and `dolang-ext-shell`'s `shell.rs` and `proc.rs`). Build scripts
 /// repeat it here rather than link the shell for the host; keep them in step.
+#[cfg(any(feature = "shell", feature = "entrypoints"))]
 pub fn shell_prelude(config: &mut Config<'_>) {
     config
         .prelude()
