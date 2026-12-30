@@ -289,3 +289,22 @@ def track_logs_copies <ScriptIn >ScriptOut
     assert (lines[-1].contains "40/40")
     # One line for each read, except that the last completes the indicator
     assert_eq $lines.len 5
+
+#[test]
+def hidden_interactive_target_keeps_output <ScriptIn >ScriptOut
+  fs.with_temp_dir do |dir|
+    let path = (dir / "hidden.dol")
+    path.write r|
+      import progress term
+      progress.with do
+        term.echo "inside progress"
+        progress.show message: worked do |_| nil
+    let output @ Array[Str] = []
+    # When stderr is not a real tty (or TERM is unset/dumb, or NO_COLOR is
+    # set), indicatif creates a hidden MultiProgress that drops println().
+    # Force stderr_is_tty on so Scope::open exercises its is_hidden() fallback.
+    env DOLANG_CONSOLE: "tty=true,style=false" do
+      run $shell.exe --no-cache $path stderr: $output
+    let text = ("".join output)
+    assert (text.contains "inside progress")
+    assert (text.contains "worked")

@@ -232,14 +232,23 @@ impl AsyncWrite for MultiProgressWriter {
 pub(super) struct Scope(RefCell<ProgressState>);
 
 impl Scope {
-    /// Opens a scope with `style` if stderr is a terminal, which shows the
-    /// scope's indicators below its output.
+    /// Opens a scope with `style` if stderr is a terminal that indicatif can
+    /// draw on, which shows the scope's indicators below its output.
     pub(super) fn open(strand: &mut Strand<'_, '_>, style: &Style) -> Option<Rc<Self>> {
         if !dolang_ext_shell::stderr_is_tty(strand) {
             return None;
         }
+        let multi = MultiProgress::new();
+        // `ProgressDrawTarget::stderr` silently produces a hidden target when
+        // `console` considers stderr non-interactive or uncolored (e.g. `TERM`
+        // unset or `dumb`, or `NO_COLOR` set). Calling `MultiProgress::println`
+        // on a hidden target drops every line written to the host console
+        // instead of printing it, so fall back to plain mode here.
+        if multi.is_hidden() {
+            return None;
+        }
         Some(Rc::new(Self(RefCell::new(ProgressState {
-            multi: Some(MultiProgress::new()),
+            multi: Some(multi),
             style: style.clone(),
             ansi: dolang_ext_shell::term::ansi_enabled(strand),
             widgets: vec![Widget {
