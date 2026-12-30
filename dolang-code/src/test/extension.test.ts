@@ -1,10 +1,18 @@
 import * as assert from "assert";
+import * as crypto from "node:crypto";
 import * as fs from "fs/promises";
 import * as os from "os";
 import * as path from "path";
 import * as tar from "tar";
 import * as vscode from "vscode";
 import { modulePathArgs, replPayload, splitArgs } from "../args";
+import {
+    expectedAssetSha256,
+    parseSha256Sums,
+    verifyAssetDigest,
+    verifyManifestSignature,
+    verifyReleaseAsset
+} from "../releaseVerify";
 import { buildScriptTask } from "../runner";
 import {
     binaryFileName,
@@ -212,6 +220,13 @@ suite("Release Downloads", () => {
         await fs.mkdir(path.join(releases, key, "bundle"), { recursive: true });
 
         const archive = await createBundle(root);
+        const archiveBytes = await fs.readFile(archive);
+        const signing = createTestSigningKey("verify-key-test");
+        const assetName = `dolang-${VERSION}-${key}.tar.gz`;
+        const { manifestBytes, signatureText } = signManifest(
+            `${sha256Hex(archiveBytes)}  ${assetName}\n`,
+            signing
+        );
         const fetches: string[] = [];
         const downloader: GitHubReleaseToolDownloader = new GitHubReleaseToolDownloader(
             context,
@@ -224,27 +239,278 @@ suite("Release Downloads", () => {
                         tag_name: `v${VERSION}`,
                         assets: [
                             {
-                                name: downloader.releaseAssetName(),
+                                name: assetName,
                                 browser_download_url: "https://example.invalid/bundle"
+                            },
+                            {
+                                name: "SHA256SUMS",
+                                browser_download_url: "https://example.invalid/SHA256SUMS"
+                            },
+                            {
+                                name: "SHA256SUMS.sig",
+                                browser_download_url: "https://example.invalid/SHA256SUMS.sig"
                             }
                         ]
                     });
                 }
-                return new Response(await fs.readFile(archive));
-            }
+                if (url === "https://example.invalid/SHA256SUMS") {
+                    return new Response(manifestBytes);
+                }
+                if (url === "https://example.invalid/SHA256SUMS.sig") {
+                    return new Response(signatureText);
+                }
+                return new Response(archiveBytes);
+            },
+            { [signing.keyId]: signing.publicKeyBase64 }
         );
         const resolved = await Promise.all([
             downloader.resolve("shell"),
             downloader.resolve("lsp")
         ]);
 
-        assert.strictEqual(fetches.length, 2);
+        assert.strictEqual(fetches.length, 4);
         assert.deepStrictEqual(
             resolved.map(tool => tool?.path),
             [downloader.downloadedBinaryPath("shell"), downloader.downloadedBinaryPath("lsp")]
         );
         assert.deepStrictEqual(await fs.readdir(releases), [VERSION]);
         assert.deepStrictEqual(await fs.readdir(path.join(releases, VERSION, key)), ["bundle"]);
+    });
+
+    test("fails closed when SHA256SUMS or SHA256SUMS.sig is missing", async () => {
+        for (const missing of ["SHA256SUMS", "SHA256SUMS.sig"] as const) {
+            const root = await fs.mkdtemp(path.join(os.tmpdir(), "dolang-code-test-"));
+            const downloader: GitHubReleaseToolDownloader = new GitHubReleaseToolDownloader(
+                createContext(root),
+                VERSION,
+                undefined,
+                async url => {
+                    assert.strictEqual(url, downloader.releaseUrl());
+                    const assets = [
+                        {
+                            name: downloader.releaseAssetName(),
+                            browser_download_url: "https://example.invalid/bundle"
+                        },
+                        {
+                            name: "SHA256SUMS",
+                            browser_download_url: "https://example.invalid/SHA256SUMS"
+                        },
+                        {
+                            name: "SHA256SUMS.sig",
+                            browser_download_url: "https://example.invalid/SHA256SUMS.sig"
+                        }
+                    ].filter(asset => asset.name !== missing);
+                    return Response.json({ tag_name: `v${VERSION}`, assets });
+                }
+            );
+
+            await assert.rejects(downloader.resolve("shell"), (error: unknown) => {
+                assert.ok(error instanceof Error);
+                assert.match(error.message, new RegExp(`does not contain asset ${missing}`));
+                return true;
+            });
+        }
+    });
+
+    test("rejects invalid signature or tampered manifest before downloading archive", async () => {
+        const root = await fs.mkdtemp(path.join(os.tmpdir(), "dolang-code-test-"));
+        const signing = createTestSigningKey("verify-key-test");
+        const assetName = `dolang-${VERSION}-${platformKeyFor(process.platform, process.arch)}.tar.gz`;
+        const { manifestBytes, signatureText } = signManifest(
+            `${"a".repeat(64)}  ${assetName}\n`,
+            signing
+        );
+        const tamperedManifest = Buffer.from(`${"b".repeat(64)}  ${assetName}\n`, "utf8");
+        const fetches: string[] = [];
+
+        const downloader: GitHubReleaseToolDownloader = new GitHubReleaseToolDownloader(
+            createContext(root),
+            VERSION,
+            undefined,
+            async url => {
+                fetches.push(url);
+                if (url === downloader.releaseUrl()) {
+                    return Response.json({
+                        tag_name: `v${VERSION}`,
+                        assets: [
+                            {
+                                name: assetName,
+                                browser_download_url: "https://example.invalid/bundle"
+                            },
+                            {
+                                name: "SHA256SUMS",
+                                browser_download_url: "https://example.invalid/SHA256SUMS"
+                            },
+                            {
+                                name: "SHA256SUMS.sig",
+                                browser_download_url: "https://example.invalid/SHA256SUMS.sig"
+                            }
+                        ]
+                    });
+                }
+                if (url === "https://example.invalid/SHA256SUMS") {
+                    return new Response(tamperedManifest);
+                }
+                if (url === "https://example.invalid/SHA256SUMS.sig") {
+                    return new Response(signatureText);
+                }
+                throw new Error(`unexpected fetch: ${url}`);
+            },
+            { [signing.keyId]: signing.publicKeyBase64 }
+        );
+
+        await assert.rejects(downloader.resolve("shell"), /Invalid release signature/);
+        assert.ok(!fetches.includes("https://example.invalid/bundle"));
+
+        // Also verify direct signature tampering
+        const badSig = `${signing.keyId} ${Buffer.alloc(64, 0).toString("base64")}\n`;
+        assert.throws(
+            () =>
+                verifyManifestSignature(manifestBytes, badSig, {
+                    [signing.keyId]: signing.publicKeyBase64
+                }),
+            /Invalid release signature/
+        );
+    });
+
+    test("rejects tampered tarball before writing archive or extracting", async function () {
+        if (process.platform === "win32") {
+            this.skip();
+        }
+
+        const root = await fs.mkdtemp(path.join(os.tmpdir(), "dolang-code-test-"));
+        const archive = await createBundle(root);
+        const archiveBytes = await fs.readFile(archive);
+        const tamperedBytes = Buffer.concat([archiveBytes, Buffer.from("tampered")]);
+        const signing = createTestSigningKey("verify-key-test");
+        const assetName = `dolang-${VERSION}-${platformKeyFor(process.platform, process.arch)}.tar.gz`;
+        const { manifestBytes, signatureText } = signManifest(
+            `${sha256Hex(archiveBytes)}  ${assetName}\n`,
+            signing
+        );
+
+        const downloader: GitHubReleaseToolDownloader = new GitHubReleaseToolDownloader(
+            createContext(root),
+            VERSION,
+            undefined,
+            async url => {
+                if (url === downloader.releaseUrl()) {
+                    return Response.json({
+                        tag_name: `v${VERSION}`,
+                        assets: [
+                            {
+                                name: assetName,
+                                browser_download_url: "https://example.invalid/bundle"
+                            },
+                            {
+                                name: "SHA256SUMS",
+                                browser_download_url: "https://example.invalid/SHA256SUMS"
+                            },
+                            {
+                                name: "SHA256SUMS.sig",
+                                browser_download_url: "https://example.invalid/SHA256SUMS.sig"
+                            }
+                        ]
+                    });
+                }
+                if (url === "https://example.invalid/SHA256SUMS") {
+                    return new Response(manifestBytes);
+                }
+                if (url === "https://example.invalid/SHA256SUMS.sig") {
+                    return new Response(signatureText);
+                }
+                return new Response(tamperedBytes);
+            },
+            { [signing.keyId]: signing.publicKeyBase64 }
+        );
+
+        await assert.rejects(downloader.resolve("shell"), /SHA-256 mismatch/);
+        await assert.rejects(fs.access(downloader.downloadedArchivePath()));
+        await assert.rejects(fs.access(downloader.downloadedBinaryPath("shell")));
+    });
+
+    test("rejects wrong filename or version entry in SHA256SUMS", () => {
+        const signing = createTestSigningKey("verify-key-1");
+        const payload = Buffer.from("tarball-bytes");
+        const { manifestBytes, signatureText } = signManifest(
+            `${sha256Hex(payload)}  dolang-0.0.1-x86_64-linux.tar.gz\n`,
+            signing
+        );
+        const trusted = { [signing.keyId]: signing.publicKeyBase64 };
+
+        assert.throws(
+            () =>
+                verifyReleaseAsset({
+                    assetName: "dolang-9.8.7-x86_64-linux.tar.gz",
+                    assetBytes: payload,
+                    manifestBytes,
+                    signatureText,
+                    trustedKeys: trusted
+                }),
+            /does not contain an entry/
+        );
+        assert.throws(
+            () =>
+                parseSha256Sums(`${"a".repeat(64)}  same.tar.gz\n${"b".repeat(64)}  same.tar.gz\n`),
+            /Duplicate SHA256SUMS entry/
+        );
+    });
+
+    test("rejects unknown key and supports key rotation with multiple trusted keys", () => {
+        const key1 = createTestSigningKey("verify-key-1");
+        const key2 = createTestSigningKey("verify-key-2");
+        const unknown = createTestSigningKey("verify-key-99");
+        const payload = Buffer.from("release-payload");
+        const assetName = "dolang-0.1.1-x86_64-linux.tar.gz";
+        const manifestText = `${sha256Hex(payload)}  ${assetName}\n`;
+
+        // Unknown key alone is rejected.
+        const unknownSigned = signManifest(manifestText, unknown);
+        assert.throws(
+            () =>
+                expectedAssetSha256(
+                    unknownSigned.manifestBytes,
+                    unknownSigned.signatureText,
+                    assetName,
+                    {
+                        [key1.keyId]: key1.publicKeyBase64
+                    }
+                ),
+            /did not match any trusted key/
+        );
+
+        // Key rotation: trusted list has both key1 and key2, signed by key2.
+        const rotatedSigned = signManifest(manifestText, key2);
+        const rotatedTrusted = {
+            [key1.keyId]: key1.publicKeyBase64,
+            [key2.keyId]: key2.publicKeyBase64
+        };
+        const verified = verifyReleaseAsset({
+            assetName,
+            assetBytes: payload,
+            manifestBytes: rotatedSigned.manifestBytes,
+            signatureText: rotatedSigned.signatureText,
+            trustedKeys: rotatedTrusted
+        });
+        assert.strictEqual(verified.keyId, "verify-key-2");
+        assert.strictEqual(verified.sha256, sha256Hex(payload));
+
+        // Dual-signed manifest with an unknown key + a trusted key succeeds.
+        const dualSig = `${unknownSigned.signatureText}${rotatedSigned.signatureText}`;
+        const dualVerified = verifyReleaseAsset({
+            assetName,
+            assetBytes: payload,
+            manifestBytes: rotatedSigned.manifestBytes,
+            signatureText: dualSig,
+            trustedKeys: rotatedTrusted
+        });
+        assert.strictEqual(dualVerified.keyId, "verify-key-2");
+
+        // Direct digest check catches mismatch.
+        assert.throws(
+            () => verifyAssetDigest(assetName, Buffer.from("other"), sha256Hex(payload)),
+            /SHA-256 mismatch/
+        );
     });
 
     test("clear removes this version's bundle", async () => {
@@ -479,4 +745,38 @@ async function createExecutable(root: string, directory: string, tool: ToolName)
     }
 
     return executablePath;
+}
+
+interface TestSigningKey {
+    readonly keyId: string;
+    readonly privateKey: crypto.KeyObject;
+    readonly publicKeyBase64: string;
+}
+
+function createTestSigningKey(keyId: string): TestSigningKey {
+    const { publicKey, privateKey } = crypto.generateKeyPairSync("ed25519");
+    const spki = publicKey.export({ format: "der", type: "spki" });
+    // Raw 32-byte Ed25519 public key is the trailing 32 bytes of the 44-byte SPKI DER.
+    const rawPub = spki.subarray(spki.length - 32);
+    return {
+        keyId,
+        privateKey,
+        publicKeyBase64: rawPub.toString("base64")
+    };
+}
+
+function sha256Hex(data: Buffer): string {
+    return crypto.createHash("sha256").update(data).digest("hex");
+}
+
+function signManifest(
+    manifestText: string,
+    key: TestSigningKey
+): { manifestBytes: Buffer; signatureText: string } {
+    const manifestBytes = Buffer.from(manifestText, "utf8");
+    const sig = crypto.sign(null, manifestBytes, key.privateKey);
+    return {
+        manifestBytes,
+        signatureText: `${key.keyId} ${sig.toString("base64")}\n`
+    };
 }

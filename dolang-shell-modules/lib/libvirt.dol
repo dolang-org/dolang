@@ -92,7 +92,7 @@
 
 @check strict
 
-import _shell _vfs base64 digest io json proc progress rand shell shlex ssh std strand sys tar term time transfer xdg xml @yaml zip
+import _release _shell _vfs base64 digest io json proc progress rand shell shlex ssh std strand sys tar term time transfer xdg xml @yaml zip
   fs:
     - Path
     - with_temp_dir
@@ -3154,6 +3154,25 @@ def dolang_release spec @ (DolangSpec | nil) -> (Str | Artifact)
     (:version) => version
     artifact => parse_artifact $artifact
 
+# A Do release archive whose expected SHA-256 digest is fetched from the
+# release's signed `SHA256SUMS` manifest when resolved.
+class ReleaseArtifact: Artifact
+  field release @ Str
+  field artifact @ Str
+
+  def (init) self :release@Str :artifact@Str
+    self.#release = release
+    self.#artifact = artifact
+    impl(Artifact).(init) $self
+      source: (Url (dolang_release_url release artifact))
+
+  pub def resolve self app @ Str -> Path
+    if (self.digest == nil)
+      let sums_url = dolang_release_url $self.#release "SHA256SUMS"
+      let sig_url = dolang_release_url $self.#release "SHA256SUMS.sig"
+      self.digest = _release.fetch_verified_digest $sums_url $sig_url $self.#artifact
+    impl(Artifact).resolve $self $app
+
 # The archive `dolang:` names, as an `Artifact`.
 #
 # There is no "install nothing" answer. A guest without `dolang-vfs` has no
@@ -3173,7 +3192,7 @@ def dolang_artifact spec@(DolangSpec | nil) os@sys.Os arch@sys.Arch -> Artifact
   let artifact = dolang_artifact_name $release $os $arch
   if (artifact == nil)
     throw std.ValueError "dolang: no known release artifact for $(dolang_platform_key os arch)"
-  Artifact source: (Url (dolang_release_url release artifact))
+  ReleaseArtifact :release :artifact
 
 # Whether a failed `create` should leave what it built behind for inspection.
 def keep_failed -> Bool

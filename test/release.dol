@@ -1,0 +1,189 @@
+@check strict
+
+import _release base64 digest http http.mock std transfer
+  crypto.ed25519:
+    - PrivateKey
+    - @PublicKey
+  fs:
+    - with_temp_dir
+  test:
+    - assert
+    - assert_eq
+    - assert_throws
+    - test
+
+def sha256_hex data @ Bin -> Str
+  "${digest.sha256(data):x}"
+
+def sign_manifest manifest@Bin key_id@Str sk@PrivateKey -> Str
+  "$key_id $(base64.encode sk.sign(manifest))\n"
+
+#[test]
+def load_trusted_keys_contains_verify_key_1()
+  let keys = _release.load_trusted_keys()
+  assert (keys.contains "verify-key-1")
+  assert_eq $keys["verify-key-1"].bytes.len 32
+
+#[test]
+def verify_manifest_valid_and_key_rotation()
+  let sk1 = PrivateKey.generate()
+  let sk2 = PrivateKey.generate()
+  let sk_unknown = PrivateKey.generate()
+  let payload = b"release-tarball-contents"
+  let hex = sha256_hex $payload
+  let name = "dolang-0.1.1-x86_64-linux.tar.gz"
+  let manifest = Bin "$hex  $name\n"
+
+  let trusted1 @ Dict[Str, PublicKey] = {"verify-key-1": sk1.public_key}
+  let sig1 = sign_manifest $manifest "verify-key-1" $sk1
+  assert_eq (_release.verify_manifest manifest sig1 name keys: trusted1) "sha256:$hex"
+
+  # Unknown key alone is rejected.
+  let sig_unknown = sign_manifest $manifest "verify-key-99" $sk_unknown
+  assert_throws $std.ValueError do
+    _release.verify_manifest $manifest $sig_unknown $name keys: $trusted1
+
+  # Key rotation: trusted dict has both key-1 and key-2; signed by key-2.
+  let rotated @ Dict[Str, PublicKey] = $
+    "verify-key-1": $sk1.public_key
+    "verify-key-2": $sk2.public_key
+  let sig2 = sign_manifest $manifest "verify-key-2" $sk2
+  assert_eq (_release.verify_signature manifest sig2 keys: rotated) "verify-key-2"
+  assert_eq (_release.verify_manifest manifest sig2 name keys: rotated) "sha256:$hex"
+
+  # Dual-signed manifest with an unknown key + a trusted key succeeds.
+  let dual_sig = "$sig_unknown$sig2"
+  assert_eq (_release.verify_signature manifest dual_sig keys: rotated) "verify-key-2"
+
+  # Known key with an invalid signature fails even if another valid key is present.
+  let bad_sig1 = sign_manifest b"different-manifest" "verify-key-1" $sk1
+  assert_throws $std.ValueError do
+    _release.verify_signature $manifest "$bad_sig1$sig2" keys: $rotated
+
+#[test]
+def verify_manifest_rejects_tampering_and_wrong_filename()
+  let sk = PrivateKey.generate()
+  let trusted @ Dict[Str, PublicKey] = {"verify-key-1": sk.public_key}
+  let hex = sha256_hex b"tarball"
+  let manifest = Bin "$hex  dolang-0.1.1-x86_64-linux.tar.gz\n"
+  let sig = sign_manifest $manifest "verify-key-1" $sk
+
+  # Tampered manifest.
+  let tampered = Bin "$hex  dolang-0.1.2-x86_64-linux.tar.gz\n"
+  assert_throws $std.ValueError do
+    _release.verify_manifest $tampered $sig "dolang-0.1.2-x86_64-linux.tar.gz" keys: $trusted
+
+  # Wrong filename / version entry.
+  assert_throws $std.ValueError do
+    _release.verify_manifest $manifest $sig "dolang-0.1.2-x86_64-linux.tar.gz" keys: $trusted
+
+  # Empty signature file.
+  assert_throws $std.ValueError do
+    _release.verify_manifest $manifest "\n  \n" "dolang-0.1.1-x86_64-linux.tar.gz" keys: $trusted
+
+  # Duplicate filename in manifest.
+  let dup = Bin "$hex  same.tar.gz\n$hex  same.tar.gz\n"
+  let dup_sig = sign_manifest $dup "verify-key-1" $sk
+  assert_throws $std.ValueError do
+    _release.verify_manifest $dup $dup_sig "same.tar.gz" keys: $trusted
+
+#[test]
+def fetch_verified_digest_and_transfer_end_to_end()
+  let sk = PrivateKey.generate()
+  let trusted @ Dict[Str, PublicKey] = {"verify-key-1": sk.public_key}
+  let name = "dolang-bootstrap-x86_64-linux.tar.gz"
+  let v1 = b"tarball-version-1"
+  let v2 = b"tarball-version-2-updated"
+  let m1 = Bin "$(sha256_hex v1)  $name\n"
+  let s1 = sign_manifest $m1 "verify-key-1" $sk
+  let m2 = Bin "$(sha256_hex v2)  $name\n"
+  let s2 = sign_manifest $m2 "verify-key-1" $sk
+
+  with_temp_dir do |cache|
+    http.mock.Server do |server|
+      # Missing manifest / signature (404) fails closed.
+      assert_throws $http.Error do
+        _release.fetch_verified_digest
+          (server.url / "/missing/SHA256SUMS")
+          (server.url / "/missing/SHA256SUMS.sig")
+          $name
+          keys: $trusted
+
+      # First fetch of moving tag `bootstrap` (v1).
+      server.mock
+        - method: GET
+          path: /bootstrap/SHA256SUMS
+          respond:
+            status: 200
+            body: $m1
+        - method: GET
+          path: /bootstrap/SHA256SUMS.sig
+          respond:
+            status: 200
+            body: $s1
+        - method: GET
+          path: "/bootstrap/$name"
+          respond:
+            status: 200
+            body: $v1
+        do |_h1|
+          let d1 = _release.fetch_verified_digest
+            (server.url / "/bootstrap/SHA256SUMS")
+            (server.url / "/bootstrap/SHA256SUMS.sig")
+            $name
+            keys: $trusted
+          let p1 = transfer.get (server.url / "/bootstrap/$name") :cache digest: $d1
+          assert_eq $p1.read() $v1
+
+      # Moving tag `bootstrap` updates to v2 at the same URLs: must NOT reuse
+      # stale cached SHA256SUMS or v1 tarball.
+      server.mock
+        - method: GET
+          path: /bootstrap/SHA256SUMS
+          respond:
+            status: 200
+            body: $m2
+        - method: GET
+          path: /bootstrap/SHA256SUMS.sig
+          respond:
+            status: 200
+            body: $s2
+        - method: GET
+          path: "/bootstrap/$name"
+          respond:
+            status: 200
+            body: $v2
+        do |_h2|
+          let d2 = _release.fetch_verified_digest
+            (server.url / "/bootstrap/SHA256SUMS")
+            (server.url / "/bootstrap/SHA256SUMS.sig")
+            $name
+            keys: $trusted
+          let p2 = transfer.get (server.url / "/bootstrap/$name") :cache digest: $d2
+          assert_eq $p2.read() $v2
+
+      # Tampered tarball (digest mismatch) is rejected by transfer.get.
+      server.mock
+        - method: GET
+          path: /tampered/SHA256SUMS
+          respond:
+            status: 200
+            body: $m1
+        - method: GET
+          path: /tampered/SHA256SUMS.sig
+          respond:
+            status: 200
+            body: $s1
+        - method: GET
+          path: "/tampered/$name"
+          respond:
+            status: 200
+            body: b"corrupted-tarball"
+        do |_h3|
+          let d = _release.fetch_verified_digest
+            (server.url / "/tampered/SHA256SUMS")
+            (server.url / "/tampered/SHA256SUMS.sig")
+            $name
+            keys: $trusted
+          assert_throws $std.ValueError do
+            transfer.get (server.url / "/tampered/$name") :cache digest: $d

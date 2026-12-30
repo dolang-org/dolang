@@ -204,6 +204,32 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      - name: Download signature artifacts
+        if: needs.sign.result == 'success'
+        uses: actions/download-artifact@v8
+        with:
+          name: release-signatures
+          path: artifacts
+
+      - name: Setup Node.js for dolang-code verifier check
+        if: needs.sign.result == 'success'
+        uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: dolang-code/package-lock.json
+
+      - name: Verify signed release artifacts with dolang-code
+        if: needs.sign.result == 'success'
+        shell: bash
+        run: |
+          npm --prefix dolang-code ci
+          npm --prefix dolang-code run compile-tests
+          node dolang-code/test/verify-release-artifacts.mjs \
+            artifacts/SHA256SUMS \
+            artifacts/SHA256SUMS.sig \
+            artifacts/dolang-*.tar.gz
+
       - name: Run release integration tests
         env:
           DIST_VERSION: ${{ needs.version.outputs.version }}
@@ -214,13 +240,21 @@ jobs:
           let version = env["DIST_VERSION"]
           let bin = Path("release-test-bin").absolute()
           bin.create_dir all: true
-          run tar -xzf artifacts/dolang-$version-x86_64-linux.tar.gz -C $bin
+          let linux = Path("artifacts/dolang-$version-x86_64-linux.tar.gz").absolute()
+          run tar -xzf $linux -C $bin
           let archive = Path("artifacts/dolang-$version-x86_64-freebsd.tar.gz").absolute()
           # The Windows guest runs the Windows build, not the host's own.
           let windows = Path("artifacts/dolang-$version-x86_64-windows.tar.gz").absolute()
-          env 
+          let sums = Path("artifacts/SHA256SUMS").absolute()
+          let sig = Path("artifacts/SHA256SUMS.sig").absolute()
+          let has_sigs = (sums.exists() && sig.exists())
+          env
+            DOLANG_LIBVIRT_TEST_LINUX_ARCHIVE: $linux
             DOLANG_LIBVIRT_TEST_ARCHIVE: $archive
             DOLANG_LIBVIRT_TEST_WINDOWS_ARCHIVE: $windows
+            if has_sigs
+              DOLANG_LIBVIRT_TEST_SHA256SUMS: $sums
+              DOLANG_LIBVIRT_TEST_SHA256SUMS_SIG: $sig
             do
               run $bin/dolang --module-path testlib -m test --tags release --timeout 3600 test
 

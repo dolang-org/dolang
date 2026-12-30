@@ -226,9 +226,13 @@ const TABLE: &[Row] = &[
         sources: &["lib/docker", "lib/podman", "lib/_container/dockman"],
     },
     Row {
+        when: &["!wasm", "base64", "crypto", "http", "regex", "url"],
+        sources: &["lib/_release"],
+    },
+    Row {
         when: &[
-            "!wasm", "base64", "compress", "http", "json", "progress", "rand", "regex", "shlex",
-            "tar", "url", "xml", "yaml", "zip",
+            "!wasm", "base64", "compress", "crypto", "http", "json", "progress", "rand", "regex",
+            "shlex", "tar", "url", "xml", "yaml", "zip",
         ],
         sources: &["lib/libvirt"],
     },

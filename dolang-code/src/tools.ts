@@ -3,6 +3,8 @@ import * as fs from "fs/promises";
 import * as path from "path";
 import * as tar from "tar";
 import * as vscode from "vscode";
+import { RELEASE_VERIFY_KEYS } from "./releaseKeys";
+import { expectedAssetSha256, verifyAssetDigest } from "./releaseVerify";
 
 export type ToolName = "shell" | "vfs" | "lsp";
 export type ToolSource = "configured" | "path" | "downloaded";
@@ -36,6 +38,8 @@ const DOWNLOADS_ENABLED = true;
 const REPOSITORY_OWNER = "dolang-org";
 const REPOSITORY_NAME = "dolang";
 const BUNDLE_DIRECTORY = "bundle";
+const MANIFEST_ASSET_NAME = "SHA256SUMS";
+const SIGNATURE_ASSET_NAME = "SHA256SUMS.sig";
 
 /**
  * Downloads keyed by install directory. A finished download stays here until
@@ -190,17 +194,20 @@ export class GitHubReleaseToolDownloader {
     readonly version: string;
     private readonly log: ToolLog | undefined;
     private readonly fetch: ToolFetch;
+    private readonly trustedKeys: Readonly<Record<string, string>>;
 
     constructor(
         context: Pick<ToolContext, "globalStorageUri">,
         version: string,
         log?: ToolLog,
-        fetcher: ToolFetch = (url, init) => fetch(url, init)
+        fetcher: ToolFetch = (url, init) => fetch(url, init),
+        trustedKeys: Readonly<Record<string, string>> = RELEASE_VERIFY_KEYS
     ) {
         this.cacheRoot = path.join(context.globalStorageUri.fsPath, "tools", "releases");
         this.version = version;
         this.log = log;
         this.fetch = fetcher;
+        this.trustedKeys = trustedKeys;
     }
 
     public isEnabled(): boolean {
@@ -341,10 +348,47 @@ export class GitHubReleaseToolDownloader {
         const release = (await response.json()) as GitHubReleaseResponse;
         const assetName = this.releaseAssetName();
         const asset = release.assets.find(candidate => candidate.name === assetName);
-
         if (!asset) {
             throw new Error(`Release ${release.tag_name} does not contain asset ${assetName}`);
         }
+
+        const sumsAsset = release.assets.find(candidate => candidate.name === MANIFEST_ASSET_NAME);
+        if (!sumsAsset) {
+            throw new Error(
+                `Release ${release.tag_name} does not contain asset ${MANIFEST_ASSET_NAME}`
+            );
+        }
+
+        const sigAsset = release.assets.find(candidate => candidate.name === SIGNATURE_ASSET_NAME);
+        if (!sigAsset) {
+            throw new Error(
+                `Release ${release.tag_name} does not contain asset ${SIGNATURE_ASSET_NAME}`
+            );
+        }
+
+        const [sumsResponse, sigResponse] = await Promise.all([
+            this.fetch(sumsAsset.browser_download_url),
+            this.fetch(sigAsset.browser_download_url)
+        ]);
+        if (!sumsResponse.ok) {
+            throw new Error(
+                `Failed to download ${MANIFEST_ASSET_NAME}: ${sumsResponse.status} ${sumsResponse.statusText}`
+            );
+        }
+        if (!sigResponse.ok) {
+            throw new Error(
+                `Failed to download ${SIGNATURE_ASSET_NAME}: ${sigResponse.status} ${sigResponse.statusText}`
+            );
+        }
+
+        const manifestBytes = Buffer.from(await sumsResponse.arrayBuffer());
+        const signatureText = await sigResponse.text();
+        const expected = expectedAssetSha256(
+            manifestBytes,
+            signatureText,
+            assetName,
+            this.trustedKeys
+        );
 
         const download = await this.fetch(asset.browser_download_url);
         if (!download.ok || !download.body) {
@@ -354,6 +398,11 @@ export class GitHubReleaseToolDownloader {
         }
 
         const bytes = Buffer.from(await download.arrayBuffer());
+        verifyAssetDigest(assetName, bytes, expected.sha256);
+        this.log?.info(
+            `Verified ${assetName} (sha256:${expected.sha256}, signed by ${expected.keyId})`
+        );
+
         const archivePath = this.downloadedArchivePath();
         const installDir = this.bundleInstallDir();
         // Extract beside the install directory and rename it into place, so an

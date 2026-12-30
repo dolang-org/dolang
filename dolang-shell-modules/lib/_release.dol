@@ -1,0 +1,121 @@
+# Verifies signed Do release manifests (`SHA256SUMS` + `SHA256SUMS.sig`)
+# against the embedded trusted Ed25519 public keys.
+
+@check strict
+
+import _shell base64 http io shell std
+  crypto.ed25519:
+    - PublicKey
+  regex:
+    - Regex
+  url:
+    - @Url
+
+let USER_AGENT = "dolang/$(".".join(shell.VERSION.map(str)))"
+let SIGNATURE_LINE @ Regex = Regex r"^([A-Za-z0-9._-]+)\s+([A-Za-z0-9+/]+={0,2})$"
+let SHA256SUMS_LINE @ Regex = Regex r"^([0-9a-fA-F]{64})  (.+)$"
+
+# Trusted release signing key resource names under `dolang-shell-modules`.
+pub let TRUSTED_KEY_IDS @ Array[Str] = ["verify-key-1"]
+
+# Loads the embedded trusted Ed25519 public keys from `dolang-shell-modules`.
+pub def load_trusted_keys -> Dict[Str, PublicKey]
+  let keys @ Dict[Str, PublicKey] = {}
+  for key_id = TRUSTED_KEY_IDS
+    let io.Io(stream) = _shell.resource dolang-shell-modules $key_id
+    else throw std.RuntimeError "missing embedded resource dolang-shell-modules/$key_id"
+    let raw = base64.decode (io.Buffered(stream).read_str().trim())
+    keys[key_id] = PublicKey $raw
+  keys
+
+# Verifies `signature` (`SHA256SUMS.sig`) over the exact raw bytes of
+# `manifest` (`SHA256SUMS`). Returns the key ID that verified the signature.
+pub def verify_signature
+  manifest @ Bin
+  signature @ Str
+  :keys @ (BaseDict[Str, PublicKey] | nil) = nil
+do -> Str
+  let trusted = (keys || load_trusted_keys())
+  let verified_key @ (Str | nil) = nil
+  let saw_line = false
+
+  for raw_line = signature.split "\n"
+    let line = raw_line.trim()
+    if (line == "")
+      continue
+    saw_line = true
+    let captures = SIGNATURE_LINE.match $line
+    if (captures == nil)
+      throw std.ValueError "malformed release signature line"
+    let key_id = str $captures[1]
+    let sig_b64 = str $captures[2]
+    let pk = trusted.get $key_id
+    if (pk == nil)
+      continue
+    let sig_bytes = try
+      base64.decode $sig_b64
+    catch std.Error: err
+      throw std.ValueError "invalid base64 signature for key $key_id: $err"
+    let ok = try
+      pk.verify $manifest $sig_bytes
+    catch std.DataError: err
+      throw std.ValueError "invalid Ed25519 signature for key $key_id: $err"
+    if !ok
+      throw std.ValueError "invalid release signature for key $key_id"
+    if (verified_key == nil)
+      verified_key = key_id
+
+  if !saw_line
+    throw std.ValueError "release signature file is empty"
+  if (verified_key == nil)
+    throw std.ValueError "release signature did not match any trusted key"
+  verified_key
+
+# Parses a `SHA256SUMS` manifest (`<64-hex>  <filename>`) into a
+# filename-to-lowercase-hex map.
+pub def parse_sha256sums manifest @ Str -> Dict[Str, Str]
+  let entries @ Dict[Str, Str] = {}
+  for raw_line = manifest.split "\n"
+    let line = raw_line.without_suffix "\r"
+    if (line == "")
+      continue
+    let captures = SHA256SUMS_LINE.match $line
+    if (captures == nil)
+      throw std.ValueError "malformed SHA256SUMS line: $line"
+    let hex = str(captures[1]).lower()
+    let name = str $captures[2]
+    if (entries.contains name)
+      throw std.ValueError "duplicate SHA256SUMS entry for $name"
+    entries[name] = hex
+  if (entries.len == 0)
+    throw std.ValueError "SHA256SUMS manifest is empty"
+  entries
+
+# Verifies `signature` over `manifest`, looks up `artifact`, and returns its
+# `sha256:<hex>` digest string for `transfer.get`.
+pub def verify_manifest
+  manifest @ Bin
+  signature @ Str
+  artifact @ Str
+  :keys @ (BaseDict[Str, PublicKey] | nil) = nil
+do -> Str
+  verify_signature $manifest $signature :keys
+  let entries = parse_sha256sums (str manifest)
+  let hex = entries.get $artifact
+  if (hex == nil)
+    throw std.ValueError "SHA256SUMS does not contain an entry for $artifact"
+  "sha256:$hex"
+
+# Fetches `SHA256SUMS` and `SHA256SUMS.sig` directly (without reusing a stale
+# disk cache), verifies the signature, and returns `"sha256:<hex>"` for
+# `artifact`.
+pub def fetch_verified_digest
+  sums_url @ (Str | Url)
+  sig_url @ (Str | Url)
+  artifact @ Str
+  :keys @ (BaseDict[Str, PublicKey] | nil) = nil
+do -> Str
+  let headers = {"user-agent": USER_AGENT}
+  let manifest = http.get $sums_url :headers do |res| res.body()
+  let signature = http.get $sig_url :headers do |res| res.text()
+  verify_manifest $manifest $signature $artifact :keys
