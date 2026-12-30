@@ -468,6 +468,7 @@ let DOLANG_PLATFORMS = Set $
   - x86_64-linux
   - x86_64-windows
   - aarch64-macos
+  - x86_64-macos
   - x86_64-freebsd
 
 # `virsh domstate` spells this state `shut off`, with the space, so the
