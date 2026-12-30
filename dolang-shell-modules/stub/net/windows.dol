@@ -143,6 +143,16 @@ pub class Accepted
   :impersonate @ ImpersonationLevel = ...
 do -> Pipe
 
+@def connect[R]
+  # Name of the pipe.
+  name @ Str
+  # Called with the pipe.
+  block @ (Pipe -> R)
+  # How far the server may take on this process's identity. `:IDENTIFICATION:` by
+  # default.
+  :impersonate @ ImpersonationLevel = ...
+do -> R
+
 # Opens a connection to a named pipe, for both reading and writing. With a block,
 # calls it with the pipe, and closes the pipe when the block exits.
 #
@@ -163,16 +173,6 @@ do -> Pipe
 #   pipe.write "GET /_ping HTTP/1.0\r\n\r\n"
 #   echo $pipe.read_all_str()
 # ```
-@def connect[R]
-  # Name of the pipe.
-  name @ Str
-  # Called with the pipe.
-  block @ (Pipe -> R)
-  # How far the server may take on this process's identity. `:IDENTIFICATION:` by
-  # default.
-  :impersonate @ ImpersonationLevel = ...
-do -> R
-
 pub def connect ...args
   ...
 
@@ -190,19 +190,6 @@ pub def connect ...args
   :remote @ Bool = ...
 do -> Listener
 
-# Creates a named pipe and listens for connections to it. With a block, calls it
-# with the listener, and closes the listener when the block exits.
-#
-# In `sec_desc`, a client needs `:GENERIC_READ:` and `:WRITE_DATA:`, both of
-# which [`fs.windows.AccessMask`](fs.windows.AccessMask) names. The descriptor
-# also applies to the server, which needs `:APPEND_DATA:` too.
-#
-# ## Errors
-#
-# | Error                                                | Condition                                                             |
-# | ---------------------------------------------------- | --------------------------------------------------------------------- |
-# | [`PermissionDeniedError`](sys.PermissionDeniedError) | A pipe has this name already, or `sec_desc` doesn't let the server in |
-# | [`ValueError`](std.ValueError)                       | The name isn't one of a pipe on this machine                          |
 @def listen[R]
   # Name of the pipe, which must be on this machine.
   name @ Str
@@ -219,5 +206,18 @@ do -> Listener
   :remote @ Bool = ...
 do -> R
 
+# Creates a named pipe and listens for connections to it. With a block, calls it
+# with the listener, and closes the listener when the block exits.
+#
+# In `sec_desc`, a client needs `:GENERIC_READ:` and `:WRITE_DATA:`, both of
+# which [`fs.windows.AccessMask`](fs.windows.AccessMask) names. The descriptor
+# also applies to the server, which needs `:APPEND_DATA:` too.
+#
+# ## Errors
+#
+# | Error                                                | Condition                                                             |
+# | ---------------------------------------------------- | --------------------------------------------------------------------- |
+# | [`PermissionDeniedError`](sys.PermissionDeniedError) | A pipe has this name already, or `sec_desc` doesn't let the server in |
+# | [`ValueError`](std.ValueError)                       | The name isn't one of a pipe on this machine                          |
 pub def listen ...args
   ...

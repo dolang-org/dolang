@@ -564,19 +564,6 @@ pub def connect ...args
   :v6_only @ Bool = ...
 do -> TcpListener
 
-# Binds a listening TCP socket. With a block, calls it with the listener, and
-# closes the listener when the block exits.
-#
-# A listener has one socket. A host name binds the first of its addresses that
-# works; to listen on all of them, call `listen` for each address
-# [`resolve`](net.resolve) returns.
-#
-# ## Errors
-#
-# | Error                                        | Condition                       |
-# | -------------------------------------------- | ------------------------------- |
-# | [`AddrInUseError`](sys.AddrInUseError)       | The port is taken               |
-# | [`ResolveError`](net.ResolveError)           | The host name can't be resolved |
 @def listen[R]
   # Called with the listener.
   block @ (TcpListener -> R)
@@ -595,6 +582,19 @@ do -> TcpListener
   :v6_only @ Bool = ...
 do -> R
 
+# Binds a listening TCP socket. With a block, calls it with the listener, and
+# closes the listener when the block exits.
+#
+# A listener has one socket. A host name binds the first of its addresses that
+# works; to listen on all of them, call `listen` for each address
+# [`resolve`](net.resolve) returns.
+#
+# ## Errors
+#
+# | Error                                        | Condition                       |
+# | -------------------------------------------- | ------------------------------- |
+# | [`AddrInUseError`](sys.AddrInUseError)       | The port is taken               |
+# | [`ResolveError`](net.ResolveError)           | The host name can't be resolved |
 pub def listen ...args
   ...
 

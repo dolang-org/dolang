@@ -969,9 +969,6 @@ pub class Runtime
     self.#program = proc.run[PROGRAMS[id]]
     self.id = id
 
-  # Runs the CLI in a locale-independent environment, so that output this
-  # module parses back is not translated. The CLI reads `stdin`, and nothing
-  # without it.
   @def cli
     self
     :stdin @ (Path | Str | BaseIterable[Str | Bin]) = nil
@@ -988,6 +985,9 @@ pub class Runtime
     >Sink[Str]
   do
 
+  # Runs the CLI in a locale-independent environment, so that output this
+  # module parses back is not translated. The CLI reads `stdin`, and nothing
+  # without it.
   pub def cli
     self
     :stdin = nil

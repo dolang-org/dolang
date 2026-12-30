@@ -1387,7 +1387,7 @@ impl Index<'_> {
                         Kind::SpecialMethod {
                             name: method.name_span.before_left_char()
                                 | method.name_span.after_right_char(),
-                            type_only: method.type_only,
+                            type_only: method.at_span.is_some(),
                         }
                     } else {
                         let is_pub = if method.at_span.is_some() {
@@ -1406,7 +1406,7 @@ impl Index<'_> {
                         Kind::Method {
                             name: method.name_span,
                             is_pub,
-                            type_only: method.type_only,
+                            type_only: method.at_span.is_some(),
                         }
                     };
                     let id = self.push(scope, kind, span);

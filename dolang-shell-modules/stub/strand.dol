@@ -48,6 +48,10 @@ pub @match PipeStages[I, O, R]
 
 # Stores a strand-local value.
 pub class Key[T]
+  @def (init)[U] self @ Key[U | nil]
+
+  @def (init) self value @ T
+
   # Creates a strand-local key. An initial value is returned in a strand until
   # that strand sets the key. Without one, the initial value is `nil`.
   #
@@ -55,10 +59,6 @@ pub class Key[T]
   # let key = strand.Key 0
   # echo $key.value
   # ```
-  @def (init)[U] self @ Key[U | nil]
-
-  @def (init) self value @ T
-
   pub def (init)
     self
     # Value returned until this key is set in the current strand.

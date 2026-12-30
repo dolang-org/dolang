@@ -116,22 +116,9 @@ pub(crate) fn is_overload(unit: &Unit<'_>, id: NodeId) -> bool {
         return false;
     };
     match node.kind() {
-        Kind::Function { type_only, .. } => type_only,
-        // A protocol's own member is type-only too, but is written without `@`
-        Kind::Method {
-            type_only: true, ..
-        }
-        | Kind::SpecialMethod {
-            type_only: true, ..
-        } => {
-            let (Some(span), Some(name)) = (node.span(), node.definition()) else {
-                return false;
-            };
-            let start = unit.byte_range(span).start;
-            let before = unit.source().get(start..unit.byte_range(name).start);
-            let def = before.and_then(|before| before.trim_end().strip_suffix("def"));
-            def.is_some_and(|def| def.trim_end().ends_with('@'))
-        }
+        Kind::Function { type_only, .. }
+        | Kind::Method { type_only, .. }
+        | Kind::SpecialMethod { type_only, .. } => type_only,
         _ => false,
     }
 }

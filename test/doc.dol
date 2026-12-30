@@ -397,8 +397,8 @@ def overloads_are_type_only <ScriptIn >ScriptOut
   assert_eq [...grows.map(do |g| g.get("type_only", default: false))] [true, true, false]
   assert_eq [...grows.map(do |g| g["doc"])] ["Grow a number.", "Grow a string.", nil]
   assert_eq (untargeted grows[1]["returns"]) (name_type "Str")
-  let area = [...objects(entity(out, "Shaped")["members"]).map(do |m| m["type_only"])]
-  assert_eq $area [true, true, true]
+  let area = [...objects(entity(out, "Shaped")["members"]).map(do |m| m.get("type_only", default: false))]
+  assert_eq $area [true, true, false]
 
 # Values, aliases, and imports are entities of their own.
 #[test]

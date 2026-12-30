@@ -62,12 +62,15 @@ pub(crate) enum Kind {
         is_pub: bool,
         type_only: bool,
     },
+    /// A method, or with `type_only` an overload signature, which is public with its
+    /// implementation
     Method {
         name: Span,
         is_pub: bool,
         type_only: bool,
     },
-    /// A method implementing a protocol, e.g. `(init)`
+    /// A method implementing a protocol, e.g. `(init)`, or with `type_only` an overload
+    /// signature
     ///
     /// It is part of the type's interface however it was declared, so it has no
     /// visibility to report.
