@@ -128,9 +128,58 @@ jobs:
         with:
           upload: true
 
+  sign:
+    name: Sign Release
+    if: github.ref_type == 'tag' && (github.ref_name == 'bootstrap' || startsWith(github.ref_name, 'v'))
+    needs: [dist, vsix]
+    runs-on: ubuntu-latest
+    environment: release-signing
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Setup runner
+        uses: ./.github/actions/setup-runner
+        with:
+          rust: false
+
+      - name: Download release artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Sign SHA256SUMS
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          import base64 crypto.ed25519: sign digest fs
+
+          let sk = sign.PrivateKey $ base64.decode $env["RELEASE_SIGNING_KEY"].trim()
+          let pk = sign.PublicKey $ base64.decode $fs.read_str("dolang-shell-modules/resource/verify-key-1").trim()
+          if (sk.public_key != pk)
+            throw std.RuntimeError "RELEASE_SIGNING_KEY does not match verify-key-1"
+
+          let signed = fs.Path "signed"
+          signed.create_dir all: true
+          let sums = (signed / "SHA256SUMS")
+          sums.open w do |out|
+            for f = fs.glob artifacts/*
+              out.write "${f.open(digest.sha256):x}  $(f.name)\n"
+          (signed / "SHA256SUMS.sig").write "verify-key-1 $(base64.encode sk.sign(sums.read()))\n"
+
+      - name: Upload signature artifacts
+        uses: actions/upload-artifact@v6
+        with:
+          name: release-signatures
+          path: |
+            signed/SHA256SUMS
+            signed/SHA256SUMS.sig
+
   release-tests:
     name: Release Integration
-    needs: [dist, version]
+    needs: [dist, sign, version]
+    if: needs.dist.result == 'success' && needs.version.result == 'success' && (needs.sign.result == 'success' || needs.sign.result == 'skipped')
     # Not `ubuntu-latest`, which is still 24.04 and so libvirt 10.0: the vTPM
     # state directory is chosen with `<tpm><backend><source>`, which libvirt
     # only understands from 10.10.0 on. An older one ignores the element and
@@ -178,7 +227,7 @@ jobs:
   create-release:
     name: Create Release
     if: github.ref_type == 'tag' && (github.ref_name == 'bootstrap' || startsWith(github.ref_name, 'v'))
-    needs: [dist, vsix, release-tests]
+    needs: [dist, vsix, sign, release-tests]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -212,6 +261,8 @@ jobs:
           files: |
             artifacts/*.tar.gz
             artifacts/*.vsix
+            artifacts/SHA256SUMS
+            artifacts/SHA256SUMS.sig
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
@@ -254,6 +305,8 @@ jobs:
           files: |
             artifacts/*.tar.gz
             artifacts/*.vsix
+            artifacts/SHA256SUMS
+            artifacts/SHA256SUMS.sig
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

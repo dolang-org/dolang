@@ -39,6 +39,11 @@ runs:
       working-directory: dolang-code
       run: npm run test:version
 
+    - name: Check release keys sync
+      shell: bash
+      working-directory: dolang-code
+      run: npm run test:release-keys
+
     - name: Install session bus dependencies
       shell: bash
       run: |

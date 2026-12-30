@@ -26,3 +26,14 @@ static PROVISION: &[Resource] = &[Resource {
 
 #[cfg(provision)]
 dolang::resources!(PROVISION);
+
+/// Trusted Ed25519 public key for verifying signed release manifests.
+#[cfg(not(feature = "wasm"))]
+static RELEASE_KEYS: &[Resource] = &[Resource {
+    namespace: "dolang-shell-modules",
+    name: "verify-key-1",
+    payload: dolang::resource::Payload::Text(include_str!("../resource/verify-key-1")),
+}];
+
+#[cfg(not(feature = "wasm"))]
+dolang::resources!(RELEASE_KEYS);

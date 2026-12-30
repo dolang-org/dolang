@@ -1,11 +1,14 @@
 @check strict
 
 import
+  _shell
+  base64
   crypto:
     - constant_time_eq
   crypto.ed25519:
     - PrivateKey
     - PublicKey
+  io
   std:
     - DataError
     - TypeError
@@ -188,3 +191,10 @@ def ed25519_errors()
     pk.verify "msg" ("not bin" !@ std.Unknown)
   assert_throws $TypeError do
     PublicKey $pk.bytes format: ("RAW" !@ std.Unknown)
+
+#[test]
+def embedded_verify_key_resource_is_valid()
+  let io.Io(stream) = _shell.resource dolang-shell-modules verify-key-1
+  else throw std.RuntimeError "missing embedded resource dolang-shell-modules/verify-key-1"
+  let pk = PublicKey (base64.decode io.Buffered(stream).read_str().trim())
+  assert_eq $pk.bytes.len 32
