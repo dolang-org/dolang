@@ -43,7 +43,7 @@ def copy_constructor()
 #[test]
 def bytes_round_trip()
   let id = uuid.Uuid.generate()
-  let bytes = id.bytes
+  let bytes = id.bin
   assert_eq $bytes.len 16
 
   let reconstructed = uuid.Uuid $bytes
@@ -104,7 +104,7 @@ def guid_parse_text_and_fields()
 #[test]
 def guid_bytes_round_trip()
   let id = uuid.Guid "00112233-4455-6677-8899-aabbccddeeff"
-  let bytes = id.bytes
+  let bytes = id.bin
   assert_eq $bytes.len 16
   assert_eq $bytes b"\x33\x22\x11\x00\x55\x44\x77\x66\x88\x99\xaa\xbb\xcc\xdd\xee\xff"
 

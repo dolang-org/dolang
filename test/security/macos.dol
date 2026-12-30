@@ -68,7 +68,7 @@ def constructs_declarative_macos_aces_and_acls()
   let principal = uuid.Uuid.generate()
   let text = str $principal
   let allow = macos_security.ace allow: $text mask: [:READ_DATA:, :READ_SECURITY:]
-  let deny = macos_security.ace deny: $principal.bytes mask: :WRITE_DATA: flags: :FILE_INHERIT:
+  let deny = macos_security.ace deny: $principal.bin mask: :WRITE_DATA: flags: :FILE_INHERIT:
   let acl = macos_security.acl $allow $deny {deny: text, mask: [:DELETE:]}
   assert_type $macos_security.Acl $acl
   assert_eq $acl.aces.len 3

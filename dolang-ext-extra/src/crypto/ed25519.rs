@@ -137,7 +137,11 @@ impl<'v> Object<'v> for PublicKey {
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         builder
-            .get("bytes", |this, strand, out| {
+            .method("to_bin", async move |this, strand, args, out| {
+                let global = this.annex().global;
+                let format_sym = global.syms.format;
+                unpack!(strand, args => ?format_sym: format);
+                check_raw_format(strand, global, format.as_deref())?;
                 strand.store(out, this.annex().inner.as_bytes().as_slice());
                 Ok(())
             })
@@ -259,7 +263,8 @@ impl<'v> Object<'v> for PrivateKey {
                 create_private_key(global, strand, inner, out);
                 Ok(())
             })
-            .get("public_key", |this, strand, out| {
+            .method("public_key", async move |this, strand, args, out| {
+                unpack!(strand, args =>);
                 let global = this.annex().global;
                 let pub_key = this.annex().inner.verifying_key();
                 create_public_key(global, strand, pub_key, out);
@@ -277,7 +282,7 @@ impl<'v> Object<'v> for PrivateKey {
                 strand.store(out, sig.to_bytes().as_slice());
                 Ok(())
             })
-            .method("to_bytes", async move |this, strand, args, out| {
+            .method("to_bin", async move |this, strand, args, out| {
                 let global = this.annex().global;
                 let format_sym = global.syms.format;
                 unpack!(strand, args => ?format_sym: format);

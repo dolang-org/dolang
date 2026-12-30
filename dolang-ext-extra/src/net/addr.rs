@@ -167,7 +167,7 @@ impl<'v> Object<'v> for Ip4Addr {
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         builder
-            .get("bytes", |this, strand, out| {
+            .get("bin", |this, strand, out| {
                 strand.store(out, this.annex().inner.octets().as_slice());
                 Ok(())
             })
@@ -276,7 +276,7 @@ impl<'v> Object<'v> for Ip6Addr {
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         builder
-            .get("bytes", |this, strand, out| {
+            .get("bin", |this, strand, out| {
                 strand.store(out, this.annex().inner.octets().as_slice());
                 Ok(())
             })

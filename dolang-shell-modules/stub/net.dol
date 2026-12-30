@@ -50,7 +50,7 @@ import io: {Io} sys time: {@Duration} std: {@Repeat}
 pub class IpAddr
   # The address in network byte order: 4 bytes for IPv4, 16 for IPv6.
   #[abstract, getter]
-  pub def bytes self -> Bin
+  pub def bin self -> Bin
     ...
 
   # Returns the IPv4 address an IPv4-mapped IPv6 address stands for, or else `self`.
@@ -109,7 +109,7 @@ pub class Ip4Addr: IpAddr
 
   # The address as 4 bytes in network byte order.
   #[getter]
-  pub def bytes self -> Bin
+  pub def bin self -> Bin
     ...
 
   # The address's four octets, first to last.
@@ -167,7 +167,7 @@ pub class Ip6Addr: IpAddr
 
   # The address as 16 bytes in network order.
   #[getter]
-  pub def bytes self -> Bin
+  pub def bin self -> Bin
     ...
 
   # The address's eight 16-bit groups, first to last.

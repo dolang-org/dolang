@@ -22,7 +22,7 @@ def sign_manifest manifest@Bin key_id@Str sk@PrivateKey -> Str
 def load_trusted_keys_contains_verify_key_1()
   let keys = _release.load_trusted_keys()
   assert (keys.contains "verify-key-1")
-  assert_eq $keys["verify-key-1"].bytes.len 32
+  assert_eq $keys["verify-key-1"].to_bin().len 32
 
 #[test]
 def verify_manifest_valid_and_key_rotation()
@@ -34,7 +34,7 @@ def verify_manifest_valid_and_key_rotation()
   let name = "dolang-0.1.1-x86_64-linux.tar.gz"
   let manifest = Bin "$hex  $name\n"
 
-  let trusted1 @ Dict[Str, PublicKey] = {"verify-key-1": sk1.public_key}
+  let trusted1 @ Dict[Str, PublicKey] = {"verify-key-1": sk1.public_key()}
   let sig1 = sign_manifest $manifest "verify-key-1" $sk1
   assert_eq (_release.verify_manifest manifest sig1 name keys: trusted1) "sha256:$hex"
 
@@ -45,8 +45,8 @@ def verify_manifest_valid_and_key_rotation()
 
   # Key rotation: trusted dict has both key-1 and key-2; signed by key-2.
   let rotated @ Dict[Str, PublicKey] = $
-    "verify-key-1": $sk1.public_key
-    "verify-key-2": $sk2.public_key
+    "verify-key-1": $sk1.public_key()
+    "verify-key-2": $sk2.public_key()
   let sig2 = sign_manifest $manifest "verify-key-2" $sk2
   assert_eq (_release.verify_signature manifest sig2 keys: rotated) "verify-key-2"
   assert_eq (_release.verify_manifest manifest sig2 name keys: rotated) "sha256:$hex"
@@ -63,7 +63,7 @@ def verify_manifest_valid_and_key_rotation()
 #[test]
 def verify_manifest_rejects_tampering_and_wrong_filename()
   let sk = PrivateKey.generate()
-  let trusted @ Dict[Str, PublicKey] = {"verify-key-1": sk.public_key}
+  let trusted @ Dict[Str, PublicKey] = {"verify-key-1": sk.public_key()}
   let hex = sha256_hex b"tarball"
   let manifest = Bin "$hex  dolang-0.1.1-x86_64-linux.tar.gz\n"
   let sig = sign_manifest $manifest "verify-key-1" $sk
@@ -90,7 +90,7 @@ def verify_manifest_rejects_tampering_and_wrong_filename()
 #[test]
 def fetch_verified_digest_and_transfer_end_to_end()
   let sk = PrivateKey.generate()
-  let trusted @ Dict[Str, PublicKey] = {"verify-key-1": sk.public_key}
+  let trusted @ Dict[Str, PublicKey] = {"verify-key-1": sk.public_key()}
   let name = "dolang-bootstrap-x86_64-linux.tar.gz"
   let v1 = b"tarball-version-1"
   let v2 = b"tarball-version-2-updated"

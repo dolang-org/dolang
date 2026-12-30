@@ -52,7 +52,7 @@ def ip_addr_rejects_loose_text()
 #[test]
 def ip_addr_from_bytes()
   assert_eq $ip_addr(b"\x7f\x00\x00\x01") $Ip4Addr.LOCALHOST
-  assert_eq $ip_addr(Ip6Addr.LOCALHOST.bytes) $Ip6Addr.LOCALHOST
+  assert_eq $ip_addr(Ip6Addr.LOCALHOST.bin) $Ip6Addr.LOCALHOST
   assert_throws $ValueError str: "value error: expected exactly 4 or 16 bytes" do
     ip_addr b"\x7f\x00\x00"
   assert_throws $TypeError str: "type error: expected IpAddr, Str, or Bin" do
@@ -62,12 +62,12 @@ def ip_addr_from_bytes()
 def constructors_take_only_bytes()
   let v4 = Ip4Addr b"\xc0\x00\x02\x07"
   assert_eq (str v4) "192.0.2.7"
-  assert_eq $v4.bytes b"\xc0\x00\x02\x07"
+  assert_eq $v4.bin b"\xc0\x00\x02\x07"
   assert_eq $v4.octets (192, 0, 2, 7)
 
   let v6 = Ip6Addr b"\x20\x01\x0d\xb8\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x01"
   assert_eq (str v6) "2001:db8::1"
-  assert_eq $v6.bytes.len 16
+  assert_eq $v6.bin.len 16
   assert_eq $v6.segments (0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)
 
   assert_throws $ValueError str: "value error: expected exactly 4 bytes" do
@@ -100,7 +100,7 @@ def families_are_never_equal()
   assert_eq $v4.unmap() $v4
   let plain = ip_addr "2001:db8::1"
   assert_eq $plain.unmap() $plain
-  assert_eq $Ip4Addr(v4.bytes).mapped() $mapped
+  assert_eq $Ip4Addr(v4.bin).mapped() $mapped
 
 #[test]
 def eq_ord_hash()

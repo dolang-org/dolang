@@ -124,7 +124,7 @@ impl<'v> Object<'v> for Guid {
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         builder
-            .get("bytes", |this, strand, out| {
+            .get("bin", |this, strand, out| {
                 strand.store(out, this.annex().inner.to_bytes().as_slice());
                 Ok(())
             })
