@@ -388,7 +388,7 @@ pub class Method: Declaration
   pub def is_pub self -> Bool
     ...
 
-  # Whether the method has no body: an overload signature or a protocol member.
+  # Whether the method is an overload signature, declared `@def name`.
   #[getter]
   pub def type_only self -> Bool
     ...
@@ -400,7 +400,7 @@ pub class Method: Declaration
 # special method is part of the type's interface however it was declared, so
 # there is no visibility to report.
 pub class SpecialMethod: Declaration
-  # Whether the method has no body: an overload signature or a protocol member.
+  # Whether the method is an overload signature, declared `@def (name)`.
   #[getter]
   pub def type_only self -> Bool
     ...

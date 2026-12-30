@@ -228,30 +228,25 @@ pub fn signature(unit: &Unit<'_>, id: NodeId) -> Option<Signature> {
                 .collect(),
         },
         Kind::Function {
-            is_pub,
-            type_only: bodiless,
-            ..
+            is_pub, type_only, ..
         }
         | Kind::Method {
-            is_pub,
-            type_only: bodiless,
-            ..
+            is_pub, type_only, ..
         } => {
-            // An overload is written with `@`, but a protocol's member is
-            // type-only without one
-            let protocol = node
-                .parent()
-                .and_then(|parent| unit.node(parent))
-                .is_some_and(|parent| {
-                    matches!(
-                        parent.kind(),
-                        Kind::Class {
-                            type_only: true,
-                            ..
-                        }
-                    )
-                });
-            let type_only = bodiless && !protocol;
+            // A protocol's own member has no body, though it is not an `@def` overload
+            let protocol = matches!(kind, Kind::Method { .. })
+                && node
+                    .parent()
+                    .and_then(|parent| unit.node(parent))
+                    .is_some_and(|parent| {
+                        matches!(
+                            parent.kind(),
+                            Kind::Class {
+                                type_only: true,
+                                ..
+                            }
+                        )
+                    });
             // An abstract method raises when called, a getter or setter is used
             // as a field, not called, and a class or static method lives on the
             // type object
@@ -268,20 +263,34 @@ pub fn signature(unit: &Unit<'_>, id: NodeId) -> Option<Signature> {
                 binders: binders(),
                 decorators,
                 params: params(),
-                body: !bodiless,
+                body: !type_only && !protocol,
                 returns: ty(),
             }
         }
-        Kind::SpecialMethod { type_only, .. } => Signature::Def {
-            is_pub: false,
-            type_only: false,
-            name,
-            binders: binders(),
-            decorators: designated(&["abstract"]),
-            params: params(),
-            body: !type_only,
-            returns: ty(),
-        },
+        Kind::SpecialMethod { type_only, .. } => {
+            let protocol = node
+                .parent()
+                .and_then(|parent| unit.node(parent))
+                .is_some_and(|parent| {
+                    matches!(
+                        parent.kind(),
+                        Kind::Class {
+                            type_only: true,
+                            ..
+                        }
+                    )
+                });
+            Signature::Def {
+                is_pub: false,
+                type_only: false,
+                name,
+                binders: binders(),
+                decorators: designated(&["abstract"]),
+                params: params(),
+                body: !type_only && !protocol,
+                returns: ty(),
+            }
+        }
         Kind::Field { is_pub, .. } => Signature::Field {
             is_pub,
             name,

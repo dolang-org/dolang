@@ -744,7 +744,7 @@ def type_only_declarations_are_exposed()
   let shape = (named_node unit nodes compile.Class "Shape")
   assert $shape[1].type_only
   let area = nodes_of(nodes, compile.Method).find(do |pair| pair[1].parent == shape[0])
-  assert $area[1].type_only
+  assert (!(area[1].type_only))
   let grows = nodes_of(nodes, compile.Function)
   assert_eq [...grows.map(do |pair| pair[1].type_only)] [true, false]
   # An overload is public with its implementation

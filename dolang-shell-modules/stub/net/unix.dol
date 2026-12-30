@@ -221,6 +221,16 @@ pub def connect ...args
   :backlog @ Int = ...
 do -> Listener
 
+@def listen[R]
+  # Path or address to bind.
+  addr @ (Str | Path | Addr)
+  # Called with the listener.
+  block @ (Listener -> R)
+  # How many connections the system may hold until they are accepted. 1024 by
+  # default; the system may lower it.
+  :backlog @ Int = ...
+do -> R
+
 # Binds a listening Unix socket. A block is invoked with the listener;
 # the listener is closed when the block exits.
 #
@@ -234,15 +244,5 @@ do -> Listener
 # | [`AddrInUseError`](sys.AddrInUseError)     | A file is at the path, or the abstract name is taken                    |
 # | [`UnsupportedError`](std.UnsupportedError) | The address is an abstract name, outside Linux                          |
 # | [`ValueError`](std.ValueError)             | The address is unnamed, or a relative path outside the host VFS context |
-@def listen[R]
-  # Path or address to bind.
-  addr @ (Str | Path | Addr)
-  # Called with the listener.
-  block @ (Listener -> R)
-  # How many connections the system may hold until they are accepted. 1024 by
-  # default; the system may lower it.
-  :backlog @ Int = ...
-do -> R
-
 pub def listen ...args
   ...

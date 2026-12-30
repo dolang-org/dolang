@@ -329,42 +329,6 @@ def bind_endpoint ep@Endpoint listeners@Array[Listener]
     if let sys.Error(err) = skipped
       throw err
 
-# Binds one or more listening sockets and serves them with `handler` until the
-# calling strand is canceled.
-#
-# When `host` is a host name, every address [`net.resolve`](net.resolve) returns
-# is bound. Unavailable address families (such as IPv6 when disabled on the
-# host) are skipped as long as at least one address binds.
-#
-# ## Example
-#
-# ```
-# import http.server
-#
-# server.serve port: 8080 do |req|
-#   req.respond "hello\n"
-# ```
-#
-# Pass `endpoint:` one or more times to bind several endpoints:
-#
-# ```
-# server.serve
-#   endpoint:
-#     host: 127.0.0.1
-#     port: 8080
-#   endpoint:
-#     host: "::1"
-#     port: 8080
-#   do |req|
-#     req.respond "hello\n"
-# ```
-#
-# ## Errors
-#
-# | Error                              | Condition                                      |
-# | ---------------------------------- | ---------------------------------------------- |
-# | [`Error`](sys.Error)               | Binding a listening socket failed              |
-# | [`RuntimeError`](std.RuntimeError) | Thrown by `handler` and rethrown by `on_error` |
 @def serve
   # Called with each request.
   handler @ (Request -> nil)
@@ -408,6 +372,42 @@ do -> nil
   **rest @ {*endpoint: Endpoint}
 do -> nil
 
+# Binds one or more listening sockets and serves them with `handler` until the
+# calling strand is canceled.
+#
+# When `host` is a host name, every address [`net.resolve`](net.resolve) returns
+# is bound. Unavailable address families (such as IPv6 when disabled on the
+# host) are skipped as long as at least one address binds.
+#
+# ## Example
+#
+# ```
+# import http.server
+#
+# server.serve port: 8080 do |req|
+#   req.respond "hello\n"
+# ```
+#
+# Pass `endpoint:` one or more times to bind several endpoints:
+#
+# ```
+# server.serve
+#   endpoint:
+#     host: 127.0.0.1
+#     port: 8080
+#   endpoint:
+#     host: "::1"
+#     port: 8080
+#   do |req|
+#     req.respond "hello\n"
+# ```
+#
+# ## Errors
+#
+# | Error                              | Condition                                      |
+# | ---------------------------------- | ---------------------------------------------- |
+# | [`Error`](sys.Error)               | Binding a listening socket failed              |
+# | [`RuntimeError`](std.RuntimeError) | Thrown by `handler` and rethrown by `on_error` |
 pub def serve
   handler
   :host = nil
