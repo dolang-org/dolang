@@ -13,31 +13,35 @@ crate-type = ["cdylib", "rlib"]
 dolang.workspace = true
 dolang-util.workspace = true
 dolang-ide = { workspace = true, features = ["serde"] }
-dolang-ext-base64.workspace = true
-dolang-ext-compile.workspace = true
-dolang-ext-compress.workspace = true
-dolang-ext-crypto.workspace = true
-dolang-ext-digest.workspace = true
-dolang-ext-glob.workspace = true
-dolang-ext-http = { workspace = true, features = ["json"] }
-dolang-ext-ini.workspace = true
-dolang-ext-json.workspace = true
-dolang-ext-load.workspace = true
-dolang-ext-net.workspace = true
-dolang-ext-patch.workspace = true
-dolang-ext-progress.workspace = true
-dolang-ext-rand.workspace = true
-dolang-ext-regex.workspace = true
+dolang-ext-core = { workspace = true, features = [
+  "compile",
+  "load",
+  "time",
+  "uuid",
+] }
 dolang-ext-shell.workspace = true
-dolang-ext-tar.workspace = true
-dolang-ext-term.workspace = true
-dolang-ext-time.workspace = true
-dolang-ext-toml.workspace = true
-dolang-ext-url.workspace = true
-dolang-ext-uuid.workspace = true
-dolang-ext-xml.workspace = true
-dolang-ext-yaml.workspace = true
-dolang-ext-zip.workspace = true
+dolang-ext-extra = { workspace = true, features = [
+  "base64",
+  "compress",
+  "crypto",
+  "digest",
+  "glob",
+  "http",
+  "ini",
+  "json",
+  "net",
+  "patch",
+  "progress",
+  "rand",
+  "regex",
+  "shlex",
+  "tar",
+  "toml",
+  "url",
+  "xml",
+  "yaml",
+  "zip",
+] }
 # The typelibs of the modules above and the core modules, and the library
 # modules that need no real OS, such as `args` and `test`.
 dolang-shell-modules = { workspace = true, features = [
@@ -53,6 +57,7 @@ dolang-shell-modules = { workspace = true, features = [
   "rand",
   "regex",
   "shell",
+  "shlex",
   "tar",
   "toml",
   "url",

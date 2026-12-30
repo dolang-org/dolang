@@ -465,10 +465,10 @@ async fn write_preformatted_stderr<'v, 's>(
     strand: &mut Strand<'v, 's>,
     rendered: &str,
 ) -> Result<'v, 's, ()> {
-    let ansi = dolang_ext_term::ansi_enabled(strand);
-    let rendered = dolang_ext_term::filter_preformatted(strand, rendered, ansi)?;
-    dolang_ext_term::writeln(strand, rendered.as_bytes()).await?;
-    dolang_ext_term::flush(strand).await
+    let ansi = crate::term::ansi_enabled(strand);
+    let rendered = crate::term::filter_preformatted(strand, rendered, ansi)?;
+    crate::term::writeln(strand, rendered.as_bytes()).await?;
+    crate::term::flush(strand).await
 }
 
 pub async fn print_error_stderr<'v, 's>(
@@ -491,28 +491,28 @@ pub async fn print_compile_diag_stderr<'v, 's>(
     unit: &Unit<'_>,
     diag: &Diag,
 ) -> Result<'v, 's, ()> {
-    let rendered = dolang_ext_compile::render_compile_diag(
+    let rendered = dolang_ext_core::compile::render_compile_diag(
         file,
         unit,
         diag,
-        dolang_ext_compile::ColorMode::Always,
+        dolang_ext_core::compile::ColorMode::Always,
     );
     write_preformatted_stderr(strand, &rendered).await
 }
 
 /// Print a diagnostic from a check to stderr, as
-/// [`render_check_diag`](dolang_ext_compile::render_check_diag) renders it.
+/// [`render_check_diag`](dolang_ext_core::compile::render_check_diag) renders it.
 pub async fn print_check_diag_stderr<'v, 's>(
     strand: &mut Strand<'v, 's>,
     paths: &[&str],
     units: &[Option<&Unit<'_>>],
     diag: &Diag,
 ) -> Result<'v, 's, ()> {
-    let rendered = dolang_ext_compile::render_check_diag(
+    let rendered = dolang_ext_core::compile::render_check_diag(
         paths,
         units,
         diag,
-        dolang_ext_compile::ColorMode::Always,
+        dolang_ext_core::compile::ColorMode::Always,
     );
     write_preformatted_stderr(strand, &rendered).await
 }

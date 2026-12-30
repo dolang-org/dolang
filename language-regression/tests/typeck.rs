@@ -45,8 +45,23 @@ use std::{
 };
 
 use dolang::compile::{Config, ErrorKind, Mode, Pos, Severity, UnitId, typeck};
-use dolang_private_bundle::shell_prelude;
 use dolang_private_test::{Directive, annotate};
+
+/// The native shell's prelude, matching `dolang-ext-shell` and `dolang-shell-modules`.
+fn shell_prelude(config: &mut Config<'_>) {
+    config
+        .prelude()
+        .import_items("term")
+        .items(["echo", "print"])
+        .commit()
+        .import_module("shell")
+        .import_items("shell")
+        .items(["exit", "env", "cd", "sub"])
+        .commit()
+        .import_items("proc")
+        .items(["run"])
+        .commit();
+}
 
 const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/typeck");
 const WORKSPACE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");

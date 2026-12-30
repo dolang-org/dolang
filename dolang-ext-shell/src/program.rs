@@ -290,7 +290,7 @@ fn is_default_stdout<'v>(strand: &Strand<'v, '_>, value: &Value<'v>) -> bool {
     strand
         .try_state::<ShellTag>()
         .is_some_and(|shell| shell.types.stdout.cast(value).is_some())
-        || dolang_ext_term::is_default_output(strand, value)
+        || crate::term::is_default_output(strand, value)
 }
 
 /// Returns `value`'s file to hand to the child as is.
@@ -606,7 +606,7 @@ where
             break;
         }
         let read = buf.len();
-        dolang_ext_term::write(strand, buf).await?;
+        crate::term::write(strand, buf).await?;
         reader.consume_unpin(read);
     }
     Ok(())
@@ -832,7 +832,7 @@ async fn run<'v, 's>(
     // A capture routes regardless of whether stdout/stderr is a terminal:
     // gating it on a tty would make capture work interactively and silently
     // not in CI.
-    let captured = dolang_ext_term::is_captured(strand);
+    let captured = crate::term::is_captured(strand);
     let stdout_to_console = !explicit.stdout
         && is_default_stdout(strand, &output)
         && (captured || (console_owned && core.terminal.stdout_is_terminal));

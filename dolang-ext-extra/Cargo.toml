@@ -1,0 +1,547 @@
+[package]
+name = "dolang-ext-extra"
+version = "0.1.1"
+description = "Optional extensions for the Do language."
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+
+[lib]
+test = false
+doctest = false
+
+
+[features]
+default = []
+base64 = ["dep:base64"]
+compress = [
+  "dep:async-compression",
+  "async-compression?/futures-io",
+  "dep:futures-lite",
+  "dep:tokio",
+  "tokio?/io-util",
+  "dep:tokio-util",
+  "dep:dolang-ext-shell",
+  "gzip",
+  "zstd",
+  "xz",
+]
+gzip = ["async-compression?/gzip"]
+zstd = ["async-compression?/zstd"]
+xz = ["async-compression?/xz"]
+crypto = ["dep:ed25519-dalek", "dep:getrandom", "dep:subtle", "dep:zeroize"]
+digest = [
+  "dep:blake3",
+  "dep:digest",
+  "dep:md-5",
+  "dep:sha1",
+  "dep:sha2",
+  "dep:futures",
+  "dep:tokio",
+  "tokio?/rt",
+]
+glob = ["dep:dolang-vfs"]
+http = [
+  "url",
+  "dep:bytes",
+  "dep:futures",
+  "dep:httpdate",
+  "dep:url",
+  "dep:reqwest",
+  "dep:dolang-ext-shell",
+  "dep:dolang-ext-core",
+  "dolang-ext-core/time",
+  "dep:hyper",
+  "dep:native-tls",
+  "dep:tokio",
+  "tokio?/rt",
+  "tokio?/time",
+  "dep:tower-layer",
+  "dep:tower-service",
+  "dep:windows-sys",
+]
+http_server = [
+  "net",
+  "url",
+  "dep:bytes",
+  "dep:futures",
+  "dep:http",
+  "dep:httpdate",
+  "dep:hyper",
+  "hyper?/server",
+  "hyper?/http1",
+  "hyper?/http2",
+  "dep:hyper-util",
+  "dep:url",
+  "dep:tokio",
+  "tokio?/macros",
+  "tokio?/net",
+  "tokio?/rt",
+  "tokio?/sync",
+  "dep:dolang-ext-core",
+  "dolang-ext-core/time",
+]
+ini = []
+json = ["dep:serde", "dep:serde_json"]
+net = [
+  "dep:dolang-ext-shell",
+  "dep:dolang-ext-core",
+  "dolang-ext-core/time",
+  "dep:futures",
+  "dep:socket2",
+  "dep:tokio",
+  "tokio?/macros",
+  "tokio?/rt",
+  "tokio?/sync",
+  "tokio?/time",
+  "dep:nix",
+  "dep:dolang-winterop",
+  "dep:windows-sys",
+]
+patch = ["dep:bstr", "dep:diffy", "dep:dolang-ext-shell"]
+progress = [
+  "dep:futures",
+  "dep:tokio",
+  "tokio?/io-util",
+  "dep:unicode-width",
+  "dep:web-time",
+  "dep:dolang-ext-shell",
+  "dep:dolang-ext-core",
+  "dolang-ext-core/time",
+  "dep:indicatif",
+]
+rand = ["dep:rand"]
+regex = ["dep:regex"]
+shlex = ["dep:shlex"]
+sqlite = [
+  "dep:bitvec",
+  "dep:libc",
+  "dep:libsqlite3-sys",
+  "dep:tokio",
+  "tokio?/rt",
+  "tokio?/time",
+  "dep:dolang-ext-shell",
+  "dep:sqlite-plugin",
+  "dep:dolang-vfs",
+]
+tar = [
+  "dep:async-compression",
+  "async-compression?/gzip",
+  "async-compression?/tokio",
+  "async-compression?/xz",
+  "async-compression?/zstd",
+  "dep:tar-framing",
+  "dep:tokio",
+  "tokio?/io-util",
+  "tokio?/rt",
+  "tokio?/sync",
+  "dep:tokio-util",
+  "dep:dolang-ext-shell",
+  "dep:dolang-ext-core",
+  "dolang-ext-core/time",
+  "dep:dolang-util",
+]
+toml = ["dep:serde", "dep:toml", "dep:toml_writer"]
+url = ["net", "dep:percent-encoding", "dep:url"]
+winnet = [
+  "dep:dolang-ext-shell",
+  "dep:dolang-ext-core",
+  "dolang-ext-core/time",
+  "dep:dolang-vfs",
+  "dep:dolang-vfs-ext",
+  "dolang-vfs-ext/winnet",
+  "dep:dolang-winterop",
+]
+winreg = [
+  "dep:dolang-ext-shell",
+  "dep:dolang-vfs",
+  "dep:dolang-vfs-ext",
+  "dolang-vfs-ext/winreg",
+  "dep:dolang-winterop",
+]
+winscm = [
+  "dep:dolang-ext-shell",
+  "dep:dolang-vfs",
+  "dep:dolang-vfs-ext",
+  "dolang-vfs-ext/winscm",
+  "dep:dolang-winterop",
+]
+xml = ["dep:quick-xml"]
+yaml = ["dep:ordered-float", "dep:saphyr", "dep:saphyr-parser"]
+zip = [
+  "dep:futures-lite",
+  "dep:tokio",
+  "tokio?/io-util",
+  "tokio?/rt",
+  "dep:tokio-util",
+  "dep:async_zip",
+  "dep:jiff",
+  "dep:dolang-ext-shell",
+  "dep:dolang-ext-core",
+  "dolang-ext-core/time",
+]
+
+
+[dependencies.dolang]
+workspace = true
+
+
+[dependencies.dolang-ext-core]
+workspace = true
+optional = true
+
+
+[dependencies.dolang-ext-shell]
+workspace = true
+optional = true
+
+
+[dependencies.dolang-util]
+workspace = true
+optional = true
+
+
+[dependencies.dolang-vfs]
+workspace = true
+optional = true
+
+
+[dependencies.dolang-vfs-ext]
+workspace = true
+optional = true
+
+
+[dependencies.dolang-winterop]
+workspace = true
+optional = true
+
+
+[dependencies.async-compression]
+version = "0.4.42"
+optional = true
+
+
+[dependencies.async_zip]
+package = "astral_async_zip"
+version = "0.0.21"
+default-features = false
+features = ["deflate", "jiff", "tokio", "zstd"]
+optional = true
+
+
+[dependencies.base64]
+workspace = true
+optional = true
+
+
+[dependencies.bitvec]
+workspace = true
+optional = true
+
+
+[dependencies.blake3]
+workspace = true
+optional = true
+
+
+[dependencies.bstr]
+workspace = true
+optional = true
+
+
+[dependencies.bytes]
+workspace = true
+optional = true
+
+
+[dependencies.diffy]
+version = "0.5.0"
+features = ["std"]
+optional = true
+
+
+[dependencies.digest]
+version = "0.11.2"
+optional = true
+
+
+[dependencies.ed25519-dalek]
+version = "2"
+default-features = false
+features = ["std", "fast", "zeroize"]
+optional = true
+
+
+[dependencies.futures]
+workspace = true
+optional = true
+
+
+[dependencies.futures-lite]
+version = "2.6"
+default-features = false
+features = ["std"]
+optional = true
+
+
+[dependencies.getrandom]
+version = "0.4"
+optional = true
+
+
+[dependencies.http]
+version = "1"
+optional = true
+
+
+[dependencies.httpdate]
+workspace = true
+optional = true
+
+
+[dependencies.hyper-util]
+version = "0.1"
+features = ["server", "server-auto", "http1", "http2", "tokio"]
+optional = true
+
+
+[dependencies.jiff]
+version = "0.2"
+optional = true
+
+
+[dependencies.libc]
+workspace = true
+optional = true
+
+
+[dependencies.libsqlite3-sys]
+version = "0.39"
+features = ["bundled-windows"]
+optional = true
+
+
+[dependencies.md-5]
+version = "0.11.0"
+optional = true
+
+
+[dependencies.ordered-float]
+version = "5.0"
+optional = true
+
+
+[dependencies.percent-encoding]
+version = "2.3"
+optional = true
+
+
+[dependencies.quick-xml]
+version = "0.42"
+optional = true
+
+
+[dependencies.rand]
+workspace = true
+features = ["chacha"]
+optional = true
+
+
+[dependencies.regex]
+workspace = true
+optional = true
+
+
+[dependencies.reqwest]
+version = "0.13.1"
+default-features = false
+features = ["query", "stream", "native-tls", "http2", "cookies", "multipart"]
+optional = true
+
+
+[dependencies.saphyr]
+version = "0.0.6"
+optional = true
+
+
+[dependencies.saphyr-parser]
+version = "0.0.6"
+optional = true
+
+
+[dependencies.serde]
+workspace = true
+optional = true
+
+
+[dependencies.serde_json]
+workspace = true
+optional = true
+
+
+[dependencies.sha1]
+version = "0.11.0"
+optional = true
+
+
+[dependencies.sha2]
+version = "0.11.0"
+optional = true
+
+
+[dependencies.shlex]
+version = "2.0"
+optional = true
+
+
+[dependencies.subtle]
+version = "2"
+optional = true
+
+
+[dependencies.tar-framing]
+version = "=0.0.17"
+optional = true
+
+
+[dependencies.tokio]
+workspace = true
+optional = true
+
+
+[dependencies.tokio-util]
+version = "0.7"
+features = ["compat"]
+optional = true
+
+
+[dependencies.toml]
+workspace = true
+features = ["parse", "display", "serde"]
+optional = true
+
+
+[dependencies.toml_writer]
+workspace = true
+optional = true
+
+
+[dependencies.unicode-width]
+workspace = true
+optional = true
+
+
+[dependencies.url]
+workspace = true
+optional = true
+
+
+[dependencies.web-time]
+version = "1.1"
+optional = true
+
+
+[dependencies.zeroize]
+version = "1"
+optional = true
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.diffy]
+version = "0.5.0"
+features = ["binary"]
+optional = true
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.hyper]
+version = "1"
+optional = true
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.indicatif]
+version = "=0.18.4"
+optional = true
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.native-tls]
+version = "0.2"
+optional = true
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.socket2]
+version = "0.6"
+optional = true
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.tokio]
+workspace = true
+features = ["net"]
+optional = true
+
+
+[target.'cfg(unix)'.dependencies.nix]
+workspace = true
+features = ["net"]
+optional = true
+
+
+[target.'cfg(unix)'.dependencies.sqlite-plugin]
+version = "0.11"
+optional = true
+
+
+# Not used directly: this exists only to turn `runtime` back on for the bindgen
+# that `sqlite-plugin` builds with, which declares it `default-features = false`.
+# Build-dependency features unify across the graph, so declaring it here is
+# enough.
+#
+# Without `runtime`, clang-sys links libclang at build-script link time and
+# emits only a link-search path — no rpath. Homebrew's libclang.dylib has an
+# absolute install name so that happens to work; Xcode's is `@rpath/
+# libclang.dylib`, so the build script builds and then dies in dyld. With
+# `runtime`, clang-sys dlopens libclang by full path instead, and its search
+# includes the `xcode-select` toolchain — no Homebrew LLVM needed.
+[target.'cfg(unix)'.build-dependencies.bindgen]
+version = "0.72"
+default-features = false
+features = ["runtime"]
+
+# Unused directly; unify `bindgen`'s host build of `libc` and `regex*` with the
+# target side so Cargo doesn't compile them twice.
+[target.'cfg(unix)'.build-dependencies.libc]
+workspace = true
+features = ["extra_traits"]
+
+[target.'cfg(unix)'.build-dependencies.regex]
+workspace = true
+
+[target.'cfg(unix)'.build-dependencies.regex-automata]
+version = "0.4"
+default-features = false
+features = ["dfa-search"]
+
+
+[target.'cfg(windows)'.dependencies.tower-layer]
+version = "0.3"
+optional = true
+
+
+[target.'cfg(windows)'.dependencies.tower-service]
+version = "0.3"
+optional = true
+
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+workspace = true
+features = [
+  "Wdk_Storage_FileSystem",
+  "Win32_Foundation",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_Networking_WinSock",
+  "Win32_Security",
+  "Win32_Storage_FileSystem",
+  "Win32_System_IO",
+  "Win32_System_Pipes",
+]
+optional = true

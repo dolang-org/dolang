@@ -702,18 +702,18 @@ pub(crate) fn configure_vm<'v>(
         .function("render_error", async move |strand, args, out| {
             unpack!(strand, args => error, ?backtrace_sym: backtrace);
             let rendered = diagnostic::render_error_value(strand, &error, backtrace.as_deref())?;
-            dolang_ext_term::preformatted_text(strand, &rendered, out)
+            crate::term::preformatted_text(strand, &rendered, out)
         })
         .function("render_backtrace", async move |strand, args, out| {
             unpack!(strand, args => backtrace);
             let rendered = diagnostic::render_backtrace_value(strand, &backtrace)?;
-            dolang_ext_term::preformatted_text(strand, &rendered, out)
+            crate::term::preformatted_text(strand, &rendered, out)
         })
         .function("render_frame", async move |strand, args, out| {
             unpack!(strand, args => frame, ?code_sym: code);
             let code = code.map(|v| v.to_bool(strand)).transpose()?.unwrap_or(true);
             let rendered = diagnostic::render_frame_value(strand, &frame, code)?;
-            dolang_ext_term::preformatted_text(strand, &rendered, out)
+            crate::term::preformatted_text(strand, &rendered, out)
         })
         .function("line_ending", async move |strand, args, out| {
             unpack!(strand, args =>);

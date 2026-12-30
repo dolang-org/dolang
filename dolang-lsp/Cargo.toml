@@ -85,7 +85,7 @@ workspace = true
 
 # Unused; they match the server's features (via `tower-lsp-server` and
 # `async_zip`) so the build script and the server share one build of
-# `dolang-compile`. See `dolang-private-bundle/Cargo.toml`.
+# `dolang-compile`. See `dolang-shell-modules/Cargo.toml`.
 [build-dependencies.fastrand]
 version = "2"
 default-features = false

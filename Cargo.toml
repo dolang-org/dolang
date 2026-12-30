@@ -4,58 +4,26 @@ members = [
   "dolang-private-ide",
   "dolang",
   "dolang-private-build",
-  "dolang-private-bundle",
   "dolang-private-test",
   "dolang-private-polyfill",
   "dolang-shim",
   "dolang-vfs",
   "dolang-shell-vfs",
   "dolang-winterop",
-  "dolang-vfs-winreg",
-  "dolang-ext-winreg",
-  "dolang-vfs-winscm",
-  "dolang-ext-winscm",
-  "dolang-vfs-winnet",
-  "dolang-ext-winnet",
+  "dolang-vfs-ext",
   "dolang-bytecode",
   "dolang-compile",
   "dolang-lsp",
   "dolang-runtime",
-  "dolang-shell-main",
   "dolang-shell-modules",
   "dolang-shell",
   "dolang-private-util",
-  "dolang-private-ide",
+  "dolang-ext-core",
   "dolang-ext-shell",
-  "dolang-ext-term",
-  "dolang-ext-http",
-  "dolang-ext-http-server",
-  "dolang-ext-url",
-  "dolang-ext-zip",
-  "dolang-ext-tar",
-  "dolang-ext-compress",
-  "dolang-ext-sqlite",
-  "dolang-ext-regex",
-  "dolang-ext-glob",
-  "dolang-ext-json",
-  "dolang-ext-ini",
-  "dolang-ext-compile",
-  "dolang-ext-load",
-  "dolang-ext-xml",
-  "dolang-ext-yaml",
-  "dolang-ext-toml",
-  "dolang-ext-digest",
-  "dolang-ext-crypto",
-  "dolang-ext-base64",
-  "dolang-ext-progress",
-  "dolang-ext-rand",
-  "dolang-ext-patch",
-  "dolang-ext-uuid",
-  "dolang-ext-net",
-  "dolang-ext-time",
+  "dolang-ext-extra",
   "dolang-rpc",
   "fuzz",
-  "language-regression"
+  "language-regression",
 ]
 default-members = [
   "dolang",
@@ -64,47 +32,17 @@ default-members = [
   "dolang-vfs",
   "dolang-shell-vfs",
   "dolang-winterop",
-  "dolang-vfs-winreg",
-  "dolang-ext-winreg",
-  "dolang-vfs-winscm",
-  "dolang-ext-winscm",
-  "dolang-vfs-winnet",
-  "dolang-ext-winnet",
+  "dolang-vfs-ext",
   "dolang-bytecode",
   "dolang-compile",
   "dolang-runtime",
-  "dolang-shell-main",
   "dolang-shell-modules",
   "dolang-shell",
   "dolang-private-util",
   "dolang-private-ide",
+  "dolang-ext-core",
   "dolang-ext-shell",
-  "dolang-ext-term",
-  "dolang-ext-http",
-  "dolang-ext-http-server",
-  "dolang-ext-url",
-  "dolang-ext-zip",
-  "dolang-ext-tar",
-  "dolang-ext-compress",
-  "dolang-ext-sqlite",
-  "dolang-ext-regex",
-  "dolang-ext-glob",
-  "dolang-ext-json",
-  "dolang-ext-ini",
-  "dolang-ext-compile",
-  "dolang-ext-load",
-  "dolang-ext-xml",
-  "dolang-ext-yaml",
-  "dolang-ext-toml",
-  "dolang-ext-digest",
-  "dolang-ext-crypto",
-  "dolang-ext-base64",
-  "dolang-ext-progress",
-  "dolang-ext-rand",
-  "dolang-ext-patch",
-  "dolang-ext-uuid",
-  "dolang-ext-net",
-  "dolang-ext-time",
+  "dolang-ext-extra",
   "dolang-rpc",
   "language-regression",
 ]
@@ -132,69 +70,13 @@ path = "dolang-compile"
 version = "0.1.1"
 
 
-[workspace.dependencies.dolang-ext-base64]
-path = "dolang-ext-base64"
+[workspace.dependencies.dolang-ext-core]
+path = "dolang-ext-core"
 version = "0.1.1"
 
 
-[workspace.dependencies.dolang-ext-compile]
-path = "dolang-ext-compile"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-crypto]
-path = "dolang-ext-crypto"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-digest]
-path = "dolang-ext-digest"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-glob]
-path = "dolang-ext-glob"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-http]
-path = "dolang-ext-http"
-version = "0.1.1"
-default-features = false
-
-
-[workspace.dependencies.dolang-ext-http-server]
-path = "dolang-ext-http-server"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-json]
-path = "dolang-ext-json"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-load]
-path = "dolang-ext-load"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-patch]
-path = "dolang-ext-patch"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-progress]
-path = "dolang-ext-progress"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-rand]
-path = "dolang-ext-rand"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-regex]
-path = "dolang-ext-regex"
+[workspace.dependencies.dolang-ext-extra]
+path = "dolang-ext-extra"
 version = "0.1.1"
 
 
@@ -203,98 +85,12 @@ path = "dolang-ext-shell"
 version = "0.1.1"
 
 
-[workspace.dependencies.dolang-ext-sqlite]
-path = "dolang-ext-sqlite"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-compress]
-path = "dolang-ext-compress"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-tar]
-path = "dolang-ext-tar"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-term]
-path = "dolang-ext-term"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-time]
-path = "dolang-ext-time"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-toml]
-path = "dolang-ext-toml"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-url]
-path = "dolang-ext-url"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-uuid]
-path = "dolang-ext-uuid"
-version = "0.1.1"
-
-[workspace.dependencies.dolang-ext-net]
-path = "dolang-ext-net"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-winnet]
-path = "dolang-ext-winnet"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-winreg]
-path = "dolang-ext-winreg"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-winscm]
-path = "dolang-ext-winscm"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-xml]
-path = "dolang-ext-xml"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-ini]
-path = "dolang-ext-ini"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-yaml]
-path = "dolang-ext-yaml"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-ext-zip]
-path = "dolang-ext-zip"
-version = "0.1.1"
-
-
 [workspace.dependencies.dolang-private-build]
 path = "dolang-private-build"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-private-bundle]
-path = "dolang-private-bundle"
-version = "0.1.1"
 
 
 [workspace.dependencies.dolang-private-test]
 path = "dolang-private-test"
-version = "0.1.1"
 
 
 [workspace.dependencies.dolang-rpc]
@@ -304,11 +100,6 @@ version = "0.1.1"
 
 [workspace.dependencies.dolang-runtime]
 path = "dolang-runtime"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-shell-main]
-path = "dolang-shell-main"
 version = "0.1.1"
 
 
@@ -340,18 +131,8 @@ path = "dolang-vfs"
 version = "0.1.1"
 
 
-[workspace.dependencies.dolang-vfs-winnet]
-path = "dolang-vfs-winnet"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-vfs-winreg]
-path = "dolang-vfs-winreg"
-version = "0.1.1"
-
-
-[workspace.dependencies.dolang-vfs-winscm]
-path = "dolang-vfs-winscm"
+[workspace.dependencies.dolang-vfs-ext]
+path = "dolang-vfs-ext"
 version = "0.1.1"
 
 

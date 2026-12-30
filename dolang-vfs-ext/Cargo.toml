@@ -1,0 +1,63 @@
+[package]
+name = "dolang-vfs-ext"
+version = "0.1.1"
+description = "Optional VFS extensions (Windows registry, SCM, NetAPI) for dolang-vfs."
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+
+[lib]
+test = false
+doctest = false
+
+
+[features]
+default = []
+winnet = ["dep:bitflags"]
+winreg = []
+winscm = ["dep:bitflags"]
+
+
+[dependencies.bitflags]
+workspace = true
+features = ["serde"]
+optional = true
+
+
+[dependencies.serde]
+workspace = true
+features = ["derive"]
+
+
+[dependencies.dolang-vfs]
+workspace = true
+
+
+[dependencies.dolang-winterop]
+workspace = true
+
+
+[dependencies.tokio]
+workspace = true
+features = ["rt"]
+
+
+[target.'cfg(windows)'.dependencies.futures]
+workspace = true
+
+
+[target.'cfg(windows)'.dependencies.windows-sys]
+workspace = true
+features = [
+  "Win32_Foundation",
+  "Win32_NetworkManagement_NetManagement",
+  "Win32_NetworkManagement_WNet",
+  "Win32_Security",
+  "Win32_Security_Authentication_Identity",
+  "Win32_Security_Credentials",
+  "Win32_Storage_FileSystem",
+  "Win32_System_Registry",
+  "Win32_System_Services",
+]

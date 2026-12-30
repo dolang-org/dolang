@@ -21,9 +21,9 @@ test = false
 
 [features]
 default = ["winreg", "winscm", "winnet"]
-winreg = ["dep:dolang-vfs-winreg"]
-winscm = ["dep:dolang-vfs-winscm"]
-winnet = ["dep:dolang-vfs-winnet"]
+winreg = ["dep:dolang-vfs-ext", "dolang-vfs-ext/winreg"]
+winscm = ["dep:dolang-vfs-ext", "dolang-vfs-ext/winscm"]
+winnet = ["dep:dolang-vfs-ext", "dolang-vfs-ext/winnet"]
 
 
 [dependencies.base64]
@@ -38,17 +38,7 @@ workspace = true
 workspace = true
 
 
-[dependencies.dolang-vfs-winreg]
-workspace = true
-optional = true
-
-
-[dependencies.dolang-vfs-winscm]
-workspace = true
-optional = true
-
-
-[dependencies.dolang-vfs-winnet]
+[dependencies.dolang-vfs-ext]
 workspace = true
 optional = true
 

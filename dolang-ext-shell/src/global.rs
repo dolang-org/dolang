@@ -380,7 +380,7 @@ impl StateTag for Tag {
 
 impl<'v> Global<'v> {
     pub(crate) fn new(builder: &mut Builder<'v>) -> Self {
-        let console = dolang_ext_term::console_type(builder);
+        let console = crate::term::console_type(builder);
         let host_console = builder
             .build_type::<HostConsole>((), ())
             .nominal_supertype(console)
@@ -1476,11 +1476,4 @@ impl<'v> WindowsSecurityGlobal<'v> {
             },
         }
     }
-}
-
-/// Lazy setup tag for the `shlex` module, which has no state of its own.
-pub struct ShlexTag;
-
-impl StateTag for ShlexTag {
-    type State<'v> = ();
 }

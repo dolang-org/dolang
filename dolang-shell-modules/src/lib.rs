@@ -7,6 +7,13 @@ pub static RESOURCES: &[Resource] = include!(concat!(env!("OUT_DIR"), "/resource
 
 dolang::resources!(RESOURCES);
 
+/// Stock CLI entrypoints (including `boot`), enabled by the `entrypoints` feature.
+#[cfg(feature = "entrypoints")]
+pub static ENTRYPOINTS: &[Resource] = include!(concat!(env!("OUT_DIR"), "/entrypoints.rs"));
+
+#[cfg(feature = "entrypoints")]
+dolang::resources!(ENTRYPOINTS);
+
 /// The guest script `libvirt` provisions Windows VMs with, bundled with it.
 #[cfg(provision)]
 static PROVISION: &[Resource] = &[Resource {

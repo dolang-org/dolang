@@ -1,11 +1,12 @@
 [package]
 name = "dolang-shell-modules"
 version = "0.1.1"
-description = "Stock embedded Do modules for the shell."
+description = "Stock embedded Do modules, typelibs, and entrypoints for the shell."
 edition = "2024"
 license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+build = "build/main.rs"
 
 
 [lib]
@@ -13,20 +14,18 @@ test = false
 doctest = false
 
 
-[build-dependencies.dolang-private-bundle]
-workspace = true
-
-
 # Each optional extension's feature bundles its stub's typelib and the
-# libraries that need it; see the table in build.rs. Extensions every consumer
-# links have no feature. `wasm` leaves out the modules that need a real OS:
-# most of `lib/` and the shell's own `_shell` stub. `shell` bundles the shell
-# extension's modules.
+# libraries that need it; see the table in build/main.rs. Extensions every
+# consumer links have no feature. `wasm` leaves out the modules that need a
+# real OS: most of `lib/` and the shell's own `_shell` stub. `shell` bundles
+# the shell extension's modules. `entrypoints` bundles the stock CLI
+# entrypoints (including `boot`).
 [features]
-debug = ["dolang-private-bundle/debug"]
+debug = ["dolang-compile/debug"]
 base64 = []
 compress = []
 crypto = []
+entrypoints = []
 glob = []
 http = []
 http_server = []
@@ -35,6 +34,7 @@ json = []
 patch = []
 # The shell extension's modules. `lib/` compiles under the shell's prelude.
 shell = []
+shlex = []
 progress = []
 rand = []
 regex = []
@@ -51,5 +51,54 @@ zip = []
 # A build for the playground, without a real OS.
 wasm = []
 
+
 [dependencies.dolang]
+workspace = true
+
+
+[build-dependencies.dolang-compile]
+workspace = true
+
+
+[build-dependencies.annotate-snippets]
+workspace = true
+
+
+# Build scripts that bundle libraries link the compiler. Cargo resolves
+# build-dependency features separately, so when a shared dependency's
+# features differ from the shell's, it is built twice. The dependencies below
+# are unused; they enable on the build-script side what the shell enables.
+[build-dependencies.anstyle]
+workspace = true
+
+[build-dependencies.bitflags]
+workspace = true
+features = ["serde"]
+
+[build-dependencies.fastrand]
+version = "2"
+default-features = false
+features = ["alloc", "std"]
+
+# On macOS, `native-tls` pulls in `tempfile`, which enables `fastrand`'s
+# `default` feature on the target side.
+[target.'cfg(target_os = "macos")'.build-dependencies.fastrand]
+version = "2"
+
+[build-dependencies.futures-channel]
+version = "0.3"
+
+[build-dependencies.futures-core]
+version = "0.3"
+
+[build-dependencies.futures-io]
+version = "0.3"
+
+[build-dependencies.futures-sink]
+version = "0.3"
+
+[build-dependencies.slab]
+version = "0.4"
+
+[build-dependencies.thiserror]
 workspace = true

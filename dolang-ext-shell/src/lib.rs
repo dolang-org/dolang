@@ -18,8 +18,8 @@ mod program;
 mod security;
 mod shell;
 mod shell_args;
-mod shlex;
 mod sys;
+pub mod term;
 mod util;
 mod vfs;
 
@@ -33,6 +33,7 @@ use std::{
 #[cfg(unix)]
 use std::{io::stderr, os::fd::AsFd};
 
+pub use crate::term::{ansi_enabled, terminal_line_ending, terminal_output, write_terminal_line};
 pub use crate::{
     error::{ErrorExt, ResultExt, SysErrorObject, SysErrorType, register_sys_error, sys_error_or},
     extension::Shell,
@@ -41,9 +42,6 @@ pub use crate::{
     security::AccessMask as WindowsAccessMask,
 };
 use dolang::runtime::{Alloc, AllocExt, Error, Output, Result, Strand, Value, vm::Builder};
-pub use dolang_ext_term::{
-    ansi_enabled, terminal_line_ending, terminal_output, write_terminal_line,
-};
 pub use dolang_vfs::Vfs;
 #[cfg(unix)]
 use nix::sys::termios::{LocalFlags, SetArg, tcgetattr, tcsetattr};
@@ -87,7 +85,7 @@ pub fn stdout<'v, 's>(strand: &mut Strand<'v, 's>, out: impl Output<'v>) {
 /// fd inheritance is the cheaper, simpler path.
 pub fn default_output<'v, 's>(strand: &mut Strand<'v, 's>, out: impl Output<'v>) {
     if strand.state::<Tag>().terminal.stdout_is_terminal {
-        dolang_ext_term::default_output(strand, out)
+        crate::term::default_output(strand, out)
     } else {
         stdout(strand, out)
     }

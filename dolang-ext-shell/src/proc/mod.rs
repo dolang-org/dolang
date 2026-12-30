@@ -121,7 +121,7 @@ fn parse_grace<'v, 's>(
     strand: &mut Strand<'v, 's>,
     value: &Value<'v>,
 ) -> Result<'v, 's, std::time::Duration> {
-    dolang_ext_time::coerce_duration(strand, value, "termination grace")
+    dolang_ext_core::time::coerce_duration(strand, value, "termination grace")
 }
 
 pub(crate) fn parse_policy_dict<'v, 's>(

@@ -1076,7 +1076,7 @@ impl<'v, const KIND: u8> Object<'v> for Ace<KIND> {
                         },
                     ));
                 }
-                let guid = dolang_ext_uuid::downcast_guid(strand, value)
+                let guid = dolang_ext_core::uuid::downcast_guid(strand, value)
                     .ok_or_else(|| Error::type_error(strand, "object type: expected uuid.Guid"))?;
                 options = if inherited {
                     options.inherited_object_type(guid)
@@ -1249,7 +1249,7 @@ impl<'v, const KIND: u8> Object<'v> for Ace<KIND> {
                         return Err(Error::field(strand, object_type_field));
                     }
                     if let Some(value) = value {
-                        dolang_ext_uuid::create_guid(strand, value, out);
+                        dolang_ext_core::uuid::create_guid(strand, value, out);
                     } else {
                         strand.store(out, Nil);
                     }
@@ -1263,7 +1263,7 @@ impl<'v, const KIND: u8> Object<'v> for Ace<KIND> {
                         return Err(Error::field(strand, inherited_object_type_field));
                     }
                     if let Some(value) = value {
-                        dolang_ext_uuid::create_guid(strand, value, out);
+                        dolang_ext_core::uuid::create_guid(strand, value, out);
                     } else {
                         strand.store(out, Nil);
                     }
@@ -1687,7 +1687,8 @@ async fn ace_components_from_spec<'v, 's>(
                         format!("{path}: duplicate key `object_type`"),
                     ));
                 }
-                components.object_type = Some(dolang_ext_uuid::value_to_guid(strand, &entry)?);
+                components.object_type =
+                    Some(dolang_ext_core::uuid::value_to_guid(strand, &entry)?);
             } else if sym == global.syms.inherited_object_type {
                 if components.inherited_object_type.is_some() {
                     return Err(Error::value(
@@ -1696,7 +1697,7 @@ async fn ace_components_from_spec<'v, 's>(
                     ));
                 }
                 components.inherited_object_type =
-                    Some(dolang_ext_uuid::value_to_guid(strand, &entry)?);
+                    Some(dolang_ext_core::uuid::value_to_guid(strand, &entry)?);
             } else if sym == global.syms.callback {
                 if components.callback.is_some() {
                     return Err(Error::value(
@@ -1887,11 +1888,11 @@ async fn ace_from_args<'v, 's>(
         },
         object_type: object_type
             .as_deref()
-            .map(|value| dolang_ext_uuid::value_to_guid(strand, value))
+            .map(|value| dolang_ext_core::uuid::value_to_guid(strand, value))
             .transpose()?,
         inherited_object_type: inherited_object_type
             .as_deref()
-            .map(|value| dolang_ext_uuid::value_to_guid(strand, value))
+            .map(|value| dolang_ext_core::uuid::value_to_guid(strand, value))
             .transpose()?,
         callback: callback
             .as_deref()
