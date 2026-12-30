@@ -46,7 +46,8 @@ jobs:
             {"target": "aarch64-linux",  "os": "ubuntu-24.04-arm",  "pr": false},
             {"target": "x86_64-windows", "os": "windows-latest",    "pr": true},
             {"target": "aarch64-windows","os": "windows-11-arm",    "pr": false},
-            {"target": "aarch64-macos",  "os": "macos-latest",      "pr": true},
+            {"target": "aarch64-macos",  "os": "macos-15",          "pr": false},
+            {"target": "x86_64-macos",   "os": "macos-15-intel",    "pr": true},
             {"target": "x86_64-freebsd", "os": "ubuntu-latest",     "pr": false}
           ]'
           if [ "$EVENT_NAME" = pull_request ]; then
@@ -102,13 +103,13 @@ jobs:
       # long pole. Docs Pages runs them, along with the site build and the
       # playground tests, on master pushes.
       - name: Setup Python
-        if: github.event_name == 'pull_request' && matrix.target == 'aarch64-macos'
+        if: github.event_name == 'pull_request' && matrix.target == 'x86_64-macos'
         uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: Lint docs and Wasm
-        if: github.event_name == 'pull_request' && matrix.target == 'aarch64-macos'
+        if: github.event_name == 'pull_request' && matrix.target == 'x86_64-macos'
         run: |
           run python -m pip install --only-binary=rumdl rumdl
           run rustup target add wasm32-unknown-unknown

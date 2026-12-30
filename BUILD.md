@@ -42,6 +42,7 @@ provides archives named `dolang-<version>-<platform>.tar.gz`, where
 - `x86_64-windows`
 - `aarch64-windows`
 - `aarch64-macos`
+- `x86_64-macos`
 - `x86_64-freebsd`
 
 Download the archive for the host, extract its contents into `<PREFIX>/bin`,
@@ -120,7 +121,8 @@ dodo lint-docs
 
 Most build and test rules accept the shared `--target` option. Supported names
 are `x86_64-linux`, `aarch64-linux`, `x86_64-windows`, `aarch64-windows`,
-`x86_64-freebsd`, and `aarch64-macos`. The host target is selected by default:
+`x86_64-freebsd`, `aarch64-macos`, and `x86_64-macos`. The host target is
+selected by default:
 
 ```
 dodo build --target aarch64-linux

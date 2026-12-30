@@ -60,6 +60,8 @@ let TARGETS = $
     tuple: x86_64-unknown-freebsd
   "aarch64-macos":
     tuple: aarch64-apple-darwin
+  "x86_64-macos":
+    tuple: x86_64-apple-darwin
 
 def default_target()
   let target = "$(str(sys.cpu_info().arch).lower())-$(str(sys.os_info().os).lower())"

@@ -57,6 +57,10 @@ runs:
             artifact=dolang-${version}-aarch64-macos.tar.gz
             executable=dolang
             ;;
+          macOS-X64)
+            artifact=dolang-${version}-x86_64-macos.tar.gz
+            executable=dolang
+            ;;
           *)
             echo "Unsupported runner: ${RUNNER_OS}-${RUNNER_ARCH}" >&2
             exit 1
