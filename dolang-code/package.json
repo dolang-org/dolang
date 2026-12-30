@@ -346,7 +346,8 @@
         "test:integration": "vscode-test --fail-zero --config .vscode-test.integration.mjs",
         "test:syntax": "node --test test/syntax.test.mjs",
         "test:language-config": "node --test test/language-configuration.test.mjs",
-        "test:version": "node --test test/version.test.mjs"
+        "test:version": "node --test test/version.test.mjs",
+        "test:release-keys": "node --test test/release-keys.test.mjs"
     },
     "dependencies": {
         "smol-toml": "^1.9.1",
