@@ -33,9 +33,11 @@ gzip = ["async-compression?/gzip"]
 zstd = ["async-compression?/zstd"]
 xz = ["async-compression?/xz"]
 crypto = [
+  "dep:cryptokit-rs",
   "dep:ed25519-dalek",
   "dep:getrandom",
   "dep:js-sys",
+  "dep:openssl",
   "dep:subtle",
   "dep:wasm-bindgen",
   "dep:wasm-bindgen-futures",
@@ -453,15 +455,25 @@ features = ["binary"]
 optional = true
 
 
-[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.ed25519-dalek]
+[target.'cfg(target_os = "macos")'.dependencies.cryptokit-rs]
+version = "0.4"
+optional = true
+
+
+[target.'cfg(target_os = "windows")'.dependencies.ed25519-dalek]
 version = "2"
 default-features = false
 features = ["std", "fast", "zeroize"]
 optional = true
 
 
-[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.getrandom]
+[target.'cfg(target_os = "windows")'.dependencies.getrandom]
 version = "0.4"
+optional = true
+
+
+[target.'cfg(not(any(target_os = "windows", target_os = "macos", all(target_arch = "wasm32", target_os = "unknown"))))'.dependencies.openssl]
+version = "0.10"
 optional = true
 
 

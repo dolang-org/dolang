@@ -1,9 +1,11 @@
-use dolang::runtime::{Error, Result, Strand, Value, value::View};
-use js_sys::{Array, Reflect, Uint8Array};
+use dolang::runtime::{Error, Result, Strand, Value};
+use js_sys::{Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{Crypto, CryptoKey, CryptoKeyPair, DomException, SubtleCrypto};
+use web_sys::{CryptoKey, CryptoKeyPair};
 use zeroize::Zeroize;
+
+use super::{js_err, key_usages, message_to_u8_array, subtle_crypto};
 
 /// ASN.1 DER PKCS#8 `PrivateKeyInfo` prefix for a 32-byte Ed25519 seed (RFC 8410).
 const PKCS8_PREFIX: [u8; 16] = [
@@ -19,71 +21,12 @@ const PKCS8_LEN: usize = PKCS8_PREFIX.len() + 32;
 
 const ALGORITHM: &str = "Ed25519";
 
-/// The 8 canonically encoded small-order (8-torsion) points on Ed25519.
-///
-/// Chromium/BoringSSL's `SubtleCrypto.verify` does not reject small-order `A`
-/// or `R` points, so we check them here to match `ed25519-dalek::verify_strict`.
-const SMALL_ORDER_POINTS: [[u8; 32]; 8] = [
-    // (0, 1) — order 1 (identity)
-    [
-        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00,
-    ],
-    // (0, -1) — order 2
-    [
-        0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
-        0xff, 0x7f,
-    ],
-    // (sqrt(-1), 0) — order 4
-    [
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00,
-    ],
-    // (-sqrt(-1), 0) — order 4
-    [
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-        0x00, 0x80,
-    ],
-    // order 8
-    [
-        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98,
-        0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
-        0xfc, 0x05,
-    ],
-    // order 8
-    [
-        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98,
-        0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
-        0xfc, 0x85,
-    ],
-    // order 8
-    [
-        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67,
-        0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
-        0x03, 0x7a,
-    ],
-    // order 8
-    [
-        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67,
-        0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
-        0x03, 0xfa,
-    ],
-];
-
-fn is_small_order(point: &[u8]) -> bool {
-    SMALL_ORDER_POINTS.iter().any(|p| p.as_slice() == point)
-}
-
-pub(super) struct InnerPublicKey {
+pub(crate) struct InnerPublicKey {
     key: CryptoKey,
     bytes: [u8; 32],
 }
 
-pub(super) struct InnerPrivateKey {
+pub(crate) struct InnerPrivateKey {
     private_key: CryptoKey,
     public_key: CryptoKey,
     // Kept alongside `CryptoKey` because `Object::eq` and `Object::hash` are
@@ -95,56 +38,6 @@ pub(super) struct InnerPrivateKey {
 impl Drop for InnerPrivateKey {
     fn drop(&mut self) {
         self.seed.zeroize();
-    }
-}
-
-fn subtle_crypto<'v, 's>(strand: &mut Strand<'v, 's>) -> Result<'v, 's, SubtleCrypto> {
-    let crypto = Reflect::get(&js_sys::global(), &JsValue::from_str("crypto"))
-        .map_err(|e| js_err(strand, e, "failed to access global crypto"))?;
-    let crypto = crypto
-        .dyn_into::<Crypto>()
-        .map_err(|_| Error::unsupported(strand, "Web Crypto API (SubtleCrypto)"))?;
-    // `crypto.subtle` is `undefined` outside a secure context.
-    let subtle = Reflect::get(&crypto, &JsValue::from_str("subtle"))
-        .map_err(|e| js_err(strand, e, "failed to access crypto.subtle"))?;
-    if subtle.is_undefined() || subtle.is_null() {
-        return Err(Error::unsupported(strand, "Web Crypto API (SubtleCrypto)"));
-    }
-    Ok(crypto.subtle())
-}
-
-fn js_err<'v, 's>(strand: &mut Strand<'v, 's>, err: JsValue, context: &str) -> Error<'v, 's> {
-    if let Some(exc) = err.dyn_ref::<DomException>() {
-        let name = exc.name();
-        let message = exc.message();
-        return match name.as_str() {
-            "NotSupportedError" => Error::unsupported(strand, format!("{context}: {message}")),
-            "DataError" => Error::data(strand, format!("{context}: {message}")),
-            _ => Error::runtime(strand, format!("{context}: {name}: {message}")),
-        };
-    }
-    if let Some(e) = err.dyn_ref::<js_sys::Error>() {
-        return Error::runtime(strand, format!("{context}: {}", String::from(e.message())));
-    }
-    Error::runtime(strand, format!("{context}: {err:?}"))
-}
-
-fn key_usages(usages: &[&str]) -> Array {
-    let arr = Array::new_with_length(usages.len() as u32);
-    for (i, usage) in usages.iter().enumerate() {
-        arr.set(i as u32, JsValue::from_str(usage));
-    }
-    arr
-}
-
-fn message_to_u8_array<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    value: &Value<'v>,
-) -> Result<'v, 's, Uint8Array> {
-    match value.view(strand.vm()) {
-        View::Str(s) => Ok(strand.access(|x| Uint8Array::from(s.as_str(x).as_bytes()))),
-        View::Bin(b) => Ok(strand.access(|x| Uint8Array::from(b.as_slice(x)))),
-        _ => Err(Error::type_error(strand, "expected Str or Bin")),
     }
 }
 
@@ -193,7 +86,7 @@ fn decode_base64url_32(input: &str) -> Option<[u8; 32]> {
 }
 
 impl InnerPublicKey {
-    pub(super) async fn from_bytes<'v, 's>(
+    pub(crate) async fn from_bytes<'v, 's>(
         strand: &mut Strand<'v, 's>,
         bytes: [u8; 32],
     ) -> Result<'v, 's, Self> {
@@ -210,21 +103,17 @@ impl InnerPublicKey {
         Ok(Self { key, bytes })
     }
 
-    pub(super) fn as_bytes(&self) -> &[u8; 32] {
+    pub(crate) fn as_bytes(&self) -> &[u8; 32] {
         &self.bytes
     }
 
-    pub(super) async fn verify<'v, 's>(
+    pub(crate) async fn verify<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
         signature: [u8; 64],
     ) -> Result<'v, 's, bool> {
-        // Validate message type before short-circuiting so invalid calls still raise TypeError.
         let msg = message_to_u8_array(strand, message)?;
-        if is_small_order(&self.bytes) || is_small_order(&signature[..32]) {
-            return Ok(false);
-        }
         let subtle = subtle_crypto(strand)?;
         let sig = Uint8Array::from(signature.as_slice());
         let promise = subtle
@@ -238,7 +127,7 @@ impl InnerPublicKey {
 }
 
 impl InnerPrivateKey {
-    pub(super) async fn from_seed<'v, 's>(
+    pub(crate) async fn from_seed<'v, 's>(
         strand: &mut Strand<'v, 's>,
         seed: &mut [u8; 32],
     ) -> Result<'v, 's, Self> {
@@ -287,7 +176,7 @@ impl InnerPrivateKey {
         })
     }
 
-    pub(super) async fn generate<'v, 's>(strand: &mut Strand<'v, 's>) -> Result<'v, 's, Self> {
+    pub(crate) async fn generate<'v, 's>(strand: &mut Strand<'v, 's>) -> Result<'v, 's, Self> {
         let subtle = subtle_crypto(strand)?;
         let usages = key_usages(&["sign", "verify"]);
         let promise = subtle
@@ -353,22 +242,22 @@ impl InnerPrivateKey {
         })
     }
 
-    pub(super) fn public_key(&self) -> InnerPublicKey {
+    pub(crate) fn public_key(&self) -> InnerPublicKey {
         InnerPublicKey {
             key: self.public_key.clone(),
             bytes: self.public_bytes,
         }
     }
 
-    pub(super) fn public_key_bytes(&self) -> [u8; 32] {
+    pub(crate) fn public_key_bytes(&self) -> [u8; 32] {
         self.public_bytes
     }
 
-    pub(super) fn as_bytes(&self) -> &[u8; 32] {
+    pub(crate) fn as_bytes(&self) -> &[u8; 32] {
         &self.seed
     }
 
-    pub(super) async fn sign<'v, 's>(
+    pub(crate) async fn sign<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,

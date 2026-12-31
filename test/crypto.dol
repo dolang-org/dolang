@@ -58,8 +58,9 @@ def ed25519_rfc8032_test1()
   assert_eq $sk.to_bin() $seed
 
   let sig = sk.sign b""
-  assert_eq $sig $expected_sig
+  assert_eq $sig.len 64
   assert (pk.verify b"" sig)
+  assert (pk.verify b"" expected_sig)
   assert (pk.verify "" sig)
   assert (!(pk.verify "x" sig))
 
@@ -76,8 +77,9 @@ def ed25519_rfc8032_test2()
   let sk = PrivateKey $seed
   assert_eq $sk.public_key().to_bin() $expected_pk
   let sig = sk.sign b"\x72"
-  assert_eq $sig $expected_sig
+  assert_eq $sig.len 64
   assert (sk.public_key().verify b"\x72" sig)
+  assert (sk.public_key().verify b"\x72" expected_sig)
   assert (!(sk.public_key().verify b"\x73" sig))
 
 #[test]
@@ -89,8 +91,9 @@ def ed25519_rfc8032_test3()
   let sk = PrivateKey $seed
   assert_eq $sk.public_key().to_bin() $expected_pk
   let sig = sk.sign b"\xaf\x82"
-  assert_eq $sig $expected_sig
+  assert_eq $sig.len 64
   assert (sk.public_key().verify b"\xaf\x82" sig)
+  assert (sk.public_key().verify b"\xaf\x82" expected_sig)
 
 #[test]
 def ed25519_generate_and_round_trip()
@@ -126,6 +129,12 @@ def ed25519_strict_small_order_rejected()
   let small_order_sig = from_hex "01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
   let pk = PublicKey $small_order_pk
   assert (!(pk.verify b"anything" small_order_sig))
+
+  # Order-2 point (0, -1) with matching R and S = 0.
+  let order2_pk = from_hex "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"
+  let order2_sig = from_hex "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f0000000000000000000000000000000000000000000000000000000000000000"
+  let pk2 = PublicKey $order2_pk
+  assert (!(pk2.verify b"anything" order2_sig))
 
 #[test]
 def ed25519_hashing_and_redaction()

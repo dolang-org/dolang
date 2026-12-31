@@ -17,7 +17,7 @@ pub class PublicKey
   # Parses an Ed25519 public key.
   #
   # For `:RAW:` (the default), `data` must be a 32-byte compressed Edwards Y
-  # point. On WebAssembly targets, curve-point validation is deferred to
+  # point. On some backends, curve-point validation is deferred to
   # [`verify`](crypto.ed25519.PublicKey.verify), which returns `false` for
   # invalid points.
   #
@@ -44,9 +44,9 @@ pub class PublicKey
 
   # Verifies an Ed25519 `signature` over `message` using strict verification.
   #
-  # Strict verification rejects malleable and small-order edge cases. On
-  # WebAssembly targets, canonical small-order points are rejected before
-  # delegating to the host's `SubtleCrypto` implementation.
+  # Strict verification rejects malleable and small-order edge cases. Canonical
+  # small-order points are rejected before delegating to the platform crypto
+  # backend.
   #
   # ## Errors
   #
@@ -121,8 +121,9 @@ pub class PrivateKey
 
   # Signs `message`, returning a 64-byte Ed25519 signature.
   #
-  # On WebAssembly targets, signing delegates to the host's `SubtleCrypto`
-  # implementation.
+  # Signatures are not guaranteed to be deterministic across platforms. On
+  # WebAssembly, Linux/BSD, and macOS targets, signing delegates to the
+  # platform crypto backend (`SubtleCrypto`, OpenSSL, or CryptoKit).
   pub def sign
     self
     # Message to sign.

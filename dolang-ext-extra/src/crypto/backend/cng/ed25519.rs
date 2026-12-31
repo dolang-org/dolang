@@ -2,12 +2,12 @@ use dolang::runtime::{Error, Result, Strand, Value, value::View};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use zeroize::Zeroize;
 
-pub(super) struct InnerPublicKey(VerifyingKey);
+pub(crate) struct InnerPublicKey(VerifyingKey);
 
-pub(super) struct InnerPrivateKey(SigningKey);
+pub(crate) struct InnerPrivateKey(SigningKey);
 
 impl InnerPublicKey {
-    pub(super) async fn from_bytes<'v, 's>(
+    pub(crate) async fn from_bytes<'v, 's>(
         strand: &mut Strand<'v, 's>,
         bytes: [u8; 32],
     ) -> Result<'v, 's, Self> {
@@ -16,11 +16,11 @@ impl InnerPublicKey {
             .map_err(|e| Error::data(strand, format!("invalid Ed25519 public key: {e}")))
     }
 
-    pub(super) fn as_bytes(&self) -> &[u8; 32] {
+    pub(crate) fn as_bytes(&self) -> &[u8; 32] {
         self.0.as_bytes()
     }
 
-    pub(super) async fn verify<'v, 's>(
+    pub(crate) async fn verify<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -39,7 +39,7 @@ impl InnerPublicKey {
 }
 
 impl InnerPrivateKey {
-    pub(super) async fn from_seed<'v, 's>(
+    pub(crate) async fn from_seed<'v, 's>(
         _strand: &mut Strand<'v, 's>,
         seed: &mut [u8; 32],
     ) -> Result<'v, 's, Self> {
@@ -48,7 +48,7 @@ impl InnerPrivateKey {
         Ok(Self(inner))
     }
 
-    pub(super) async fn generate<'v, 's>(strand: &mut Strand<'v, 's>) -> Result<'v, 's, Self> {
+    pub(crate) async fn generate<'v, 's>(strand: &mut Strand<'v, 's>) -> Result<'v, 's, Self> {
         let mut seed = [0u8; 32];
         getrandom::fill(&mut seed)
             .map_err(|e| Error::runtime(strand, format!("failed to generate key: {e}")))?;
@@ -57,19 +57,19 @@ impl InnerPrivateKey {
         Ok(Self(inner))
     }
 
-    pub(super) fn public_key(&self) -> InnerPublicKey {
+    pub(crate) fn public_key(&self) -> InnerPublicKey {
         InnerPublicKey(self.0.verifying_key())
     }
 
-    pub(super) fn public_key_bytes(&self) -> [u8; 32] {
+    pub(crate) fn public_key_bytes(&self) -> [u8; 32] {
         self.0.verifying_key().to_bytes()
     }
 
-    pub(super) fn as_bytes(&self) -> &[u8; 32] {
+    pub(crate) fn as_bytes(&self) -> &[u8; 32] {
         self.0.as_bytes()
     }
 
-    pub(super) async fn sign<'v, 's>(
+    pub(crate) async fn sign<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
