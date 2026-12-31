@@ -128,6 +128,8 @@ interface HarnessEvent {
 
 /** What the test controller needs from the rest of the extension. */
 export interface DoTestDependencies {
+    /** Test controller ID; defaults to `"dolang"` */
+    readonly id?: string;
     /** The root of the project holding `uri`, or `undefined` when unknown */
     projectRoot(_uri: vscode.Uri): Promise<string | undefined>;
     /** The `dolang` executable */
@@ -231,7 +233,7 @@ export class DoTestController implements vscode.Disposable {
     constructor(deps: DoTestDependencies) {
         this.deps = deps;
         this.spawn = deps.spawn ?? spawnDoze;
-        this.controller = vscode.tests.createTestController("dolang", "Do");
+        this.controller = vscode.tests.createTestController(deps.id ?? "dolang", "Do");
         this.controller.resolveHandler = async item => {
             if (!item) {
                 this.wanted = true;

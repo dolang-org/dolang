@@ -110,8 +110,11 @@ function createSpawner(
     };
 }
 
+let nextControllerId = 0;
+
 function createController(spawn: DozeSpawner): DoTestController {
     return new DoTestController({
+        id: `dolang-test-${++nextControllerId}`,
         projectRoot: async () => undefined,
         dolang: async () => "/bin/dolang",
         log: { info: () => undefined, warn: () => undefined, error: () => undefined },
