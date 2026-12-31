@@ -64,13 +64,14 @@ convention. With no [configuration](lsp-config.md), a project has:
 A file under `lib/` or `stub/` is checked as its [module](index.md#layout);
 other files are scripts.
 
-In a `doze` project (a root with `doze.toml`), if `.doze/manifest.json` is
-present (written by [`doze fetch` / `doze update`](doze.md#dependencies)) and
-no `.dolang-lsp.toml` sets `[modules]`, the server reads the project's resolved
-dependency `module_path`, `stub_path`, `dev_module_path`, and `dev_stub_path`
-roots from it in addition to the project's `lib/` and `stub/`, reloading when
-`.doze/manifest.json` changes. Before a project has been primed by `doze`, the
-server falls back to `lib/`, `stub/`, and the bundled modules.
+In a `doze` project (a root with `doze.toml`), if a resolved manifest exists
+for the project in user-private cache storage (written by
+[`doze fetch` / `doze update`](doze.md#dependencies)) and no `.dolang-lsp.toml`
+sets `[modules]`, the server reads the project's resolved dependency
+`module_path`, `stub_path`, `dev_module_path`, and `dev_stub_path` roots from
+it in addition to the project's `lib/` and `stub/`, reloading when the manifest
+changes. Before a project has been primed by `doze`, the server falls back to
+`lib/`, `stub/`, and the bundled modules.
 
 The VS Code extension runs scripts and starts the interactive shell with the
 same module path, less `stub/`, whose [stub modules](index.md#layout) are

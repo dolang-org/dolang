@@ -1,6 +1,6 @@
 @check strict
 
-import _bundle compile fs json proc shlex sys zip
+import _bundle compile digest fs json proc shlex sys zip
   fs:
     - @Path
   fs.unix: unix_fs
@@ -1107,9 +1107,15 @@ def init_git_repo dir@Path -> Str
 def git_url dir@Path -> Str
   str(dir.canonical()).replace "\\" "/"
 
-# Reads `.doze/manifest.json` in `dir` as a JSON object.
+# Returns the user-private manifest path for the project in `dir`.
+def doze_manifest_path dir@Path -> Path
+  let canon = dir.canonical()
+  let hash = digest.sha256 $str(canon)
+  (fs.cache_dir(app: "dolang") / "doze" / "manifests" / "${hash:x}.json")
+
+# Reads the resolved `doze` manifest for `dir` as a JSON object.
 def read_doze_manifest dir@Path -> Dict[Str, json.DecodeValue]
-  let path = (dir / ".doze/manifest.json")
+  let path = doze_manifest_path $dir
   assert $path.exists() "missing $path"
   let Dict(obj) = json.decode $path.read_str()
   else fail "manifest isn't an object"
@@ -1147,10 +1153,10 @@ def fetch_local_path_and_transitive_deps <ScriptIn >ScriptOut
       mid = { path = "../mid" }
     let output rc = doze --project $app fetch
     assert_eq $rc 0 $output
-    assert ((app / ".doze/.gitignore").exists())
-    assert_eq ((app / ".doze/.gitignore").read_str()) "*\n"
+    assert (!(app / ".doze/manifest.json").exists())
     let manifest = read_doze_manifest $app
     assert_eq $manifest["format"] 1
+    assert_eq $manifest["root"] (str(app.canonical()))
     assert_eq $manifest["main"] (str((app / "main.dol").canonical()))
     assert_eq $manifest["module_path"] [
       str((app / "lib").canonical()),

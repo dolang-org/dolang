@@ -9,6 +9,7 @@
 
 use std::{
     collections::HashSet,
+    fmt::Write as _,
     fs::{self, File, OpenOptions},
     io::{self, Read},
     path::{Component, Path, PathBuf},
@@ -16,15 +17,37 @@ use std::{
 };
 
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
-/// The project-local state directory managed by `doze`
-pub(crate) const DOZE_DIR: &str = ".doze";
-/// The resolved project manifest under `.doze/`
-pub(crate) const DOZE_MANIFEST_FILE: &str = "manifest.json";
-/// The largest `.doze/manifest.json` read
+/// The largest resolved `doze` manifest read
 const MAX_MANIFEST_BYTES: u64 = 256 << 10;
-/// The newest `.doze/manifest.json` format read
+/// The newest resolved `doze` manifest format read
 const MANIFEST_FORMAT: i64 = 1;
+
+/// The user-private directory holding resolved `doze` project manifests,
+/// matching `_doze.manifest.manifests_dir`: `doze/manifests` under the
+/// platform's cache directory for `dolang`, which `fs.cache_dir` puts under
+/// `Cache` on Windows.  Keep the two in step.
+pub(crate) fn default_doze_manifests_dir() -> Option<PathBuf> {
+    let base = dirs::cache_dir()?.join("dolang");
+    #[cfg(windows)]
+    let base = base.join("Cache");
+    Some(base.join("doze").join("manifests"))
+}
+
+/// The resolved manifest path for a `doze` project at `root` under
+/// `manifests_dir`, keyed by the SHA-256 of the project's canonical root path.
+pub(crate) fn doze_manifest_path(manifests_dir: &Path, root: &Path) -> Option<PathBuf> {
+    let canon = dunce::canonicalize(root).ok()?;
+    let text = canon.to_str()?;
+    let digest = Sha256::digest(text.as_bytes());
+    let mut name = String::with_capacity(digest.len() * 2 + 5);
+    for byte in digest {
+        let _ = write!(name, "{byte:02x}");
+    }
+    name.push_str(".json");
+    Some(manifests_dir.join(name))
+}
 /// The most roots a configuration's wildcards may expand to
 const MAX_ROOTS: usize = 256;
 /// The largest module source read from a root
@@ -58,7 +81,7 @@ impl Stamp {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct ModulePath {
     /// The configuration's canonical directory, when roots must stay inside
-    /// it; `None` for a locally generated `.doze/manifest.json`, which may
+    /// it; `None` for a user-private resolved `doze` manifest, which may
     /// reference local path dependencies outside the project root
     base: Option<PathBuf>,
     /// Canonical (or expected project `lib/` / `stub/`), each once
@@ -109,7 +132,7 @@ impl ModulePath {
     }
 
     /// The module path of a `doze` project at `root` from its resolved
-    /// `.doze/manifest.json` at `manifest`.
+    /// manifest at `manifest` in user-private cache storage.
     ///
     /// Includes the project's `lib/` and `stub/` even if they don't exist
     /// yet, followed by resolved runtime and dev dependency roots in order.
@@ -141,6 +164,20 @@ impl ModulePath {
             return Err(format!(
                 "manifest format {format} is unsupported (expected 1..={MANIFEST_FORMAT})"
             ));
+        }
+        if let Some(root_val) = fields.get("root") {
+            let root_str = root_val
+                .as_str()
+                .ok_or_else(|| "`root` must be a string".to_owned())?;
+            let manifest_root = dunce::canonicalize(root_str)
+                .map_err(|err| format!("cannot resolve manifest `root` {root_str}: {err}"))?;
+            if manifest_root != base {
+                return Err(format!(
+                    "manifest `root` {} does not match project {}",
+                    manifest_root.display(),
+                    base.display()
+                ));
+            }
         }
         let strings = |key: &str| -> Result<Vec<String>, String> {
             match fields.get(key) {

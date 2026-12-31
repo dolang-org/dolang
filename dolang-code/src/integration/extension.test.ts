@@ -4,6 +4,7 @@ import * as assert from "assert";
 import * as fs from "fs/promises";
 import * as path from "path";
 import * as vscode from "vscode";
+import { dozeManifestPath } from "../deps";
 import type { DoExtensionExports } from "../extension";
 import type { DoTestRun } from "../testing";
 
@@ -256,9 +257,10 @@ suite("Integration", () => {
             const depDir = path.join(root, "dep_pkg");
             const subDir = path.join(root, "subproj");
             const subMain = path.join(subDir, "main.dol");
-            const manifest = path.join(subDir, ".doze", "manifest.json");
             await fs.mkdir(path.join(depDir, "lib"), { recursive: true });
             await fs.mkdir(subDir, { recursive: true });
+            const manifest = await dozeManifestPath(subDir);
+            assert.ok(manifest, "expected user-private manifest path");
             await fs.writeFile(path.join(depDir, "doze.toml"), '[project]\nname = "dep_pkg"\n');
             await fs.writeFile(
                 path.join(depDir, "lib", "greet_dep.dol"),
@@ -315,6 +317,7 @@ suite("Integration", () => {
                     await config.update("doze.autoFetch", prev, vscode.ConfigurationTarget.Global);
                 }
             } finally {
+                await fs.rm(manifest, { force: true });
                 await fs.rm(subDir, { recursive: true, force: true });
                 await fs.rm(depDir, { recursive: true, force: true });
             }

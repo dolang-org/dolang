@@ -48,8 +48,8 @@ pub class Resolution
     self.lock_updated = lock_updated
 
 # Resolves dependencies for the project at `root`, checks out git dependencies
-# under `.doze/deps/`, updates `doze.lock` (unless `frozen`), and writes
-# `.doze/manifest.json`.
+# under `.doze/deps/`, updates `doze.lock` (unless `frozen`), and writes the
+# resolved manifest in user cache storage.
 pub def resolve
   root @ Path
   :update @ Bool = false
