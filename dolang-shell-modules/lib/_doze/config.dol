@@ -239,7 +239,7 @@ pub def validate_git_ref context@Str kind@Str name@Str
 
 # Rejects a `subdir` that is empty, absolute, or escapes its repository root.
 def validate_subdir file@Path key@Str subdir@Str
-  if (subdir == "" || subdir.starts_with("/") || subdir.contains("\\") || subdir.contains("\0"))
+  if (subdir == "" || subdir.starts_with("/") || subdir.contains("\\") || subdir.contains(":") || subdir.contains("\0"))
     throw ProjectError "$file: `$key` must be a relative path with `/` separators: `$subdir`"
   for part = subdir.split("/")
     if (part == "" || part == "." || part == "..")

@@ -4,7 +4,7 @@
 
 import
   fs:
-    - @Path
+    - Path
   _doze.config:
     - @Config
     - @DepSpec
@@ -178,10 +178,10 @@ class Resolver
     try
       let dep_keys = sorted_keys $config.dependencies
       for name = dep_keys
-        let _ = self.#resolve_dep $self.#root $config.dependencies[name] false true
+        let _ = self.#resolve_dep $self.#root $config.dependencies[name] false true nil
       let dev_keys = sorted_keys $config.dev_dependencies
       for name = dev_keys
-        let _ = self.#resolve_dep $self.#root $config.dev_dependencies[name] true true
+        let _ = self.#resolve_dep $self.#root $config.dev_dependencies[name] true true nil
     finally
       let _ = self.#stack.pop()
       let _ = self.#stack_names.pop()
@@ -199,23 +199,36 @@ class Resolver
     spec @ DepSpec
     is_dev @ Bool
     is_direct @ Bool
+    git_root @ (Path | nil)
   do -> Str
     match spec.kind
       :PATH:
-        self.#resolve_path $declaring_root $spec $is_dev
+        self.#resolve_path $declaring_root $spec $is_dev $git_root
       :GIT:
         self.#resolve_git $spec $is_dev $is_direct
 
-  def resolve_path self declaring_root@Path spec@DepSpec is_dev@Bool -> Str
+  def resolve_path self declaring_root@Path spec@DepSpec is_dev@Bool git_root@(Path | nil) -> Str
     let Str(raw_path) = spec.path
     else throw ProjectError "missing path for dependency `$(spec.name)`"
-    let candidate = (declaring_root / raw_path)
+    let parsed = try
+      Path $raw_path
+    catch std.ValueError: e
+      throw ProjectError "invalid path for dependency `$(spec.name)`: $e"
+    if (git_root != nil && parsed.is_absolute)
+      throw ProjectError "path dependency `$(spec.name)` inside git dependency cannot be absolute: $raw_path"
+    let candidate = try
+      parsed.absolute $declaring_root
+    catch std.ValueError: e
+      throw ProjectError "invalid path for dependency `$(spec.name)`: $e"
     if (!candidate.exists() || candidate.metadata().type != :DIR:)
       throw ProjectError "path dependency `$(spec.name)` not found or not a directory: $candidate"
     let dep_root = candidate.canonical()
+    if let Path(confined_root) = git_root
+      if !is_within(dep_root, confined_root)
+        throw ProjectError "path dependency `$(spec.name)` (`$raw_path`) escapes git repository root"
     let rel = normalize_slashes $str(dep_root.relative(self.#root))
     let id = "path:$rel"
-    self.#record_and_recurse $id $dep_root $spec $is_dev do |dep_name dep_ids|
+    self.#record_and_recurse $id $dep_root $spec $is_dev $git_root do |dep_name dep_ids|
       LockedPackage $id $dep_name "path" path: $rel dependencies: $dep_ids
 
   def resolve_git self spec@DepSpec is_dev@Bool is_direct@Bool -> Str
@@ -255,18 +268,25 @@ class Resolver
       self.fetched = (self.fetched + 1)
     if let Str(dir_name) = checkout.path.name
       self.used_checkouts.add $dir_name
+    let checkout_canon = checkout.path.canonical()
     let dep_root = if let Str(sub) = spec.subdir
-      let sub_path = (checkout.path / sub)
+      let sub_path = try
+        checkout.path.subpath $sub
+      catch std.ValueError: e
+        throw ProjectError "invalid subdir `$sub` in git dependency `$(spec.name)` ($url): $e"
       if (!sub_path.exists() || sub_path.metadata().type != :DIR:)
         throw ProjectError "subdir `$sub` not found in git dependency `$(spec.name)` ($url)"
-      sub_path.canonical()
+      let sub_canon = sub_path.canonical()
+      if !is_within(sub_canon, checkout_canon)
+        throw ProjectError "subdir `$sub` in git dependency `$(spec.name)` ($url) escapes repository root"
+      sub_canon
     else
-      checkout.path.canonical()
+      checkout_canon
     let id = if let Str(sub) = spec.subdir
       "git:$url@$rev#$sub"
     else
       "git:$url@$rev"
-    self.#record_and_recurse $id $dep_root $spec $is_dev do |dep_name dep_ids|
+    self.#record_and_recurse $id $dep_root $spec $is_dev $checkout_canon do |dep_name dep_ids|
       LockedPackage $id $dep_name "git"
         git: $url
         rev: $rev
@@ -280,6 +300,7 @@ class Resolver
     dep_root @ Path
     spec @ DepSpec
     is_dev @ Bool
+    git_root @ (Path | nil)
     make_pkg @ ((Str, Array[Str]) -> LockedPackage)
   do -> Str
     let root_key = str $dep_root
@@ -300,7 +321,7 @@ class Resolver
     # for runtime root promotion (a dep first visited as dev, later as runtime).
     if self.#resolved.contains(id)
       if !is_dev
-        self.#promote_transitive $dep_root
+        self.#promote_transitive $dep_root $git_root
       return id
     let dep_config = read_config $dep_root default_name: $spec.name
     self.#stack.push $root_key
@@ -309,7 +330,7 @@ class Resolver
     try
       let keys = sorted_keys $dep_config.dependencies
       for child_name = keys
-        let child_id = self.#resolve_dep $dep_root $dep_config.dependencies[child_name] $is_dev false
+        let child_id = self.#resolve_dep $dep_root $dep_config.dependencies[child_name] $is_dev false $git_root
         child_ids.push $child_id
     finally
       let _ = self.#stack.pop()
@@ -320,11 +341,11 @@ class Resolver
   # If a package was first discovered via `[dev-dependencies]` and is later
   # required by `[dependencies]`, ensure its transitive deps are also promoted
   # into `dep_roots`.
-  def promote_transitive self dep_root @ Path
+  def promote_transitive self dep_root@Path git_root@(Path | nil)
     let dep_config = read_config $dep_root
     let keys = sorted_keys $dep_config.dependencies
     for child_name = keys
-      let _ = self.#resolve_dep $dep_root $dep_config.dependencies[child_name] false false
+      let _ = self.#resolve_dep $dep_root $dep_config.dependencies[child_name] false false $git_root
 
 # Removes stale checkout directories under `deps_dir` that are no longer
 # referenced by the current resolution.
@@ -345,3 +366,15 @@ def sorted_keys[V] dict @ Dict[Str, V] -> Array[Str]
 
 def normalize_slashes text @ Str -> Str
   text.replace "\\" "/"
+
+# Returns true when canonical `path` is equal to or a component descendant of
+# canonical `root`.
+def is_within path@Path root@Path -> Bool
+  let root_parts = [...root.components]
+  let path_parts = [...path.components]
+  if (path_parts.len < root_parts.len)
+    return false
+  for i = (0..root_parts.len)
+    if (path_parts[i] != root_parts[i])
+      return false
+  true
