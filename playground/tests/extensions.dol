@@ -41,5 +41,73 @@ load.import_handler do |name|
     throw std.ImportError $name
 import dynamic
 assert_eq $dynamic.answer 42
+import crypto: {constant_time_eq}
+import crypto.ed25519: {PrivateKey, PublicKey}
+import std: {DataError, TypeError, ValueError}
+import test: {assert_throws}
+
+def from_hex s@Str -> Bin
+  let buf = BinBuf()
+  for i = (0..s.len).by 2
+    buf.push (int (s[i..(i + 2)]) base: 16)
+  buf.freeze()
+
+assert (constant_time_eq "secret" b"secret")
+assert (!(constant_time_eq b"secret" b"Secret"))
+
+# RFC 8032 test vector 1
+let ed_seed = from_hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+let ed_expected_pk = from_hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+let ed_expected_sig = from_hex "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+let ed_sk = PrivateKey $ed_seed
+let ed_pk = ed_sk.public_key()
+assert_eq $ed_pk.to_bin() $ed_expected_pk
+assert_eq $ed_sk.to_bin() $ed_seed
+let ed_sig = ed_sk.sign b""
+assert_eq $ed_sig $ed_expected_sig
+assert (ed_pk.verify b"" ed_sig)
+assert (ed_pk.verify "" ed_sig)
+assert (!(ed_pk.verify "x" ed_sig))
+assert_eq (PublicKey ed_expected_pk) $ed_pk
+
+# Generate and round-trip
+let gen_sk = PrivateKey.generate()
+let gen_pk = gen_sk.public_key()
+let gen_sig = gen_sk.sign "hello wasm"
+assert_eq $gen_sig.len 64
+assert (gen_pk.verify "hello wasm" gen_sig)
+assert (!(gen_pk.verify "tampered" gen_sig))
+let bad_buf = BinBuf $gen_sig
+bad_buf[0] = (bad_buf[0] ^ 0xff)
+assert (!(gen_pk.verify "hello wasm" bad_buf.freeze()))
+assert_eq (PrivateKey(gen_sk.to_bin(format: :RAW:), format: :RAW:)) $gen_sk
+assert_eq (PublicKey(gen_pk.to_bin(format: :RAW:), format: :RAW:)) $gen_pk
+
+# Small-order points rejected (Chromium/BoringSSL accepts these without the guard)
+let small_pk = PublicKey (from_hex "0100000000000000000000000000000000000000000000000000000000000000")
+let small_sig = from_hex "01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+assert (!(small_pk.verify b"anything" small_sig))
+let order2_pk = PublicKey (from_hex "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f")
+let order2_sig = from_hex "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f0000000000000000000000000000000000000000000000000000000000000000"
+assert (!(order2_pk.verify b"" order2_sig))
+
+# Hashing and redaction
+let ed_sk2 = PrivateKey $ed_seed
+assert_eq $({(ed_sk): "ok"}[ed_sk2]) "ok"
+assert_eq $({(ed_pk): "ok"}[ed_sk2.public_key()]) "ok"
+assert_eq (str ed_sk) "<crypto.ed25519.PrivateKey>"
+assert ((str ed_pk).contains "d75a980182b10ab7")
+
+# Error cases
+assert_throws $DataError do
+  PublicKey b"short"
+assert_throws $DataError do
+  PrivateKey b"short"
+assert_throws $DataError do
+  ed_pk.verify "msg" b"short"
+assert_throws $ValueError do
+  ed_pk.to_bin format: (:PEM: !@ std.Unknown)
+assert_throws $TypeError do
+  PublicKey ("not bin" !@ std.Unknown)
 echo "extensions passed"
 "extensions passed"

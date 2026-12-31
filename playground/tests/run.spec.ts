@@ -193,3 +193,31 @@ test('json and yaml round-trip, and pipelines run', async () => {
   expect(result.error).toBeUndefined();
   expect(result.result).toBe('[2, 4, 6]');
 });
+
+test('crypto.ed25519 delegates to SubtleCrypto in Wasm', async () => {
+  const { result } = await runSource(`import crypto.ed25519: {PrivateKey, PublicKey}
+import test: {assert, assert_eq}
+def from_hex s@Str -> Bin
+  let buf = BinBuf()
+  for i = (0..s.len).by 2
+    buf.push (int (s[i..(i + 2)]) base: 16)
+  buf.freeze()
+let seed = from_hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+let expected_pk = from_hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+let expected_sig = from_hex "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+let sk = PrivateKey $seed
+let pk = sk.public_key()
+assert_eq $pk.to_bin() $expected_pk
+assert_eq $sk.sign(b"") $expected_sig
+assert (pk.verify "" expected_sig)
+let gen = PrivateKey.generate()
+let sig = gen.sign "msg"
+assert (gen.public_key().verify "msg" sig)
+assert (!(gen.public_key().verify "other" sig))
+let small_pk = PublicKey (from_hex "0100000000000000000000000000000000000000000000000000000000000000")
+let small_sig = from_hex "01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+assert (!(small_pk.verify b"anything" small_sig))
+"ed25519 passed"`);
+  expect(result.error).toBeUndefined();
+  expect(result.result).toBe('ed25519 passed');
+});

@@ -32,7 +32,16 @@ compress = [
 gzip = ["async-compression?/gzip"]
 zstd = ["async-compression?/zstd"]
 xz = ["async-compression?/xz"]
-crypto = ["dep:ed25519-dalek", "dep:getrandom", "dep:subtle", "dep:zeroize"]
+crypto = [
+  "dep:ed25519-dalek",
+  "dep:getrandom",
+  "dep:js-sys",
+  "dep:subtle",
+  "dep:wasm-bindgen",
+  "dep:wasm-bindgen-futures",
+  "dep:web-sys",
+  "dep:zeroize",
+]
 digest = [
   "dep:blake3",
   "dep:digest",
@@ -268,13 +277,6 @@ version = "0.11.2"
 optional = true
 
 
-[dependencies.ed25519-dalek]
-version = "2"
-default-features = false
-features = ["std", "fast", "zeroize"]
-optional = true
-
-
 [dependencies.futures]
 workspace = true
 optional = true
@@ -284,11 +286,6 @@ optional = true
 version = "2.6"
 default-features = false
 features = ["std"]
-optional = true
-
-
-[dependencies.getrandom]
-version = "0.4"
 optional = true
 
 
@@ -453,6 +450,45 @@ optional = true
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.diffy]
 version = "0.5.0"
 features = ["binary"]
+optional = true
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.ed25519-dalek]
+version = "2"
+default-features = false
+features = ["std", "fast", "zeroize"]
+optional = true
+
+
+[target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.getrandom]
+version = "0.4"
+optional = true
+
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies.js-sys]
+version = "0.3"
+optional = true
+
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies.wasm-bindgen]
+version = "0.2"
+optional = true
+
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies.wasm-bindgen-futures]
+version = "0.4"
+optional = true
+
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies.web-sys]
+version = "0.3"
+features = [
+  "Crypto",
+  "CryptoKey",
+  "CryptoKeyPair",
+  "DomException",
+  "SubtleCrypto",
+]
 optional = true
 
 

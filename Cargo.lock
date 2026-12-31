@@ -914,6 +914,7 @@ dependencies = [
  "hyper-util",
  "indicatif",
  "jiff 0.2.46",
+ "js-sys",
  "libc",
  "libsqlite3-sys",
  "md-5",
@@ -945,6 +946,9 @@ dependencies = [
  "tower-service",
  "unicode-width",
  "url",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "web-time",
  "windows-sys 0.61.2",
  "zeroize",
@@ -4155,9 +4159,9 @@ dependencies = [
 
 [[package]]
 name = "zeroize"
-version = "1.9.2"
+version = "1.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "85ccff8a4805aba1eaa4cd4afcd49f7557dd2cf5fd79ffc37f8959466effc5aa"
+checksum = "b97154e67e32c85465826e8bcc1c59429aaaf107c1e4a9e53c8d8ccd5eff88d0"
 
 [[package]]
 name = "zerotrie"

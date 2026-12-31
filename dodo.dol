@@ -892,7 +892,7 @@ dodo.rules $
       spec.cargo clippy -p dolang-vfs --lib --tests -- -D warnings
       spec.cargo clippy -p dolang-ext-shell --lib -- -D warnings
       spec.cargo clippy -p dolang-ext-extra
-        --features compress,patch,progress,tar,zip --lib -- -D warnings
+        --features compress,crypto,patch,progress,tar,zip --lib -- -D warnings
 
   "syntax-test":
     help: test TextMate/Vim highlighting and VS Code editing rules (requires npm

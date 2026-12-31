@@ -7,23 +7,32 @@ use dolang::runtime::{
     value::{View, fmt::Format},
     with_instance,
 };
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
 use crate::crypto::global::{Global, Tag};
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+#[path = "ed25519_native.rs"]
+mod backend;
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+#[path = "ed25519_web.rs"]
+mod backend;
+
+use backend::{InnerPrivateKey, InnerPublicKey};
+
 pub(crate) struct PublicKey;
 
 pub(crate) struct PublicKeyAnnex<'v> {
-    inner: VerifyingKey,
+    inner: InnerPublicKey,
     global: State<'v, Global<'v>>,
 }
 
 pub(crate) struct PrivateKey;
 
 pub(crate) struct PrivateKeyAnnex<'v> {
-    inner: SigningKey,
+    inner: InnerPrivateKey,
     global: State<'v, Global<'v>>,
 }
 
@@ -52,7 +61,7 @@ fn bin_bytes<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> Result<'
 fn create_public_key<'v, 'a>(
     global: State<'v, Global<'v>>,
     strand: &mut Strand<'v, '_>,
-    inner: VerifyingKey,
+    inner: InnerPublicKey,
     out: Slot<'v, 'a>,
 ) {
     global.types.ed25519_public_key.create_with_annex(
@@ -66,7 +75,7 @@ fn create_public_key<'v, 'a>(
 fn create_private_key<'v, 'a>(
     global: State<'v, Global<'v>>,
     strand: &mut Strand<'v, '_>,
-    inner: SigningKey,
+    inner: InnerPrivateKey,
     out: Slot<'v, 'a>,
 ) {
     global.types.ed25519_private_key.create_with_annex(
@@ -108,8 +117,7 @@ impl<'v> Object<'v> for PublicKey {
         let arr: [u8; 32] = bytes
             .try_into()
             .map_err(|_| Error::data(strand, "Ed25519 public key must be exactly 32 bytes"))?;
-        let inner = VerifyingKey::from_bytes(&arr)
-            .map_err(|e| Error::data(strand, format!("invalid Ed25519 public key: {e}")))?;
+        let inner = InnerPublicKey::from_bytes(strand, arr).await?;
         create_public_key(global, strand, inner, out);
         Ok(())
     }
@@ -155,17 +163,7 @@ impl<'v> Object<'v> for PublicKey {
                 let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| {
                     Error::data(strand, "Ed25519 signature must be exactly 64 bytes")
                 })?;
-                let sig = Signature::from_bytes(&sig_arr);
-                let key = this.annex().inner;
-                let valid = match message.view(strand.vm()) {
-                    View::Str(s) => {
-                        strand.access(|x| key.verify_strict(s.as_str(x).as_bytes(), &sig).is_ok())
-                    }
-                    View::Bin(b) => {
-                        strand.access(|x| key.verify_strict(b.as_slice(x), &sig).is_ok())
-                    }
-                    _ => unreachable!(),
-                };
+                let valid = this.annex().inner.verify(strand, &message, sig_arr).await?;
                 strand.store(out, valid);
                 Ok(())
             })
@@ -228,9 +226,9 @@ impl<'v> Object<'v> for PrivateKey {
         let mut seed = [0u8; 32];
         seed.copy_from_slice(&bytes);
         bytes.zeroize();
-        let inner = SigningKey::from_bytes(&seed);
+        let inner = InnerPrivateKey::from_seed(strand, &mut seed).await;
         seed.zeroize();
-        create_private_key(global, strand, inner, out);
+        create_private_key(global, strand, inner?, out);
         Ok(())
     }
 
@@ -254,11 +252,7 @@ impl<'v> Object<'v> for PrivateKey {
         builder
             .type_method("generate", async move |_this, strand, args, out| {
                 unpack!(strand, args =>);
-                let mut seed = [0u8; 32];
-                getrandom::fill(&mut seed)
-                    .map_err(|e| Error::runtime(strand, format!("failed to generate key: {e}")))?;
-                let inner = SigningKey::from_bytes(&seed);
-                seed.zeroize();
+                let inner = InnerPrivateKey::generate(strand).await?;
                 let global = strand.state::<Tag>();
                 create_private_key(global, strand, inner, out);
                 Ok(())
@@ -266,20 +260,14 @@ impl<'v> Object<'v> for PrivateKey {
             .method("public_key", async move |this, strand, args, out| {
                 unpack!(strand, args =>);
                 let global = this.annex().global;
-                let pub_key = this.annex().inner.verifying_key();
+                let pub_key = this.annex().inner.public_key();
                 create_public_key(global, strand, pub_key, out);
                 Ok(())
             })
             .method("sign", async move |this, strand, args, out| {
                 unpack!(strand, args => message);
-                let sig = match message.view(strand.vm()) {
-                    View::Str(s) => {
-                        strand.access(|x| this.annex().inner.sign(s.as_str(x).as_bytes()))
-                    }
-                    View::Bin(b) => strand.access(|x| this.annex().inner.sign(b.as_slice(x))),
-                    _ => return Err(Error::type_error(strand, "expected Str or Bin")),
-                };
-                strand.store(out, sig.to_bytes().as_slice());
+                let sig = this.annex().inner.sign(strand, &message).await?;
+                strand.store(out, sig.as_slice());
                 Ok(())
             })
             .method("to_bin", async move |this, strand, args, out| {
@@ -287,9 +275,7 @@ impl<'v> Object<'v> for PrivateKey {
                 let format_sym = global.syms.format;
                 unpack!(strand, args => ?format_sym: format);
                 check_raw_format(strand, global, format.as_deref())?;
-                let mut seed = this.annex().inner.to_bytes();
-                strand.store(out, seed.as_slice());
-                seed.zeroize();
+                strand.store(out, this.annex().inner.as_bytes().as_slice());
                 Ok(())
             })
     }
@@ -301,12 +287,12 @@ impl<'v> Object<'v> for PrivateKey {
     ) -> Result<'v, 's, bool> {
         if let Some(other) = this.annex().global.types.ed25519_private_key.cast(other) {
             Ok(with_instance!(strand, other, |other| {
-                let mut a = this.annex().inner.to_bytes();
-                let mut b = other.annex().inner.to_bytes();
-                let eq = bool::from(a.ct_eq(&b));
-                a.zeroize();
-                b.zeroize();
-                eq
+                bool::from(
+                    this.annex()
+                        .inner
+                        .as_bytes()
+                        .ct_eq(other.annex().inner.as_bytes()),
+                )
             }))
         } else {
             Err(Error::unsupported(strand, "`==`"))
@@ -322,7 +308,7 @@ impl<'v> Object<'v> for PrivateKey {
         // so equal private keys have equal hashes without exposing secret bytes
         // to the non-cryptographic hasher.
         b"crypto.ed25519.PrivateKey".hash(hasher);
-        this.annex().inner.verifying_key().as_bytes().hash(hasher);
+        this.annex().inner.public_key_bytes().hash(hasher);
         Ok(())
     }
 }
