@@ -841,8 +841,8 @@ impl<'v, 'a> Unpack<'v, 'a> {
     /// Stores an empty tuple in `out`.
     ///
     /// A source without positional items uses this to fill an [`UnpackItem::PosRest`].
-    pub fn empty_pos_rest<'s>(strand: &mut Strand<'v, 's>, out: impl Output<'v>) {
-        tuple::create(strand, [], out);
+    pub fn empty_pos_rest<'s>(strand: &mut Strand<'v, 's>, mut out: impl Output<'v>) {
+        tuple::create(strand, [], Slot::from_output(&mut out));
     }
 
     /// Stores `std.null`, the empty iterator, in `out`.
@@ -1518,27 +1518,34 @@ impl<'v, T: ?Sized + 'v> TypeHandle<'v, T> {
 }
 
 impl<'v, T: Protocol<'v, Annex: Sized>> TypeHandle<'v, T> {
-    pub(crate) fn create(&self, alloc: &mut impl Alloc<'v>, value: T, out: impl Output<'v>)
+    #[inline]
+    pub(crate) fn create(&self, alloc: &mut dyn Alloc<'v>, value: T, mut out: impl Output<'v>)
     where
         T::Annex: Default,
     {
-        self.embryo(alloc).finish(alloc, value, out)
+        self.embryo(alloc).finish_with_annex(
+            alloc,
+            value,
+            Default::default(),
+            Slot::from_output(&mut out),
+        )
     }
 
+    #[inline]
     pub(crate) fn create_with_annex(
         &self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         value: T,
         annex: T::Annex,
-        out: impl Output<'v>,
+        mut out: impl Output<'v>,
     ) {
         self.embryo(alloc)
-            .finish_with_annex(alloc, value, annex, out)
+            .finish_with_annex(alloc, value, annex, Slot::from_output(&mut out))
     }
 
     /// Allocates an object of this type without initializing it; see
     /// [`ObjEmbryo`].
-    pub(crate) fn embryo(&self, alloc: &mut impl Alloc<'v>) -> ObjEmbryo<'v, T> {
+    pub(crate) fn embryo(&self, alloc: &mut dyn Alloc<'v>) -> ObjEmbryo<'v, T> {
         let vm = alloc.alloc_vm(crate::vm::private::Sealed);
         ObjEmbryo {
             embryo: unsafe { gc::Embryo::new_sized(vm.arena()) },
@@ -1558,11 +1565,11 @@ where
     /// can move references from rooted locations straight into the annex.
     pub(crate) fn create_tail(
         &self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         value: T,
         prefix: impl FnOnce() -> P,
         iter: impl IntoIterator<Item = E, IntoIter: ExactSizeIterator>,
-        out: impl Output<'v>,
+        out: Slot<'v, '_>,
     ) {
         let iter = iter.into_iter();
         let vm = alloc.alloc_vm(crate::vm::private::Sealed);
@@ -1586,8 +1593,9 @@ where
     gc::Imm<T>: Protocol<'v, Annex = T>,
 {
     /// Creates an immutable object with state `state` and places it into `out`.
-    pub(crate) fn create_imm(&self, alloc: &mut impl Alloc<'v>, state: T, out: impl Output<'v>) {
-        self.create_with_annex(alloc, gc::Imm::UNIT, state, out)
+    #[inline]
+    pub(crate) fn create_imm(&self, alloc: &mut dyn Alloc<'v>, state: T, mut out: impl Output<'v>) {
+        self.create_with_annex(alloc, gc::Imm::UNIT, state, Slot::from_output(&mut out))
     }
 }
 
@@ -1606,25 +1614,32 @@ impl<'v, T: gc::ImmState> ObjEmbryo<'v, gc::Imm<T>>
 where
     gc::Imm<T>: Protocol<'v, Annex = T>,
 {
-    pub(crate) fn finish_imm(self, alloc: &mut impl Alloc<'v>, state: T, out: impl Output<'v>) {
-        self.finish_with_annex(alloc, gc::Imm::UNIT, state, out)
+    #[inline]
+    pub(crate) fn finish_imm(self, alloc: &mut dyn Alloc<'v>, state: T, mut out: impl Output<'v>) {
+        self.finish_with_annex(alloc, gc::Imm::UNIT, state, Slot::from_output(&mut out))
     }
 }
 
 impl<'v, T: Protocol<'v, Annex: Sized>> ObjEmbryo<'v, T> {
-    pub(crate) fn finish(self, alloc: &mut impl Alloc<'v>, value: T, out: impl Output<'v>)
+    #[inline]
+    pub(crate) fn finish(self, alloc: &mut dyn Alloc<'v>, value: T, mut out: impl Output<'v>)
     where
         T::Annex: Default,
     {
-        self.finish_with_annex(alloc, value, Default::default(), out)
+        self.finish_with_annex(
+            alloc,
+            value,
+            Default::default(),
+            Slot::from_output(&mut out),
+        )
     }
 
     pub(crate) fn finish_with_annex(
         self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         value: T,
         annex: T::Annex,
-        out: impl Output<'v>,
+        out: Slot<'v, '_>,
     ) {
         let vm = alloc.alloc_vm(crate::vm::private::Sealed);
         let arena = vm.arena();
@@ -3759,9 +3774,19 @@ pub(crate) fn is_universal_member(field: Sym<'_, '_>) -> bool {
 }
 
 /// Return a bound method for a member every value has.
+#[inline]
 pub(crate) fn instance_get_fallback<'v, 'a, 's>(
     strand: &mut Strand<'v, 's>,
-    receiver: impl Input<'v>,
+    mut receiver: impl Input<'v>,
+    field: Sym<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    instance_get_fallback_inner(strand, &mut receiver, field, out)
+}
+
+fn instance_get_fallback_inner<'v, 'a, 's>(
+    strand: &mut Strand<'v, 's>,
+    receiver: &mut dyn Input<'v>,
     field: Sym<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
@@ -3776,9 +3801,20 @@ pub(crate) fn instance_get_fallback<'v, 'a, 's>(
 /// Handle the special methods every value supports when called by name, for a
 /// receiver whose `Protocol` impl, if any, doesn't dispatch them itself: a primitive or
 /// a class instance. Any other symbol is a missing field.
+#[inline]
 pub(crate) fn instance_mcall_fallback<'v, 'a, 's>(
     strand: &mut Strand<'v, 's>,
-    receiver: impl Input<'v>,
+    mut receiver: impl Input<'v>,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    instance_mcall_fallback_inner(strand, &mut receiver, method, args, out)
+}
+
+fn instance_mcall_fallback_inner<'v, 'a, 's>(
+    strand: &mut Strand<'v, 's>,
+    receiver: &mut dyn Input<'v>,
     method: Sym<'v, 'a>,
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,

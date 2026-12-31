@@ -42,6 +42,15 @@ use crate::{
 use prim::Prim;
 use repr::{Decode, Repr};
 
+enum ValueCmp {
+    Eq,
+    Ne,
+    Lt,
+    Lte,
+    Gt,
+    Gte,
+}
+
 /// Run `$body` in a native frame for `$prim`'s type and `$method`, as the `Protocol` glue
 /// does for an object's operation.  With `owning`, `$method` is the method's [`Sym`].
 macro_rules! prim_frame {
@@ -282,7 +291,12 @@ impl<'v> Value<'v> {
     /// # Safety
     /// The result is a loose owned reference: it must move straight into a scanned
     /// location, with no allocation or strand access in between.
+    #[inline]
     pub(crate) unsafe fn from_input(alloc: &mut dyn Alloc<'v>, mut input: impl Input<'v>) -> Self {
+        unsafe { Self::from_input_inner(alloc, &mut input) }
+    }
+
+    unsafe fn from_input_inner(alloc: &mut dyn Alloc<'v>, input: &mut dyn Input<'v>) -> Self {
         let mut value = Value::NIL;
         // Safety: an input allocates at most once, to produce the value it writes, so
         // nothing allocates after the write; see `Slot::new`.
@@ -296,7 +310,12 @@ impl<'v> Value<'v> {
 
     /// Tests whether this value is an instance of a type, following nominal
     /// supertypes as the `isa` operator does.
-    pub fn is_instance_of(&self, strand: &mut Strand<'v, '_>, input: impl Input<'v>) -> bool {
+    #[inline]
+    pub fn is_instance_of(&self, strand: &mut Strand<'v, '_>, mut input: impl Input<'v>) -> bool {
+        self.is_instance_of_inner(strand, &mut input)
+    }
+
+    fn is_instance_of_inner(&self, strand: &mut Strand<'v, '_>, input: &mut dyn Input<'v>) -> bool {
         with_slots!(strand, |mut self_ty, mut ty| {
             self.op_type(strand, Slot::reborrow(&mut self_ty));
             strand.store(&mut ty, input);
@@ -1745,14 +1764,9 @@ impl<'v> Value<'v> {
     pub fn eq<'a, 's>(
         &self,
         strand: &'a mut Strand<'v, 's>,
-        other: impl Input<'v>,
+        mut other: impl Input<'v>,
     ) -> Result<'v, 's, bool> {
-        let _op = strand.start_op();
-        with_slots!(strand, |mut operand, mut result| {
-            strand.store(&mut operand, other);
-            self.op_eq(strand, &operand, Slot::reborrow(&mut result))?;
-            result.op_bool(strand)
-        })
+        self.cmp_input(strand, &mut other, ValueCmp::Eq)
     }
 
     /// Tests whether two values are unequal, propagating comparison and truthiness errors.
@@ -1760,14 +1774,9 @@ impl<'v> Value<'v> {
     pub fn ne<'a, 's>(
         &self,
         strand: &'a mut Strand<'v, 's>,
-        other: impl Input<'v>,
+        mut other: impl Input<'v>,
     ) -> Result<'v, 's, bool> {
-        let _op = strand.start_op();
-        with_slots!(strand, |mut operand, mut result| {
-            strand.store(&mut operand, other);
-            self.op_ne(strand, &operand, Slot::reborrow(&mut result))?;
-            result.op_bool(strand)
-        })
+        self.cmp_input(strand, &mut other, ValueCmp::Ne)
     }
 
     /// Tests whether this value is less than `other`, propagating comparison and truthiness
@@ -1776,14 +1785,9 @@ impl<'v> Value<'v> {
     pub fn lt<'a, 's>(
         &self,
         strand: &'a mut Strand<'v, 's>,
-        other: impl Input<'v>,
+        mut other: impl Input<'v>,
     ) -> Result<'v, 's, bool> {
-        let _op = strand.start_op();
-        with_slots!(strand, |mut operand, mut result| {
-            strand.store(&mut operand, other);
-            self.op_lt(strand, &operand, Slot::reborrow(&mut result))?;
-            result.op_bool(strand)
-        })
+        self.cmp_input(strand, &mut other, ValueCmp::Lt)
     }
 
     /// Tests whether this value is less than or equal to `other`, propagating comparison and truthiness
@@ -1792,14 +1796,9 @@ impl<'v> Value<'v> {
     pub fn lte<'a, 's>(
         &self,
         strand: &'a mut Strand<'v, 's>,
-        other: impl Input<'v>,
+        mut other: impl Input<'v>,
     ) -> Result<'v, 's, bool> {
-        let _op = strand.start_op();
-        with_slots!(strand, |mut operand, mut result| {
-            strand.store(&mut operand, other);
-            self.op_lte(strand, &operand, Slot::reborrow(&mut result))?;
-            result.op_bool(strand)
-        })
+        self.cmp_input(strand, &mut other, ValueCmp::Lte)
     }
 
     /// Tests whether this value is greater than `other`, propagating comparison and truthiness
@@ -1808,14 +1807,9 @@ impl<'v> Value<'v> {
     pub fn gt<'a, 's>(
         &self,
         strand: &'a mut Strand<'v, 's>,
-        other: impl Input<'v>,
+        mut other: impl Input<'v>,
     ) -> Result<'v, 's, bool> {
-        let _op = strand.start_op();
-        with_slots!(strand, |mut operand, mut result| {
-            strand.store(&mut operand, other);
-            self.op_gt(strand, &operand, Slot::reborrow(&mut result))?;
-            result.op_bool(strand)
-        })
+        self.cmp_input(strand, &mut other, ValueCmp::Gt)
     }
 
     /// Tests whether this value is greater than or equal to `other`, propagating comparison and truthiness
@@ -1824,12 +1818,28 @@ impl<'v> Value<'v> {
     pub fn gte<'a, 's>(
         &self,
         strand: &'a mut Strand<'v, 's>,
-        other: impl Input<'v>,
+        mut other: impl Input<'v>,
+    ) -> Result<'v, 's, bool> {
+        self.cmp_input(strand, &mut other, ValueCmp::Gte)
+    }
+
+    fn cmp_input<'a, 's>(
+        &self,
+        strand: &'a mut Strand<'v, 's>,
+        other: &mut dyn Input<'v>,
+        op: ValueCmp,
     ) -> Result<'v, 's, bool> {
         let _op = strand.start_op();
         with_slots!(strand, |mut operand, mut result| {
             strand.store(&mut operand, other);
-            self.op_gte(strand, &operand, Slot::reborrow(&mut result))?;
+            match op {
+                ValueCmp::Eq => self.op_eq(strand, &operand, Slot::reborrow(&mut result))?,
+                ValueCmp::Ne => self.op_ne(strand, &operand, Slot::reborrow(&mut result))?,
+                ValueCmp::Lt => self.op_lt(strand, &operand, Slot::reborrow(&mut result))?,
+                ValueCmp::Lte => self.op_lte(strand, &operand, Slot::reborrow(&mut result))?,
+                ValueCmp::Gt => self.op_gt(strand, &operand, Slot::reborrow(&mut result))?,
+                ValueCmp::Gte => self.op_gte(strand, &operand, Slot::reborrow(&mut result))?,
+            }
             result.op_bool(strand)
         })
     }
@@ -1845,7 +1855,7 @@ impl<'v> Value<'v> {
     /// an error will be raised on invocation.
     pub fn bind_method(
         &self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         method: Sym<'v, '_>,
         mut out: impl Output<'v>,
     ) {
@@ -1884,22 +1894,42 @@ impl<'v> Value<'v> {
     }
 
     /// Get a field.
+    #[inline]
     pub fn get<'a, 's>(
         &self,
         strand: &'a mut Strand<'v, 's>,
         field: Sym<'v, 'a>,
         mut out: impl Output<'v>,
     ) -> Result<'v, 's, ()> {
+        self.get_inner(strand, field, out.as_slot(private::Sealed))
+    }
+
+    fn get_inner<'a, 's>(
+        &self,
+        strand: &'a mut Strand<'v, 's>,
+        field: Sym<'v, 'a>,
+        out: Slot<'v, '_>,
+    ) -> Result<'v, 's, ()> {
         let _op = strand.start_op();
-        self.op_get(strand, field, Output::as_slot(&mut out, private::Sealed))
+        self.op_get(strand, field, out)
     }
 
     /// Set a field.
+    #[inline]
     pub fn set<'a, 's>(
         &self,
         strand: &'a mut Strand<'v, 's>,
         field: Sym<'v, 'a>,
-        value: impl Input<'v>,
+        mut value: impl Input<'v>,
+    ) -> Result<'v, 's, ()> {
+        self.set_inner(strand, field, &mut value)
+    }
+
+    fn set_inner<'a, 's>(
+        &self,
+        strand: &'a mut Strand<'v, 's>,
+        field: Sym<'v, 'a>,
+        value: &mut dyn Input<'v>,
     ) -> Result<'v, 's, ()> {
         let _op = strand.start_op();
         with_slots!(strand, |mut slot| {
@@ -1923,16 +1953,26 @@ impl<'v> Value<'v> {
     /// value.index(strand, 0, &mut out)?;  // Get zero'th element
     /// value.index(strand, "key", &mut out)?;  // Get by key
     /// ```
+    #[inline]
     pub fn index<'a, 's>(
         &self,
         strand: &'a mut Strand<'v, 's>,
-        index: impl Input<'v>,
+        mut index: impl Input<'v>,
         mut out: impl Output<'v>,
+    ) -> Result<'v, 's, ()> {
+        self.index_inner(strand, &mut index, out.as_slot(private::Sealed))
+    }
+
+    fn index_inner<'a, 's>(
+        &self,
+        strand: &'a mut Strand<'v, 's>,
+        index: &mut dyn Input<'v>,
+        out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
         let _op = strand.start_op();
         with_slots!(strand, |mut slot| {
             strand.store(&mut slot, index);
-            self.op_index(strand, &slot, Output::as_slot(&mut out, private::Sealed))
+            self.op_index(strand, &slot, out)
         })
     }
 
@@ -1943,11 +1983,21 @@ impl<'v> Value<'v> {
     /// ```ignore
     /// value.assign(strand, 0, "new value")?;  // Set zero'th element
     /// ```
+    #[inline]
     pub fn assign<'a, 's>(
         &self,
         strand: &'a mut Strand<'v, 's>,
-        index: impl Input<'v>,
-        value: impl Input<'v>,
+        mut index: impl Input<'v>,
+        mut value: impl Input<'v>,
+    ) -> Result<'v, 's, ()> {
+        self.assign_inner(strand, &mut index, &mut value)
+    }
+
+    fn assign_inner<'a, 's>(
+        &self,
+        strand: &'a mut Strand<'v, 's>,
+        index: &mut dyn Input<'v>,
+        value: &mut dyn Input<'v>,
     ) -> Result<'v, 's, ()> {
         let _op = strand.start_op();
         with_slots!(strand, |mut sloti, mut slotv| {
@@ -1998,7 +2048,15 @@ impl<'v> Value<'v> {
     pub async fn put<'a, 's>(
         &self,
         strand: &'a mut Strand<'v, 's>,
-        item: impl Input<'v>,
+        mut item: impl Input<'v>,
+    ) -> Result<'v, 's, ()> {
+        self.put_inner(strand, &mut item).await
+    }
+
+    async fn put_inner<'a, 's>(
+        &self,
+        strand: &'a mut Strand<'v, 's>,
+        item: &mut dyn Input<'v>,
     ) -> Result<'v, 's, ()> {
         let _op = strand.start_op();
         with_slots!(strand, |mut slot| {
@@ -3096,12 +3154,17 @@ impl<'v> BinEmbryo<'v> {
 
     /// Finalizes the embryo into a Do `Bin`, writes it to `out`, and resets `self` to an
     /// empty, unallocated embryo, leaving it usable afterward.
-    pub(crate) fn freeze_reset(&mut self, alloc: &mut impl Alloc<'v>, out: impl Output<'v>) {
-        mem::take(self).finish(alloc, out);
+    pub(crate) fn freeze_reset(&mut self, alloc: &mut dyn Alloc<'v>, mut out: impl Output<'v>) {
+        mem::take(self).finish_inner(alloc, Slot::from_output(&mut out));
     }
 
     /// Finalizes the embryo into a Do `Bin` and writes it to `out`.
-    pub fn finish(self, alloc: &mut impl Alloc<'v>, out: impl Output<'v>) {
+    #[inline]
+    pub fn finish(self, alloc: &mut dyn Alloc<'v>, mut out: impl Output<'v>) {
+        self.finish_inner(alloc, Slot::from_output(&mut out));
+    }
+
+    fn finish_inner(self, alloc: &mut dyn Alloc<'v>, out: Slot<'v, '_>) {
         let vm = alloc.alloc_vm(crate::vm::private::Sealed);
         // SAFETY: the new value is stored into `out` right after, with no allocation
         // in between
@@ -3123,20 +3186,26 @@ impl<'v> BinEmbryo<'v> {
     }
 
     /// Finalizes the embryo into a Do `Str` after validating it as UTF-8.
+    #[inline]
     pub fn finish_str(
         self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         mut out: impl Output<'v>,
     ) -> result::Result<(), str::Utf8Error> {
         str::from_utf8(self.as_slice())?;
-        unsafe { self.finish_str_unchecked(alloc, &mut out) };
+        unsafe { self.finish_str_unchecked_inner(alloc, Slot::from_output(&mut out)) };
         Ok(())
     }
 
     /// Finalizes the embryo into a Do `Str` *without validation*
     /// # Safety
     /// The initialized bytes must be valid UTF-8.
-    pub unsafe fn finish_str_unchecked(self, alloc: &mut impl Alloc<'v>, out: impl Output<'v>) {
+    #[inline]
+    pub unsafe fn finish_str_unchecked(self, alloc: &mut dyn Alloc<'v>, mut out: impl Output<'v>) {
+        unsafe { self.finish_str_unchecked_inner(alloc, Slot::from_output(&mut out)) }
+    }
+
+    unsafe fn finish_str_unchecked_inner(self, alloc: &mut dyn Alloc<'v>, out: Slot<'v, '_>) {
         let vm = alloc.alloc_vm(crate::vm::private::Sealed);
         let header = unsafe { Header::new(vm.arena(), vm.builtin_types().str.vtbl) };
         // SAFETY: the new value is stored into `out` right after, with no allocation
@@ -3304,12 +3373,17 @@ impl<'v> StrEmbryo<'v> {
 
     /// Finalizes the embryo into a Do `Str`, writes it to `out`, and resets `self` to an
     /// empty, unallocated embryo, leaving it usable afterward.
-    pub(crate) fn freeze_reset(&mut self, alloc: &mut impl Alloc<'v>, out: impl Output<'v>) {
-        mem::take(self).finish(alloc, out);
+    pub(crate) fn freeze_reset(&mut self, alloc: &mut dyn Alloc<'v>, mut out: impl Output<'v>) {
+        mem::take(self).finish_inner(alloc, Slot::from_output(&mut out));
     }
 
     /// Finalizes the embryo into a Do `Str` and writes it to `out`.
-    pub fn finish(self, alloc: &mut impl Alloc<'v>, out: impl Output<'v>) {
+    #[inline]
+    pub fn finish(self, alloc: &mut dyn Alloc<'v>, mut out: impl Output<'v>) {
+        self.finish_inner(alloc, Slot::from_output(&mut out));
+    }
+
+    fn finish_inner(self, alloc: &mut dyn Alloc<'v>, out: Slot<'v, '_>) {
         let vm = alloc.alloc_vm(crate::vm::private::Sealed);
         // SAFETY: the new value is stored into `out` right after, with no allocation
         // in between
@@ -3379,7 +3453,7 @@ impl<'v> Weak<'v> {
 
     /// Store the referent into `out` if it is still alive. False if it was released.
     #[expect(dead_code)]
-    pub(crate) fn upgrade(&self, alloc: &mut impl Alloc<'v>, out: impl Output<'v>) -> bool {
+    pub(crate) fn upgrade(&self, alloc: &mut dyn Alloc<'v>, out: Slot<'v, '_>) -> bool {
         let live = unsafe {
             match self.0.decode() {
                 Decode::Object(base) => base.cast::<arena::Header>().as_ref().try_retain(),
@@ -3460,9 +3534,9 @@ pub trait Input<'v> {
 /// This trait abstracts over types that may be passed to receive a [`Value`]. Write
 /// to an output with [`AllocExt::store`] or
 /// [`AllocExt::swap`].
-pub trait Output<'v>: Sized {
+pub trait Output<'v> {
     #[doc(hidden)]
-    fn as_slot(this: &mut Self, _: private::Sealed) -> Slot<'v, '_>;
+    fn as_slot(&mut self, _: private::Sealed) -> Slot<'v, '_>;
 }
 
 /// Value slot.
@@ -3547,8 +3621,8 @@ impl<'v, 'a> Slot<'v, 'a> {
     }
 
     #[doc(hidden)]
-    pub fn from_output(this: &'a mut impl Output<'v>) -> Self {
-        Output::as_slot(this, private::Sealed)
+    pub fn from_output(this: &'a mut (impl Output<'v> + ?Sized)) -> Self {
+        this.as_slot(private::Sealed)
     }
 
     /// Reborrows the slot with a (possibly) smaller lifetime, something that happens
@@ -3563,15 +3637,27 @@ impl<'v, 'a> Slot<'v, 'a> {
 
 impl<'v> Output<'v> for Slot<'v, '_> {
     #[inline]
-    fn as_slot(this: &mut Self, _: private::Sealed) -> Slot<'v, '_> {
-        Slot::reborrow(this)
+    fn as_slot(&mut self, _: private::Sealed) -> Slot<'v, '_> {
+        Slot::reborrow(self)
     }
 }
 
-impl<'v, O: Output<'v>> Output<'v> for &mut O {
+impl<'v, O: Output<'v> + ?Sized> Output<'v> for &mut O {
     #[inline]
-    fn as_slot(this: &mut Self, _: private::Sealed) -> Slot<'v, '_> {
-        Output::as_slot(*this, private::Sealed)
+    fn as_slot(&mut self, sealed: private::Sealed) -> Slot<'v, '_> {
+        (**self).as_slot(sealed)
+    }
+}
+
+impl<'v> Input<'v> for &mut dyn Input<'v> {
+    #[inline]
+    fn input_take<'b>(
+        &'b mut self,
+        alloc: &mut dyn Alloc<'v>,
+        out: Slot<'v, '_>,
+        sealed: private::Sealed,
+    ) -> Option<Slot<'v, 'b>> {
+        (**self).input_take(alloc, out, sealed)
     }
 }
 
@@ -3823,8 +3909,8 @@ impl<'v> Root<'v> {
 
 impl<'v> Output<'v> for &mut Root<'v> {
     #[inline]
-    fn as_slot(this: &mut Self, _: private::Sealed) -> Slot<'v, '_> {
-        let inner = this.0.try_get_mut().unwrap();
+    fn as_slot(&mut self, _: private::Sealed) -> Slot<'v, '_> {
+        let inner = self.0.try_get_mut().unwrap();
         // Safety: `try_get_mut` only works if the RootInner has exactly 1 strong reference
         // and 1 weak reference, meaning we own it, which should always be the case as we never
         // clone/duplicate the underlying GC smart pointer.

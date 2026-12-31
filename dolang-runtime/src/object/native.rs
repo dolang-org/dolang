@@ -2010,20 +2010,37 @@ impl<'v, T: Object<'v>> Type<'v, T> {
     }
 
     /// Instantiates a native object and places it into the provided output
-    pub fn create(&self, alloc: &mut impl Alloc<'v>, value: T, out: impl Output<'v>)
+    #[inline]
+    pub fn create(&self, alloc: &mut dyn Alloc<'v>, value: T, mut out: impl Output<'v>)
     where
         T::Annex: Default,
     {
-        self.create_with_annex(alloc, value, Default::default(), out)
+        self.create_with_annex_inner(
+            alloc,
+            value,
+            Default::default(),
+            Slot::from_output(&mut out),
+        )
     }
 
     /// Instantiates a native object with an annex and places it into the provided output
+    #[inline]
     pub fn create_with_annex(
         &self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         value: T,
         annex: T::Annex,
-        out: impl Output<'v>,
+        mut out: impl Output<'v>,
+    ) {
+        self.create_with_annex_inner(alloc, value, annex, Slot::from_output(&mut out))
+    }
+
+    fn create_with_annex_inner(
+        &self,
+        alloc: &mut dyn Alloc<'v>,
+        value: T,
+        annex: T::Annex,
+        out: Slot<'v, '_>,
     ) {
         self.vtbl.create_tail(
             alloc,

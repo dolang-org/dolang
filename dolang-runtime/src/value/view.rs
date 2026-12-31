@@ -579,7 +579,7 @@ impl<'v, 'a> Array<'v, 'a> {
     pub fn to_tuple<'s>(
         &self,
         strand: &mut Strand<'v, 's>,
-        out: impl Output<'v>,
+        mut out: impl Output<'v>,
     ) -> Result<'v, 's, ()> {
         with_pin!(strand, self.0, |pin| {
             let borrow = match pin.borrow() {
@@ -588,7 +588,11 @@ impl<'v, 'a> Array<'v, 'a> {
             };
             // SAFETY: `create` allocates the tuple before it runs the iterator, so the
             // copies move straight into it
-            tuple::create(strand, borrow.inner.iter().map(|v| unsafe { v.dup() }), out);
+            tuple::create(
+                strand,
+                borrow.inner.iter().map(|v| unsafe { v.dup() }),
+                Slot::from_output(&mut out),
+            );
             Ok(())
         })
     }
@@ -1116,15 +1120,21 @@ impl<'v, 'a> DictPairs<'v, 'a> {
     pub fn next<'s>(
         &mut self,
         strand: &mut Strand<'v, 's>,
-        key: impl Output<'v>,
-        value: impl Output<'v>,
+        mut key: impl Output<'v>,
+        mut value: impl Output<'v>,
     ) -> Result<'v, 's, bool> {
         with_pin!(strand, self.borrow, |pin| {
             let borrow = match pin.borrow() {
                 Some(b) => b,
                 None => return Err(Error::conflict(strand)),
             };
-            Ok(dict_next_pair(&borrow, &mut self.pos, strand, key, value))
+            Ok(dict_next_pair(
+                &borrow,
+                &mut self.pos,
+                strand,
+                Slot::from_output(&mut key),
+                Slot::from_output(&mut value),
+            ))
         })
     }
 }
@@ -1172,8 +1182,8 @@ impl<'v, 'a> PackPairs<'v, 'a> {
     pub fn next<'s>(
         &mut self,
         strand: &mut Strand<'v, 's>,
-        key: impl Output<'v>,
-        value: impl Output<'v>,
+        mut key: impl Output<'v>,
+        mut value: impl Output<'v>,
     ) -> Result<'v, 's, bool> {
         with_pin!(strand, self.borrow, |pin| {
             let borrow = pin.get();
@@ -1182,8 +1192,8 @@ impl<'v, 'a> PackPairs<'v, 'a> {
                 &mut self.pos,
                 &mut self.int,
                 strand,
-                key,
-                value,
+                Slot::from_output(&mut key),
+                Slot::from_output(&mut value),
             ))
         })
     }
@@ -1244,8 +1254,8 @@ impl<'v, 'a> StructPairs<'v, 'a> {
     pub fn next<'s>(
         &mut self,
         strand: &mut Strand<'v, 's>,
-        key: impl Output<'v>,
-        value: impl Output<'v>,
+        mut key: impl Output<'v>,
+        mut value: impl Output<'v>,
     ) -> Result<'v, 's, bool> {
         with_pin!(strand, self.borrow, |pin| {
             let borrow = match pin.borrow() {
@@ -1257,8 +1267,8 @@ impl<'v, 'a> StructPairs<'v, 'a> {
                 &mut self.pos,
                 &mut self.int,
                 strand,
-                key,
-                value,
+                Slot::from_output(&mut key),
+                Slot::from_output(&mut value),
             ))
         })
     }
@@ -1270,9 +1280,9 @@ fn next_item_pair<'v>(
     items: &[ArgItem<'v>],
     pos: &mut usize,
     int: &mut i64,
-    alloc: &mut impl Alloc<'v>,
-    key: impl Output<'v>,
-    value: impl Output<'v>,
+    alloc: &mut dyn Alloc<'v>,
+    key: Slot<'v, '_>,
+    value: Slot<'v, '_>,
 ) -> bool {
     let Some((item_key, item_value)) = items.get(*pos) else {
         return false;
@@ -1292,9 +1302,9 @@ fn next_item_pair<'v>(
 fn dict_next_pair<'v>(
     dict: &dict::Dict<'v>,
     pos: &mut usize,
-    alloc: &mut impl Alloc<'v>,
-    key: impl Output<'v>,
-    value: impl Output<'v>,
+    alloc: &mut dyn Alloc<'v>,
+    key: Slot<'v, '_>,
+    value: Slot<'v, '_>,
 ) -> bool {
     while let Some(slot) = dict.index.get(*pos) {
         *pos += 1;

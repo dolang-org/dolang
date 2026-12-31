@@ -32,7 +32,7 @@ use crate::{
     strand::{Strand, in_native_frame, with_scan, with_slots_dynamic},
     sym::{self, Sym},
     unpack,
-    value::{Input, Nil, Output, Singleton, Slot, TypeObject, Value, ValueCell},
+    value::{Input, Nil, Singleton, Slot, TypeObject, Value, ValueCell},
     vm::{Alloc, AllocExt, Builder, StateTag, Vm},
     with_instance, with_slots, with_str,
 };
@@ -2019,7 +2019,7 @@ pub(crate) async fn instantiate<'v, 'a, 's>(
                 fields
                     .iter_mut()
                     .map(|slot| unsafe { ValueCell::from_value(slot.dup()) }),
-                &mut inst,
+                Slot::reborrow(&mut inst),
             );
         });
 
@@ -2288,7 +2288,7 @@ impl<'v> ClassInstanceAnnex<'v> {
 
     /// Moves `native`, which must not be nil, into native super slot `idx`.
     /// Returns `false`, leaving `native` in place, if the slot is already initialized.
-    fn init_native(&self, alloc: &mut impl Alloc<'v>, idx: usize, native: Slot<'v, '_>) -> bool {
+    fn init_native(&self, alloc: &mut dyn Alloc<'v>, idx: usize, native: Slot<'v, '_>) -> bool {
         debug_assert!(!native.is_nil());
         if self.native(idx).is_some() {
             return false;
@@ -2304,7 +2304,12 @@ impl<'v> ClassInstanceAnnex<'v> {
     }
 
     /// Stores `value` into field `idx`. The old value is dropped after the write.
-    pub(crate) fn set_field(&self, alloc: &mut impl Alloc<'v>, idx: usize, value: impl Input<'v>) {
+    pub(crate) fn set_field(
+        &self,
+        alloc: &mut dyn Alloc<'v>,
+        idx: usize,
+        value: &mut dyn Input<'v>,
+    ) {
         // Safety: as for `field`
         alloc.store(unsafe { self.tail[idx].slot() }, value)
     }
@@ -2381,19 +2386,25 @@ impl<'v> GcObj<'v, ClassInstance<'v>> {
     }
 
     /// Copy field `idx` into `out`.
-    pub(crate) fn field(&self, alloc: &mut impl Alloc<'v>, idx: usize, out: impl Output<'v>) {
+    pub(crate) fn field(&self, alloc: &mut dyn Alloc<'v>, idx: usize, out: Slot<'v, '_>) {
         // SAFETY: a transient pin; duplicating a cell cannot collect
         let cell = unsafe { self.pin_unchecked() }.annex().field(idx);
         alloc.store(out, cell)
     }
 
     /// Stores `value` into field `idx`; see [`ClassInstanceAnnex::set_field`].
-    pub(crate) fn set_field(&self, alloc: &mut impl Alloc<'v>, idx: usize, value: impl Input<'v>) {
+    #[inline]
+    pub(crate) fn set_field(
+        &self,
+        alloc: &mut dyn Alloc<'v>,
+        idx: usize,
+        mut value: impl Input<'v>,
+    ) {
         // SAFETY: a transient pin; dropping the old value may run a finalizer, which
         // has no strand and cannot collect
         unsafe { self.pin_unchecked() }
             .annex()
-            .set_field(alloc, idx, value)
+            .set_field(alloc, idx, &mut value)
     }
 }
 
@@ -2917,12 +2928,12 @@ impl<'v> Protocol<'v> for ClassInstance<'v> {
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         field: Sym<'v, 'a>,
-        value: Slot<'v, 'a>,
+        mut value: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         let annex = this.annex();
         match annex.prefix.class.annex().entry(field) {
             Some(ClassEntry::Field(slot_idx)) => {
-                annex.set_field(strand, *slot_idx, value);
+                annex.set_field(strand, *slot_idx, &mut value);
                 Ok(())
             }
             Some(ClassEntry::Property(Property {

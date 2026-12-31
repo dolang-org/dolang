@@ -219,9 +219,18 @@ fn sinkable_members<'v, 'a>() -> &'a [Member<'v, 'a>] {
 ///
 /// Native objects inherit this from `Iter`; raw protocol types whose spreading
 /// is their iteration forward to it by hand.
+#[inline]
 pub(crate) async fn spread_iter<'v, 's>(
     strand: &mut Strand<'v, 's>,
-    value: impl Input<'v>,
+    mut value: impl Input<'v>,
+    sink: &mut dyn Spread<'v, 's>,
+) -> Result<'v, 's, ()> {
+    spread_iter_inner(strand, &mut value, sink).await
+}
+
+async fn spread_iter_inner<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &mut dyn Input<'v>,
     sink: &mut dyn Spread<'v, 's>,
 ) -> Result<'v, 's, ()> {
     with_slots!(strand, |mut root, mut iter, mut item| {
@@ -239,9 +248,19 @@ pub(crate) async fn spread_iter<'v, 's>(
     })
 }
 
+#[inline]
 pub(crate) fn iter_get<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    field: Sym<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    iter_get_inner(strand, &mut rcvr, field, out)
+}
+
+fn iter_get_inner<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     field: Sym<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
@@ -519,15 +538,26 @@ unsafe impl Collect for Sink {
     fn clear(&mut self) {}
 }
 
+#[inline]
 pub(crate) async fn iter_mcall<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    iter_mcall_inner(strand, &mut rcvr, method, args, out).await
+}
+
+async fn iter_mcall_inner<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     method: Sym<'v, 'a>,
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
     if method.tag() == sym::ITER {
-        iterable_mcall(strand, rcvr, method, args, out).await
+        iterable_mcall_inner(strand, rcvr, method, args, out).await
     } else {
         let mut args = args;
         args.prepend_self(strand, rcvr);
@@ -538,9 +568,20 @@ pub(crate) async fn iter_mcall<'v, 'a, 's>(
 
 /// [`iter_mcall`] for an iterator that can already unpack: `buffer` returns the
 /// receiver instead of wrapping it.
+#[inline]
 pub(crate) async fn unpack_iter_mcall<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    unpack_iter_mcall_inner(strand, &mut rcvr, method, args, out).await
+}
+
+async fn unpack_iter_mcall_inner<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     method: Sym<'v, 'a>,
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
@@ -550,7 +591,7 @@ pub(crate) async fn unpack_iter_mcall<'v, 'a, 's>(
         strand.store(out, rcvr);
         Ok(())
     } else {
-        iter_mcall(strand, rcvr, method, args, out).await
+        iter_mcall_inner(strand, rcvr, method, args, out).await
     }
 }
 
@@ -696,9 +737,19 @@ impl<'v> Protocol<'v> for Sinkable {
     }
 }
 
+#[inline]
 pub(crate) fn sink_get<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    field: Sym<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    sink_get_inner(strand, &mut rcvr, field, out)
+}
+
+fn sink_get_inner<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     field: Sym<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
@@ -710,15 +761,26 @@ pub(crate) fn sink_get<'v, 'a, 's>(
     }
 }
 
+#[inline]
 pub(crate) async fn sink_mcall<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    sink_mcall_inner(strand, &mut rcvr, method, args, out).await
+}
+
+async fn sink_mcall_inner<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     method: Sym<'v, 'a>,
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
     if method.tag() == sym::SINK {
-        sinkable_mcall(strand, rcvr, method, args, out).await
+        sinkable_mcall_inner(strand, rcvr, method, args, out).await
     } else {
         let mut args = args;
         args.prepend_self(strand, rcvr);
@@ -734,9 +796,19 @@ pub(crate) async fn sink_mcall<'v, 'a, 's>(
 /// `BoundMethod` whose `op_call` re-enters the receiver's `op_mcall`; with the
 /// default `op_mcall` (which is `op_get` followed by `op_call`) that is an
 /// unbounded recursion rather than a dispatch.
+#[inline]
 pub(crate) fn iterable_get<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    field: Sym<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    iterable_get_inner(strand, &mut rcvr, field, out)
+}
+
+fn iterable_get_inner<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     field: Sym<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
@@ -748,9 +820,20 @@ pub(crate) fn iterable_get<'v, 'a, 's>(
     }
 }
 
+#[inline]
 pub(crate) async fn iterable_mcall<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    iterable_mcall_inner(strand, &mut rcvr, method, args, out).await
+}
+
+async fn iterable_mcall_inner<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     method: Sym<'v, 'a>,
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
@@ -764,9 +847,19 @@ pub(crate) async fn iterable_mcall<'v, 'a, 's>(
 /// Field access for the `Sinkable` surface.
 ///
 /// Carries the same `op_mcall` precondition as [`iterable_get`].
+#[inline]
 pub(crate) fn sinkable_get<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    field: Sym<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    sinkable_get_inner(strand, &mut rcvr, field, out)
+}
+
+fn sinkable_get_inner<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     field: Sym<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
@@ -778,9 +871,20 @@ pub(crate) fn sinkable_get<'v, 'a, 's>(
     }
 }
 
+#[inline]
 pub(crate) async fn sinkable_mcall<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    sinkable_mcall_inner(strand, &mut rcvr, method, args, out).await
+}
+
+async fn sinkable_mcall_inner<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     method: Sym<'v, 'a>,
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
@@ -829,9 +933,19 @@ async fn forward<'v, 'a, 's>(
 /// The two surfaces are disjoint by construction (see [`classify`]), so the
 /// name alone selects one; there is no ambiguity to resolve and no need to
 /// try one and fall back to the other.
+#[inline]
 pub(crate) fn iterable_sinkable_get<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    field: Sym<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    iterable_sinkable_get_inner(strand, &mut rcvr, field, out)
+}
+
+fn iterable_sinkable_get_inner<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     field: Sym<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
@@ -844,16 +958,27 @@ pub(crate) fn iterable_sinkable_get<'v, 'a, 's>(
 }
 
 /// Method dispatch for a type that is both `Iterable` and `Sinkable`.
+#[inline]
 pub(crate) async fn iterable_sinkable_mcall<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    iterable_sinkable_mcall_inner(strand, &mut rcvr, method, args, out).await
+}
+
+async fn iterable_sinkable_mcall_inner<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     method: Sym<'v, 'a>,
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
     match classify(method.tag()) {
-        Some(Surface::Iterable) => iterable_mcall(strand, rcvr, method, args, out).await,
-        Some(Surface::Sinkable) => sinkable_mcall(strand, rcvr, method, args, out).await,
+        Some(Surface::Iterable) => iterable_mcall_inner(strand, rcvr, method, args, out).await,
+        Some(Surface::Sinkable) => sinkable_mcall_inner(strand, rcvr, method, args, out).await,
         None => Err(Error::field(strand, method)),
     }
 }
@@ -3067,7 +3192,7 @@ fn create_iter_spread<'v>(strand: &mut Strand<'v, '_>, source: &Value<'v>, out: 
 pub(crate) async fn create_chain_from_args<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
     args: Args<'v, 'a>,
-    out: impl Output<'v>,
+    out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
     let len = args.len();
     with_slots_dynamic!(strand, len, |mut sources| {
@@ -3080,7 +3205,7 @@ pub(crate) async fn create_chain_from_args<'v, 'a, 's>(
 pub(crate) async fn create_zip_from_args<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
     args: Args<'v, 'a>,
-    out: impl Output<'v>,
+    out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
     let len = args.len();
     with_slots_dynamic!(strand, len, |mut sources| {

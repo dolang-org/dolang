@@ -745,9 +745,19 @@ impl<'v> BoundMethod<'v> {
         unsafe { Sym::from_tag(self.method.tag()) }
     }
 
+    #[inline]
     pub(crate) fn create(
-        alloc: &mut impl Alloc<'v>,
-        rcvr: impl Input<'v>,
+        alloc: &mut dyn Alloc<'v>,
+        mut rcvr: impl Input<'v>,
+        method: Sym<'v, '_>,
+        out: Slot<'v, '_>,
+    ) {
+        Self::create_inner(alloc, &mut rcvr, method, out);
+    }
+
+    fn create_inner(
+        alloc: &mut dyn Alloc<'v>,
+        rcvr: &mut dyn Input<'v>,
         method: Sym<'v, '_>,
         out: Slot<'v, '_>,
     ) {

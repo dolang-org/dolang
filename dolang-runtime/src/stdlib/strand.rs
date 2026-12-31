@@ -51,7 +51,12 @@ fn pipe_pair<'v>(
             Slot::from_output(&mut recv),
         );
     } else {
-        channel::pair(strand, 1, send, recv);
+        channel::pair(
+            strand,
+            1,
+            Slot::from_output(&mut send),
+            Slot::from_output(&mut recv),
+        );
     }
 }
 
@@ -913,7 +918,12 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
                     Some(limit) => limit.to_index(strand)?,
                 };
                 with_slots!(strand, |mut send, mut recv| {
-                    channel::pair(strand, limit, &mut send, &mut recv);
+                    channel::pair(
+                        strand,
+                        limit,
+                        Slot::reborrow(&mut send),
+                        Slot::reborrow(&mut recv),
+                    );
                     tuple::create_pair(strand, &send, &recv, out);
                 });
                 Ok(())

@@ -338,12 +338,11 @@ pub(crate) fn configure_module<'v, 'a>(
         })
         .function("groups", async move |strand, args, out| {
             unpack!(strand, args =>);
-            global.types.groups.create_with_annex(
-                strand,
-                Groups(group::enumerate(&dolang_ext_shell::vfs(strand))),
-                global,
-                out,
-            );
+            let groups = Groups(group::enumerate(&dolang_ext_shell::vfs(strand)));
+            global
+                .types
+                .groups
+                .create_with_annex(strand, groups, global, out);
             Ok(())
         })
         .function("create_group", async move |strand, args, out| {

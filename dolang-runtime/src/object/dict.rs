@@ -472,14 +472,13 @@ impl<'v> Dict<'v> {
     pub(crate) async fn from_builtin_args<'s>(
         strand: &mut Strand<'v, 's>,
         mut args: Args<'v, '_>,
-        mut out: impl Output<'v>,
+        mut out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        let mut dict = Slot::from_output(&mut out);
         strand
             .builtin_types()
             .dict
-            .create(strand, Self::new(), Slot::reborrow(&mut dict));
-        let mut sink = DictPairs { dict: &dict };
+            .create(strand, Self::new(), Slot::reborrow(&mut out));
+        let mut sink = DictPairs { dict: &out };
         let mut counter = 1;
         loop {
             if counter % crate::INTERRUPT_INTERVAL == 0 {

@@ -459,7 +459,7 @@ impl<'v> Array<'v> {
     pub(crate) async fn from_builtin_args<'s>(
         strand: &mut Strand<'v, 's>,
         mut args: Args<'v, '_>,
-        mut out: impl Output<'v>,
+        mut out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
         let spreads = args
             .reborrow()
@@ -468,12 +468,11 @@ impl<'v> Array<'v> {
             return Self::from_args(strand, args, out);
         }
         // Spreading runs arbitrary code, so the values go straight into the allocated array
-        let mut array = Slot::from_output(&mut out);
         strand
             .builtin_types()
             .array
-            .create(strand, Self::new(), Slot::reborrow(&mut array));
-        let mut sink = ArraySpread(&array);
+            .create(strand, Self::new(), Slot::reborrow(&mut out));
+        let mut sink = ArraySpread(&out);
         let mut counter = 0;
         loop {
             counter += 1;
@@ -817,7 +816,7 @@ impl<'v> Protocol<'v> for Array<'v> {
                                 .inner
                                 .iter()
                                 .map(|value| unsafe { value.dup() }),
-                            &mut snapshot,
+                            Slot::reborrow(&mut snapshot),
                         );
                         drop(source_borrow);
                         let snapshot = snapshot

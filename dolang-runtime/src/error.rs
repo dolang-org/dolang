@@ -438,10 +438,10 @@ impl<'v> AsRef<Value<'v>> for ErrorRoot<'v, '_> {
 }
 
 impl<'v> Output<'v> for ErrorRoot<'v, '_> {
-    fn as_slot(this: &mut Self, _: Sealed) -> Slot<'v, '_> {
+    fn as_slot(&mut self, _: Sealed) -> Slot<'v, '_> {
         // Safety: the value lives in the strand's error table, which the collector scans
         // and which never moves its entries; `&mut` excludes other accesses.
-        unsafe { Slot::new(NonNull::from(&mut this.data_mut().value)) }
+        unsafe { Slot::new(NonNull::from(&mut self.data_mut().value)) }
     }
 }
 
@@ -689,7 +689,7 @@ impl<'v, 's, 'a> fmt::Display for Display<'v, 's, 'a> {
 }
 
 /// Describes a key for an error message.
-fn key_text<'v>(strand: &mut Strand<'v, '_>, key: impl Input<'v>) -> String {
+fn key_text<'v>(strand: &mut Strand<'v, '_>, key: &mut dyn Input<'v>) -> String {
     with_slots!(strand, |mut value| {
         strand.store(Slot::reborrow(&mut value), key);
         match value.view(strand.vm()) {
@@ -745,7 +745,12 @@ impl<'v, 's> Error<'v, 's> {
     }
 
     /// Get error as a Do `Value`, performing internal conversion if necessary
-    pub fn get_value<'a>(&'a mut self, strand: &mut Strand<'v, 's>, output: impl Output<'v>) {
+    #[inline]
+    pub fn get_value<'a>(&'a mut self, strand: &mut Strand<'v, 's>, mut output: impl Output<'v>) {
+        self.get_value_inner(strand, Slot::from_output(&mut output));
+    }
+
+    fn get_value_inner(&mut self, strand: &mut Strand<'v, 's>, output: Slot<'v, '_>) {
         loop {
             match self.inner {
                 Variant::Boxed(ref root) => {
@@ -824,7 +829,12 @@ impl<'v, 's> Error<'v, 's> {
     }
 
     /// Create error: unexpected key item.
-    pub fn unexpected_key(strand: &mut Strand<'v, 's>, key: impl Input<'v>) -> Self {
+    #[inline]
+    pub fn unexpected_key(strand: &mut Strand<'v, 's>, mut key: impl Input<'v>) -> Self {
+        Self::unexpected_key_inner(strand, &mut key)
+    }
+
+    fn unexpected_key_inner(strand: &mut Strand<'v, 's>, key: &mut dyn Input<'v>) -> Self {
         let str = key_text(strand, key);
         Self::new_info(strand, Boxed::UnexpectedKey(str.into()))
     }
@@ -841,7 +851,12 @@ impl<'v, 's> Error<'v, 's> {
     }
 
     /// Create error: missing key argument.
-    pub fn missing_key(strand: &mut Strand<'v, 's>, key: impl Input<'v>) -> Self {
+    #[inline]
+    pub fn missing_key(strand: &mut Strand<'v, 's>, mut key: impl Input<'v>) -> Self {
+        Self::missing_key_inner(strand, &mut key)
+    }
+
+    fn missing_key_inner(strand: &mut Strand<'v, 's>, key: &mut dyn Input<'v>) -> Self {
         let str = key_text(strand, key);
         Self::new_info(strand, Boxed::MissingKey(str.into()))
     }
@@ -890,11 +905,7 @@ impl<'v, 's> Error<'v, 's> {
 
     fn cannot_unpack_inner(strand: &mut Strand<'v, 's>, input: &mut dyn Input<'v>) -> Self {
         with_slots!(strand, |mut value, mut ty| {
-            input.input_take(
-                strand,
-                Slot::reborrow(&mut value),
-                crate::value::private::Sealed,
-            );
+            strand.store(Slot::reborrow(&mut value), input);
             value.op_type(strand, Slot::reborrow(&mut ty));
             match ty.to_string(strand) {
                 Ok(name) => {
@@ -942,7 +953,12 @@ impl<'v, 's> Error<'v, 's> {
     }
 
     /// Create error: generic value
-    pub fn from_value(strand: &mut Strand<'v, 's>, err: impl Input<'v>) -> Self {
+    #[inline]
+    pub fn from_value(strand: &mut Strand<'v, 's>, mut err: impl Input<'v>) -> Self {
+        Self::from_value_inner(strand, &mut err)
+    }
+
+    fn from_value_inner(strand: &mut Strand<'v, 's>, err: &mut dyn Input<'v>) -> Self {
         let mut root = ErrorRoot::new(strand.inner);
         strand.store(&mut root, err);
         Self {
@@ -1199,7 +1215,7 @@ impl<'v, 's> Error<'v, 's> {
     }
 
     /// Write this error's backtrace to `out` as a backtrace object.
-    pub(crate) fn backtrace_object(&self, strand: &mut Strand<'v, 's>, out: impl Output<'v>) {
+    pub(crate) fn backtrace_object(&self, strand: &mut Strand<'v, 's>, out: Slot<'v, '_>) {
         let entries = match &self.inner {
             Variant::Boxed(root) => root.backtrace(),
             _ => &[],
@@ -1212,10 +1228,19 @@ impl<'v, 's> Error<'v, 's> {
         );
     }
 
+    #[inline]
     pub fn from_value_backtrace(
         strand: &mut Strand<'v, 's>,
-        err: impl Input<'v>,
-        backtrace: impl Input<'v>,
+        mut err: impl Input<'v>,
+        mut backtrace: impl Input<'v>,
+    ) -> Result<'v, 's, Self> {
+        Self::from_value_backtrace_inner(strand, &mut err, &mut backtrace)
+    }
+
+    fn from_value_backtrace_inner(
+        strand: &mut Strand<'v, 's>,
+        err: &mut dyn Input<'v>,
+        backtrace: &mut dyn Input<'v>,
     ) -> Result<'v, 's, Self> {
         let mut root = ErrorRoot::new(strand.inner);
         strand.store(&mut root, err);

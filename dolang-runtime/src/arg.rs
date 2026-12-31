@@ -296,7 +296,12 @@ impl<'v, 'a> Args<'v, 'a> {
     ///
     /// Panics if no leading slot remains. Consumed leading arguments can be
     /// reused as headroom, including arguments skipped by a trailing pack.
+    #[inline]
     pub(crate) fn prepend_self(&mut self, alloc: &mut dyn Alloc<'v>, mut input: impl Input<'v>) {
+        self.prepend_self_inner(alloc, &mut input);
+    }
+
+    fn prepend_self_inner(&mut self, alloc: &mut dyn Alloc<'v>, input: &mut dyn Input<'v>) {
         assert!(
             self.index > 0,
             "prepend_self called with no available headroom"
