@@ -1518,7 +1518,7 @@ impl<'v, T: Object<'v>> Protocol<'v> for ObjectWrap<'v, T> {
             }
         } else {
             if is_special_mcall(method.tag()) {
-                special_mcall_direct(this, strand, method, args, out).await
+                special_mcall_direct(this.as_erased(), strand, method, args, out).await
             } else {
                 T::method(Instance::from_recv(&this), strand, method, args, out).await
             }
@@ -3193,7 +3193,7 @@ impl<'v, T: Object<'v>> TypeObjectWrap<'v, T> {
         } else if method.tag() == sym::CALL_METHOD {
             Self::op_call(this, strand, args, out).await
         } else if is_special_mcall(method.tag()) {
-            special_mcall_direct(this, strand, method, args, out).await
+            special_mcall_direct(this.as_erased(), strand, method, args, out).await
         } else {
             T::type_method(this.ty(strand.vm()), strand, method, args, out).await
         }
@@ -3331,7 +3331,7 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
         if this.delegator().is_some() || this.entry(method).is_some() {
             Self::type_mcall(this, strand, method, args, out).await
         } else if is_special_mcall(method.tag()) {
-            recv_special_mcall(strand, this, method, args, out).await
+            recv_special_mcall(strand, this.as_erased(), method, args, out).await
         } else {
             T::type_method(this.ty(strand.vm()), strand, method, args, out).await
         }

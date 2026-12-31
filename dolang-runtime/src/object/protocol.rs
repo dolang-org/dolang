@@ -1751,6 +1751,13 @@ impl<'v, 'a, T: ?Sized + Boxable<Header>> Recv<'v, 'a, T> {
         self
     }
 
+    pub(crate) fn as_erased(&self) -> ErasedRecv<'v, 'a> {
+        ErasedRecv {
+            header: self.receiver.as_header(),
+            delegator: self.delegator,
+        }
+    }
+
     pub(crate) fn as_header(&self) -> NonNull<Header> {
         self.receiver.as_header()
     }
@@ -1910,9 +1917,18 @@ pub(crate) unsafe fn frame_method<'v>(method: Sym<'v, '_>, vm: &Vm<'v>) -> &'v s
 }
 
 #[derive(Clone, Copy)]
-struct ErasedRecv<'v, 'a> {
+pub(crate) struct ErasedRecv<'v, 'a> {
     header: NonNull<Header>,
     delegator: Option<&'a Value<'v>>,
+}
+
+impl<'v, 'a> ErasedRecv<'v, 'a> {
+    fn is(&self, value: &Value<'v>) -> bool {
+        match self.delegator {
+            Some(delegator) => value.repr_eq(delegator),
+            None => value.repr_eq_obj(self.header),
+        }
+    }
 }
 
 fn op_type_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -2000,11 +2016,10 @@ fn op_mcall_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
             // SAFETY: the frame lives within the call, and `owning` copies the name out
             let name = frame_method(method, strand.vm());
             glue_frame!(owning T, this, strand, Some(Cow::Borrowed(name)), {
-                let this = Recv::from_erased(this);
                 if T::SPECIAL_MCALL && is_special_mcall(method.tag()) {
                     special_mcall_direct(this, strand, method, args, out).await
                 } else {
-                    T::op_mcall(this, strand, method, args, out).await
+                    T::op_mcall(Recv::from_erased(this), strand, method, args, out).await
                 }
             })
         })
@@ -3410,7 +3425,7 @@ pub(crate) async fn abstract_tcall<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
         return Err(Error::type_error(strand, "invalid type for unbound method"));
     }
     special_mcall_direct(
-        this.with_delegator(&instance),
+        this.with_delegator(&instance).as_erased(),
         strand,
         method,
         trailing,
@@ -3467,9 +3482,9 @@ pub(crate) fn instance_mcall_fallback<'v, 'a, 's>(
 /// Handle a special method called by name on `this`, for an impl that turns
 /// [`Protocol::SPECIAL_MCALL`] off: `T`'s own operation. Any other symbol is a missing
 /// field.
-pub(crate) async fn recv_special_mcall<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
-    strand: &mut Strand<'v, 's>,
-    this: Recv<'v, 'a, T>,
+pub(crate) async fn recv_special_mcall<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    this: ErasedRecv<'v, 'a>,
     method: Sym<'v, 'a>,
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
@@ -3491,7 +3506,7 @@ pub(crate) async fn recv_mcall<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
     if is_special_mcall(method.tag()) {
-        return recv_special_mcall(strand, this, method, args, out).await;
+        return recv_special_mcall(strand, this.as_erased(), method, args, out).await;
     }
     with_slots!(strand, |mut func| {
         T::op_get(this, strand, method, Slot::reborrow(&mut func))?;
@@ -3527,19 +3542,21 @@ pub(crate) fn is_special_mcall(tag: sym::Tag) -> bool {
         )
 }
 
-/// Dispatch the special method `method` on `this` straight to `T`'s operation, which
-/// pushes no frame of its own.
-pub(crate) async fn special_mcall_direct<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
-    this: Recv<'v, 'a, T>,
-    strand: &mut Strand<'v, 's>,
+/// Dispatch the special method `method` on `this` through its [`Vtbl`].
+pub(crate) async fn special_mcall_direct<'v, 'a, 's>(
+    this: ErasedRecv<'v, 'a>,
+    strand: &'a mut Strand<'v, 's>,
     method: Sym<'v, 'a>,
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
+    // SAFETY: `this.header` is pinned for `'a` and its vtbl lives for `'v`.
+    let vtbl = unsafe { this.header.as_ref().vtbl() };
+
     macro_rules! fmt_op {
-        ($op:ident $(, $arg:expr)*) => {{
+        ($op:expr) => {{
             let mut format = StrEmbryo::new();
-            T::$op(this, strand $(, $arg)*, &mut format)?;
+            (vtbl.op_convert)(this, strand, $op, &mut format, &&())?;
             format.finish(strand, out);
         }};
     }
@@ -3550,129 +3567,125 @@ pub(crate) async fn special_mcall_direct<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
         ($op:ident $(, identity $same:literal)?) => {{
             unpack!(strand, args => other);
             let mut out = out;
-            match T::$op(this.clone(), strand, &other, Slot::reborrow(&mut out)) {
-                $(Err(err) if err.kind() == ErrorKind::Unsupported => match this.delegator() {
-                    Some(delegator) => strand.store(out, delegator.repr_eq(&other) == $same),
-                    None => with_slots!(strand, |mut receiver| {
-                        strand.store(Slot::reborrow(&mut receiver), &this);
-                        strand.store(out, receiver.repr_eq(&other) == $same);
-                    }),
-                },)?
+            match (vtbl.op_bin)(this, strand, BinOp::$op, &other, Slot::reborrow(&mut out), &&()) {
+                $(Err(err) if err.kind() == ErrorKind::Unsupported => {
+                    strand.store(out, this.is(&other) == $same);
+                })?
                 result => result?,
             }
         }};
     }
 
     match method.tag() {
-        sym::CALL_METHOD => return T::op_call(this, strand, args, out).await,
+        sym::CALL_METHOD => return (vtbl.op_call)(this, strand, args, out, &&()).await,
         sym::ITER_METHOD => {
             unpack!(strand, args =>);
-            T::op_iter(this, strand, out).await?;
+            (vtbl.op_iter)(this, strand, out, &&()).await?;
         }
         sym::SINK_METHOD => {
             unpack!(strand, args =>);
-            T::op_sink(this, strand, out).await?;
+            (vtbl.op_sink)(this, strand, out, &&()).await?;
         }
         sym::NEXT_METHOD => {
             unpack!(strand, args =>);
-            if !T::op_next(this, strand, out).await? {
+            if !(vtbl.op_next)(this, strand, out, &&()).await? {
                 return Err(Error::iter_stop(strand));
             }
         }
         sym::PUT_METHOD => {
             unpack!(strand, args => item);
-            T::op_put(this, strand, item).await?;
+            (vtbl.op_put)(this, strand, item, &&()).await?;
         }
         sym::INDEX_METHOD => {
             unpack!(strand, args => index);
-            T::op_index(this, strand, &index, out)?;
+            (vtbl.op_index)(this, strand, &index, out, &&())?;
         }
         sym::ASSIGN_METHOD => {
             unpack!(strand, args => index, value);
-            T::op_assign(this, strand, index, value)?;
+            (vtbl.op_assign)(this, strand, index, value, &&())?;
         }
         sym::GET_METHOD => {
             unpack!(strand, args => field);
             let field = field
                 .as_sym(strand)
                 .ok_or_else(|| Error::type_error(strand, "field: expected `Sym`"))?;
-            // As the `op_get` glue would
-            if T::SPECIAL_MCALL && is_universal_member(field) {
-                BoundMethod::create(strand, &this, field, out);
-            } else {
-                T::op_get(this, strand, field, out)?;
-            }
+            (vtbl.op_get)(this, strand, field, out, &&())?;
         }
         sym::SET_METHOD => {
             unpack!(strand, args => field, value);
             let field = field
                 .as_sym(strand)
                 .ok_or_else(|| Error::type_error(strand, "field: expected `Sym`"))?;
-            T::op_set(this, strand, field, value)?;
+            (vtbl.op_set)(this, strand, field, value, &&())?;
         }
         sym::VERBATIM_METHOD => {
             unpack!(strand, args =>);
-            fmt_op!(op_verbatim)
+            fmt_op!(FmtOp::Verbatim)
         }
         sym::STR_METHOD => {
             unpack!(strand, args =>);
-            fmt_op!(op_display)
+            fmt_op!(FmtOp::Display)
         }
         sym::DBG_METHOD => {
             unpack!(strand, args =>);
-            fmt_op!(op_debug)
+            fmt_op!(FmtOp::Debug)
         }
         sym::FMT_METHOD => {
             unpack!(strand, args => spec);
             let spec = crate::stdlib::fmt::spec_of(strand, &spec)?;
-            fmt_op!(op_fmt, &spec)
+            let mut format = StrEmbryo::new();
+            (vtbl.op_fmt)(this, strand, &spec, &mut format, &&())?;
+            format.finish(strand, out);
         }
         sym::BOOL_METHOD => {
             unpack!(strand, args =>);
-            let b = T::op_bool(this, strand)?;
+            let b = (vtbl.op_bool)(this, strand, &&())?;
             strand.store(out, b);
         }
         sym::HASH_METHOD => {
             unpack!(strand, args =>);
             let mut hasher = strand.vm().hasher();
-            T::op_hash(this, strand, &mut hasher)?;
+            (vtbl.op_hash)(this, strand, &mut hasher, &&())?;
             strand.store(out, hasher.finish());
         }
         sym::NEG_METHOD => {
             unpack!(strand, args =>);
-            T::op_neg(this, strand, out)?;
+            (vtbl.op_unary)(this, strand, UnaryOp::Neg, out, &&())?;
         }
         sym::BNOT_METHOD => {
             unpack!(strand, args =>);
-            T::op_bnot(this, strand, out)?;
+            (vtbl.op_unary)(this, strand, UnaryOp::Bnot, out, &&())?;
         }
-        sym::EQ_METHOD => binary!(op_eq, identity true),
-        sym::REQ_METHOD => binary!(op_req),
-        sym::NE_METHOD => binary!(op_ne, identity false),
-        sym::RNE_METHOD => binary!(op_rne),
-        sym::LT_METHOD => binary!(op_lt),
-        sym::ADD_METHOD => binary!(op_add),
-        sym::RADD_METHOD => binary!(op_radd),
-        sym::SUB_METHOD => binary!(op_sub),
-        sym::RSUB_METHOD => binary!(op_rsub),
-        sym::MUL_METHOD => binary!(op_mul),
-        sym::RMUL_METHOD => binary!(op_rmul),
-        sym::DIV_METHOD => binary!(op_div),
-        sym::RDIV_METHOD => binary!(op_rdiv),
-        sym::EDIV_METHOD => binary!(op_ediv),
-        sym::REDIV_METHOD => binary!(op_rediv),
-        sym::MOD_METHOD => binary!(op_mod),
-        sym::RMOD_METHOD => binary!(op_rmod),
-        sym::BAND_METHOD => binary!(op_band),
-        sym::RBAND_METHOD => binary!(op_rband),
-        sym::BOR_METHOD => binary!(op_bor),
-        sym::RBOR_METHOD => binary!(op_rbor),
-        sym::BXOR_METHOD => binary!(op_bxor),
-        sym::RBXOR_METHOD => binary!(op_rbxor),
-        sym::SHL_METHOD => binary!(op_shl),
-        sym::RSHL_METHOD => binary!(op_rshl),
-        sym::SHR_METHOD => binary!(op_shr),
-        sym::RSHR_METHOD => binary!(op_rshr),
+        sym::EQ_METHOD => binary!(Eq, identity true),
+        sym::REQ_METHOD => binary!(Req),
+        sym::NE_METHOD => binary!(Ne, identity false),
+        sym::RNE_METHOD => binary!(Rne),
+        sym::LT_METHOD => {
+            unpack!(strand, args => other);
+            (vtbl.op_cmp)(this, strand, CmpOp::Lt, &other, out, &&())?;
+        }
+        sym::ADD_METHOD => binary!(Add),
+        sym::RADD_METHOD => binary!(Radd),
+        sym::SUB_METHOD => binary!(Sub),
+        sym::RSUB_METHOD => binary!(Rsub),
+        sym::MUL_METHOD => binary!(Mul),
+        sym::RMUL_METHOD => binary!(Rmul),
+        sym::DIV_METHOD => binary!(Div),
+        sym::RDIV_METHOD => binary!(Rdiv),
+        sym::EDIV_METHOD => binary!(Ediv),
+        sym::REDIV_METHOD => binary!(Rediv),
+        sym::MOD_METHOD => binary!(Mod),
+        sym::RMOD_METHOD => binary!(Rmod),
+        sym::BAND_METHOD => binary!(Band),
+        sym::RBAND_METHOD => binary!(Rband),
+        sym::BOR_METHOD => binary!(Bor),
+        sym::RBOR_METHOD => binary!(Rbor),
+        sym::BXOR_METHOD => binary!(Bxor),
+        sym::RBXOR_METHOD => binary!(Rbxor),
+        sym::SHL_METHOD => binary!(Shl),
+        sym::RSHL_METHOD => binary!(Rshl),
+        sym::SHR_METHOD => binary!(Shr),
+        sym::RSHR_METHOD => binary!(Rshr),
         _ => unreachable!("special_mcall_direct requires a special method"),
     }
     Ok(())
