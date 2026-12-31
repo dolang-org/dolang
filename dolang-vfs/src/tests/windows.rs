@@ -71,11 +71,11 @@ fn direct_security_info_reports_token_elevation() {
 }
 
 fn typed(path: &Path) -> crate::path::Path<'_> {
-    crate::path::Path::windows(path.to_str().unwrap())
+    crate::path::Path::windows(path.to_str().unwrap()).unwrap()
 }
 
 fn typed_str(path: &str) -> crate::path::Path<'_> {
-    crate::path::Path::windows(path)
+    crate::path::Path::windows(path).unwrap()
 }
 
 fn current_process_handle() -> OwnedHandle {

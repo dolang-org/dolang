@@ -65,10 +65,9 @@ pub(crate) fn path_from_value<'v, 's>(
         path
     } else if let Some(str) = value.as_str(strand) {
         let target = local.get(strand).target().os().path_kind();
-        strand.access(|x| match target {
-            vfs_path::Kind::Unix => vfs_path::PathBuf::from_unix(str.as_str(x)),
-            vfs_path::Kind::Windows => vfs_path::PathBuf::from_windows(str.as_str(x)),
-        })
+        strand
+            .access(|x| vfs_path::PathBuf::new(str.as_str(x), target))
+            .into_sys(strand)?
     } else {
         return Err(Error::type_error(strand, "expected Path or Str"));
     };
@@ -89,10 +88,9 @@ fn any_path_from_value<'v, 's>(
         Ok(with_instance!(strand, path, |inst| inst.annex().path_buf()))
     } else if let Some(value) = value.as_str(strand) {
         let target = target_path_type(strand, global);
-        Ok(strand.access(|x| match target {
-            vfs_path::Kind::Unix => vfs_path::PathBuf::from_unix(value.as_str(x)),
-            vfs_path::Kind::Windows => vfs_path::PathBuf::from_windows(value.as_str(x)),
-        }))
+        strand
+            .access(|x| vfs_path::PathBuf::new(value.as_str(x), target))
+            .into_sys(strand)
     } else {
         Err(Error::type_error(strand, "expected Path or Str"))
     }
@@ -124,19 +122,14 @@ fn is_path_value<'v>(
         || value.as_str(strand).is_some()
 }
 
-/// Converts `path` into `target` syntax, reporting failure as a Do type error.
-///
-/// The rules live in [`vfs_path::Path::to_kind`]; this only restates the
-/// failure as the `TypeError` the Do-side `Path` API promises.
+/// Converts `path` into `target` syntax, propagating `InvalidInput` as a Do
+/// `sys.InvalidInputError` (a `std.ValueError`).
 pub(crate) fn convert_path_kind<'v, 's>(
     strand: &mut Strand<'v, 's>,
     path: vfs_path::PathBuf,
     target: vfs_path::Kind,
 ) -> Result<'v, 's, vfs_path::PathBuf> {
-    match path.to_kind(target) {
-        Ok(path) => Ok(path),
-        Err(error) => Err(Error::type_error(strand, error.to_string())),
-    }
+    path.to_kind(target).into_sys(strand)
 }
 
 fn concrete_path_from_value<'v, 's>(
@@ -146,10 +139,9 @@ fn concrete_path_from_value<'v, 's>(
     style: vfs_path::Kind,
 ) -> Result<'v, 's, vfs_path::PathBuf> {
     if let Some(value) = value.as_str(strand) {
-        return Ok(strand.access(|x| match style {
-            vfs_path::Kind::Unix => vfs_path::PathBuf::from_unix(value.as_str(x)),
-            vfs_path::Kind::Windows => vfs_path::PathBuf::from_windows(value.as_str(x)),
-        }));
+        return strand
+            .access(|x| vfs_path::PathBuf::new(value.as_str(x), style))
+            .into_sys(strand);
     }
     let path = any_path_from_value(strand, global, value)?;
     convert_path_kind(strand, path, style)
@@ -197,26 +189,22 @@ fn rewrite_path<'v, 'a, 's>(
     strand: &mut Strand<'v, 's>,
     annex: &PathAnnex<'v>,
     out: Slot<'v, 'a>,
-    rewrite: impl FnOnce(&mut vfs_path::PathBuf),
+    rewrite: impl FnOnce(&mut vfs_path::PathBuf) -> dolang_vfs::error::Result<()>,
 ) -> Result<'v, 's, ()> {
     let mut path = annex.path_buf();
-    rewrite(&mut path);
+    rewrite(&mut path).into_sys(strand)?;
     let next = PathAnnex::try_new(strand, path, annex.global)?;
     create_path_annex(strand, next, out);
     Ok(())
 }
 
 impl<'v> PathAnnex<'v> {
-    /// Wraps `path`, rejecting a malformed alternate data stream suffix.
-    ///
-    /// Validating here is what lets every accessor below stay infallible: a Do
-    /// `Path` value never holds a suffix the path layer cannot parse.
+    /// Wraps a validated [`vfs_path::PathBuf`].
     pub(crate) fn try_new<'s>(
-        strand: &mut Strand<'v, 's>,
+        _strand: &mut Strand<'v, 's>,
         path: vfs_path::PathBuf,
         global: State<'v, FsGlobal<'v>>,
     ) -> Result<'v, 's, Self> {
-        stream_spec(strand, path.to_path())?;
         Ok(Self { path, global })
     }
 
@@ -234,20 +222,6 @@ impl<'v> PathAnnex<'v> {
 
     fn windows_prefix(&self) -> Option<vfs_path::WindowsPrefix<'_>> {
         self.as_path().windows_prefix()
-    }
-}
-
-/// Reads a path's alternate data stream specifier.
-///
-/// The grammar lives in [`vfs_path::Path::stream`]; this only restates a
-/// malformed suffix as the `ValueError` the Do-side `Path` API promises.
-fn stream_spec<'v, 'a, 's>(
-    strand: &mut Strand<'v, 's>,
-    path: vfs_path::Path<'a>,
-) -> Result<'v, 's, Option<vfs_path::StreamSpec<'a>>> {
-    match path.stream() {
-        Ok(spec) => Ok(spec),
-        Err(error) => Err(Error::value(strand, error.to_string())),
     }
 }
 
@@ -312,18 +286,23 @@ impl<'v> Object<'v> for Path {
             let global = strand.state::<FsTag>();
             unpack!(strand, args => *paths);
             let mut target = None;
-            let mut buf = None;
+            let mut buf: Option<vfs_path::PathBuf> = None;
             for slot in paths {
-                let path = any_path_from_value(strand, global, &slot)?;
-                let target = *target.get_or_insert_with(|| path.kind());
-                let path = convert_path_kind(strand, path, target)?;
-                let buf = buf.get_or_insert_with(|| vfs_path::PathBuf::empty(target));
-                buf.push(path.as_str());
+                let path = match target {
+                    Some(target) => concrete_path_from_value(strand, global, &slot, target)?,
+                    None => {
+                        let path = any_path_from_value(strand, global, &slot)?;
+                        target = Some(path.kind());
+                        path
+                    }
+                };
+                match &mut buf {
+                    Some(buf) => buf.push(path.to_path()).into_sys(strand)?,
+                    None => buf = Some(path),
+                }
             }
-            let buf = buf.unwrap_or_else(|| match target_path_type(strand, global) {
-                vfs_path::Kind::Unix => vfs_path::PathBuf::from_unix(""),
-                vfs_path::Kind::Windows => vfs_path::PathBuf::from_windows(""),
-            });
+            let buf =
+                buf.unwrap_or_else(|| vfs_path::PathBuf::empty(target_path_type(strand, global)));
             create_path(strand, global, buf, out)
         })
     }
@@ -904,14 +883,16 @@ macro_rules! impl_concrete_path {
                         })
                         .get("stream_name", |this, strand, out| {
                             let annex = this.annex();
-                            if let Some(spec) = stream_spec(strand, annex.as_path())? {
+                            if let Some(spec) = annex.as_path().stream() {
                                 strand.store(out, spec.name());
                             }
                             Ok(())
                         })
                         .get("stream_type", |this, strand, out| {
                             let annex = this.annex();
-                            let stream_type = stream_spec(strand, annex.as_path())?
+                            let stream_type = annex
+                                .as_path()
+                                .stream()
                                 .and_then(|spec| spec.stream_type());
                             if let Some(stream_type) = stream_type {
                                 strand.store(out, stream_type);
@@ -1029,10 +1010,28 @@ macro_rules! impl_concrete_path {
                         create_path(strand, annex.global, normalized, out)?;
                         Ok(())
                     })
-                    .method("absolute", async move |this, strand, args, out| {
-                        unpack!(strand, args =>);
+                    .method("subpath", async move |this, strand, args, out| {
+                        unpack!(strand, args => *parts);
                         let annex = this.annex();
-                        path_absolute(strand, annex.global, annex.as_path(), out)
+                        let global = annex.global;
+                        let mut rel: Option<vfs_path::PathBuf> = None;
+                        for part in parts {
+                            let part = concrete_path_from_value(strand, global, &part, $style)?;
+                            match &mut rel {
+                                Some(rel) => rel.push(part.to_path()).into_sys(strand)?,
+                                None => rel = Some(part),
+                            }
+                        }
+                        let path = match rel {
+                            Some(rel) => annex.as_path().subpath(rel.to_path()).into_sys(strand)?,
+                            None => annex.path_buf(),
+                        };
+                        create_path(strand, global, path, out)
+                    })
+                    .method("absolute", async move |this, strand, args, out| {
+                        unpack!(strand, args => ?base);
+                        let annex = this.annex();
+                        path_absolute(strand, annex.global, annex.as_path(), base, out)
                     })
                     .method("relative", async move |this, strand, args, out| {
                         unpack!(strand, args => ?base);
@@ -1050,21 +1049,22 @@ macro_rules! impl_concrete_path {
                         let annex = this.annex();
                         rewrite_path(strand, &annex, out, |path| {
                             let Some(name) = path.file_name() else {
-                                return;
+                                return Ok(());
                             };
                             let mut name = name.to_owned();
                             if !ext.is_empty() {
                                 name.push('.');
                                 name.push_str(&ext);
                             }
-                            path.set_file_name(name);
+                            path.set_file_name(name)
                         })
                     })
                     .method("without_ext", async move |this, strand, args, out| {
                         unpack!(strand, args =>);
                         let annex = this.annex();
                         rewrite_path(strand, &annex, out, |path| {
-                            let _ = path.set_extension("");
+                            let _ = path.set_extension("")?;
+                            Ok(())
                         })
                     })
                     .method("with_ext", async move |this, strand, args, out| {
@@ -1072,7 +1072,8 @@ macro_rules! impl_concrete_path {
                         let ext = expect_str(strand, &ext)?;
                         let annex = this.annex();
                         rewrite_path(strand, &annex, out, |path| {
-                            let _ = path.set_extension(ext);
+                            let _ = path.set_extension(ext)?;
+                            Ok(())
                         })
                     })
                     .method("with_name", async move |this, strand, args, out| {
@@ -1090,20 +1091,21 @@ macro_rules! impl_concrete_path {
                                 Some(ext) => format!("{stem}.{ext}"),
                                 None => stem.clone(),
                             };
-                            path.set_file_name(name);
+                            path.set_file_name(name)
                         })
                     })
                     .type_method("join", async move |this, strand, args, out| {
                         let global = strand.state::<FsTag>();
-                        let mut buf = match $style {
-                            vfs_path::Kind::Unix => vfs_path::PathBuf::from_unix(""),
-                            vfs_path::Kind::Windows => vfs_path::PathBuf::from_windows(""),
-                        };
+                        let mut buf: Option<vfs_path::PathBuf> = None;
                         unpack!(strand, args => *paths);
                         for slot in paths {
                             let path = concrete_path_from_value(strand, global, &slot, $style)?;
-                            buf.push(path.as_str());
+                            match &mut buf {
+                                Some(buf) => buf.push(path.to_path()).into_sys(strand)?,
+                                None => buf = Some(path),
+                            }
                         }
+                        let buf = buf.unwrap_or_else(|| vfs_path::PathBuf::empty($style));
                         let annex = PathAnnex::try_new(strand, buf, global)?;
                         this.create_with_annex(strand, $path, annex, out);
                         Ok(())
@@ -1156,9 +1158,8 @@ macro_rules! impl_concrete_path {
                 let borrow = this.annex();
                 let global = borrow.global;
                 if is_path_value(strand, global, other) {
-                    let other = any_path_from_value(strand, global, other)?;
-                    let other = convert_path_kind(strand, other, $style)?;
-                    let path = borrow.as_path().without_stream().join(other.as_str());
+                    let other = concrete_path_from_value(strand, global, other, $style)?;
+                    let path = borrow.as_path().join(other.to_path()).into_sys(strand)?;
                     let annex = PathAnnex::try_new(strand, path, global)?;
                     create_path_annex(strand, annex, out);
                     Ok(())
@@ -1188,9 +1189,8 @@ macro_rules! impl_concrete_path {
                 let borrow = this.annex();
                 let global = borrow.global;
                 if is_path_value(strand, global, other) {
-                    let other = any_path_from_value(strand, global, other)?;
-                    let other = convert_path_kind(strand, other, $style)?;
-                    let path = other.join(borrow.as_path().as_str());
+                    let other = concrete_path_from_value(strand, global, other, $style)?;
+                    let path = other.join(borrow.as_path()).into_sys(strand)?;
                     let annex = PathAnnex::try_new(strand, path, global)?;
                     create_path_annex(strand, annex, out);
                     Ok(())

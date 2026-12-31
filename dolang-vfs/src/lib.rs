@@ -941,12 +941,18 @@ impl Vfs {
         }
     }
 
-    /// Creates a directory, optionally including missing parents.
-    pub async fn create_dir(&self, path: path::Path<'_>, all: bool) -> error::Result<()> {
+    /// Creates a directory, optionally including missing parents and setting
+    /// the Unix creation mode.
+    pub async fn create_dir(
+        &self,
+        path: path::Path<'_>,
+        all: bool,
+        mode: Option<metadata::Mode>,
+    ) -> error::Result<()> {
         match &self.inner {
-            VfsInner::Client(client) => client.create_dir(path, all).await,
+            VfsInner::Client(client) => client.create_dir(path, all, mode).await,
             VfsInner::Direct(direct) => direct
-                .create_dir(path, all)
+                .create_dir(path, all, mode)
                 .await
                 .map_err(|error| error.with_path(path)),
         }

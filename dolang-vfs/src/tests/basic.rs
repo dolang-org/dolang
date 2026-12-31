@@ -17,11 +17,11 @@ use crate::test_temp::tempdir;
 use tokio::task::JoinHandle;
 
 fn typed(path: &Path) -> crate::path::Path<'_> {
-    crate::path::Path::unix(path.to_str().unwrap())
+    crate::path::Path::unix(path.to_str().unwrap()).unwrap()
 }
 
 fn typed_str(path: &str) -> crate::path::Path<'_> {
-    crate::path::Path::unix(path)
+    crate::path::Path::unix(path).unwrap()
 }
 
 async fn start_server(socket_path: &Path) -> JoinHandle<()> {

@@ -3362,10 +3362,16 @@ impl Client {
         }
     }
 
-    pub async fn create_dir(&self, path: path::Path<'_>, all: bool) -> Result<()> {
+    pub async fn create_dir(
+        &self,
+        path: path::Path<'_>,
+        all: bool,
+        mode: Option<crate::metadata::Mode>,
+    ) -> Result<()> {
         let request = CreateDirRequest {
             path: path.into(),
             all,
+            mode,
         };
         match self.request(RequestKind::CreateDir(request)).await? {
             ResponseKind::CreateDir => Ok(()),
@@ -3662,14 +3668,14 @@ mod tests {
 
     #[cfg(unix)]
     fn successful_command(client: &Client) -> super::Command<'_> {
-        let mut command = client.command(crate::path::Path::unix("sh"));
+        let mut command = client.command(crate::path::Path::unix("sh").unwrap());
         command.arg("-c").arg("exit 0");
         command
     }
 
     #[cfg(windows)]
     fn successful_command(client: &Client) -> super::Command<'_> {
-        let mut command = client.command(crate::path::Path::windows("cmd"));
+        let mut command = client.command(crate::path::Path::windows("cmd").unwrap());
         command.arg("/C").arg("exit 0");
         command
     }

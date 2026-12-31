@@ -393,31 +393,36 @@ mod tests {
         let error = Error::new(ErrorKind::NotFound, "not found");
         assert!(error.paths().is_empty());
         assert_eq!(error.to_string(), "not found");
-        let error = error.with_path(PathBuf::from_unix("/a"));
+        let error = error.with_path(PathBuf::from_unix("/a").unwrap());
         assert_eq!(error.message(), "not found");
         assert_eq!(error.to_string(), "/a: not found");
-        let error = Error::new(ErrorKind::PermissionDenied, "denied")
-            .with_paths(PathBuf::from_unix("/a"), PathBuf::from_windows(r"C:\b"));
-        assert_eq!(error.paths()[1], PathBuf::from_windows(r"C:\b"));
+        let error = Error::new(ErrorKind::PermissionDenied, "denied").with_paths(
+            PathBuf::from_unix("/a").unwrap(),
+            PathBuf::from_windows(r"C:\b").unwrap(),
+        );
+        assert_eq!(error.paths()[1], PathBuf::from_windows(r"C:\b").unwrap());
         assert_eq!(error.to_string(), r"/a -> C:\b: denied");
     }
 
     #[test]
     fn innermost_paths_win() {
         let error = Error::new(ErrorKind::NotFound, "not found")
-            .with_path(PathBuf::from_unix("/inner"))
-            .with_paths(PathBuf::from_unix("/src"), PathBuf::from_unix("/dst"))
-            .with_path(PathBuf::from_unix("/outer"));
-        assert_eq!(error.paths(), [PathBuf::from_unix("/inner")]);
+            .with_path(PathBuf::from_unix("/inner").unwrap())
+            .with_paths(
+                PathBuf::from_unix("/src").unwrap(),
+                PathBuf::from_unix("/dst").unwrap(),
+            )
+            .with_path(PathBuf::from_unix("/outer").unwrap());
+        assert_eq!(error.paths(), [PathBuf::from_unix("/inner").unwrap()]);
     }
 
     #[test]
     #[cfg(not(web))]
     fn paths_survive_io_error() {
-        let error =
-            Error::new(ErrorKind::NotFound, "not found").with_path(PathBuf::from_unix("/a"));
+        let error = Error::new(ErrorKind::NotFound, "not found")
+            .with_path(PathBuf::from_unix("/a").unwrap());
         let error = Error::from(error.into_io_error());
-        assert_eq!(error.paths(), [PathBuf::from_unix("/a")]);
+        assert_eq!(error.paths(), [PathBuf::from_unix("/a").unwrap()]);
     }
 
     #[test]

@@ -63,6 +63,7 @@ pub enum Error {
     InvalidConstInUnpackTab(usize, usize),
     ConstKeyInFunctionParam(usize, usize),
     InvalidUnpackInFuncTab(usize),
+    InvalidEntryFunction,
     InvalidCodeInFuncTab(usize),
     InvalidModuleName,
     InvalidFuncDebugTab,
@@ -147,6 +148,9 @@ impl Display for Error {
                     f,
                     "invalid unpack table offset in function table table at index {index}"
                 )
+            }
+            InvalidEntryFunction => {
+                write!(f, "entry function must take no parameters or upvars")
             }
             InvalidCodeInFuncTab(index) => {
                 write!(f, "code out of bounds at function table index {index}")
@@ -296,6 +300,10 @@ pub(crate) mod limit {
     pub(crate) const DEBUG_BIN_TAB_SIZE: usize = 100 * MIB;
     pub(crate) const BYTECODE_FILE_SIZE: usize = 100 * MIB;
 }
+
+/// Maximum size in bytes of a serialized bytecode file accepted by the
+/// verifier.
+pub const MAX_FILE_SIZE: usize = limit::BYTECODE_FILE_SIZE;
 
 #[repr(usize)]
 pub enum Builtin {

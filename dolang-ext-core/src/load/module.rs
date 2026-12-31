@@ -193,11 +193,15 @@ async fn read<'v, 's>(strand: &mut Strand<'v, 's>, io: &Value<'v>) -> Result<'v,
             err
         }
     })?;
-    let mut reader = handle
+    let reader = handle
         .into_read()
         .map_err(|_| Error::value(strand, "bytecode must be readable"))?;
     let mut bytes = Vec::new();
-    reader.read_to_end(&mut bytes).await.into_do_io(strand)?;
+    reader
+        .take((vm::MAX_BYTECODE_FILE_SIZE + 1) as u64)
+        .read_to_end(&mut bytes)
+        .await
+        .into_do_io(strand)?;
     Ok(bytes)
 }
 

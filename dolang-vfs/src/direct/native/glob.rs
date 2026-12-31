@@ -134,7 +134,7 @@ impl Place {
                 .map(|c| if c == '/' { MAIN_SEPARATOR } else { c });
             self.prefix.chars().chain(separated).collect()
         };
-        path::PathBuf::new(result, path::Kind::native())
+        path::PathBuf::new(result, path::Kind::native()).expect("glob path is valid")
     }
 }
 

@@ -24,7 +24,7 @@ use crate::{
     error::{Error, ErrorKind, Result},
     file::{self, AccessFlags, FileId, FileLockRequest, StreamEntry},
     file::{XattrEntry, XattrNamespace},
-    metadata::{FsMetadata, Metadata, MetadataPatch, Resolve, Stop},
+    metadata::{FsMetadata, Metadata, MetadataPatch, Mode, Resolve, Stop},
     path::{self, WellKnownPath},
     process::{
         self, PipeRecv, PipeSend, ProcessControl, ProcessStatus, SpawnIn, SpawnOut,
@@ -84,6 +84,7 @@ pub(super) fn at2<'a, E: Into<Error>>(
 
 fn vfs_path(path: &Path) -> path::PathBuf {
     path::PathBuf::new(path.to_string_lossy(), path::Kind::native())
+        .expect("native OS path is valid")
 }
 
 #[cfg(unix)]
@@ -1827,13 +1828,22 @@ impl Direct {
             .unwrap_or_else(|_| Err(Error::other("failed to join security descriptor task")))
     }
 
-    pub(crate) async fn create_dir(&self, path: path::Path<'_>, all: bool) -> Result<()> {
+    pub(crate) async fn create_dir(
+        &self,
+        path: path::Path<'_>,
+        all: bool,
+        mode: Option<Mode>,
+    ) -> Result<()> {
         let path = path.to_native()?;
-        if all {
-            Ok(fs::create_dir_all(path).await?)
-        } else {
-            Ok(fs::create_dir(path).await?)
+        let mut builder = fs::DirBuilder::new();
+        builder.recursive(all);
+        #[cfg(unix)]
+        if let Some(mode) = mode {
+            builder.mode(mode.bits());
         }
+        #[cfg(not(unix))]
+        let _ = mode;
+        Ok(builder.create(path).await?)
     }
 
     pub(crate) async fn remove_dir(

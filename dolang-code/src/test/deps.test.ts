@@ -6,6 +6,7 @@ import * as vscode from "vscode";
 import {
     dozeDepArgs,
     DozeFetcher,
+    dozeManifestPath,
     findNearestDozeRoot,
     hasDozeDependencies,
     isDozeProjectPrimed,
@@ -63,11 +64,19 @@ async function writeProject(
     await fs.mkdir(root, { recursive: true });
     await fs.writeFile(path.join(root, "doze.toml"), toml);
     if (primed) {
-        const dozeDir = path.join(root, ".doze");
-        await fs.mkdir(dozeDir, { recursive: true });
-        await fs.writeFile(path.join(dozeDir, "manifest.json"), '{"format":1}\n');
+        const manifest = await dozeManifestPath(root);
+        assert.ok(manifest, "expected user-private manifest path");
+        await fs.mkdir(path.dirname(manifest), { recursive: true });
+        await fs.writeFile(manifest, '{"format":1}\n');
     }
     return root;
+}
+
+async function removeProjectManifest(root: string): Promise<void> {
+    const manifest = await dozeManifestPath(root);
+    if (manifest) {
+        await fs.rm(manifest, { force: true });
+    }
 }
 
 const DEP_TOML = '[project]\nname = "app"\n\n[dependencies]\nhelper = { path = "../helper" }\n';
@@ -127,14 +136,22 @@ suite("Doze Dependency Helpers", () => {
         assert.throws(() => hasDozeDependencies("[dependencies\nfoo = 1\n"));
     });
 
-    test("isDozeProjectPrimed detects .doze/manifest.json", async () => {
+    test("isDozeProjectPrimed detects user-private manifest and ignores in-tree .doze/manifest.json", async () => {
         const tmp = await fs.mkdtemp(path.join(os.tmpdir(), "dolang-code-deps-"));
+        let primed: string | undefined;
         try {
             const unprimed = await writeProject(tmp, "unprimed", DEP_TOML, false);
-            const primed = await writeProject(tmp, "primed", DEP_TOML, true);
+            // Forged in-tree `.doze/manifest.json` must not mark a project primed
+            const forgedDir = path.join(unprimed, ".doze");
+            await fs.mkdir(forgedDir, { recursive: true });
+            await fs.writeFile(path.join(forgedDir, "manifest.json"), '{"format":1}\n');
+            primed = await writeProject(tmp, "primed", DEP_TOML, true);
             assert.strictEqual(await isDozeProjectPrimed(unprimed), false);
             assert.strictEqual(await isDozeProjectPrimed(primed), true);
         } finally {
+            if (primed) {
+                await removeProjectManifest(primed);
+            }
             await fs.rm(tmp, { recursive: true, force: true });
         }
     });
@@ -281,6 +298,7 @@ suite("DozeFetcher", () => {
             assert.ok(log.entries.some(line => line.startsWith("warn: Failed to parse")));
         } finally {
             fetcher.dispose();
+            await removeProjectManifest(primed);
         }
     });
 

@@ -48,7 +48,7 @@ use crate::{
     backend::{Checked, compile_document},
     interface::{self, Interface, Parsed},
     lookup,
-    module_path::{DOZE_DIR, DOZE_MANIFEST_FILE, ModulePath, Stamp},
+    module_path::{ModulePath, Stamp, doze_manifest_path},
     settings::{self, CONFIG_FILE_NAME, Import, PROJECT_FILE_NAME},
     site::Site,
     typelib_index,
@@ -67,12 +67,14 @@ pub(crate) struct Workspaces {
     folder: Option<PathBuf>,
     bundled: Arc<Bundled>,
     site: Arc<Site>,
+    /// User-private directory holding resolved `doze` manifests, if configured
+    manifests_dir: Option<PathBuf>,
 }
 
 impl Default for Workspaces {
-    /// Workspaces that see no installed programs.
+    /// Workspaces that see no installed programs or user-private manifests.
     fn default() -> Self {
-        Self::new(None)
+        Self::new(None, None)
     }
 }
 
@@ -111,8 +113,9 @@ impl Workspaces {
     }
 
     /// Workspaces that see the exports of the programs installed in the site
-    /// directory `site`, if given, from files outside a project.
-    pub(crate) fn new(site: Option<PathBuf>) -> Self {
+    /// directory `site`, if given, from files outside a project, and resolved
+    /// `doze` project manifests under `manifests_dir`, if given.
+    pub(crate) fn new(site: Option<PathBuf>, manifests_dir: Option<PathBuf>) -> Self {
         let bundled = Arc::<Bundled>::default();
         Self {
             table: HashMap::new(),
@@ -120,6 +123,7 @@ impl Workspaces {
             folder: None,
             site: Arc::new(Site::new(site, bundled.clone())),
             bundled,
+            manifests_dir,
         }
     }
 
@@ -153,7 +157,7 @@ impl Workspaces {
         }
         let config = root.join(CONFIG_FILE_NAME);
         let settings = match config.is_file() {
-            true => settings::read(&config, Some(&root))
+            true => settings::read(&config, &root, Some(&root))
                 .inspect_err(|err| {
                     log::error!("failed to load configuration {}: {err}", config.display())
                 })
@@ -170,8 +174,10 @@ impl Workspaces {
                 let (modules, manifest) = match settings.modules {
                     Some(modules) => (Some(modules), None),
                     None => {
-                        let (loaded, manifest) = if is_project {
-                            let path = root.join(DOZE_DIR).join(DOZE_MANIFEST_FILE);
+                        let (loaded, manifest) = if is_project
+                            && let Some(dir) = &self.manifests_dir
+                            && let Some(path) = doze_manifest_path(dir, &root)
+                        {
                             let stamp = Stamp::of_file(&path);
                             let loaded = stamp.and_then(|_| {
                                 ModulePath::from_manifest(&root, &path)
@@ -289,7 +295,7 @@ pub(crate) struct Workspace {
     /// `None` when the root's configuration is unreadable, and for the
     /// detached workspace
     modules: Option<Arc<ModulePath>>,
-    /// The `.doze/manifest.json` path and stamp when loaded (or `None` stamp
+    /// The resolved `doze` manifest path and stamp when loaded (or `None` stamp
     /// when absent) for a `doze` project without a `.dolang-lsp.toml`
     /// `[modules]` override
     manifest: Option<(PathBuf, Option<Stamp>)>,
@@ -552,7 +558,7 @@ impl Workspace {
         &self.root
     }
 
-    /// Whether the project's `.doze/manifest.json` has been created,
+    /// Whether the project's resolved `doze` manifest has been created,
     /// changed, or deleted since this workspace loaded.
     pub(crate) fn manifest_stale(&self) -> bool {
         let Some((path, stamp)) = &self.manifest else {
@@ -596,7 +602,7 @@ impl Workspace {
         }
         let config = dir.join(CONFIG_FILE_NAME);
         let prelude = match config.is_file() {
-            true => match settings::read(&config, None) {
+            true => match settings::read(&config, &self.root, None) {
                 Ok(settings) => settings.prelude_over(|| self.prelude(dir)),
                 Err(err) => {
                     log::error!("failed to load configuration {}: {err}", config.display());
@@ -1997,6 +2003,7 @@ mod tests {
         let project = Directory::new();
         let dep = Directory::new();
         let dev = Directory::new();
+        let manifests = Directory::new();
         project.write(PROJECT_FILE_NAME, "");
         let dep_lib = dep.dir("lib");
         let dev_lib = dev.dir("lib");
@@ -2005,22 +2012,35 @@ mod tests {
         project.write("lib/local.dol", "pub def h()\n  3\n");
         let main = project.0.join("main.dol");
 
-        // Unprimed project: falls back to convention (local `lib/` only)
-        let mut workspaces = Workspaces::default();
-        let unprimed = workspaces.open(&main);
-        assert!(!unprimed.manifest_stale());
-        assert_eq!(unprimed.module_dirs(), [project.0.join("lib")]);
-
-        // Priming writes `.doze/manifest.json`: `open_dir` detects staleness and reloads
-        let manifest_path = project.write(
+        // A forged `.doze/manifest.json` inside the project tree is ignored
+        project.write(
             ".doze/manifest.json",
             &serde_json::json!({
                 "format": 1,
                 "module_path": [project.0.join("lib"), dep_lib],
-                "dev_module_path": [dev_lib],
             })
             .to_string(),
         );
+
+        // Unprimed project: falls back to convention (local `lib/` only)
+        let mut workspaces = Workspaces::new(None, Some(manifests.0.clone()));
+        let unprimed = workspaces.open(&main);
+        assert!(!unprimed.manifest_stale());
+        assert_eq!(unprimed.module_dirs(), [project.0.join("lib")]);
+
+        // Priming writes the user-private manifest: `open_dir` detects staleness and reloads
+        let manifest_path = doze_manifest_path(&manifests.0, &project.0).unwrap();
+        fs::write(
+            &manifest_path,
+            serde_json::json!({
+                "format": 1,
+                "root": project.0,
+                "module_path": [project.0.join("lib"), dep_lib],
+                "dev_module_path": [dev_lib],
+            })
+            .to_string(),
+        )
+        .unwrap();
         assert!(unprimed.manifest_stale());
         let primed = workspaces.open(&main);
         assert!(!Arc::ptr_eq(&unprimed, &primed));
@@ -2037,22 +2057,23 @@ mod tests {
         assert!(!Arc::ptr_eq(&primed, &fallback));
         assert_eq!(fallback.module_dirs(), [project.0.join("lib")]);
 
-        // Deleting `.doze/manifest.json` also marks the workspace stale
+        // Deleting the manifest also marks the workspace stale
         fs::remove_file(&manifest_path).unwrap();
         assert!(fallback.manifest_stale());
         let removed = workspaces.open(&main);
         assert!(!Arc::ptr_eq(&fallback, &removed));
         assert_eq!(removed.module_dirs(), [project.0.join("lib")]);
 
-        // Explicit `.dolang-lsp.toml` `[modules]` overrides `.doze/manifest.json`
-        project.write(
-            ".doze/manifest.json",
-            &serde_json::json!({
+        // Explicit `.dolang-lsp.toml` `[modules]` overrides the resolved manifest
+        fs::write(
+            &manifest_path,
+            serde_json::json!({
                 "format": 1,
                 "module_path": [dep_lib],
             })
             .to_string(),
-        );
+        )
+        .unwrap();
         let custom = project.dir("src");
         project.write(CONFIG_FILE_NAME, "[modules]\npath = [\"src\"]\n");
         workspaces.retire(&project.0);

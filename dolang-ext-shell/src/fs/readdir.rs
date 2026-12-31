@@ -15,7 +15,7 @@ use dolang_vfs::{
 };
 
 use crate::error::ErrorExt as ShellErrorExt;
-use crate::global::FsGlobal;
+use crate::{error::ResultExt as _, global::FsGlobal};
 
 use crate::fs::metadata::file_type_to_sym;
 
@@ -177,19 +177,19 @@ pub(crate) fn path_with_entry<'v, 's>(
     entry: &Value<'v>,
 ) -> Result<'v, 's, vfs_path::PathBuf> {
     if let Some(entry) = global.types.unix_dir_entry.cast(entry) {
-        return Ok(with_instance!(strand, entry, |entry| {
-            path.join(entry.annex().name.as_str())
-        }));
+        let name = with_instance!(strand, entry, |entry| entry.annex().name.clone());
+        let child = vfs_path::Path::unix(name.as_str()).into_sys(strand)?;
+        return path.join(child).into_sys(strand);
     }
     if let Some(entry) = global.types.windows_dir_entry.cast(entry) {
-        return Ok(with_instance!(strand, entry, |entry| {
-            path.join(entry.annex().name.as_str())
-        }));
+        let name = with_instance!(strand, entry, |entry| entry.annex().name.clone());
+        let child = vfs_path::Path::windows(name.as_str()).into_sys(strand)?;
+        return path.join(child).into_sys(strand);
     }
     if let Some(entry) = global.types.dir_entry.cast(entry) {
-        return Ok(with_instance!(strand, entry, |entry| {
-            path.join(entry.annex().name.as_str())
-        }));
+        let name = with_instance!(strand, entry, |entry| entry.annex().name.clone());
+        let child = vfs_path::Path::new(name.as_str(), path.kind()).into_sys(strand)?;
+        return path.join(child).into_sys(strand);
     }
     Err(Error::unsupported(
         strand,

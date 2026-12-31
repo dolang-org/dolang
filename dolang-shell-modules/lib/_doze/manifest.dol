@@ -1,22 +1,31 @@
-# Writing and reading `.doze/manifest.json` in the versioned bundle/link
-# manifest format.
+# Writing and reading resolved project manifests in user cache storage using
+# the versioned bundle/link manifest format.
 
 @check strict
 
-import _bundle fs json
+import _bundle digest fs json
   fs:
     - Path
   _doze.config:
     - @Config
     - ProjectError
 
-# The project-local state directory managed by `doze`.
+# The project-local state directory managed by `doze` (for `.doze/deps/`).
 pub let DOZE_DIR @ Str = ".doze"
 
-# The resolved project manifest under `.doze/`.
-pub let MANIFEST_FILE @ Str = "manifest.json"
+# User-private directory holding resolved project manifests, keyed by the
+# SHA-256 of each project's canonical root path. Keep in step with
+# `dolang-lsp` and `dolang-code`.
+pub def manifests_dir() -> Path
+  (fs.cache_dir(app: "dolang") / "doze" / "manifests")
 
-# What `.doze/manifest.json` records.
+# Path to the resolved manifest for the project at `root`.
+pub def manifest_path root @ Path -> Path
+  let canon = root.canonical()
+  let hash = digest.sha256 $str(canon)
+  (manifests_dir() / "${hash:x}.json")
+
+# What a resolved project manifest records.
 #[final]
 pub class ResolvedManifest
   pub field main @ (Str | nil) = nil
@@ -68,9 +77,9 @@ pub def ensure_doze_dir root @ Path -> Path
       nil
   dir
 
-# Writes `.doze/manifest.json` using the versioned link-manifest JSON schema
-# (`format: _bundle.FORMAT`), with absolute paths for the project and its
-# resolved dependencies.
+# Writes the resolved manifest for `root` under `manifests_dir()` using the
+# versioned link-manifest JSON schema (`format: _bundle.FORMAT`), with absolute
+# paths for the project and its resolved dependencies.
 pub def write_manifest
   root @ Path
   config @ Config
@@ -78,8 +87,9 @@ pub def write_manifest
   dep_roots @ Array[Path]
   dev_dep_roots @ Array[Path]
 do -> Path
-  let doze_dir = ensure_doze_dir $root
-  let root_abs = root.absolute()
+  let root_abs = root.canonical()
+  let dir = manifests_dir()
+  dir.create_dir all: true
   let module_path @ Array[Str] = []
   let stub_path @ Array[Str] = []
   let seen_lib @ Set[Str] = Set()
@@ -99,6 +109,7 @@ do -> Path
   let :name :version :description :authors :license :exports ... = fields $config
   let data = $
     format: $_bundle.FORMAT
+    root: $(str root_abs)
     if (main_str != nil)
       main: $main_str
     :module_path :stub_path
@@ -117,7 +128,8 @@ do -> Path
       :license
     if (exports.len > 0)
       :exports
-  let path = (doze_dir / MANIFEST_FILE)
+  let hash = digest.sha256 $str(root_abs)
+  let path = (dir / "${hash:x}.json")
   let text = "$(json.encode data indent: 2)\n"
   if (path.exists() && path.read_str() == text)
     return path
@@ -125,9 +137,10 @@ do -> Path
     file.write $text
   path
 
-# Reads `.doze/manifest.json` under `root`, or returns `nil` if absent.
+# Reads the resolved manifest for `root` from user cache storage, or returns
+# `nil` if absent.
 pub def read_manifest root @ Path -> (ResolvedManifest | nil)
-  let path = (root / DOZE_DIR / MANIFEST_FILE)
+  let path = manifest_path $root
   if !path.exists()
     return nil
   let decoded = try

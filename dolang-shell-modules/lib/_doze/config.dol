@@ -2,9 +2,15 @@
 
 @check strict
 
-import toml
+import regex toml
   fs:
     - @Path
+
+let CTRL_CHARS = regex.Regex r"[\x00-\x1f\x7f]"
+let REMOTE_HELPER_SCHEME = regex.Regex r"^[A-Za-z0-9+.-]+::"
+let GIT_REV_FULL = regex.Regex r"^[0-9a-fA-F]{40}$"
+let GIT_REV_SHORT = regex.Regex r"^[0-9a-fA-F]{4,40}$"
+let INVALID_REF_CHARS = regex.Regex r"[\x00-\x1f\x7f\s~^:?*\[\\]"
 
 # The project's configuration file, at its root.
 pub let CONFIG_FILE @ Str = "doze.toml"
@@ -159,7 +165,7 @@ def parse_deps file@Path section@Str value@toml.DecodeValue out@Dict[Str, DepSpe
   let Dict(table) = value
   else throw ProjectError "$file: `$section` must be a table"
   for name entry = table
-    if (name == "" || name == "." || name == ".." || name.contains("/") || name.contains("\\") || name.contains("\0"))
+    if (name == "" || name.starts_with(".") || name.contains("/") || name.contains("\\") || name.contains("\0"))
       throw ProjectError "$file: invalid dependency name `$name` in `$section`"
     let Dict(fields) = entry
     else throw ProjectError "$file: `$section.$name` must be a table"
@@ -189,8 +195,7 @@ def parse_deps file@Path section@Str value@toml.DecodeValue out@Dict[Str, DepSpe
         throw ProjectError "$file: `$section.$name` path dependency cannot specify `rev`, `tag`, `branch`, or `subdir`"
       out[name] = DepSpec $name :PATH: :path
     else if let Str(git) = git
-      if (git == "")
-        throw ProjectError "$file: `$section.$name.git` cannot be empty"
+      validate_git_url "$file: `$section.$name.git`" $git
       let refs = [(rev != nil), (tag != nil), (branch != nil)].filter(do |b| b).count()
       if (refs > 1)
         throw ProjectError "$file: `$section.$name` can specify at most one of `rev`, `tag`, or `branch`"
@@ -203,16 +208,38 @@ def parse_deps file@Path section@Str value@toml.DecodeValue out@Dict[Str, DepSpe
       else
         :DEFAULT:
       let ref_value = (rev || tag || branch)
-      if let Str(rv) = ref_value
-        if (rv == "")
-          throw ProjectError "$file: `$section.$name` git ref cannot be empty"
+      if let Str(rv) = rev
+        validate_git_rev "$file: `$section.$name.rev`" $rv
+      else if let Str(tv) = tag
+        validate_git_ref "$file: `$section.$name.tag`" "tag" $tv
+      else if let Str(bv) = branch
+        validate_git_ref "$file: `$section.$name.branch`" "branch" $bv
       if let Str(sub) = subdir
         validate_subdir $file "$section.$name.subdir" $sub
       out[name] = DepSpec $name :GIT: :git :ref_kind :ref_value :subdir
 
+# Rejects a git URL that is empty, starts with `-` (option injection), contains
+# control characters, or uses a git remote-helper scheme such as `ext::`.
+pub def validate_git_url context@Str url@Str
+  if (url == "" || url.starts_with("-") || CTRL_CHARS.match(url) != nil || REMOTE_HELPER_SCHEME.match(url) != nil)
+    throw ProjectError "$context: invalid git URL: `$url`"
+
+# Rejects a git `rev` that is not a hexadecimal commit SHA (40 chars when `full`).
+pub def validate_git_rev context@Str rev@Str :full@Bool = false
+  let pat = (full && GIT_REV_FULL || GIT_REV_SHORT)
+  if (pat.match(rev) == nil)
+    let desc = (full && "40-character hex commit SHA" || "hex commit SHA")
+    throw ProjectError "$context: expected $desc, got `$rev`"
+
+# Rejects a git branch or tag name that is empty, starts with `-` or `/`, ends
+# with `/`, or contains refspec/glob/control characters.
+pub def validate_git_ref context@Str kind@Str name@Str
+  if (name == "" || name.starts_with("-") || name.starts_with("/") || name.ends_with("/") || name.contains("..") || name.contains("@{") || name.contains("//") || INVALID_REF_CHARS.match(name) != nil)
+    throw ProjectError "$context: invalid git $kind name: `$name`"
+
 # Rejects a `subdir` that is empty, absolute, or escapes its repository root.
 def validate_subdir file@Path key@Str subdir@Str
-  if (subdir == "" || subdir.starts_with("/") || subdir.contains("\\") || subdir.contains("\0"))
+  if (subdir == "" || subdir.starts_with("/") || subdir.contains("\\") || subdir.contains(":") || subdir.contains("\0"))
     throw ProjectError "$file: `$key` must be a relative path with `/` separators: `$subdir`"
   for part = subdir.split("/")
     if (part == "" || part == "." || part == "..")

@@ -28,21 +28,21 @@
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
-    fs::{self, File},
+    fs,
     io::Read,
     path::{MAIN_SEPARATOR, Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard},
 };
 
 use async_zip::base::read::mem::ZipFileReader;
-use futures::executor::block_on;
+use futures::{AsyncReadExt, executor::block_on};
 use serde_json::Value;
 use tower_lsp_server::ls_types::Uri;
 
 use crate::{
     interface::{self, Interface, Parsed},
     lookup::SOURCE_SCHEME,
-    module_path::Stamp,
+    module_path::{self, Stamp},
     settings,
     workspace::Bundled,
 };
@@ -441,9 +441,13 @@ fn list(dir: &Path) -> BTreeMap<OsString, (PathBuf, Stamp)> {
 
 /// The contents of the file at `path`, up to `limit` bytes.
 fn read_capped(path: &Path, limit: u64) -> Result<Vec<u8>, String> {
+    let file = module_path::open_nonblocking(path).map_err(|err| err.to_string())?;
+    if !file.metadata().map_err(|err| err.to_string())?.is_file() {
+        return Err("not a regular file".to_owned());
+    }
     let mut data = Vec::new();
-    File::open(path)
-        .and_then(|file| file.take(limit + 1).read_to_end(&mut data))
+    file.take(limit + 1)
+        .read_to_end(&mut data)
         .map_err(|err| err.to_string())?;
     match data.len() as u64 > limit {
         true => Err(format!("it is larger than {limit} bytes")),
@@ -469,10 +473,15 @@ fn read(archive: &ZipFileReader, name: &str, limit: u64) -> Result<Option<Vec<u8
     }
     let mut data = Vec::new();
     block_on(async {
-        let mut reader = archive.reader_with_entry(index).await?;
-        reader.read_to_end_checked(&mut data).await
+        let reader = archive.reader_with_entry(index).await?;
+        let mut limited = reader.take(limit + 1);
+        limited.read_to_end(&mut data).await?;
+        Ok::<(), async_zip::error::ZipError>(())
     })
     .map_err(|err| format!("{name}: {err}"))?;
+    if data.len() as u64 > limit {
+        return Err(format!("{name} is larger than {limit} bytes"));
+    }
     Ok(Some(data))
 }
 

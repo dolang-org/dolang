@@ -7,10 +7,18 @@ use std::{
         io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle},
     },
     path::{Path, PathBuf},
+    ptr,
     sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
 
+use dolang_winterop::{
+    process::join_arguments,
+    security::{
+        AccessMask, AceBuf, AceBuildOptions, AclBuf, SecDesc, SecDescControl, SecInfo, Sid,
+        WellKnownSid,
+    },
+};
 use rand::{RngExt, distr::Alphanumeric};
 use tokio::{
     net::windows::named_pipe::{NamedPipeServer, ServerOptions},
@@ -19,9 +27,11 @@ use tokio::{
 };
 use windows_sys::Win32::{
     Foundation::{ERROR_CANCELLED, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Security::SECURITY_ATTRIBUTES,
     System::{
         Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize},
-        Threading::{INFINITE, TerminateProcess, WaitForSingleObject},
+        Pipes::GetNamedPipeClientProcessId,
+        Threading::{GetProcessId, INFINITE, TerminateProcess, WaitForSingleObject},
     },
     UI::{
         Shell::{
@@ -32,7 +42,7 @@ use windows_sys::Win32::{
     },
 };
 
-use crate::client::Client;
+use crate::{client::Client, security::SecurityInfo};
 
 const EXIT_STARTUP_FAILURE: u32 = 1;
 
@@ -194,18 +204,67 @@ fn random_pipe_name() -> OsString {
     format!(r"\\.\pipe\dolang-vfs-{}-{suffix}", std::process::id()).into()
 }
 
+fn pipe_security_descriptor(user_sid: &Sid) -> io::Result<SecDesc> {
+    let admins = Sid::from(WellKnownSid::BuiltinAdministrators);
+    let system = Sid::from(WellKnownSid::LocalSystem);
+    let mut allowed = vec![user_sid.clone()];
+    for sid in [admins, system] {
+        if !allowed.contains(&sid) {
+            allowed.push(sid);
+        }
+    }
+    let aces = allowed
+        .iter()
+        .map(|sid| AceBuf::allow(sid, AccessMask::GENERIC_ALL, AceBuildOptions::new()))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(io::Error::other)?;
+    let dacl = AclBuf::from_aces(aces, None).map_err(io::Error::other)?;
+    SecDesc::new(
+        SecInfo::DACL,
+        0,
+        SecDescControl::DACL_PRESENT | SecDescControl::DACL_PROTECTED,
+        None,
+        None,
+        Some(dacl),
+        None,
+    )
+    .map_err(io::Error::other)
+}
+
 fn create_pipe(name: &OsStr) -> io::Result<NamedPipeServer> {
-    ServerOptions::new()
-        .first_pipe_instance(true)
-        .reject_remote_clients(true)
-        .create(name)
+    let security = SecurityInfo::current().map_err(crate::error::Error::into_io_error)?;
+    let user_sid = security
+        .windows()
+        .ok_or_else(|| io::Error::other("missing Windows security context"))?
+        .user_sid();
+    let sec_desc = pipe_security_descriptor(user_sid)?;
+    // The self-relative descriptor's offsets assume pointer alignment.
+    let bytes = sec_desc.to_bytes();
+    let mut storage = vec![0u64; bytes.len().div_ceil(8)];
+    unsafe {
+        ptr::copy_nonoverlapping(bytes.as_ptr(), storage.as_mut_ptr().cast(), bytes.len());
+    }
+    let mut attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: storage.as_mut_ptr().cast(),
+        bInheritHandle: 0,
+    };
+    // SAFETY: `attributes` points to `storage`, which holds a valid self-relative
+    // `SECURITY_DESCRIPTOR` and stays alive across `CreateNamedPipeW`.
+    unsafe {
+        ServerOptions::new()
+            .first_pipe_instance(true)
+            .max_instances(1)
+            .reject_remote_clients(true)
+            .create_with_security_attributes_raw(name, (&raw mut attributes).cast())
+    }
 }
 
 fn launch_elevated(executable: &Path, args: &[OsString], cwd: &Path) -> io::Result<OwnedHandle> {
-    let verb = wide_null(OsStr::new("runas"));
-    let executable = wide_null(executable.as_os_str());
-    let parameters = command_line(args.iter().map(OsString::as_os_str));
-    let cwd = wide_null(cwd.as_os_str());
+    let verb = wide_null(OsStr::new("runas"))?;
+    let executable = wide_null(executable.as_os_str())?;
+    let parameters = command_line(args.iter().map(OsString::as_os_str))?;
+    let cwd = wide_null(cwd.as_os_str())?;
     let mut info: SHELLEXECUTEINFOW = unsafe { mem::zeroed() };
     info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
     info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_NO_CONSOLE;
@@ -241,11 +300,36 @@ fn launch_process(executable: &Path, args: &[OsString], cwd: &Path) -> io::Resul
     child.as_handle().try_clone_to_owned()
 }
 
+fn pipe_peer_pid(pipe: &NamedPipeServer) -> io::Result<u32> {
+    let mut pid = 0;
+    if unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle() as HANDLE, &mut pid) } == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(pid)
+    }
+}
+
+fn process_pid(process: &OwnedHandle) -> io::Result<u32> {
+    let pid = unsafe { GetProcessId(process.as_raw_handle() as HANDLE) };
+    if pid == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(pid)
+    }
+}
+
 async fn connect_or_exit(pipe: &NamedPipeServer, process: &OwnedHandle) -> io::Result<()> {
+    let expected_pid = process_pid(process)?;
     let mut poll = time::interval(Duration::from_millis(25));
     loop {
         tokio::select! {
-            result = pipe.connect() => return result,
+            result = pipe.connect() => {
+                result?;
+                if pipe_peer_pid(pipe)? == expected_pid {
+                    return Ok(());
+                }
+                pipe.disconnect()?;
+            }
             _ = poll.tick() => {
                 if has_exited(process) {
                     return Err(io::Error::new(
@@ -308,50 +392,39 @@ impl Drop for ProcessGuard<'_> {
     }
 }
 
-fn wide_null(value: &OsStr) -> Vec<u16> {
-    value.encode_wide().chain(Some(0)).collect()
+fn wide_null(value: &OsStr) -> io::Result<Vec<u16>> {
+    let mut wide = Vec::new();
+    for unit in value.encode_wide() {
+        if unit == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Windows process string contains an interior NUL character",
+            ));
+        }
+        wide.push(unit);
+    }
+    wide.push(0);
+    Ok(wide)
 }
 
-fn command_line<'a>(args: impl IntoIterator<Item = &'a OsStr>) -> Vec<u16> {
-    let mut result = Vec::new();
+fn command_line<'a>(args: impl IntoIterator<Item = &'a OsStr>) -> io::Result<Vec<u16>> {
+    let mut utf8_args = Vec::new();
     for argument in args {
-        if !result.is_empty() {
-            result.push(b' ' as u16);
-        }
-        quote_argument(argument, &mut result);
+        let Some(text) = argument.to_str() else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "elevated launch argument is not valid UTF-8",
+            ));
+        };
+        utf8_args.push(text);
     }
-    result.push(0);
-    result
-}
-
-fn quote_argument(argument: &OsStr, output: &mut Vec<u16>) {
-    let argument: Vec<_> = argument.encode_wide().collect();
-    let quote = argument.is_empty()
-        || argument
-            .iter()
-            .any(|c| *c == b' ' as u16 || *c == b'\t' as u16 || *c == b'"' as u16);
-    if !quote {
-        output.extend(argument);
-        return;
-    }
-
-    output.push(b'"' as u16);
-    let mut backslashes = 0;
-    for c in argument {
-        if c == b'\\' as u16 {
-            backslashes += 1;
-        } else if c == b'"' as u16 {
-            output.extend(std::iter::repeat_n(b'\\' as u16, backslashes * 2 + 1));
-            output.push(c);
-            backslashes = 0;
-        } else {
-            output.extend(std::iter::repeat_n(b'\\' as u16, backslashes));
-            output.push(c);
-            backslashes = 0;
-        }
-    }
-    output.extend(std::iter::repeat_n(b'\\' as u16, backslashes * 2));
-    output.push(b'"' as u16);
+    let joined = join_arguments(utf8_args).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "elevated launch argument contains an interior NUL character",
+        )
+    })?;
+    Ok(joined.encode_utf16().chain(Some(0)).collect())
 }
 
 #[cfg(test)]
@@ -360,7 +433,7 @@ mod tests {
 
     fn display_command_line(args: &[&str]) -> String {
         let args: Vec<_> = args.iter().map(OsStr::new).collect();
-        let mut encoded = command_line(args);
+        let mut encoded = command_line(args).unwrap();
         encoded.pop();
         String::from_utf16(&encoded).unwrap()
     }
@@ -456,5 +529,120 @@ mod tests {
             Err(error) => error,
         };
         assert_eq!(error.to_string(), "launch failed");
+    }
+
+    #[test]
+    fn pipe_security_descriptor_allows_only_user_admins_and_system() {
+        let user: Sid = "S-1-5-21-1-2-3-1001".parse().unwrap();
+        let desc = pipe_security_descriptor(&user).unwrap();
+        assert!(desc.dacl_present());
+        assert!(desc.dacl_protected());
+        let dacl = desc.dacl().expect("pipe descriptor must have a DACL");
+        let sids: Vec<_> = dacl
+            .aces()
+            .map(|ace| {
+                assert_eq!(ace.mask(), Some(AccessMask::GENERIC_ALL));
+                ace.sid().unwrap()
+            })
+            .collect();
+        assert_eq!(
+            sids,
+            vec![
+                user,
+                Sid::from(WellKnownSid::BuiltinAdministrators),
+                Sid::from(WellKnownSid::LocalSystem),
+            ]
+        );
+
+        let system = Sid::from(WellKnownSid::LocalSystem);
+        let deduped = pipe_security_descriptor(&system).unwrap();
+        let deduped_sids: Vec<_> = deduped
+            .dacl()
+            .unwrap()
+            .aces()
+            .map(|ace| ace.sid().unwrap())
+            .collect();
+        assert_eq!(
+            deduped_sids,
+            vec![system, Sid::from(WellKnownSid::BuiltinAdministrators)]
+        );
+    }
+
+    #[tokio::test]
+    async fn created_pipe_applies_restricted_dacl() {
+        use tokio::net::windows::named_pipe::ClientOptions;
+        use windows_sys::Win32::{
+            Foundation::LocalFree,
+            Security::{
+                Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT},
+                DACL_SECURITY_INFORMATION, GetSecurityDescriptorLength,
+            },
+        };
+
+        let name = random_pipe_name();
+        let pipe = create_pipe(&name).unwrap();
+
+        let mut sd_ptr = ptr::null_mut();
+        let status = unsafe {
+            GetSecurityInfo(
+                pipe.as_raw_handle() as HANDLE,
+                SE_KERNEL_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                &mut sd_ptr,
+            )
+        };
+        assert_eq!(status, 0, "GetSecurityInfo failed with status {status}");
+        assert!(!sd_ptr.is_null());
+        let bytes = unsafe {
+            let len = GetSecurityDescriptorLength(sd_ptr) as usize;
+            let slice = std::slice::from_raw_parts(sd_ptr.cast::<u8>(), len);
+            let copy = slice.to_vec();
+            LocalFree(sd_ptr);
+            copy
+        };
+
+        let desc = SecDesc::from_bytes_with_mask(&bytes, SecInfo::DACL).unwrap();
+        let dacl = desc.dacl().expect("pipe must have an explicit DACL");
+        let sids: Vec<_> = dacl.aces().filter_map(|ace| ace.sid()).collect();
+        let current_user = SecurityInfo::current()
+            .unwrap()
+            .windows()
+            .unwrap()
+            .user_sid()
+            .clone();
+        assert!(sids.contains(&current_user));
+        assert!(sids.contains(&Sid::from(WellKnownSid::BuiltinAdministrators)));
+        assert!(sids.contains(&Sid::from(WellKnownSid::LocalSystem)));
+        assert!(!sids.contains(&Sid::from(WellKnownSid::Everyone)));
+
+        let _client = ClientOptions::new().open(&name).unwrap();
+    }
+
+    #[tokio::test]
+    async fn connect_or_exit_rejects_mismatched_peer_pid() {
+        use tokio::net::windows::named_pipe::ClientOptions;
+
+        let name = random_pipe_name();
+        let pipe = create_pipe(&name).unwrap();
+        let mut child = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "ping -n 2 127.0.0.1 >nul"])
+            .spawn()
+            .unwrap();
+        let child_handle = child.as_handle().try_clone_to_owned().unwrap();
+
+        let connect_task = tokio::spawn(async move { connect_or_exit(&pipe, &child_handle).await });
+
+        // Give `connect_or_exit` a moment to enter `pipe.connect()`, then
+        // connect from the current process (whose PID differs from `child`).
+        time::sleep(Duration::from_millis(50)).await;
+        let _rogue = ClientOptions::new().open(&name).unwrap();
+
+        let err = connect_task.await.unwrap().unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+        let _ = child.wait();
     }
 }

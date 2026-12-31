@@ -320,7 +320,7 @@ do -> Session
         let connected = false
         fork
           do
-            proc.run sudo -E
+            proc.run sudo
               if (user != nil)
                 -u $user
               $agent ...(_vfs.vfs_args cd env) --key-stdin --connect $socket

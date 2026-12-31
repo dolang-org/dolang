@@ -1,4 +1,6 @@
+import * as crypto from "crypto";
 import * as fs from "fs/promises";
+import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
 import { requireTrustedWorkspace } from "./runner";
@@ -15,8 +17,58 @@ export type DozeAutoFetchMode = "auto" | "prompt" | "off";
 export type DozeDepCommand = "fetch" | "update";
 
 export const DOZE_TOML = "doze.toml";
-export const DOZE_MANIFEST_RELATIVE = path.join(".doze", "manifest.json");
 export const DOZE_FIND_EXCLUDE = "**/{.doze,.git,node_modules,target,build}/**";
+
+/**
+ * Returns the user-private directory holding resolved `doze` project manifests,
+ * matching `_doze.manifest.manifests_dir` and `dolang-lsp`.
+ */
+export function dozeManifestsDir(): string | undefined {
+    if (process.platform === "win32") {
+        const localAppData = process.env.LOCALAPPDATA;
+        return localAppData
+            ? path.join(localAppData, "dolang", "Cache", "doze", "manifests")
+            : undefined;
+    }
+    const home = os.homedir();
+    if (process.platform === "darwin") {
+        return home ? path.join(home, "Library", "Caches", "dolang", "doze", "manifests") : undefined;
+    }
+    const xdg = process.env.XDG_CACHE_HOME;
+    const base = xdg && path.isAbsolute(xdg) ? xdg : home ? path.join(home, ".cache") : undefined;
+    return base ? path.join(base, "dolang", "doze", "manifests") : undefined;
+}
+
+function stripWindowsVerbatimPrefix(p: string): string {
+    if (process.platform !== "win32") {
+        return p;
+    }
+    if (p.startsWith("\\\\?\\UNC\\")) {
+        return `\\\\${p.slice(8)}`;
+    }
+    if (p.startsWith("\\\\?\\")) {
+        return p.slice(4);
+    }
+    return p;
+}
+
+/**
+ * Returns the user-private resolved manifest path for the `doze` project at
+ * `root`, keyed by the SHA-256 of its canonical root path.
+ */
+export async function dozeManifestPath(root: string): Promise<string | undefined> {
+    const dir = dozeManifestsDir();
+    if (!dir) {
+        return undefined;
+    }
+    try {
+        const canon = stripWindowsVerbatimPrefix(await fs.realpath(root));
+        const hash = crypto.createHash("sha256").update(canon, "utf8").digest("hex");
+        return path.join(dir, `${hash}.json`);
+    } catch {
+        return undefined;
+    }
+}
 
 /** The `dolang` arguments that run `doze fetch` or `doze update` on `root`. */
 export function dozeDepArgs(root: string, command: DozeDepCommand): string[] {
@@ -43,10 +95,14 @@ export function hasDozeDependencies(toml: string): boolean {
     return isNonEmptyTable(parsed.dependencies) || isNonEmptyTable(parsed["dev-dependencies"]);
 }
 
-/** Returns whether `<root>/.doze/manifest.json` exists. */
+/** Returns whether the user-private resolved manifest for `root` exists. */
 export async function isDozeProjectPrimed(root: string): Promise<boolean> {
+    const manifest = await dozeManifestPath(root);
+    if (!manifest) {
+        return false;
+    }
     try {
-        await fs.access(path.join(root, DOZE_MANIFEST_RELATIVE));
+        await fs.access(manifest);
         return true;
     } catch {
         return false;

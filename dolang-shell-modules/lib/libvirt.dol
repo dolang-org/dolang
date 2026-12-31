@@ -97,6 +97,8 @@ import _release _shell _vfs base64 digest io json proc progress rand shell shlex
     - Path
     - with_temp_dir
     - @BaseFile
+  regex:
+    - Regex
   url:
     - Url
   _vm.cloud_init: cloud_init
@@ -463,6 +465,7 @@ let BUNDLE_CHUNK = (1024 * 1024)
 # untrusted input, so its size is bounded.
 let MANIFEST_LIMIT = (1024 * 1024)
 let DIGEST_ALGORITHM = "blake3"
+let DIGEST_HEX @ Regex = Regex r"^[0-9a-f]{64}$"
 
 let DOLANG_PLATFORMS = Set $
   - x86_64-linux
@@ -522,8 +525,8 @@ def address_in_use_error lines @ Array[Str] -> Bool
     text.contains "FAILED TO BIND" && text.contains "PORT")
 
 def require_name name @ Str -> Str
-  if (name == "" || name == "." || name == ".." ||
-      name.contains("/") || name.contains("\\"))
+  if (name == "" || name == "." || name == ".." || name.starts_with("-") ||
+      name.contains("/") || name.contains("\\") || name.contains("\0"))
     throw std.ValueError "invalid libvirt domain name: $name"
   name
 
@@ -808,12 +811,12 @@ def path_within path@(Path | nil) root@Path -> Bool
 # printed, for a caller that is cleaning up after an error already reported.
 def virsh_undefine connect_uri@Str name@Str :quiet@Bool = false
   try
-    capture_virsh $connect_uri [] undefine $name --nvram
+    capture_virsh $connect_uri [] undefine --domain $name --nvram
   catch proc.Error: _
     if quiet
-      capture_virsh $connect_uri [] undefine $name
+      capture_virsh $connect_uri [] undefine --domain $name
     else
-      virsh $connect_uri undefine $name
+      virsh $connect_uri undefine --domain $name
   nil
 
 let CHUNK_SIZE = (512 * 1024)
@@ -1554,7 +1557,7 @@ class DomainImpl
   pub def dumpxml self -> xml.Element
     let stderr @ Array[Str] = []
     let source = try
-      capture_virsh $self.connect_uri $stderr dumpxml $self.name
+      capture_virsh $self.connect_uri $stderr dumpxml --domain $self.name
     catch proc.Error: e
       if missing_domain_error $stderr
         throw NoDomainError $self.name
@@ -1570,7 +1573,7 @@ class DomainImpl
   def domstate self *options @ Str -> Str
     let stderr @ Array[Str] = []
     try
-      capture_virsh $self.connect_uri $stderr domstate ...options $self.name
+      capture_virsh $self.connect_uri $stderr domstate ...options --domain $self.name
     catch proc.Error: e
       if missing_domain_error $stderr
         throw NoDomainError $self.name
@@ -1598,12 +1601,12 @@ class DomainImpl
 
   # Starts the domain.
   pub def start self
-    virsh $self.connect_uri start $self.name
+    virsh $self.connect_uri start --domain $self.name
     nil
 
   # Force-stops the domain without undefining it.
   pub def destroy self
-    virsh $self.connect_uri destroy $self.name
+    virsh $self.connect_uri destroy --domain $self.name
     nil
 
   # Requests a graceful shutdown and waits until the domain is shut off.
@@ -1620,7 +1623,7 @@ class DomainImpl
 
   # Asks the guest to shut down, through libvirt and nothing else.
   def request_shutdown self
-    virsh $self.connect_uri shutdown $self.name
+    virsh $self.connect_uri shutdown --domain $self.name
     nil
 
   # Asks the guest to reboot, without waiting for it to come back: what "back"
@@ -1630,7 +1633,7 @@ class DomainImpl
     let state = self.state()
     if !(state == :RUNNING: || state == :BLOCKED: || state == :IDLE:)
       throw std.StateError "cannot reboot domain in state $state"
-    virsh $self.connect_uri reboot $self.name
+    virsh $self.connect_uri reboot --domain $self.name
     nil
 
   # Writes a screenshot of the domain's graphical console to `destination`,
@@ -1642,7 +1645,7 @@ class DomainImpl
       parent.create_dir all: true
     # QEMU dumps the console as PNG for the video models this module emits,
     # whatever the file it is asked to write is called.
-    virsh $self.connect_uri screenshot $self.name --file $destination
+    virsh $self.connect_uri screenshot --domain $self.name --file $destination
     destination
 
   # Sends a keystroke to the domain's console, as `virsh send-key` does.
@@ -1663,7 +1666,7 @@ class DomainImpl
       if (press > 0 && interval != nil)
         time.sleep $interval
       try
-        capture_virsh $self.connect_uri [] send-key $self.name --codeset linux $key
+        capture_virsh $self.connect_uri [] send-key --domain $self.name --codeset linux $key
       catch proc.Error: _
         nil
 
@@ -2110,7 +2113,7 @@ do -> DomainImpl
           virsh $connect_uri define $path
           let stderr @ Array[Str] = []
           try
-            capture_virsh $connect_uri $stderr start $name
+            capture_virsh $connect_uri $stderr start --domain $name
             started = true
           catch proc.Error: e
             try
@@ -2175,7 +2178,7 @@ do -> DomainImpl
             # fail on a domain that never got as far as being defined.
             try
               if (domain.state() != :SHUTOFF:)
-                capture_virsh $connect_uri [] destroy $name
+                capture_virsh $connect_uri [] destroy --domain $name
             catch _
               nil
             try
@@ -2769,7 +2772,7 @@ def manifest_hex value@Str source@Path -> Str
   let parts = [...value.split ":" limit: 1]
   let algorithm = (parts.len == 2 && parts[0] || nil)
   let hex = (parts.len == 2 && parts[1].lower() || nil)
-  if (algorithm != DIGEST_ALGORITHM || hex == nil || hex.len == 0)
+  if (algorithm != DIGEST_ALGORITHM || hex == nil || !DIGEST_HEX.match(hex))
     throw std.ValueError "unsupported bundle disk digest: $value ($source)"
   hex
 
@@ -2917,7 +2920,7 @@ def extract_member bundle@Path member@ManifestMember dest@Path
 # key is known before anything is extracted.
 def bundle_image bundle@Path manifest@Manifest root@Path -> Path
   let disk = manifest.disk
-  let entry = (root / "images" / disk.hex)
+  let entry = (root / "images").subpath $disk.hex
   entry.create_dir all: true
   let destination = (entry / "image")
   let lock_path = (entry / "lock")

@@ -52,7 +52,7 @@ pub(crate) fn create_stream_entries<'v, 's>(
 pub(crate) fn stream_path(
     base_path: vfs_path::Path<'_>,
     entry: &VfsStreamEntry,
-) -> vfs_path::PathBuf {
+) -> dolang_vfs::error::Result<vfs_path::PathBuf> {
     let spec = vfs_path::StreamSpecBuf::from(entry);
     base_path.with_stream(Some(spec.to_spec()))
 }
@@ -68,9 +68,10 @@ pub(crate) fn path_with_stream<'v, 's>(
         .stream_entry
         .cast(stream)
         .ok_or_else(|| Error::unsupported(strand, "joining a path with a non-stream value"))?;
-    Ok(with_instance!(strand, stream, |stream| {
+    with_instance!(strand, stream, |stream| {
         stream_path(path, &stream.annex().inner)
-    }))
+    })
+    .into_sys(strand)
 }
 
 pub(crate) async fn path_list<'v, 's>(

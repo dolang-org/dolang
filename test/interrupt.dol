@@ -164,6 +164,57 @@ def strand_dump_leaves_the_script_running <ScriptIn >ScriptOut
   check_dump_leaves_script_running :USR1:
 
 #[test]
+def strand_dump_renders_nested_strand_tree <ScriptIn >ScriptOut
+  signals_need_unix()
+  with_temp_dir do |dir|
+    let pid = (dir / "pid")
+    let dumped = (dir / "dumped")
+    let path = (dir / "tree.dol")
+    path.write r|
+      import fs proc shell strand
+      let pid dumped = [...shell.args]
+      let ready_tx ready_rx = strand.channel()
+      let stop_tx stop_rx = strand.channel()
+      def inner()
+        ready_tx.put true
+        let _ = stop_rx.next()
+      def outer()
+        strand.scope do |s|
+          let grandchild = s.spawn do inner()
+          ready_tx.put true
+          let _ = stop_rx.next()
+          grandchild.cancel()
+      def sibling()
+        ready_tx.put true
+        let _ = stop_rx.next()
+      let watcher = strand.spawn do
+        for _ = (0..3) => let _ = ready_rx.next()
+        fs.Path(pid).write "$(proc.info().pid)"
+        while (!fs.Path(dumped).exists()) => nil
+        for _ = (0..3) => stop_tx.put true
+      strand.scope do |s|
+        let _c1 = s.spawn do outer()
+        let _c2 = s.spawn do sibling()
+      watcher.join()
+    let output @ Array[Str] = []
+    let child = strand.spawn do
+      env DOLANG_CONSOLE: "tty=false,style=false" do
+        run $shell.exe --no-cache $path $pid $dumped stderr: $output
+      0
+    let p = child_at $pid
+    p.signal :USR1:
+    time.sleep 0.5
+    dumped.write ""
+    assert_eq $child.join() 0
+    let rendered = "".join(output)
+    assert (rendered.contains "strand 1")
+    assert (rendered.contains "├─ strand ")
+    assert (rendered.contains "╰─ strand ")
+    assert (rendered.contains "outer")
+    assert (rendered.contains "inner")
+    assert (rendered.contains "sibling")
+
+#[test]
 def status_request_leaves_the_script_running <ScriptIn >ScriptOut
   let os = sys.os_info().os
   if (os != :MACOS: && os != :FREEBSD:)

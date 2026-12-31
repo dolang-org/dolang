@@ -1157,7 +1157,7 @@ args.with
         it.install(prefix: dir, check: !no_check, :fail, :force, :editable)
   - cmd: fetch
     help: Resolve dependencies from `doze.toml` and `doze.lock`, check out git
-      dependencies into `.doze/`, and write `.doze/manifest.json`.
+      dependencies into `.doze/deps/`, and write the resolved project manifest.
     do |p|
       let :project :frozen :offline ... = p.parent
       with_dir $project do |root|
@@ -1165,7 +1165,8 @@ args.with
         echo "resolved $(res.lock.packages.len) dependencies (fetched $(res.fetched))"
   - cmd: update
     help: Re-resolve git dependencies to their latest commits, update
-      `doze.lock`, check them out into `.doze/`, and write `.doze/manifest.json`.
+      `doze.lock`, check them out into `.doze/deps/`, and write the resolved
+      project manifest.
     deps:
       kind: :ARG:
       collect: true

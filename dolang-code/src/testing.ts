@@ -319,6 +319,10 @@ export class DoTestController implements vscode.Disposable {
         run: DoTestRun = this.controller.createTestRun(request)
     ): Promise<void> {
         try {
+            if (!vscode.workspace.isTrusted) {
+                run.appendOutput(crlf("Cannot run Do tests in an untrusted workspace\n"));
+                return;
+            }
             const selection = this.select(request);
             if (selection.size > 0) {
                 await this.saveDocuments([...selection.keys()]);
@@ -353,6 +357,9 @@ export class DoTestController implements vscode.Disposable {
 
     /** Lists `project`'s tests with `doze test --list` into its items. */
     private async list(project: Project): Promise<void> {
+        if (!vscode.workspace.isTrusted) {
+            return;
+        }
         const generation = ++project.generation;
         let result: DozeResult;
         let text = "";
@@ -487,7 +494,7 @@ export class DoTestController implements vscode.Disposable {
 
     /** Re-lists the project holding a changed test file, after a pause. */
     private changed(uri: vscode.Uri): void {
-        if (!this.wanted) {
+        if (!this.wanted || !vscode.workspace.isTrusted) {
             return;
         }
         const project = [...this.projects.values()].find(p => isUnder(uri.fsPath, p.testDir));
@@ -498,6 +505,11 @@ export class DoTestController implements vscode.Disposable {
         }
         clearTimeout(this.timer);
         this.timer = setTimeout(() => {
+            if (!vscode.workspace.isTrusted) {
+                this.pending = new Set();
+                this.rediscover = false;
+                return;
+            }
             const roots = this.pending;
             const rediscover = this.rediscover;
             this.pending = new Set();

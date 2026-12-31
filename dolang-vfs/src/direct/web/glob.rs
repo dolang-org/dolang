@@ -98,6 +98,7 @@ struct Part {
 impl Part {
     fn result(&self, path: &str) -> path::PathBuf {
         path::PathBuf::new(format!("{}{path}", self.prefix), path::Kind::native())
+            .expect("glob path is valid")
     }
 }
 

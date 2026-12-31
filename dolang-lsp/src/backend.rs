@@ -126,7 +126,7 @@ use crate::{
     doc_markdown,
     interface::{self, Parsed},
     lookup::{self, Module, Modules, Name, Target},
-    module_path::{DOZE_DIR, DOZE_MANIFEST_FILE},
+    module_path::default_doze_manifests_dir,
     settings::{self, CONFIG_FILE_NAME, Import, PROJECT_FILE_NAME},
     signature, site,
     workspace::{Check, Key, Member, Round, Typelibs, Workspace, Workspaces},
@@ -710,6 +710,8 @@ pub(crate) struct Backend {
     /// The site directory whose installed programs' exports files outside a
     /// project see
     site: Option<PathBuf>,
+    /// The user-private directory holding resolved `doze` project manifests
+    manifests_dir: Option<PathBuf>,
 }
 
 /// A revision of an open document to compile and project.
@@ -1887,21 +1889,27 @@ impl<'a> DocumentIndex<'a> {
 
 impl Backend {
     pub(crate) fn new(client: Client) -> Self {
-        Self::with_check_delay(client, Some(CHECK_DELAY), site::default_dir())
+        Self::with_check_delay(
+            client,
+            Some(CHECK_DELAY),
+            site::default_dir(),
+            default_doze_manifests_dir(),
+        )
     }
 
     /// A backend that type checks documents once their edits have settled for
-    /// `check_delay`, or never, and resolves the exports of the programs
-    /// installed in the site directory `site`, if given.
+    /// `check_delay`, or never, resolves the exports of the programs installed
+    /// in `site`, and loads resolved `doze` manifests from `manifests_dir`.
     fn with_check_delay(
         client: Client,
         check_delay: Option<Duration>,
         site: Option<PathBuf>,
+        manifests_dir: Option<PathBuf>,
     ) -> Self {
         let documents = Arc::new(Mutex::new(Documents {
             handles: HashMap::new(),
             sources: HashMap::new(),
-            workspaces: Workspaces::new(site.clone()),
+            workspaces: Workspaces::new(site.clone(), manifests_dir.clone()),
         }));
         let (worker, requests) = mpsc::channel();
         let (events, applied) = unbounded_channel();
@@ -1935,6 +1943,7 @@ impl Backend {
             refresh_hints,
             source_documents: AtomicBool::new(false),
             site,
+            manifests_dir,
         }
     }
 
@@ -2367,14 +2376,9 @@ impl LanguageServer for Backend {
         if !config.watch {
             return;
         }
-        let mut watchers: Vec<_> = [
-            "**/*.dol",
-            "**/.dolang-lsp.toml",
-            "**/doze.toml",
-            "**/.doze/manifest.json",
-        ]
-        .map(|pattern| GlobPattern::String(pattern.to_owned()))
-        .into();
+        let mut watchers: Vec<_> = ["**/*.dol", "**/.dolang-lsp.toml", "**/doze.toml"]
+            .map(|pattern| GlobPattern::String(pattern.to_owned()))
+            .into();
         // A reinstall replaces a bundle or link file in the site directory,
         // whose exports a check reads again; without a watcher, the next
         // check does
@@ -2387,6 +2391,17 @@ impl LanguageServer for Backend {
                     base_uri: OneOf::Right(base_uri.clone()),
                     pattern: pattern.to_owned(),
                 })
+            }));
+        }
+        // `doze fetch` / `doze update` writes resolved project manifests into
+        // the user-private cache directory
+        let manifests = (self.manifests_dir.as_ref())
+            .filter(|_| config.watch_relative)
+            .and_then(Uri::from_file_path);
+        if let Some(base_uri) = manifests {
+            watchers.push(GlobPattern::Relative(RelativePattern {
+                base_uri: OneOf::Right(base_uri),
+                pattern: "*.json".to_owned(),
             }));
         }
         drop(config);
@@ -2456,8 +2471,10 @@ impl LanguageServer for Backend {
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
         let VersionedTextDocumentIdentifier { uri, version } = params.text_document;
-        let text = params.content_changes.into_iter().next().unwrap().text;
-        self.revise(&uri, version, text);
+        let Some(change) = params.content_changes.into_iter().last() else {
+            return;
+        };
+        self.revise(&uri, version, change.text);
     }
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
@@ -2570,6 +2587,7 @@ impl LanguageServer for Backend {
 
     async fn did_change_watched_files(&self, params: DidChangeWatchedFilesParams) {
         let mut configs = Vec::new();
+        let mut manifest_changed = false;
         for event in params.changes {
             let Some(path) = uri_to_file_path(&event.uri).map(Cow::into_owned) else {
                 continue;
@@ -2581,13 +2599,21 @@ impl LanguageServer for Backend {
                 .is_some_and(|name| name == CONFIG_FILE_NAME || name == PROJECT_FILE_NAME)
             {
                 configs.extend(path.parent().map(Path::to_owned));
-            } else if is_doze_manifest(&path) {
-                configs.extend(path.parent().and_then(Path::parent).map(Path::to_owned));
+            } else if self
+                .manifests_dir
+                .as_ref()
+                .is_some_and(|dir| path.parent() == Some(dir.as_path()))
+                && path.extension().is_some_and(|ext| ext == "json")
+            {
+                manifest_changed = true;
             }
         }
         let mut documents = self.documents();
         // A check looks at the files its workspace loaded or looked for
         for workspace in documents.workspaces.live() {
+            if manifest_changed && workspace.manifest_stale() {
+                configs.push(workspace.root().to_owned());
+            }
             self.send(Request::Due(workspace));
         }
         // A changed configuration or manifest moves the documents of the
@@ -2871,16 +2897,6 @@ fn uri_to_file_path(uri: &Uri) -> Option<Cow<'_, Path>> {
         .and_then(|()| uri.to_file_path())
 }
 
-/// Whether `path` is a project's `.doze/manifest.json`.
-fn is_doze_manifest(path: &Path) -> bool {
-    path.file_name()
-        .is_some_and(|name| name == DOZE_MANIFEST_FILE)
-        && path
-            .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|name| name == DOZE_DIR)
-}
-
 /// What a workspace knows a document the client opens by: a file, or a
 /// buffer with none.
 fn document_key(uri: &Uri) -> Option<Key> {
@@ -2942,8 +2958,17 @@ mod tests {
         /// A server that resolves the exports of the programs installed in
         /// the site directory `site`, if given.
         fn with_site(delay: Option<Duration>, site: Option<PathBuf>) -> Self {
-            let (service, socket) =
-                service(move |client| Backend::with_check_delay(client, delay, site));
+            Self::with_dirs(delay, site, None)
+        }
+
+        fn with_dirs(
+            delay: Option<Duration>,
+            site: Option<PathBuf>,
+            manifests_dir: Option<PathBuf>,
+        ) -> Self {
+            let (service, socket) = service(move |client| {
+                Backend::with_check_delay(client, delay, site, manifests_dir)
+            });
             Self {
                 service,
                 socket,
@@ -5912,23 +5937,19 @@ pub def area d @ a.D
             dynamic_registration: Some(true),
             ..Default::default()
         };
-        let sources = [
-            "**/*.dol",
-            "**/.dolang-lsp.toml",
-            "**/doze.toml",
-            "**/.doze/manifest.json",
-        ]
-        .map(|pattern| GlobPattern::String(pattern.into()));
+        let sources = ["**/*.dol", "**/.dolang-lsp.toml", "**/doze.toml"]
+            .map(|pattern| GlobPattern::String(pattern.into()));
         assert_eq!(registered(Harness::new(), watched).await, sources);
 
         // With relative patterns, the site directory's bundles and link files
-        // too
+        // and the user-private `doze` manifests directory too
         let site = Directory::new();
+        let manifests = Directory::new();
         let relative = DidChangeWatchedFilesClientCapabilities {
             relative_pattern_support: Some(true),
             ..watched
         };
-        let harness = Harness::with_site(None, Some(site.0.clone()));
+        let harness = Harness::with_dirs(None, Some(site.0.clone()), Some(manifests.0.clone()));
         let patterns = registered(harness, relative).await;
         let base_uri = Uri::from_file_path(site.0.join("pkg")).unwrap();
         let installed = ["*.dolz", "*.json"].map(|pattern| {
@@ -5937,9 +5958,16 @@ pub def area d @ a.D
                 pattern: pattern.to_owned(),
             })
         });
-        assert_eq!(patterns, [&sources[..], &installed[..]].concat());
+        let manifest_watcher = [GlobPattern::Relative(RelativePattern {
+            base_uri: OneOf::Right(Uri::from_file_path(&manifests.0).unwrap()),
+            pattern: "*.json".to_owned(),
+        })];
+        assert_eq!(
+            patterns,
+            [&sources[..], &installed[..], &manifest_watcher[..]].concat()
+        );
         // Not without them
-        let harness = Harness::with_site(None, Some(site.0.clone()));
+        let harness = Harness::with_dirs(None, Some(site.0.clone()), Some(manifests.0.clone()));
         assert_eq!(registered(harness, watched).await, sources);
     }
 
@@ -6377,9 +6405,14 @@ pub def f x @ Int -> Int
         let dev_lib = dev_dep.dir("lib");
         dev_dep.write("lib/dev_helper.dol", "pub def check x\n  x\n");
         let main = project.write("main.dol", "import ext_util\next_util.add 1 2\n");
+        let manifests = Directory::new();
         let main_uri = Uri::from_file_path(&main).unwrap();
 
-        let mut harness = Harness::checking(Duration::from_millis(10));
+        let mut harness = Harness::with_dirs(
+            Some(Duration::from_millis(10)),
+            None,
+            Some(manifests.0.clone()),
+        );
         harness.initialize(vec![PositionEncodingKind::UTF16]).await;
 
         // Unprimed project: `ext_util` is unresolved
@@ -6393,16 +6426,19 @@ pub def f x @ Int -> Int
             (project.0.clone(), vec![local_lib.clone()])
         );
 
-        // Priming writes `.doze/manifest.json` and notifies via watched files
-        let manifest = project.write(
-            ".doze/manifest.json",
-            &serde_json::json!({
+        // Priming writes the user-private manifest and notifies via watched files
+        let manifest = crate::module_path::doze_manifest_path(&manifests.0, &project.0).unwrap();
+        fs::write(
+            &manifest,
+            serde_json::json!({
                 "format": 1,
+                "root": project.0,
                 "module_path": [local_lib, ext_lib],
                 "dev_module_path": [dev_lib],
             })
             .to_string(),
-        );
+        )
+        .unwrap();
         harness
             .watched(&[(&manifest, FileChangeType::CREATED)])
             .await;
@@ -6436,7 +6472,7 @@ pub def f x @ Int -> Int
         };
         assert_eq!(location.uri, Uri::from_file_path(&ext_mod).unwrap());
 
-        // Removing `.doze/manifest.json` falls back to local `lib/`
+        // Removing the manifest falls back to local `lib/`
         fs::remove_file(&manifest).unwrap();
         harness
             .watched(&[(&manifest, FileChangeType::DELETED)])
@@ -6455,6 +6491,7 @@ pub def f x @ Int -> Int
     async fn doze_manifest_reloads_without_file_watcher() {
         let project = Directory::new();
         let dep = Directory::new();
+        let manifests = Directory::new();
         project.write(PROJECT_FILE_NAME, "");
         let local_lib = project.dir("lib");
         let dep_lib = dep.dir("lib");
@@ -6462,7 +6499,11 @@ pub def f x @ Int -> Int
         let main = project.write("main.dol", "import ext_util\next_util.add 1 2\n");
         let main_uri = Uri::from_file_path(&main).unwrap();
 
-        let mut harness = Harness::checking(Duration::from_millis(10));
+        let mut harness = Harness::with_dirs(
+            Some(Duration::from_millis(10)),
+            None,
+            Some(manifests.0.clone()),
+        );
         harness.initialize(vec![PositionEncodingKind::UTF16]).await;
 
         harness
@@ -6471,15 +6512,18 @@ pub def f x @ Int -> Int
         let checked = harness.next_publish_for(&main_uri).await;
         assert_eq!(checked.diagnostics.len(), 1);
 
-        // Write `.doze/manifest.json` without sending any `didChangeWatchedFiles`
-        project.write(
-            ".doze/manifest.json",
-            &serde_json::json!({
+        // Write the user-private manifest without sending any `didChangeWatchedFiles`
+        let manifest = crate::module_path::doze_manifest_path(&manifests.0, &project.0).unwrap();
+        fs::write(
+            &manifest,
+            serde_json::json!({
                 "format": 1,
+                "root": project.0,
                 "module_path": [local_lib, dep_lib],
             })
             .to_string(),
-        );
+        )
+        .unwrap();
         // `dolang/modulePath` immediately sees the updated manifest
         assert_eq!(
             harness.module_path(&main).await,

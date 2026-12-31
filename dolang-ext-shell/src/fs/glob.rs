@@ -4,7 +4,7 @@ use dolang::runtime::{
 };
 use dolang_vfs::{glob::Stream, path as vfs_path};
 
-use crate::error::ErrorExt as _;
+use crate::error::{ErrorExt as _, ResultExt as _};
 use crate::fs::path::{PathAnnex, create_path_annex};
 use crate::global::FsGlobal;
 
@@ -53,7 +53,11 @@ impl<'v> Object<'v> for GlobIter {
         };
         match stream.next().await {
             Ok(Some(path)) => {
-                let path = annex.root.to_path().join(path.as_str());
+                let path = annex
+                    .root
+                    .to_path()
+                    .resolve(path.to_path())
+                    .into_sys(strand)?;
                 let path = PathAnnex::try_new(strand, path, annex.global)?;
                 create_path_annex(strand, path, out);
                 Ok(true)

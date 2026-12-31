@@ -20,7 +20,7 @@ use crate::{
 use dolang_winterop::security::SecInfo;
 
 fn typed(path: &Path) -> crate::path::Path<'_> {
-    crate::path::Path::new(path.to_str().unwrap(), crate::path::Kind::native())
+    crate::path::Path::new(path.to_str().unwrap(), crate::path::Kind::native()).unwrap()
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -35,7 +35,7 @@ fn native(path: &Path) -> crate::path::PathBuf {
 }
 
 fn typed_str(path: &str) -> crate::path::Path<'_> {
-    crate::path::Path::new(path, crate::path::Kind::native())
+    crate::path::Path::new(path, crate::path::Kind::native()).unwrap()
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -145,7 +145,7 @@ async fn background_termination_signals_the_process_group() {
     let dir = tempdir().unwrap();
     let pid_path = dir.path().join("descendant.pid");
     let script = format!("sleep 60 & echo $! > '{}'; wait", pid_path.display());
-    let mut command = direct.command(crate::path::Path::unix("sh"));
+    let mut command = direct.command(crate::path::Path::unix("sh").unwrap());
     command
         .arg("-c")
         .arg(&script)
@@ -178,7 +178,7 @@ async fn kill_ends_a_child_whose_terminate_was_cut_short() {
         "trap '' TERM; echo $$ > '{}'; while :; do sleep 0.1; done",
         pid_path.display()
     );
-    let mut command = direct.command(crate::path::Path::unix("sh"));
+    let mut command = direct.command(crate::path::Path::unix("sh").unwrap());
     command
         .arg("-c")
         .arg(&script)
@@ -212,7 +212,7 @@ async fn force_false_orphans_the_background_process_group() {
         "trap '' TERM; echo $$ > '{}'; sleep 60 & wait",
         pid_path.display()
     );
-    let mut command = direct.command(crate::path::Path::unix("sh"));
+    let mut command = direct.command(crate::path::Path::unix("sh").unwrap());
     command
         .arg("-c")
         .arg(&script)
@@ -235,7 +235,7 @@ async fn force_false_orphans_the_background_process_group() {
 #[cfg(windows)]
 async fn assert_windows_termination(control: ProcessControl) {
     let direct = Vfs::direct().unwrap();
-    let mut command = direct.command(crate::path::Path::windows("cmd"));
+    let mut command = direct.command(crate::path::Path::windows("cmd").unwrap());
     command
         .arg("/C")
         .arg("ping -n 60 127.0.0.1 >nul")
@@ -362,7 +362,7 @@ async fn byte_range_locks_contend_and_release() {
 /// exit successfully.
 #[cfg(unix)]
 async fn run_sh(direct: &Vfs, script: &str, stdin: Option<File>, stdout: Option<File>) {
-    let mut command = direct.command(crate::path::Path::unix("sh"));
+    let mut command = direct.command(crate::path::Path::unix("sh").unwrap());
     command.arg("-c").arg(script);
     if let Some(stdin) = stdin {
         command.stdin(stdin).unwrap();
@@ -3363,12 +3363,22 @@ async fn direct_well_known_data_dirs_and_absent_state() {
         #[cfg(target_os = "macos")]
         {
             assert_eq!(base.as_str(), "/tmp/test-home/Library/Application Support");
-            assert_eq!(scoped, base.join("My App"));
+            assert_eq!(
+                scoped,
+                base.join(crate::path::Path::unix("My App").unwrap())
+                    .unwrap()
+            );
         }
         #[cfg(windows)]
         {
             assert!(base.is_absolute());
-            assert_eq!(scoped, base.join("My App").join("data"));
+            assert_eq!(
+                scoped,
+                base.join(crate::path::Path::windows("My App").unwrap())
+                    .unwrap()
+                    .join(crate::path::Path::windows("data").unwrap())
+                    .unwrap()
+            );
         }
     }
     for app in [None, Some("My App")] {

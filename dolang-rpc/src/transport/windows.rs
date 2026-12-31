@@ -317,8 +317,15 @@ impl Receiver for WindowsReceiver {
 impl WindowsReceiver {
     pub(crate) fn duplicate_peer_handle(&self, value: usize) -> io::Result<OwnedHandle> {
         assert!(self.0.is_server);
+        if value == 0 || (value as isize) < 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid Windows handle value",
+            ));
+        }
         // SAFETY: the trusted peer serialized a handle valid in its own
-        // process. The duplicated result is valid in the current process.
+        // process, and null / negative pseudo-handles were rejected above.
+        // The duplicated result is valid in the current process.
         let raw = unsafe {
             duplicate_raw(
                 self.0.peer_process.as_ref().unwrap().as_raw_handle() as HANDLE,
@@ -326,6 +333,12 @@ impl WindowsReceiver {
                 GetCurrentProcess(),
             )?
         };
+        if raw.is_null() || (raw as isize) < 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid duplicated Windows handle value",
+            ));
+        }
         Ok(unsafe { OwnedHandle::from_raw_handle(raw as _) })
     }
     pub(crate) fn reconstruct_socket(&self, info: &[u8]) -> io::Result<OwnedSocket> {

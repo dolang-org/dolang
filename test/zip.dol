@@ -313,3 +313,135 @@ def native_consumers_use_a_file()
     archive.open "data.gz" do |file|
       compress.decompress $file :GZIP: do |stream|
         assert_eq (stream.read_all_str()) "hello\n"
+
+#[test, vfs]
+def large_read_size_does_not_overallocate()
+  zip.open "huge-read.zip" "w" do |archive|
+    archive.open "small.txt" do |file|
+      file.write "hello"
+
+  zip.open "huge-read.zip" do |archive|
+    archive.open "small.txt" do |file|
+      assert_eq (file.read (1 << 40)) b"hello"
+
+class HookedIo: io.Io
+  field inner @ fs.File
+  pub field hook @ ((() -> nil) | nil) = nil
+
+  def (init) self inner @ fs.File
+    self.#inner = inner
+
+  #[getter]
+  pub def readable _self -> Bool
+    true
+
+  #[getter]
+  pub def writable _self -> Bool
+    true
+
+  #[getter]
+  pub def seekable _self -> Bool
+    true
+
+  def run_hook self
+    if let f = self.hook
+      self.hook = nil
+      f()
+
+  pub def read_some self size @ Int -> Bin
+    self.#run_hook()
+    self.#inner.read_some $size
+
+  pub def write_some self data @ (Str | Bin) -> Int
+    self.#run_hook()
+    self.#inner.write_some $data
+
+  pub def seek
+    self
+    offset @ (Int | nil) = nil
+    :start @ (Int | nil) = nil
+    :end @ (Int | nil) = nil
+  do -> Int
+    self.#run_hook()
+    if let Int(n) = start
+      self.#inner.seek start: $n
+    else if let Int(n) = end
+      self.#inner.seek end: $n
+    else if let Int(n) = offset
+      self.#inner.seek $n
+    else
+      self.#inner.seek 0
+
+  pub def close self
+    self.#inner.close()
+
+# Re-entrant / concurrent strand access while `Archive.open`, `create_dir`,
+# `symlink`, or `Entry.open` is suspended at an `.await` must raise
+# `ConflictError` rather than aliasing or dropping `ArchiveInner`.
+#[test, vfs]
+def concurrent_archive_ops_raise_conflict()
+  fs.open "concurrent.zip" "w+" do |raw|
+    let hooked = HookedIo $raw
+    let archive = zip.open $hooked "w"
+    let checked = 0
+
+    hooked.hook = do
+      assert_throws $ConflictError do archive.close()
+      assert_throws $ConflictError do archive.create_dir "race"
+      assert_throws $ConflictError do archive.open "race.txt"
+      checked = (checked + 1)
+      nil
+    archive.create_dir "dir"
+    assert_eq $checked 1
+
+    hooked.hook = do
+      assert_throws $ConflictError do archive.close()
+      assert_throws $ConflictError do archive.symlink "a" "b"
+      checked = (checked + 1)
+      nil
+    archive.symlink "dir" "link"
+    assert_eq $checked 2
+
+    hooked.hook = do
+      assert_throws $ConflictError do archive.close()
+      assert_throws $ConflictError do archive.open "race2.txt"
+      checked = (checked + 1)
+      nil
+    archive.open "hello.txt" do |file|
+      file.write "hello"
+    assert_eq $checked 3
+    archive.close()
+
+  fs.open "concurrent.zip" "r" do |raw|
+    let hooked = HookedIo $raw
+    let archive = zip.open $hooked
+    let checked = 0
+
+    hooked.hook = do
+      assert_throws $ConflictError do archive.close()
+      assert_throws $ConflictError do archive.open "hello.txt"
+      checked = (checked + 1)
+      nil
+    archive.open "hello.txt" do |file|
+      assert_eq (file.read()) b"hello"
+    assert_eq $checked 1
+
+    let entries = [...archive.entries]
+    let target = entries.filter(do |e| str(e.name) == "hello.txt").next()
+    hooked.hook = do
+      assert_throws $ConflictError do archive.close()
+      assert_throws $ConflictError do target.open()
+      checked = (checked + 1)
+      nil
+    target.open do |file|
+      assert_eq (file.read()) b"hello"
+    assert_eq $checked 2
+    archive.close()
+
+  # Dropping an Archive and an open File together without explicit close must
+  # finalize cleanly regardless of GC sweep order.
+  for _ = (0..32)
+    let archive = zip.open "concurrent.zip"
+    let file = archive.open "hello.txt"
+    let _ = file.read 2
+    nil

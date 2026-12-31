@@ -62,7 +62,7 @@ async fn run(
     stdin: Option<ChildIn>,
     stdout: Option<ChildOut>,
 ) -> (bool, Option<io::Error>) {
-    let mut command = vfs.command(crate::path::Path::unix("sh"));
+    let mut command = vfs.command(crate::path::Path::unix("sh").unwrap());
     command.arg("-c").arg(script);
     if let Some(stdin) = stdin {
         command.stdin(stdin).unwrap();

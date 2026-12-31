@@ -63,8 +63,8 @@ pub mod io {
 pub mod vm {
     pub use dolang_runtime::frame::{Frame, Pos, Span};
     pub use dolang_runtime::vm::{
-        Alloc, AllocExt, Builder, Bytecode, BytecodeError, ModuleBuilder, NotRunning, Register,
-        State, StateTag, Vm,
+        Alloc, AllocExt, Builder, Bytecode, BytecodeError, MAX_BYTECODE_FILE_SIZE, ModuleBuilder,
+        NotRunning, Register, State, StateTag, Vm,
     };
 }
 

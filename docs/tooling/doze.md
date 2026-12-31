@@ -144,8 +144,9 @@ When a project declares `[dependencies]` or `[dev-dependencies]` in
 
 `doze fetch` resolves `[dependencies]` and `[dev-dependencies]` from
 [`doze.toml`](index.md#dependencies) and `doze.lock`, checks out any missing git
-dependencies under `.doze/deps/`, updates `doze.lock`, and writes
-`.doze/manifest.json`.
+dependencies under `.doze/deps/`, updates `doze.lock`, and writes the resolved
+manifest in user-private cache storage (`doze/manifests/` under the user's
+`dolang` cache directory).
 
 The top-level `--frozen` and `--offline` options apply to any subcommand:
 
@@ -159,8 +160,8 @@ doze --frozen run input.txt
 
 `doze update` re-resolves git dependencies (all of them, or only the named ones)
 to the latest commits for their configured branch, tag, or `HEAD`, updates
-`doze.lock`, checks them out into `.doze/deps/`, and rewrites
-`.doze/manifest.json`.
+`doze.lock`, checks them out into `.doze/deps/`, and rewrites the resolved
+manifest.
 
 ```bash
 doze update

@@ -546,13 +546,15 @@ fn open_or_join_shm(handle: &mut ShellFileHandle) -> VfsResult<()> {
             let shm_path_clone = shm_path.clone();
             let client = get_shell_vfs();
             let (shm_file, is_readonly) = block_on_shell(async move {
+                let shm_vfs_path = path::Path::unix(shm_path_clone.as_str())
+                    .map_err(|e| map_vfs_err(e, SQLITE_CANTOPEN, SQLITE_IOERR_SHMOPEN))?;
                 // Try read+write with O_CREAT first.
                 match client
                     .open_options()
                     .read(true)
                     .write(true)
                     .create(true)
-                    .open(path::Path::unix(shm_path_clone.as_str()))
+                    .open(shm_vfs_path)
                     .await
                 {
                     Ok(f) => Ok((f.try_into_std().await.map_err(|_| SQLITE_CANTOPEN)?, false)),
@@ -561,7 +563,7 @@ fn open_or_join_shm(handle: &mut ShellFileHandle) -> VfsResult<()> {
                         let f = client
                             .open_options()
                             .read(true)
-                            .open(path::Path::unix(shm_path_clone.as_str()))
+                            .open(shm_vfs_path)
                             .await
                             .map_err(|e| map_vfs_err(e, SQLITE_CANTOPEN, SQLITE_IOERR_SHMOPEN))?;
                         Ok::<_, i32>((f.try_into_std().await.map_err(|_| SQLITE_CANTOPEN)?, true))
@@ -689,8 +691,10 @@ impl Vfs for ShellVfs {
                         }
                     }
                 }
+                let vfs_path = path::Path::unix(path.as_str())
+                    .map_err(|e| map_vfs_err(e, SQLITE_CANTOPEN, SQLITE_IOERR))?;
                 let tokio_file = open_opts
-                    .open(path::Path::unix(path.as_str()))
+                    .open(vfs_path)
                     .await
                     .map_err(|e| map_vfs_err(e, SQLITE_CANTOPEN, SQLITE_IOERR))?;
                 tokio_file.try_into_std().await.map_err(|_| SQLITE_CANTOPEN)
@@ -702,12 +706,14 @@ impl Vfs for ShellVfs {
             let temp_path = gen_temp_path();
             let tp = temp_path.clone();
             let file = block_on_shell(async move {
+                let tp_vfs = path::Path::unix(tp.as_str())
+                    .map_err(|e| map_vfs_err(e, SQLITE_CANTOPEN, SQLITE_IOERR))?;
                 let tokio_file = client
                     .open_options()
                     .read(true)
                     .write(true)
                     .create_new(true)
-                    .open(path::Path::unix(tp.as_str()))
+                    .open(tp_vfs)
                     .await
                     .map_err(|e| map_vfs_err(e, SQLITE_CANTOPEN, SQLITE_IOERR))?;
                 tokio_file.try_into_std().await.map_err(|_| SQLITE_CANTOPEN)
@@ -757,8 +763,10 @@ impl Vfs for ShellVfs {
         let path = path.to_string();
         let client = get_shell_vfs();
         block_on_shell(async move {
+            let vfs_path = path::Path::unix(&path)
+                .map_err(|e| map_vfs_err(e, SQLITE_IOERR_DELETE_NOENT, SQLITE_IOERR_DELETE))?;
             client
-                .remove(path::Path::unix(&path), false, false, Stop::Cross)
+                .remove(vfs_path, false, false, Stop::Cross)
                 .await
                 .map_err(|e| map_vfs_err(e, SQLITE_IOERR_DELETE_NOENT, SQLITE_IOERR_DELETE))
         })
@@ -778,7 +786,10 @@ impl Vfs for ShellVfs {
         };
 
         block_on_shell(async move {
-            match client.access(path::Path::unix(&path), mode).await {
+            let Ok(vfs_path) = path::Path::unix(&path) else {
+                return Ok(false);
+            };
+            match client.access(vfs_path, mode).await {
                 Ok(_) => Ok(true),
                 Err(_) => Ok(false),
             }
@@ -1002,8 +1013,9 @@ impl Vfs for ShellVfs {
         if let Some(path) = delete_on_close {
             let client = get_shell_vfs();
             let _ = block_on_shell(async move {
+                let vfs_path = path::Path::unix(&path).map_err(|_| SQLITE_IOERR)?;
                 client
-                    .remove(path::Path::unix(&path), false, false, Stop::Cross)
+                    .remove(vfs_path, false, false, Stop::Cross)
                     .await
                     .map_err(|_| SQLITE_IOERR)
             });
@@ -1244,8 +1256,9 @@ impl Vfs for ShellVfs {
         {
             let client = get_shell_vfs();
             let _ = block_on_shell(async move {
+                let vfs_path = path::Path::unix(&path).map_err(|_| SQLITE_IOERR)?;
                 client
-                    .remove(path::Path::unix(&path), false, false, Stop::Cross)
+                    .remove(vfs_path, false, false, Stop::Cross)
                     .await
                     .map_err(|_| SQLITE_IOERR)
             });

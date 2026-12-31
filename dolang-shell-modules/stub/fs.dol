@@ -1296,11 +1296,19 @@ pub class Path
   do -> Path
     ...
 
-  # Joins a path, or derives the path of a directory entry.
+  # Concatenates a relative path, or derives the path of a directory entry.
+  #
+  # Raises [`ValueError`](std.ValueError) if `other` is absolute, rooted,
+  # carries a Windows prefix, or contains characters invalid for this path
+  # syntax. Use [`absolute`](fs.Path.absolute) to resolve a possibly-absolute
+  # path against a base directory.
   pub def (div) self other @ (Str | Path | DirEntry) -> Path
     ...
 
-  # Joins this path onto a string.
+  # Concatenates this relative path onto a string.
+  #
+  # Raises [`ValueError`](std.ValueError) if `self` is absolute, rooted, or
+  # carries a Windows prefix.
   pub def (rdiv) self other @ Str -> Path
     ...
 
@@ -1310,7 +1318,9 @@ pub class Path
 
   # Joins path components into a single path.
   #
-  # If any component is an absolute path, it replaces everything before it.
+  # The first component may be absolute, rooted, or prefixed; every subsequent
+  # component must be strictly relative or [`ValueError`](std.ValueError) is
+  # raised.
   #
   # ## Example
   #
@@ -1319,10 +1329,6 @@ pub class Path
   # #>   - Path
   # let path = Path.join home user docs file.txt
   # echo $path.name  # file.txt
-  #
-  # # An absolute path replaces everything before it
-  # let abs = Path.join home /etc config.txt
-  # echo $abs  # /etc/config.txt
   # ```
   #[class]
   pub def join
@@ -1489,8 +1495,24 @@ pub class Path
   do -> Path
     ...
 
+  # Concatenates relative path components onto this path, rejecting any
+  # absolute, rooted, or prefixed component and any `..` traversal that would
+  # lexically escape `self`.
+  #
+  # Raises [`ValueError`](std.ValueError) on escape or invalid characters.
+  pub def subpath
+    self
+    # Relative path components to append without escaping `self`.
+    *parts @ (Str | Path)
+  do -> Path
+    ...
+
   # The method form of [`fs.absolute`](fs.absolute).
-  pub def absolute self -> Path
+  pub def absolute
+    self
+    # Base directory. Defaults to the current working directory.
+    base @ (Str | Path) = ...
+  do -> Path
     ...
 
   # The method form of [`fs.canonical`](fs.canonical).
@@ -3496,6 +3518,8 @@ do -> Bool
 pub def absolute
   # Path to make absolute.
   path @ (Str | Path)
+  # Base directory. Defaults to the current working directory.
+  base @ (Str | Path) = ...
 do -> Path
   ...
 

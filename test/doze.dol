@@ -1,6 +1,6 @@
 @check strict
 
-import _bundle compile fs json proc shlex sys zip
+import _bundle compile digest fs json proc shlex sys zip
   fs:
     - @Path
   fs.unix: unix_fs
@@ -1107,9 +1107,15 @@ def init_git_repo dir@Path -> Str
 def git_url dir@Path -> Str
   str(dir.canonical()).replace "\\" "/"
 
-# Reads `.doze/manifest.json` in `dir` as a JSON object.
+# Returns the user-private manifest path for the project in `dir`.
+def doze_manifest_path dir@Path -> Path
+  let canon = dir.canonical()
+  let hash = digest.sha256 $str(canon)
+  (fs.cache_dir(app: "dolang") / "doze" / "manifests" / "${hash:x}.json")
+
+# Reads the resolved `doze` manifest for `dir` as a JSON object.
 def read_doze_manifest dir@Path -> Dict[Str, json.DecodeValue]
-  let path = (dir / ".doze/manifest.json")
+  let path = doze_manifest_path $dir
   assert $path.exists() "missing $path"
   let Dict(obj) = json.decode $path.read_str()
   else fail "manifest isn't an object"
@@ -1147,10 +1153,10 @@ def fetch_local_path_and_transitive_deps <ScriptIn >ScriptOut
       mid = { path = "../mid" }
     let output rc = doze --project $app fetch
     assert_eq $rc 0 $output
-    assert ((app / ".doze/.gitignore").exists())
-    assert_eq ((app / ".doze/.gitignore").read_str()) "*\n"
+    assert (!(app / ".doze/manifest.json").exists())
     let manifest = read_doze_manifest $app
     assert_eq $manifest["format"] 1
+    assert_eq $manifest["root"] (str(app.canonical()))
     assert_eq $manifest["main"] (str((app / "main.dol").canonical()))
     assert_eq $manifest["module_path"] [
       str((app / "lib").canonical()),
@@ -1374,15 +1380,165 @@ def fetch_rejects_invalid_dep_specs <ScriptIn >ScriptOut
     "[dependencies]\na = {}\n",
     "[dependencies]\na = { git = \"https://x\", branch = \"main\", tag = \"v1\" }\n",
     "[dependencies]\na = { git = \"https://x\", subdir = \"../escape\" }\n",
+    "[dependencies]\na = { git = \"https://x\", subdir = \"C:foo\" }\n",
+    "[dependencies]\na = { git = \"https://x\", subdir = \"a\\\\b\" }\n",
     "[dependencies]\na = { path = \"../a\", subdir = \"sub\" }\n",
     "[dependencies]\na = { path = \"../a\" }\n[dev-dependencies]\na = { path = \"../a\" }\n",
     "[dependencies]\na = { path = \"../missing\" }\n",
+    "[dependencies]\na = { git = \"--upload-pack=touch evil\" }\n",
+    "[dependencies]\na = { git = \"-u/bin/false\" }\n",
+    "[dependencies]\na = { git = \"ext::sh -c false\" }\n",
+    "[dependencies]\na = { git = \"https://x\\n--config=foo\" }\n",
+    "[dependencies]\na = { git = \"https://x\", rev = \"--ours\" }\n",
+    "[dependencies]\na = { git = \"https://x\", rev = \"not-a-hex-sha\" }\n",
+    "[dependencies]\na = { git = \"https://x\", rev = \"abc\" }\n",
+    "[dependencies]\na = { git = \"https://x\", branch = \"-main\" }\n",
+    "[dependencies]\na = { git = \"https://x\", branch = \"a..b\" }\n",
+    "[dependencies]\na = { git = \"https://x\", tag = \"-v1\" }\n",
+    "[dependencies]\na = { git = \"https://x\", tag = \"v1*\" }\n",
   ]
   for cfg = bad_configs
     fs.with_temp_dir do |dir|
       (dir / "doze.toml").write $cfg
       let output rc = doze --project $dir fetch
       assert_eq $rc 1 "expected failure for: $cfg\noutput: $output"
+
+#[test]
+def fetch_rejects_invalid_lockfile_git_fields <ScriptIn >ScriptOut
+  let bad_locks @ Array[json.EncodeValue] = [
+    {
+      format: 1,
+      packages: [
+        {
+          id: "git:--upload-pack=false#default",
+          name: "a",
+          source: "git",
+          git: "--upload-pack=false",
+          rev: "0123456789abcdef0123456789abcdef01234567",
+          ref: "default",
+          dependencies: [],
+        },
+      ],
+    },
+    {
+      format: 1,
+      packages: [
+        {
+          id: "git:ext::false#default",
+          name: "a",
+          source: "git",
+          git: "ext::false",
+          rev: "0123456789abcdef0123456789abcdef01234567",
+          ref: "default",
+          dependencies: [],
+        },
+      ],
+    },
+    {
+      format: 1,
+      packages: [
+        {
+          id: "git:https://example.invalid/repo#default",
+          name: "a",
+          source: "git",
+          git: "https://example.invalid/repo",
+          rev: "--ours",
+          ref: "default",
+          dependencies: [],
+        },
+      ],
+    },
+    {
+      format: 1,
+      packages: [
+        {
+          id: "git:https://example.invalid/repo#default",
+          name: "a",
+          source: "git",
+          git: "https://example.invalid/repo",
+          rev: "01234567",
+          ref: "default",
+          dependencies: [],
+        },
+      ],
+    },
+  ]
+  for lock_doc = bad_locks
+    fs.with_temp_dir do |dir|
+      (dir / "doze.toml").write "[project]\nname = \"app\"\n"
+      (dir / "doze.lock").write (json.encode lock_doc)
+      let output rc = doze --project $dir fetch
+      assert_eq $rc 1 "expected failure for lockfile: $(json.encode lock_doc)\noutput: $output"
+      assert $output.contains("invalid lockfile") $output
+
+#[test]
+def fetch_confines_git_subdir_and_transitive_path_deps <ScriptIn >ScriptOut
+  fs.with_temp_dir do |parent|
+    let outside = (parent / "outside")
+    (outside / "lib").create_dir all: true
+    (outside / "doze.toml").write "[project]\nname = \"outside\"\n"
+    (outside / "lib/secret.dol").write "pub def x() -> Int\n  99\n"
+
+    # 1. Git dep with an absolute transitive path dep must be rejected.
+    let repo_abs = (parent / "repo-abs")
+    repo_abs.create_dir all: true
+    (repo_abs / "doze.toml").write "[project]\nname = \"repo_abs\"\n\n[dependencies]\noutside = { path = \"$(str(outside).replace("\\", "/"))\" }\n"
+    let _ = init_git_repo $repo_abs
+    let app_abs = (parent / "app-abs")
+    app_abs.create_dir all: true
+    (app_abs / "doze.toml").write "[project]\nname = \"app\"\n\n[dependencies]\nrepo_abs = { git = \"$(git_url repo_abs)\" }\n"
+    let output rc = doze --project $app_abs fetch
+    assert_eq $rc 1 "expected absolute path dep in git dep to fail: $output"
+    assert $output.contains("cannot be absolute") $output
+
+    # 2. Git dep with a relative escaping transitive path dep must be rejected.
+    let repo_rel = (parent / "repo-rel")
+    repo_rel.create_dir all: true
+    (repo_rel / "doze.toml").write "[project]\nname = \"repo_rel\"\n\n[dependencies]\noutside = { path = \"../../../../outside\" }\n"
+    let _ = init_git_repo $repo_rel
+    let app_rel = (parent / "app-rel")
+    app_rel.create_dir all: true
+    (app_rel / "doze.toml").write "[project]\nname = \"app\"\n\n[dependencies]\nrepo_rel = { git = \"$(git_url repo_rel)\" }\n"
+    let output rc = doze --project $app_rel fetch
+    assert_eq $rc 1 "expected escaping relative path dep in git dep to fail: $output"
+    assert $output.contains("escapes git repository root") $output
+
+    # 3. Monorepo git dep with intra-repo relative sibling path dep is allowed.
+    let monorepo = (parent / "monorepo")
+    (monorepo / "pkg_a/lib").create_dir all: true
+    (monorepo / "pkg_b/lib").create_dir all: true
+    (monorepo / "pkg_a/doze.toml").write "[project]\nname = \"pkg_a\"\n\n[dependencies]\npkg_b = { path = \"../pkg_b\" }\n"
+    (monorepo / "pkg_a/lib/a.dol").write "import b\npub def val() -> Int\n  b.val()\n"
+    (monorepo / "pkg_b/doze.toml").write "[project]\nname = \"pkg_b\"\n"
+    (monorepo / "pkg_b/lib/b.dol").write "pub def val() -> Int\n  42\n"
+    let _ = init_git_repo $monorepo
+    let app_mono = (parent / "app-mono")
+    app_mono.create_dir all: true
+    (app_mono / "doze.toml").write "[project]\nname = \"app\"\n\n[dependencies]\npkg_a = { git = \"$(git_url monorepo)\", subdir = \"pkg_a\" }\n"
+    let output rc = doze --project $app_mono fetch
+    assert_eq $rc 0 "expected intra-repo sibling path dep to succeed: $output"
+
+    # 4. Symlink subdir and symlink path dep pointing outside checkout must be rejected.
+    if !is_windows()
+      let repo_sym = (parent / "repo-sym")
+      repo_sym.create_dir all: true
+      fs.symlink_dir $outside.canonical() (repo_sym / "escape_dir")
+      (repo_sym / "doze.toml").write "[project]\nname = \"repo_sym\"\n\n[dependencies]\nesc = { path = \"escape_dir\" }\n"
+      let _ = init_git_repo $repo_sym
+
+      let app_sym_sub = (parent / "app-sym-sub")
+      app_sym_sub.create_dir all: true
+      (app_sym_sub / "doze.toml").write "[project]\nname = \"app\"\n\n[dependencies]\nesc = { git = \"$(git_url repo_sym)\", subdir = \"escape_dir\" }\n"
+      let output rc = doze --project $app_sym_sub fetch
+      assert_eq $rc 1 "expected symlink subdir escape to fail: $output"
+      assert $output.contains("escapes repository root") $output
+
+      let app_sym_path = (parent / "app-sym-path")
+      app_sym_path.create_dir all: true
+      (app_sym_path / "doze.toml").write "[project]\nname = \"app\"\n\n[dependencies]\nrepo_sym = { git = \"$(git_url repo_sym)\" }\n"
+      let output rc = doze --project $app_sym_path fetch
+      assert_eq $rc 1 "expected symlink path dep escape to fail: $output"
+      assert $output.contains("escapes git repository root") $output
 
 #[test]
 def run_and_test_with_dependencies <ScriptIn >ScriptOut

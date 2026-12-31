@@ -1,6 +1,6 @@
 @check strict
 
-import _release digest http.mock libvirt progress rand regex std sys transfer
+import _release digest http.mock json libvirt progress rand regex std sys transfer zip
   fs:
     - Path
     - create_temp_dir
@@ -162,6 +162,50 @@ def artifacts_are_fetched_before_anything_is_created <ScriptIn >ScriptOut
               source: $payload
               digest: $WRONG_DIGEST
       assert (!workdir.exists())
+
+# A crafted bundle manifest must not be able to traverse out of the image cache
+# via `disk.digest` (e.g. `../...`, an absolute path, or non-hex / short text).
+#[test]
+def bundle_manifest_rejects_invalid_digest <ScriptIn >ScriptOut
+  require_programs ["virsh", "libvirtd", "ssh-keygen"]
+  with_temp_dir do |dir|
+    let lv = libvirt_dir()
+    env XDG_CACHE_HOME: (dir / "cache") XDG_DATA_HOME: (dir / "data") XDG_CONFIG_HOME: (lv / "config") XDG_RUNTIME_DIR: (lv / "run") do
+      let escaped = (dir / "escaped")
+      let bad_digests = $
+        - "blake3:../../../../../escaped"
+        - "blake3:$escaped"
+        - "blake3:deadbeef"
+        - "blake3:gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg"
+        - "blake3:000000000000000000000000000000000000000000000000000000000000000/"
+      for i bad = bad_digests.enumerate()
+        let bundle = (dir / "bad-$i.dolvm")
+        let manifest = $
+          "version": 1
+          "app": $APP
+          "os": "linux"
+          "arch": "x86_64"
+          "user": "ci"
+          "vfs_command": "/usr/local/bin/dolang-vfs"
+          "memory": 512
+          "vcpus": 1
+          "members":
+            "disk":
+              "name": "disk.qcow2"
+              "format": "qcow2"
+              "size": 0
+              "digest": $bad
+        zip.open $bundle w do |archive|
+          archive.open "manifest.json" mode: 0o644 do |entry|
+            entry.put (json.encode manifest)
+          archive.open "disk.qcow2" mode: 0o644 do |entry|
+            entry.put b""
+        assert_throws $std.ValueError do
+          libvirt.create
+            name: "dolang-libvirt-bad-digest-$(rand.str 8)"
+            bundle: $bundle
+            app: $APP
+        assert (!escaped.exists())
 
 # Runs the local release tarballs and signed `SHA256SUMS` / `SHA256SUMS.sig`
 # produced by CI's `sign` job through the same HTTP download-time verification

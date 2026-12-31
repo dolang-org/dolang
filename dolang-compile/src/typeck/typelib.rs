@@ -280,6 +280,9 @@ pub(crate) fn read_owned(bytes: &[u8]) -> Result<Library<'static>, Invalid> {
 
 /// The content of a typelib's bytes, after its header
 fn content<'de, S: Deserialize<'de>>(bytes: &'de [u8]) -> Result<wire::Content<S>, Invalid> {
+    if bytes.len() > dolang_bytecode::MAX_FILE_SIZE {
+        return Err(Invalid::Malformed("typelib exceeds maximum size"));
+    }
     let (header, rest): (FileHeader, _) =
         postcard::take_from_bytes(bytes).map_err(|_| Invalid::Header)?;
     if header.magic != MAGIC {

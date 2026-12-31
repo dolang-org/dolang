@@ -8,6 +8,9 @@ import digest fs proc regex shell sys
   _doze.config:
     - ProjectError
     - @GitRefKind
+    - validate_git_ref
+    - validate_git_rev
+    - validate_git_url
 
 let SAFE_CHARS = regex.Regex r"[^A-Za-z0-9._-]"
 let FULL_SHA = regex.Regex r"^[0-9a-fA-F]{40}$"
@@ -23,7 +26,7 @@ def run_git *args@(Str | Path) -> Str
   let err = BinBuf()
   try
     let out = shell.env GIT_TERMINAL_PROMPT: "0" do
-      sub do run git ...args stderr: $err
+      sub do run git -c protocol.ext.allow=never ...args stderr: $err
     out.trim()
   catch proc.Error: e
     let detail = err.freeze_str().trim_end()
@@ -55,15 +58,17 @@ pub def resolve_remote
   ref_value @ (Str | nil)
   :offline @ Bool = false
 do -> Str
+  validate_git_url "git dependency URL" $url
   if (ref_kind == :REV:)
     if let Str(val) = ref_value
+      validate_git_rev "git dependency `$url`" $val
       if (FULL_SHA.match(val) != nil)
         return val.lower()
   if offline
     throw ProjectError "offline mode: cannot query remote git repository `$url`"
   match ref_kind
     :DEFAULT:
-      let out = run_git ls-remote $url HEAD
+      let out = run_git ls-remote -- $url HEAD
       let sha = parse_ls_remote_first $out
       if let Str(sha) = sha
         sha
@@ -72,7 +77,8 @@ do -> Str
     :BRANCH:
       let Str(branch) = ref_value
       else throw ProjectError "missing branch name for `$url`"
-      let out = run_git ls-remote --heads $url "refs/heads/$branch"
+      validate_git_ref "git dependency `$url`" "branch" $branch
+      let out = run_git ls-remote --heads -- $url "refs/heads/$branch"
       let sha = parse_ls_remote_first $out
       if let Str(sha) = sha
         sha
@@ -81,7 +87,8 @@ do -> Str
     :TAG:
       let Str(tag) = ref_value
       else throw ProjectError "missing tag name for `$url`"
-      let out = run_git ls-remote --tags $url "refs/tags/$tag" "refs/tags/$tag^{}"
+      validate_git_ref "git dependency `$url`" "tag" $tag
+      let out = run_git ls-remote --tags -- $url "refs/tags/$tag" "refs/tags/$tag^{}"
       let sha = parse_ls_remote_tag $out $tag
       if let Str(sha) = sha
         sha
@@ -91,6 +98,7 @@ do -> Str
       # Non-40-char rev (e.g. abbreviated SHA): resolve via clone in ensure_checkout.
       let Str(val) = ref_value
       else throw ProjectError "missing rev for `$url`"
+      validate_git_rev "git dependency `$url`" $val
       val
 
 # Parses the SHA from the first line of `git ls-remote` output.
@@ -146,7 +154,9 @@ pub def ensure_checkout
   :locked_rev @ (Str | nil) = nil
   :offline @ Bool = false
 do -> Checkout
+  validate_git_url "git dependency `$name`" $url
   if let Str(rev) = locked_rev
+    validate_git_rev "git dependency `$name`" $rev full: true
     let target = checkout_dir $deps_dir :name :url :rev
     if (head_rev(target) == rev)
       return Checkout $rev $target false
@@ -156,7 +166,7 @@ do -> Checkout
   let stage = fs.create_temp_dir parent: $deps_dir prefix: ".tmp-"
   let moved = false
   try
-    let _ = run_git clone --no-checkout $url $stage
+    let _ = run_git clone --no-checkout -- $url $stage
     if let Str(rev) = locked_rev
       let _ = run_git -C $stage checkout --detach $rev
     else match ref_kind
@@ -165,14 +175,17 @@ do -> Checkout
       :REV:
         let Str(val) = ref_value
         else throw ProjectError "missing rev for dependency `$name`"
+        validate_git_rev "git dependency `$name`" $val
         let _ = run_git -C $stage checkout --detach $val
       :TAG:
         let Str(val) = ref_value
         else throw ProjectError "missing tag for dependency `$name`"
+        validate_git_ref "git dependency `$name`" "tag" $val
         let _ = run_git -C $stage checkout --detach "refs/tags/$val"
       :BRANCH:
         let Str(val) = ref_value
         else throw ProjectError "missing branch for dependency `$name`"
+        validate_git_ref "git dependency `$name`" "branch" $val
         let _ = run_git -C $stage checkout --detach "refs/remotes/origin/$val"
     let rev = run_git -C $stage rev-parse HEAD
     let target = checkout_dir $deps_dir :name :url :rev

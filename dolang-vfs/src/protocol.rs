@@ -329,6 +329,7 @@ pub(crate) struct RemoveRequest {
 pub(crate) struct CreateDirRequest {
     pub(crate) path: path::PathBuf,
     pub(crate) all: bool,
+    pub(crate) mode: Option<crate::metadata::Mode>,
 }
 
 #[derive(Serialize, Deserialize, Debug)]

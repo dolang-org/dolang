@@ -904,10 +904,22 @@ def inspected output @ Str -> Dict[Str, DecodeValue]
   else malformed "output"
   data
 
+def validate_ref ref@Str label@Str -> Str
+  if (ref == "" || ref.starts_with("-") || ref.contains("\0") || ref.contains("\n"))
+    throw ValueError "invalid $label reference: $ref"
+  ref
+
+def validate_mount_field value@(Int | Str | Path) label@Str forbidden@Str -> Str
+  let text = str $value
+  if (text == "" || text.contains(forbidden) || text.contains("\0") || text.contains("\n"))
+    throw ValueError "invalid mount $label: $text"
+  text
+
 def inspect_image runtime@Runtime ref@Str -> Dict[Str, DecodeValue]
+  let _ = validate_ref $ref "image"
   let lines @ Array[Str] = []
   let output = try
-    sub do runtime.cli inspect --type image $ref stderr: $lines.prechomp()
+    sub do runtime.cli inspect --type image -- $ref stderr: $lines.prechomp()
   catch proc.Error: e
     classify_image_error $ref $lines
     report_unknown $lines
@@ -915,9 +927,10 @@ def inspect_image runtime@Runtime ref@Str -> Dict[Str, DecodeValue]
   inspected $output
 
 def inspect_container runtime@Runtime ref@Str -> Dict[Str, DecodeValue]
+  let _ = validate_ref $ref "container"
   let lines @ Array[Str] = []
   let output = try
-    sub do runtime.cli inspect --type container $ref stderr: $lines.prechomp()
+    sub do runtime.cli inspect --type container -- $ref stderr: $lines.prechomp()
   catch proc.Error: e
     classify_container_error $ref $lines
     report_unknown $lines
@@ -1049,6 +1062,7 @@ pub class Runtime
     :network @ (:HOST: | :TARGET:) = :TARGET:
   do -> R
     ensure_image $self $ctr $pull
+    let _ = validate_ref $ctr "image"
     let ctr_subdir = Path /tmp/dolang-vfs-dir
     let ctr_socket = (ctr_subdir / "socket")
     let ctr_agent = Path "/tmp/dolang-vfs"
@@ -1117,6 +1131,7 @@ pub class Runtime
     >Sink[Str]
   do
     ensure_image $self $ctr $pull
+    let _ = validate_ref $ctr "image"
     let executable = (entrypoint || cmd)
     let executable_args = if entrypoint
       [cmd, ...argv]
@@ -1174,6 +1189,7 @@ pub class Runtime
     ensure_image $self $image $pull
     let config_args = container_create_args
       :name :env :mounts :labels :ports :networks :user :init :cd :entrypoint :restart
+    let _ = validate_ref $image "image"
     let lines @ Array[Str] = []
     let output = try
       sub do self.cli create --pull=never
@@ -1256,6 +1272,8 @@ pub class Runtime
       throw ValueError "save format does not support multiple images: $format"
     let platform = normalize_platform $platform
     let refs = [...images]
+    for r = refs
+      let _ = validate_ref $r "image"
     let lines @ Array[Str] = []
     # Whatever the CLI prints when it doesn't write the archive there is only
     # for classifying a failure
@@ -1304,6 +1322,7 @@ pub class Runtime
     loaded
 
   pub def pull self ref@Str :platform@Platform = nil -> Image
+    let _ = validate_ref $ref "image"
     if (self.id == :PODMAN:)
       ref = qualify_ref $ref
     let platform = normalize_platform $platform
@@ -1327,6 +1346,7 @@ pub class Runtime
     self.image $ref
 
   pub def push self ref@Str :platform@Platform = nil -> PushResult
+    let _ = validate_ref $ref "image"
     let platform = normalize_platform $platform
     let lines @ Array[Str] = []
     let output = try sub do self.cli push
@@ -1366,15 +1386,26 @@ def mount_args mounts @ Iterable[BuildMount] -> Array[Str]
           if (label != nil) => $label
         if (source == nil)
           throw ValueError "bind mount requires source"
-        args.push -v $source:$target:$(",".join parts)
+        let src = validate_mount_field $source "source" ":"
+        let tgt = validate_mount_field $target "target" ":"
+        args.push -v $src:$tgt:$(",".join parts)
       :VOLUME: | :TMPFS:
+        let tgt = validate_mount_field $target "target" ","
+        let src = if (source != nil)
+          validate_mount_field $source "source" ","
+        else
+          nil
+        let sz = if (size != nil)
+          validate_mount_field $size "size" ","
+        else
+          nil
         let parts = $
           type=$str(type).lower()
-          target=$target
-          if (source != nil) => source=$source
+          target=$tgt
+          if (src != nil) => source=$src
           if readonly => "readonly"
           else rw
-          if (size != nil) => size=$size
+          if (sz != nil) => size=$sz
           if chown => chown=$chown
           if (label != nil) => $label
         args.push --mount=$(",".join parts)

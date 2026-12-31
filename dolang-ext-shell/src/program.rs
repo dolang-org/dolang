@@ -791,10 +791,7 @@ async fn run<'v, 's>(
         )
     };
     let operating_system = target.os();
-    let program = match operating_system.path_kind() {
-        vfs_path::Kind::Unix => vfs_path::Path::unix(name),
-        vfs_path::Kind::Windows => vfs_path::Path::windows(name),
-    };
+    let program = vfs_path::Path::new(name, operating_system.path_kind()).into_sys(strand)?;
     let mut command = vfs.command(program);
     if let Some(policy_override) = policy_override {
         termination_policy = parse_policy_dict(
@@ -987,12 +984,9 @@ impl<'v> Object<'v> for Program {
                     )
                 };
 
+                let program = vfs_path::Path::new(name, cwd.kind()).into_sys(strand)?;
                 let resolved = vfs
-                    .which(
-                        vfs_path::Path::new(name, cwd.kind()),
-                        paths.as_deref(),
-                        Some(cwd.to_path()),
-                    )
+                    .which(program, paths.as_deref(), Some(cwd.to_path()))
                     .await
                     .into_sys(strand)?;
 

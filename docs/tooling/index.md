@@ -112,8 +112,9 @@ either `path` or `git`:
 Dependencies are resolved transitively by reading each dependency's `doze.toml`
 (which is optional for leaf libraries). Resolved git commit SHAs and the
 dependency graph are recorded in `doze.lock`, git checkouts are placed under
-`.doze/deps/`, and a versioned `.doze/manifest.json` records the resolved
-`module_path` and `stub_path` entries. See [`doze fetch`](doze.md#dependencies).
+`.doze/deps/`, and a versioned manifest in user-private cache storage records
+the resolved `module_path` and `stub_path` entries. See
+[`doze fetch`](doze.md#dependencies).
 
 ### Exports
 

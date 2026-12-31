@@ -243,9 +243,9 @@ fn hive_file<'v, 's>(
     }
     let file = slot
         .as_str(strand)
-        .map(|s| dolang_vfs::path::PathBuf::from_windows(s.to_string()))
-        .ok_or_else(|| Error::type_error(strand, "file: expected a Windows path or Str"))?;
-    Ok(file)
+        .ok_or_else(|| Error::type_error(strand, "file: expected a Windows path or Str"))?
+        .to_string();
+    dolang_vfs::path::PathBuf::from_windows(file).into_sys(strand)
 }
 
 /// Calls `func` with a `winreg.Key` wrapping a hive's root key `inner`, then

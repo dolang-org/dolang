@@ -957,7 +957,9 @@ async fn create_dir<'v, 's>(
     let path = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
-    vfs.create_dir(path.to_path(), all).await.into_sys(strand)?;
+    vfs.create_dir(path.to_path(), all, None)
+        .await
+        .into_sys(strand)?;
     Ok(())
 }
 
@@ -1029,9 +1031,17 @@ pub(crate) fn path_absolute<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, FsGlobal<'v>>,
     path: vfs_path::Path<'_>,
+    base: Option<Slot<'v, '_>>,
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
-    let absolute = resolve_relative(strand, global.local, path)?;
+    let absolute = match base {
+        Some(base) => {
+            let base = path_from_value(strand, &base, Resolution::Lexical)?;
+            let base = resolve_relative(strand, global.local, base.to_path())?;
+            resolve::resolve_against_base(strand, global.local, path, base.to_path())?
+        }
+        None => resolve_relative(strand, global.local, path)?,
+    };
     create_path(strand, global, absolute, out)
 }
 
@@ -1107,20 +1117,25 @@ fn relative_components(
         base_components.next();
     }
     let mut relative = vfs_path::PathBuf::empty(path.kind());
+    let dotdot = vfs_path::Path::new("..", path.kind()).expect(".. is valid");
     for component in base_components {
         if !component.is_normal() {
             return None;
         }
-        relative.push("..");
+        relative.push(dotdot).ok()?;
     }
     for component in path_components {
         if !component.is_normal() {
             return None;
         }
-        relative.push(component.as_str());
+        relative
+            .push(vfs_path::Path::new(component.as_str(), path.kind()).ok()?)
+            .ok()?;
     }
     if relative.as_str().is_empty() {
-        relative.push(".");
+        relative
+            .push(vfs_path::Path::new(".", path.kind()).expect(". is valid"))
+            .ok()?;
     }
     Some(relative)
 }
@@ -1280,12 +1295,9 @@ async fn glob<'v, 's>(
         },
     };
 
-    let root = root.unwrap_or_else(
-        || match global.local.get(strand).target().os().path_kind() {
-            vfs_path::Kind::Unix => vfs_path::Path::unix(""),
-            vfs_path::Kind::Windows => vfs_path::Path::windows(""),
-        },
-    );
+    let root = root.unwrap_or_else(|| {
+        vfs_path::Path::empty(global.local.get(strand).target().os().path_kind())
+    });
     let abs_root = absolute_path(strand, global, root)?;
     let vfs = global.local.get(strand).vfs();
 
@@ -1298,7 +1310,8 @@ async fn glob<'v, 's>(
         return strand.tuple_with(
             paths.len(),
             |strand, index, slot| {
-                let annex = PathAnnex::try_new(strand, root.join(paths[index].as_str()), global)?;
+                let resolved = root.resolve(paths[index].to_path()).into_sys(strand)?;
+                let annex = PathAnnex::try_new(strand, resolved, global)?;
                 create_path_annex(strand, annex, slot);
                 Ok(())
             },
@@ -1857,9 +1870,9 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
             Ok(())
         })
         .function("absolute", async move |strand, args, out| {
-            unpack!(strand, args => path);
+            unpack!(strand, args => path, ?base);
             let path = path_from_value(strand, &path, Resolution::Lexical)?;
-            path_absolute(strand, global, path.to_path(), out)
+            path_absolute(strand, global, path.to_path(), base, out)
         })
         .function("relative", async move |strand, args, out| {
             unpack!(strand, args => path, ?base);

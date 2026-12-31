@@ -24,7 +24,7 @@ use crate::{
 };
 
 fn typed(path: &Path) -> crate::path::Path<'_> {
-    crate::path::Path::new(path.to_str().unwrap(), crate::path::Kind::native())
+    crate::path::Path::new(path.to_str().unwrap(), crate::path::Kind::native()).unwrap()
 }
 
 fn set_mode(path: &Path, mode: u32) {

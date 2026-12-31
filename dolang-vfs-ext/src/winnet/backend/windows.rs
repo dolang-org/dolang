@@ -455,10 +455,16 @@ fn get(name: &str) -> Result<(Sid, UserInfo), Error> {
         full_name: unsafe { optional(info.usri4_full_name) },
         comment: unsafe { optional(info.usri4_comment) },
         user_comment: unsafe { optional(info.usri4_usr_comment) },
-        home_dir: unsafe { optional(info.usri4_home_dir) }.map(path::PathBuf::from_windows),
+        home_dir: unsafe { optional(info.usri4_home_dir) }
+            .map(path::PathBuf::from_windows)
+            .transpose()?,
         home_dir_drive: unsafe { optional(info.usri4_home_dir_drive) },
-        profile: unsafe { optional(info.usri4_profile) }.map(path::PathBuf::from_windows),
-        script_path: unsafe { optional(info.usri4_script_path) }.map(path::PathBuf::from_windows),
+        profile: unsafe { optional(info.usri4_profile) }
+            .map(path::PathBuf::from_windows)
+            .transpose()?,
+        script_path: unsafe { optional(info.usri4_script_path) }
+            .map(path::PathBuf::from_windows)
+            .transpose()?,
         flags: UserFlags::from_bits_retain(info.usri4_flags),
         password_age: u64::from(info.usri4_password_age),
         password_expired: info.usri4_password_expired != 0,
@@ -882,7 +888,7 @@ unsafe fn share_info(row: &SHARE_INFO_502) -> Result<ShareInfo, Error> {
         comment: unsafe { optional(row.shi502_remark) },
         max_uses: (row.shi502_max_uses != u32::MAX).then_some(row.shi502_max_uses),
         current_uses: row.shi502_current_uses,
-        path: path::PathBuf::from_windows(&path),
+        path: path::PathBuf::from_windows(&path)?,
         sec_desc: unsafe { share_descriptor(row.shi502_security_descriptor) }?,
     })
 }

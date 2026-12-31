@@ -40,6 +40,12 @@ const REPOSITORY_NAME = "dolang";
 const BUNDLE_DIRECTORY = "bundle";
 const MANIFEST_ASSET_NAME = "SHA256SUMS";
 const SIGNATURE_ASSET_NAME = "SHA256SUMS.sig";
+const METADATA_TIMEOUT_MS = 30_000;
+const DOWNLOAD_TIMEOUT_MS = 5 * 60_000;
+const MAX_RELEASE_JSON_BYTES = 1024 * 1024;
+const MAX_MANIFEST_BYTES = 1024 * 1024;
+const MAX_SIGNATURE_BYTES = 64 * 1024;
+const MAX_ARCHIVE_BYTES = 256 * 1024 * 1024;
 
 /**
  * Downloads keyed by install directory. A finished download stays here until
@@ -169,11 +175,72 @@ async function findOnPath(tool: ToolName, pathEnv = process.env.PATH): Promise<s
 
 async function isExecutableFile(filePath: string): Promise<boolean> {
     try {
+        const stat = await fs.stat(filePath);
+        if (!stat.isFile()) {
+            return false;
+        }
         await fs.access(filePath, fsConstants.X_OK);
         return true;
     } catch {
         return false;
     }
+}
+
+function assertHttpsUrl(rawUrl: string, label: string): void {
+    let parsed: URL;
+    try {
+        parsed = new URL(rawUrl);
+    } catch {
+        throw new Error(`Invalid URL for ${label}: ${rawUrl}`);
+    }
+    if (parsed.protocol !== "https:") {
+        throw new Error(`Refusing non-HTTPS URL for ${label}: ${rawUrl}`);
+    }
+}
+
+async function readBoundedBytes(
+    response: Response,
+    maxBytes: number,
+    label: string
+): Promise<Buffer> {
+    const contentLength = response.headers?.get("content-length");
+    if (contentLength) {
+        const declared = Number(contentLength);
+        if (Number.isFinite(declared) && declared > maxBytes) {
+            throw new Error(`${label} exceeds maximum allowed size of ${maxBytes} bytes`);
+        }
+    }
+    if (response.body && typeof response.body.getReader === "function") {
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let total = 0;
+        try {
+            while (true) {
+                const { done, value } = await reader.read();
+                if (done) {
+                    break;
+                }
+                if (value) {
+                    total += value.byteLength;
+                    if (total > maxBytes) {
+                        await reader.cancel();
+                        throw new Error(
+                            `${label} exceeds maximum allowed size of ${maxBytes} bytes`
+                        );
+                    }
+                    chunks.push(value);
+                }
+            }
+        } finally {
+            reader.releaseLock();
+        }
+        return Buffer.concat(chunks, total);
+    }
+    const bytes = Buffer.from(await response.arrayBuffer());
+    if (bytes.byteLength > maxBytes) {
+        throw new Error(`${label} exceeds maximum allowed size of ${maxBytes} bytes`);
+    }
+    return bytes;
 }
 
 async function fileExists(filePath: string): Promise<boolean> {
@@ -327,10 +394,13 @@ export class GitHubReleaseToolDownloader {
     }
 
     private async downloadAndExtract(): Promise<void> {
-        const response = await this.fetch(this.releaseUrl(), {
+        const releaseUrl = this.releaseUrl();
+        assertHttpsUrl(releaseUrl, `release v${this.version}`);
+        const response = await this.fetch(releaseUrl, {
             headers: {
                 Accept: "application/vnd.github+json"
-            }
+            },
+            signal: AbortSignal.timeout(METADATA_TIMEOUT_MS)
         });
 
         if (response.status === 404) {
@@ -345,7 +415,12 @@ export class GitHubReleaseToolDownloader {
             );
         }
 
-        const release = (await response.json()) as GitHubReleaseResponse;
+        const releaseBytes = await readBoundedBytes(
+            response,
+            MAX_RELEASE_JSON_BYTES,
+            `release metadata for v${this.version}`
+        );
+        const release = JSON.parse(releaseBytes.toString("utf8")) as GitHubReleaseResponse;
         const assetName = this.releaseAssetName();
         const asset = release.assets.find(candidate => candidate.name === assetName);
         if (!asset) {
@@ -366,9 +441,17 @@ export class GitHubReleaseToolDownloader {
             );
         }
 
+        assertHttpsUrl(sumsAsset.browser_download_url, MANIFEST_ASSET_NAME);
+        assertHttpsUrl(sigAsset.browser_download_url, SIGNATURE_ASSET_NAME);
+        assertHttpsUrl(asset.browser_download_url, assetName);
+
         const [sumsResponse, sigResponse] = await Promise.all([
-            this.fetch(sumsAsset.browser_download_url),
-            this.fetch(sigAsset.browser_download_url)
+            this.fetch(sumsAsset.browser_download_url, {
+                signal: AbortSignal.timeout(METADATA_TIMEOUT_MS)
+            }),
+            this.fetch(sigAsset.browser_download_url, {
+                signal: AbortSignal.timeout(METADATA_TIMEOUT_MS)
+            })
         ]);
         if (!sumsResponse.ok) {
             throw new Error(
@@ -381,8 +464,14 @@ export class GitHubReleaseToolDownloader {
             );
         }
 
-        const manifestBytes = Buffer.from(await sumsResponse.arrayBuffer());
-        const signatureText = await sigResponse.text();
+        const manifestBytes = await readBoundedBytes(
+            sumsResponse,
+            MAX_MANIFEST_BYTES,
+            MANIFEST_ASSET_NAME
+        );
+        const signatureText = (
+            await readBoundedBytes(sigResponse, MAX_SIGNATURE_BYTES, SIGNATURE_ASSET_NAME)
+        ).toString("utf8");
         const expected = expectedAssetSha256(
             manifestBytes,
             signatureText,
@@ -390,14 +479,16 @@ export class GitHubReleaseToolDownloader {
             this.trustedKeys
         );
 
-        const download = await this.fetch(asset.browser_download_url);
+        const download = await this.fetch(asset.browser_download_url, {
+            signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)
+        });
         if (!download.ok || !download.body) {
             throw new Error(
                 `Failed to download ${assetName}: ${download.status} ${download.statusText}`
             );
         }
 
-        const bytes = Buffer.from(await download.arrayBuffer());
+        const bytes = await readBoundedBytes(download, MAX_ARCHIVE_BYTES, assetName);
         verifyAssetDigest(assetName, bytes, expected.sha256);
         this.log?.info(
             `Verified ${assetName} (sha256:${expected.sha256}, signed by ${expected.keyId})`
@@ -411,16 +502,20 @@ export class GitHubReleaseToolDownloader {
 
         await fs.rm(extractDir, { recursive: true, force: true });
         await fs.mkdir(extractDir, { recursive: true });
-        await fs.writeFile(archivePath, bytes);
-        await tar.x({
-            cwd: extractDir,
-            file: archivePath,
-            strict: true
-        });
-        await this.ensureBundleExecutables(extractDir);
-        await fs.rm(installDir, { recursive: true, force: true });
-        await fs.rename(extractDir, installDir);
-        await fs.rm(archivePath, { force: true });
+        try {
+            await fs.writeFile(archivePath, bytes);
+            await tar.x({
+                cwd: extractDir,
+                file: archivePath,
+                strict: true
+            });
+            await this.ensureBundleExecutables(extractDir);
+            await fs.rm(installDir, { recursive: true, force: true });
+            await fs.rename(extractDir, installDir);
+        } finally {
+            await fs.rm(extractDir, { recursive: true, force: true });
+            await fs.rm(archivePath, { force: true });
+        }
     }
 
     private async ensureBundleExecutables(dir: string): Promise<void> {

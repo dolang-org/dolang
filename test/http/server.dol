@@ -647,6 +647,24 @@ def request_url_names_host_and_target()
   assert_eq $seen[1].port 81
 
 #[test]
+def request_url_validates_host_header()
+  let handler = do |req| req.respond $str(req.url)
+  with_server $handler do |listener|
+    def raw_request target host
+      net.connect $listener.address do |client|
+        client.write "GET $target HTTP/1.1\r\nHost: $host\r\nConnection: close\r\n\r\n"
+        let reply = client.read_all_str()
+        let _head body = reply.split "\r\n\r\n" limit: 1
+        body
+
+    assert_eq (raw_request "/a?b=1" "example.com:8443") "http://example.com:8443/a?b=1"
+    assert_eq (raw_request "/" "[::1]:9000") "http://[::1]:9000/"
+
+    let fallback = "http://$(listener.address)/real"
+    for bad = ["evil.com/injected", "user@evil.com", "evil.com?x=1", "evil.com#frag", ""]
+      assert_eq (raw_request "/real" bad) $fallback
+
+#[test]
 def admitted_has_url()
   listen do |listener|
     strand.scope do |s|

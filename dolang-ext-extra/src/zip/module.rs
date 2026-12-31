@@ -5,6 +5,7 @@ use std::{
     mem::transmute,
     ops::Deref,
     pin::Pin,
+    rc::Rc,
 };
 
 use async_zip::{
@@ -219,11 +220,48 @@ async fn open_read_entry_by_index<'v, 's>(
     })
 }
 
-pub(crate) struct Archive;
+struct ArchiveCell {
+    /// True while a child `File` holds a transmuted borrow into `inner`.
+    file_open: Cell<bool>,
+    /// The entry reader/writer in a child `File` may borrow this value.
+    ///
+    /// SAFETY: All `Archive` methods take `this.borrow_mut(strand)?`, which
+    /// enforces exclusive access across `.await` points via the GC object's
+    /// borrow guard, and refuse to proceed while `file_open` is `true`. `File`
+    /// holds a clone of `Rc<ArchiveCell>` declared after its `FileInner` field,
+    /// so `FileInner` is always dropped before `ArchiveInner` even if `Archive`
+    /// is finalized first during a GC sweep.
+    inner: UnsafeCell<Option<ArchiveInner>>,
+}
+
+impl ArchiveCell {
+    fn new(inner: ArchiveInner) -> Self {
+        Self {
+            file_open: Cell::new(false),
+            inner: UnsafeCell::new(Some(inner)),
+        }
+    }
+
+    #[expect(clippy::mut_from_ref)]
+    unsafe fn inner_mut(&self) -> &mut Option<ArchiveInner> {
+        unsafe { &mut *self.inner.get() }
+    }
+}
+
+struct ClearFileOpenOnDrop<'a>(&'a ArchiveCell);
+
+impl Drop for ClearFileOpenOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.file_open.set(false);
+    }
+}
+
+pub(crate) struct Archive {
+    cell: Rc<ArchiveCell>,
+}
 
 pub(crate) struct ArchiveAnnex<'v> {
     global: State<'v, Global<'v>>,
-    file_open: Cell<bool>,
     closed: Cell<bool>,
     /// A snapshot of the central directory, cloned out at open time.
     ///
@@ -236,41 +274,27 @@ pub(crate) struct ArchiveAnnex<'v> {
     /// letting metadata getters on `Entry`/`Entries` work regardless of
     /// whether a `File` is currently open.
     entries: Option<ZipFile>,
-    /// The entry reader/writer in a child `File` may borrow this value.
-    ///
-    /// SAFETY: `inner` is never moved or removed while an entry is open. The corresponding
-    /// `File` roots its `Archive` through a GC slot, so the borrow remains valid.
-    inner: UnsafeCell<Option<ArchiveInner>>,
 }
 
 impl<'v> ArchiveAnnex<'v> {
-    fn new(inner: ArchiveInner, global: State<'v, Global<'v>>) -> Self {
-        let entries = match &inner {
+    fn new(inner: &ArchiveInner, global: State<'v, Global<'v>>) -> Self {
+        let entries = match inner {
             ArchiveInner::Read(reader) => Some(reader.file().clone()),
             ArchiveInner::Write(_) => None,
         };
         Self {
             global,
-            file_open: Cell::new(false),
             closed: Cell::new(false),
             entries,
-            inner: UnsafeCell::new(Some(inner)),
         }
-    }
-
-    fn is_file_open(&self) -> bool {
-        self.file_open.get()
-    }
-
-    #[expect(clippy::mut_from_ref)]
-    unsafe fn inner_mut(&self) -> &mut Option<ArchiveInner> {
-        unsafe { &mut *self.inner.get() }
     }
 }
 
 impl Archive {
-    fn new() -> Self {
-        Self
+    fn new(inner: ArchiveInner) -> Self {
+        Self {
+            cell: Rc::new(ArchiveCell::new(inner)),
+        }
     }
 }
 
@@ -313,18 +337,21 @@ impl<'v> Object<'v> for Archive {
                     unpack!(strand, args => name, ?block, ?:mode, ?:size, ?:compression);
                     let name = name.to_string(strand)?;
 
-                    if annex.is_file_open() {
-                        return Err(Error::conflict(strand));
-                    }
-
-                    let inner = {
+                    let (inner, cell) = {
+                        let archive_borrow = this.borrow_mut(strand)?;
+                        if archive_borrow.cell.file_open.get() {
+                            return Err(Error::conflict(strand));
+                        }
+                        // SAFETY: `archive_borrow` gives exclusive access to `Archive`
+                        // across `.await` points, and `file_open` is `false`.
                         let inner = unsafe {
-                            annex
+                            archive_borrow
+                                .cell
                                 .inner_mut()
                                 .as_mut()
                                 .ok_or_else(|| Error::state_error(strand, "archive closed"))?
                         };
-                        match inner {
+                        let file_inner = match inner {
                             ArchiveInner::Read(archive) => {
                                 for (option, given) in [
                                     ("mode", mode.is_some()),
@@ -377,8 +404,9 @@ impl<'v> Object<'v> for Archive {
                                     .await
                                     .into_do_zip(strand)?;
                                 let entry = unsafe {
-                                    // SAFETY: the entry borrows `writer`, which remains in the annex until
-                                    // the entry is closed. The File object roots this Archive in slot 0.
+                                    // SAFETY: the entry borrows `writer`, which lives inside
+                                    // `Rc<ArchiveCell>` and remains there until `File` drops it
+                                    // and clears `file_open`.
                                     transmute::<
                                         EntrySeekableWriter<'_, Box<dyn WriteSeek>>,
                                         ZipWriteEntry,
@@ -386,20 +414,17 @@ impl<'v> Object<'v> for Archive {
                                 };
                                 FileInner::Write(Box::new(entry))
                             }
-                        }
+                        };
+                        archive_borrow.cell.file_open.set(true);
+                        (file_inner, archive_borrow.cell.clone())
                     };
 
-                    annex.file_open.set(true);
                     global.types.file.create_with_annex(
                         strand,
-                        File::new(inner),
+                        File::new(inner, cell),
                         global,
                         &mut file,
                     );
-                    with_instance!(strand, global.types.file.cast(&file).unwrap(), |file_obj| {
-                        let mut file_borrow = file_obj.borrow_mut_unwrap();
-                        strand.store(Mut::slot_mut::<0>(&mut file_borrow), this);
-                    });
 
                     if let Some(block) = block {
                         let result = call!(strand, block, &file, out);
@@ -414,20 +439,23 @@ impl<'v> Object<'v> for Archive {
                 },
             )
             .method("create_dir", async move |this, strand, args, _out| {
-                let annex = this.annex();
                 unpack!(strand, args => name, ?:mode);
                 let mut name = name.to_string(strand)?;
                 if !name.ends_with('/') {
                     name.push('/');
                 }
 
-                if annex.is_file_open() {
+                let mode_bits = parse_mode_bits(strand, mode, 0o755)?;
+                let archive_borrow = this.borrow_mut(strand)?;
+                if archive_borrow.cell.file_open.get() {
                     return Err(Error::conflict(strand));
                 }
-                let mode_bits = parse_mode_bits(strand, mode, 0o755)?;
 
+                // SAFETY: `archive_borrow` gives exclusive access to `Archive`
+                // across `.await` points, and `file_open` is `false`.
                 let inner = unsafe {
-                    annex
+                    archive_borrow
+                        .cell
                         .inner_mut()
                         .as_mut()
                         .ok_or_else(|| Error::state_error(strand, "archive closed"))?
@@ -450,18 +478,21 @@ impl<'v> Object<'v> for Archive {
                     .into_do_zip(strand)
             })
             .method("symlink", async move |this, strand, args, _out| {
-                let annex = this.annex();
                 unpack!(strand, args => target, name, ?:mode);
                 let target = target.to_string(strand)?;
                 let name = name.to_string(strand)?;
 
-                if annex.is_file_open() {
+                let mode_bits = parse_mode_bits(strand, mode, 0o777)?;
+                let archive_borrow = this.borrow_mut(strand)?;
+                if archive_borrow.cell.file_open.get() {
                     return Err(Error::conflict(strand));
                 }
-                let mode_bits = parse_mode_bits(strand, mode, 0o777)?;
 
+                // SAFETY: `archive_borrow` gives exclusive access to `Archive`
+                // across `.await` points, and `file_open` is `false`.
                 let inner = unsafe {
-                    annex
+                    archive_borrow
+                        .cell
                         .inner_mut()
                         .as_mut()
                         .ok_or_else(|| Error::state_error(strand, "archive closed"))?
@@ -491,10 +522,13 @@ impl<'v> Object<'v> for Archive {
                 let annex = this.annex();
                 unpack!(strand, args =>);
 
-                if annex.is_file_open() {
+                let archive_borrow = this.borrow_mut(strand)?;
+                if archive_borrow.cell.file_open.get() {
                     return Err(Error::conflict(strand));
                 }
-                let inner = unsafe { annex.inner_mut().take() };
+                // SAFETY: `archive_borrow` gives exclusive access to `Archive`
+                // across `.await` points, and `file_open` is `false`.
+                let inner = unsafe { archive_borrow.cell.inner_mut().take() };
                 annex.closed.set(true);
                 match inner {
                     Some(ArchiveInner::Read(reader)) => drop(reader.into_inner()),
@@ -695,61 +729,56 @@ impl<'v> Object<'v> for Entry {
                     let global = annex.global;
                     let index = annex.index;
 
-                    let borrow = this.borrow(strand)?;
-                    with_instance!(
-                        strand,
-                        global
-                            .types
-                            .archive
-                            .cast(Ref::slot::<0>(&borrow))
-                            .expect("Entry always roots its Archive in slot 0"),
-                        |archive| {
-                            let archive_annex = archive.annex();
-
-                            if archive_annex.is_file_open() {
-                                return Err(Error::conflict(strand));
-                            }
-                            let inner = unsafe {
-                                archive_annex
-                                    .inner_mut()
-                                    .as_mut()
-                                    .ok_or_else(|| Error::state_error(strand, "archive closed"))?
-                            };
-                            let ArchiveInner::Read(zip_archive) = inner else {
-                                unreachable!("Entry can only exist for a read-mode archive")
-                            };
-                            let file_inner =
-                                open_read_entry_by_index(strand, zip_archive, index).await?;
-
-                            archive_annex.file_open.set(true);
-                            global.types.file.create_with_annex(
-                                strand,
-                                File::new(file_inner),
-                                global,
-                                &mut file,
-                            );
-                            with_instance!(
-                                strand,
-                                global.types.file.cast(&file).unwrap(),
-                                |file_obj| {
-                                    let mut file_borrow = file_obj.borrow_mut_unwrap();
-                                    strand.store(Mut::slot_mut::<0>(&mut file_borrow), archive);
+                    let (file_inner, cell) = {
+                        let borrow = this.borrow(strand)?;
+                        with_instance!(
+                            strand,
+                            global
+                                .types
+                                .archive
+                                .cast(Ref::slot::<0>(&borrow))
+                                .expect("Entry always roots its Archive in slot 0"),
+                            |archive| {
+                                let archive_borrow = archive.borrow_mut(strand)?;
+                                if archive_borrow.cell.file_open.get() {
+                                    return Err(Error::conflict(strand));
                                 }
-                            );
-
-                            if let Some(block) = block {
-                                let result = call!(strand, block, &file, out);
-                                let close_result =
-                                    with_interrupt_mask!(strand, InterruptMask::DO, {
-                                        method!(strand, &file, close, &mut tmp)
-                                    });
-                                result.and(close_result)
-                            } else {
-                                strand.store(out, file);
-                                Ok(())
+                                // SAFETY: `archive_borrow` gives exclusive access to
+                                // `Archive` across `.await` points, and `file_open` is
+                                // `false`.
+                                let inner = unsafe {
+                                    archive_borrow.cell.inner_mut().as_mut().ok_or_else(|| {
+                                        Error::state_error(strand, "archive closed")
+                                    })?
+                                };
+                                let ArchiveInner::Read(zip_archive) = inner else {
+                                    unreachable!("Entry can only exist for a read-mode archive")
+                                };
+                                let file_inner =
+                                    open_read_entry_by_index(strand, zip_archive, index).await?;
+                                archive_borrow.cell.file_open.set(true);
+                                Ok((file_inner, archive_borrow.cell.clone()))
                             }
-                        }
-                    )
+                        )?
+                    };
+
+                    global.types.file.create_with_annex(
+                        strand,
+                        File::new(file_inner, cell),
+                        global,
+                        &mut file,
+                    );
+
+                    if let Some(block) = block {
+                        let result = call!(strand, block, &file, out);
+                        let close_result = with_interrupt_mask!(strand, InterruptMask::DO, {
+                            method!(strand, &file, close, &mut tmp)
+                        });
+                        result.and(close_result)
+                    } else {
+                        strand.store(out, file);
+                        Ok(())
+                    }
                 },
             )
     }
@@ -807,6 +836,9 @@ impl<'v> ArrayLike<'v> for Entries {
 
 pub(crate) struct File {
     inner: Option<FileInner>,
+    // Declared after `inner` so `FileInner` is always dropped before
+    // `ArchiveInner` even if `Archive` is finalized first in the same GC sweep.
+    archive: Rc<ArchiveCell>,
 }
 
 /// A pinned piece of a write.
@@ -827,34 +859,29 @@ impl Deref for Piece<'_> {
 }
 
 impl File {
-    fn new(inner: FileInner) -> Self {
-        Self { inner: Some(inner) }
+    fn new(inner: FileInner, archive: Rc<ArchiveCell>) -> Self {
+        Self {
+            inner: Some(inner),
+            archive,
+        }
     }
 }
 
 impl<'v> Object<'v> for File {
     const NAME: &'v str = "File";
     const MODULE: &'v str = "zip";
-    const SLOTS: usize = 1;
     type Annex = State<'v, Global<'v>>;
     type Type = ();
     type TypeAnnex = ();
 
     fn finalize<'a>(this: Instance<'v, 'a, Self>) {
-        let global = this.annex();
+        let mut borrow = this.borrow_mut_unwrap();
         // Drop the entry borrow before allowing another file to borrow the archive.
-        let inner = this.borrow_mut_unwrap().inner.take();
-        if inner.is_none() {
-            return;
+        let inner = borrow.inner.take();
+        if inner.is_some() {
+            drop(inner);
+            borrow.archive.file_open.set(false);
         }
-
-        let borrow = this.borrow_unwrap();
-        global
-            .types
-            .archive
-            .cast(Ref::slot::<0>(&borrow))
-            .unwrap()
-            .enter_finalize(|archive| archive.annex().file_open.set(false));
     }
 
     // Native consumers are served through `read` and `write` by `Io`'s bridge,
@@ -886,7 +913,10 @@ impl<'v> Object<'v> for File {
                     .transpose()?;
 
                 const CHUNK_SIZE: usize = 8192;
-                let mut data = BinEmbryo::new_with_capacity(strand, size.unwrap_or(CHUNK_SIZE));
+                let mut data = BinEmbryo::new_with_capacity(
+                    strand,
+                    size.map_or(CHUNK_SIZE, |size| size.min(CHUNK_SIZE)),
+                );
                 let mut borrow = this.borrow_mut(strand)?;
                 let inner = borrow
                     .inner
@@ -899,7 +929,7 @@ impl<'v> Object<'v> for File {
                 loop {
                     let remaining = match size {
                         Some(size) if data.len() >= size => break,
-                        Some(size) => size - data.len(),
+                        Some(size) => (size - data.len()).min(CHUNK_SIZE),
                         None => CHUNK_SIZE,
                     };
                     data.reserve(strand, remaining);
@@ -967,31 +997,23 @@ impl<'v> Object<'v> for File {
             });
         }
         builder.method("close", async move |this, strand, args, _out| {
-            let global = *this.annex();
             unpack!(strand, args =>);
-            let Some(inner) = this.borrow_mut(strand)?.inner.take() else {
-                return Ok(());
+            let (inner, cell) = {
+                let mut borrow = this.borrow_mut(strand)?;
+                let Some(inner) = borrow.inner.take() else {
+                    return Ok(());
+                };
+                (inner, borrow.archive.clone())
             };
 
-            let borrow = this.borrow(strand)?;
-            with_instance!(
-                strand,
-                global
-                    .types
-                    .archive
-                    .cast(Ref::slot::<0>(&borrow))
-                    .ok_or_else(|| Error::state_error(strand, "invalid archive reference"))?,
-                |archive| {
-                    let result = match inner {
-                        FileInner::Write(entry) => {
-                            EntrySeekableWriter::close(*entry).await.into_do_zip(strand)
-                        }
-                        FileInner::Read { .. } => Ok(()),
-                    };
-                    archive.annex().file_open.set(false);
-                    result
+            let _clear = ClearFileOpenOnDrop(&cell);
+            let inner = inner;
+            match inner {
+                FileInner::Write(entry) => {
+                    EntrySeekableWriter::close(*entry).await.into_do_zip(strand)
                 }
-            )
+                FileInner::Read { .. } => Ok(()),
+            }
         })
     }
 }
@@ -1083,10 +1105,11 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
 
             if let Some(block) = block {
                 with_slots!(strand, |mut wrapper, mut tmp| {
+                    let annex = ArchiveAnnex::new(&inner, global);
                     global.types.archive.create_with_annex(
                         strand,
-                        Archive::new(),
-                        ArchiveAnnex::new(inner, global),
+                        Archive::new(inner),
+                        annex,
                         &mut wrapper,
                     );
                     let result = call!(strand, block, &wrapper, out);
@@ -1096,12 +1119,11 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
                     result.and(close_result)
                 })
             } else {
-                global.types.archive.create_with_annex(
-                    strand,
-                    Archive::new(),
-                    ArchiveAnnex::new(inner, global),
-                    out,
-                );
+                let annex = ArchiveAnnex::new(&inner, global);
+                global
+                    .types
+                    .archive
+                    .create_with_annex(strand, Archive::new(inner), annex, out);
                 Ok(())
             }
         })
