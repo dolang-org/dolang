@@ -7,6 +7,8 @@ import fs json
     - @Path
   _doze.config:
     - ProjectError
+    - validate_git_rev
+    - validate_git_url
 
 # The lockfile name at the project root.
 pub let LOCK_FILE @ Str = "doze.lock"
@@ -130,6 +132,11 @@ pub def read_lock path @ Path -> (Lockfile | nil)
       ?"dependencies": Array(raw_deps = [])
       ...
     else throw ProjectError "invalid lockfile $path: malformed package entry"
+    if (source == "git")
+      if let Str(g) = dep_git
+        validate_git_url "invalid lockfile $path: package `$id` `git`" $g
+      if let Str(r) = dep_rev
+        validate_git_rev "invalid lockfile $path: package `$id` `rev`" $r full: true
     let deps @ Array[Str] = []
     for d = raw_deps
       let Str(ds) = d

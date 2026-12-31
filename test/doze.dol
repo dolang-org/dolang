@@ -1377,12 +1377,91 @@ def fetch_rejects_invalid_dep_specs <ScriptIn >ScriptOut
     "[dependencies]\na = { path = \"../a\", subdir = \"sub\" }\n",
     "[dependencies]\na = { path = \"../a\" }\n[dev-dependencies]\na = { path = \"../a\" }\n",
     "[dependencies]\na = { path = \"../missing\" }\n",
+    "[dependencies]\na = { git = \"--upload-pack=touch evil\" }\n",
+    "[dependencies]\na = { git = \"-u/bin/false\" }\n",
+    "[dependencies]\na = { git = \"ext::sh -c false\" }\n",
+    "[dependencies]\na = { git = \"https://x\\n--config=foo\" }\n",
+    "[dependencies]\na = { git = \"https://x\", rev = \"--ours\" }\n",
+    "[dependencies]\na = { git = \"https://x\", rev = \"not-a-hex-sha\" }\n",
+    "[dependencies]\na = { git = \"https://x\", rev = \"abc\" }\n",
+    "[dependencies]\na = { git = \"https://x\", branch = \"-main\" }\n",
+    "[dependencies]\na = { git = \"https://x\", branch = \"a..b\" }\n",
+    "[dependencies]\na = { git = \"https://x\", tag = \"-v1\" }\n",
+    "[dependencies]\na = { git = \"https://x\", tag = \"v1*\" }\n",
   ]
   for cfg = bad_configs
     fs.with_temp_dir do |dir|
       (dir / "doze.toml").write $cfg
       let output rc = doze --project $dir fetch
       assert_eq $rc 1 "expected failure for: $cfg\noutput: $output"
+
+#[test]
+def fetch_rejects_invalid_lockfile_git_fields <ScriptIn >ScriptOut
+  let bad_locks @ Array[json.EncodeValue] = [
+    {
+      format: 1,
+      packages: [
+        {
+          id: "git:--upload-pack=false#default",
+          name: "a",
+          source: "git",
+          git: "--upload-pack=false",
+          rev: "0123456789abcdef0123456789abcdef01234567",
+          ref: "default",
+          dependencies: [],
+        },
+      ],
+    },
+    {
+      format: 1,
+      packages: [
+        {
+          id: "git:ext::false#default",
+          name: "a",
+          source: "git",
+          git: "ext::false",
+          rev: "0123456789abcdef0123456789abcdef01234567",
+          ref: "default",
+          dependencies: [],
+        },
+      ],
+    },
+    {
+      format: 1,
+      packages: [
+        {
+          id: "git:https://example.invalid/repo#default",
+          name: "a",
+          source: "git",
+          git: "https://example.invalid/repo",
+          rev: "--ours",
+          ref: "default",
+          dependencies: [],
+        },
+      ],
+    },
+    {
+      format: 1,
+      packages: [
+        {
+          id: "git:https://example.invalid/repo#default",
+          name: "a",
+          source: "git",
+          git: "https://example.invalid/repo",
+          rev: "01234567",
+          ref: "default",
+          dependencies: [],
+        },
+      ],
+    },
+  ]
+  for lock_doc = bad_locks
+    fs.with_temp_dir do |dir|
+      (dir / "doze.toml").write "[project]\nname = \"app\"\n"
+      (dir / "doze.lock").write (json.encode lock_doc)
+      let output rc = doze --project $dir fetch
+      assert_eq $rc 1 "expected failure for lockfile: $(json.encode lock_doc)\noutput: $output"
+      assert $output.contains("invalid lockfile") $output
 
 #[test]
 def run_and_test_with_dependencies <ScriptIn >ScriptOut
