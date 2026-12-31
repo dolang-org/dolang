@@ -52,6 +52,7 @@ pub(crate) enum InstError {
     InstructionUnreachable,
     NotAFixedPoint,
     ReifyMismatch(usize, usize),
+    ReifyVariadicPack,
 }
 
 impl Display for InstError {
@@ -95,6 +96,7 @@ impl Display for InstError {
             InstructionUnreachable => write!(f, "syntactically unreachable instruction"),
             NotAFixedPoint => write!(f, "certificate is not a fixed point"),
             ReifyMismatch(i, j) => write!(f, "reify pack/upvar mismatch ({i} != {j})"),
+            ReifyVariadicPack => write!(f, "reify pack cannot contain spread arguments"),
         }
     }
 }
@@ -111,7 +113,9 @@ pub(crate) enum FuncError {
     UnexpectedEnd,
     UpvarLimitExceeded,
     BasicBlockMismatch,
+    CertificateLocalsMismatch,
     OperandDepthMismatch,
+    InvalidEntryFunction,
     Unused,
 }
 
@@ -148,10 +152,14 @@ impl Display for FuncError {
                 f,
                 "certificate did not match expected basic block locations"
             ),
+            CertificateLocalsMismatch => {
+                write!(f, "certificate local count does not match function")
+            }
             OperandDepthMismatch => write!(
                 f,
                 "certificate did not match expected maximum operand stack depth"
             ),
+            InvalidEntryFunction => write!(f, "entry function must take no parameters or upvars"),
         }
     }
 }
@@ -254,6 +262,7 @@ impl BlockState {
                 });
             }
         }
+        debug_assert_eq!(self.locals.len(), into.locals.len());
         for (l, r) in self.locals.iter().zip(into.locals.iter_mut()) {
             l.merge(r)?
         }
@@ -513,13 +522,20 @@ impl<'a, C: Context> FuncVerifier<'a, C> {
                     // Note that next instruction should start a basic block
                     need_bb = true;
                 }
-                // Pack index must be in bounds
+                // Pack index must be in bounds and fixed (no Arg::Pack)
                 Reify(index) => {
-                    let _ = self.ctx.pack(index).ok_or(FuncError::inst(
+                    let mut pack = self.ctx.pack(index).ok_or(FuncError::inst(
                         bytecode,
                         before,
                         InstError::PackIndexOutOfBounds,
                     ))?;
+                    if pack.any(|arg| matches!(arg, Arg::Pack)) {
+                        return Err(FuncError::inst(
+                            bytecode,
+                            before,
+                            InstError::ReifyVariadicPack,
+                        ));
+                    }
                 }
                 // Unpack index must be in bounds
                 Unpack(index) => {
@@ -645,6 +661,14 @@ impl<'a, C: Context> FuncVerifier<'a, C> {
                     .all(|(b, c)| *b == c.0)
             {
                 return Err(FuncError::BasicBlockMismatch);
+            }
+
+            if !cert
+                .blocks
+                .iter()
+                .all(|(_, state)| state.locals.len() == self.func.locals)
+            {
+                return Err(FuncError::CertificateLocalsMismatch);
             }
 
             // All is well, initialize blocks from certificate.  Entry block state will be set
@@ -905,6 +929,10 @@ impl<'a, C: Context> FuncVerifier<'a, C> {
             .unpack_arity(self.func.sig)
             // Basic file verification should have caught this
             .expect("no unpack table entry for function");
+
+        if self.index == 0 && (operands != 0 || !self.func.upvars.is_empty()) {
+            return Err(FuncError::InvalidEntryFunction);
+        }
 
         self.blocks[0].state = BlockState {
             operands,
@@ -1616,7 +1644,11 @@ mod test {
             constants: 0,
         };
 
-        let inputs = vec![func(0, vec![1], vec![LoadUpvar(2, 0), Ret])];
+        let inputs = vec![func(
+            0,
+            vec![],
+            vec![PushUpvars(1), LoadUpvar(2, 0), PopUpvars, Ret],
+        )];
 
         inst_error(link(mock, inputs), InstError::UpvarIndexOutOfBounds);
     }
@@ -2063,7 +2095,7 @@ mod test {
                 symbols: 0,
                 constants: 1,
             },
-            vec![func(0, vec![1], vec![NlBranch(0, 0)])],
+            vec![func(0, vec![], vec![PushUpvars(1), NlBranch(0, 0)])],
         );
         run(&nlbranch_only).unwrap();
     }
@@ -2230,7 +2262,11 @@ mod test {
                 constants: 0,
                 ..default_mock()
             },
-            vec![func(0, vec![1], vec![StoreUpvar(0, 0), Ret])],
+            vec![func(
+                0,
+                vec![],
+                vec![PushUpvars(1), StoreUpvar(0, 0), PopUpvars, Ret],
+            )],
         );
         inst_error(ctx, InstError::OperandUnderflow);
     }
@@ -2541,5 +2577,90 @@ mod test {
         let mut certs = Verifier::new(&ctx).compute(ctx.funcs.iter()).unwrap();
         certs[0].max_operand_depth += 1;
         check_error(&ctx, &certs, FuncError::OperandDepthMismatch);
+    }
+
+    #[test]
+    fn entry_function_rejects_params_and_upvars() {
+        use Inst::*;
+
+        let mock = Mock {
+            packs: vec![],
+            unpack_arities: vec![1],
+            symbols: 0,
+            constants: 1,
+        };
+        let ctx = link(mock, vec![func(0, vec![], vec![Ret])]);
+        assert!(matches!(
+            Verifier::new(&ctx).compute(ctx.funcs.iter()),
+            Err(Error {
+                func: 0,
+                error: FuncError::InvalidEntryFunction,
+            })
+        ));
+
+        let ctx = link(
+            default_mock(),
+            vec![func(0, vec![1], vec![LoadConst(0), Ret])],
+        );
+        assert!(matches!(
+            Verifier::new(&ctx).compute(ctx.funcs.iter()),
+            Err(Error {
+                func: 0,
+                error: FuncError::InvalidEntryFunction,
+            })
+        ));
+    }
+
+    #[test]
+    fn reify_rejects_variadic_pack() {
+        use Inst::*;
+
+        let mock = Mock {
+            packs: vec![vec![Arg::Pack]],
+            unpack_arities: vec![0],
+            symbols: 0,
+            constants: 1,
+        };
+        let ctx = link(
+            mock,
+            vec![func(
+                0,
+                vec![],
+                vec![PushUpvars(1), LoadConst(0), StoreUpvar(0, 0), Reify(0), Ret],
+            )],
+        );
+        inst_error(ctx, InstError::ReifyVariadicPack);
+    }
+
+    #[test]
+    fn certificate_locals_len_mismatch() {
+        use Inst::*;
+
+        let ctx = link(
+            default_mock(),
+            vec![func(
+                2,
+                vec![],
+                vec![
+                    LoadConst(0),
+                    BranchTrue(4),
+                    LoadConst(0),
+                    Branch(5),
+                    LoadConst(0),
+                    Ret,
+                ],
+            )],
+        );
+        let mut certs = Verifier::new(&ctx).compute(ctx.funcs.iter()).unwrap();
+        assert!(!certs[0].blocks.is_empty());
+
+        // Shorter locals slice than func.locals
+        certs[0].blocks[0].1.locals.pop();
+        check_error(&ctx, &certs, FuncError::CertificateLocalsMismatch);
+
+        // Longer locals slice than func.locals
+        certs[0].blocks[0].1.locals.push(LocalState::Invalid);
+        certs[0].blocks[0].1.locals.push(LocalState::Invalid);
+        check_error(&ctx, &certs, FuncError::CertificateLocalsMismatch);
     }
 }

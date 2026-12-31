@@ -636,6 +636,16 @@ fn verify_functab(functab: &FuncTable, unpacktab: &UnpackTable, main: &[u8]) -> 
                 return Err(Error::ConstKeyInFunctionParam(func.func.sig, j));
             }
         }
+        // Entry function is executed with no upvar chain and no arguments
+        if i == 0
+            && (!func.func.upvars.is_empty()
+                || sig.required != 0
+                || !sig.optional.is_empty()
+                || !sig.keys.is_empty()
+                || sig.variadic.captures() != 0)
+        {
+            return Err(Error::InvalidEntryFunction);
+        }
         // Bytecode must be in bounds, non-empty and within limit
         let bytecode = &func.func.bytecode;
         if bytecode.start > bytecode.end || bytecode.end > main.len() {
@@ -711,6 +721,12 @@ fn verify_unpacktab(
             > limit::UNPACK_ENTRIES
         {
             return Err(Error::UnpackLimit(i));
+        }
+
+        for (j, default) in u.optional.iter().enumerate() {
+            if *default >= consttab_len {
+                return Err(Error::InvalidConstInUnpackTab(i, j));
+            }
         }
 
         for (j, UnpackKey { kind, default }) in u.keys.iter().enumerate() {
@@ -1543,5 +1559,52 @@ mod test {
 
         let late = FuncDebug::encode_sourcemap([(3, Span::new(1, 2, 3))]);
         assert_eq!(decoded(late), [(0, Span::new(1, 2, 3))]);
+    }
+
+    #[test]
+    fn decode_rejects_invalid_entry_function() {
+        with_valid_content(|mut content| {
+            content.functab.content[0].func.upvars = vec![1];
+            expect_error(content.verify(), |err| {
+                matches!(err, Error::InvalidEntryFunction)
+            });
+        });
+
+        with_valid_content(|mut content| {
+            content.unpacktab.content[0].required = 1;
+            expect_error(content.verify(), |err| {
+                matches!(err, Error::InvalidEntryFunction)
+            });
+        });
+
+        with_valid_content(|mut content| {
+            content.unpacktab.content[0].optional = vec![0];
+            expect_error(content.verify(), |err| {
+                matches!(err, Error::InvalidEntryFunction)
+            });
+        });
+
+        with_valid_content(|mut content| {
+            content.unpacktab.content[0].variadic = super::super::Variadic::Capture;
+            expect_error(content.verify(), |err| {
+                matches!(err, Error::InvalidEntryFunction)
+            });
+        });
+    }
+
+    #[test]
+    fn decode_rejects_invalid_optional_const_in_unpacktab() {
+        with_valid_content(|mut content| {
+            let oob = content.consttab.content.len();
+            content.unpacktab.content.push(UnpackSig {
+                required: 0,
+                optional: vec![oob],
+                keys: vec![],
+                variadic: super::super::Variadic::NONE,
+            });
+            expect_error(content.verify(), |err| {
+                matches!(err, Error::InvalidConstInUnpackTab(1, 0))
+            });
+        });
     }
 }
