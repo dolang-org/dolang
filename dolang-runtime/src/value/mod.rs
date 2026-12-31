@@ -272,6 +272,14 @@ impl<'v> Value<'v> {
     }
 
     /// # Safety
+    /// `header` must point to a live, pinned object in this VM. The result is a loose owned
+    /// reference that must move straight into a scanned location.
+    pub(crate) unsafe fn from_header(header: NonNull<crate::object::protocol::Header>) -> Self {
+        unsafe { header.cast::<crate::gc::arena::Header>().as_ref().retain() };
+        Self(Repr::from_header(header), PhantomData)
+    }
+
+    /// # Safety
     /// The result is a loose owned reference: it must move straight into a scanned
     /// location, with no allocation or strand access in between.
     pub(crate) unsafe fn from_input(alloc: &mut dyn Alloc<'v>, mut input: impl Input<'v>) -> Self {

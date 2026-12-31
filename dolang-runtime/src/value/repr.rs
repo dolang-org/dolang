@@ -234,6 +234,10 @@ impl Repr {
         Self(Base::into_raw(o).cast())
     }
 
+    pub(crate) fn from_header(header: NonNull<crate::object::protocol::Header>) -> Self {
+        Self(header.cast())
+    }
+
     /// Encode i64 if it fits within the immediate representation
     #[inline]
     pub(crate) fn from_i64(value: i64) -> Option<Self> {

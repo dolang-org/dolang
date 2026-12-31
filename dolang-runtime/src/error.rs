@@ -883,9 +883,18 @@ impl<'v, 's> Error<'v, 's> {
     /// Create error: `value` cannot be unpacked, naming its type
     ///
     /// The default for a value without an `(unpack)` implementation.
-    pub fn cannot_unpack(strand: &mut Strand<'v, 's>, input: impl Input<'v>) -> Self {
+    #[inline]
+    pub fn cannot_unpack(strand: &mut Strand<'v, 's>, mut input: impl Input<'v>) -> Self {
+        Self::cannot_unpack_inner(strand, &mut input)
+    }
+
+    fn cannot_unpack_inner(strand: &mut Strand<'v, 's>, input: &mut dyn Input<'v>) -> Self {
         with_slots!(strand, |mut value, mut ty| {
-            strand.store(Slot::reborrow(&mut value), input);
+            input.input_take(
+                strand,
+                Slot::reborrow(&mut value),
+                crate::value::private::Sealed,
+            );
             value.op_type(strand, Slot::reborrow(&mut ty));
             match ty.to_string(strand) {
                 Ok(name) => {
