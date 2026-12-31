@@ -684,6 +684,8 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_ancillary_data_larger_than_the_receive_cap() {
+        #[cfg(all(target_os = "macos", feature = "macos-spawn-interpose"))]
+        let _serial = super::super::macos::tests::TEST_LOCK.lock().await;
         let (mut sender, mut receiver) = pair();
         receiver.set_max_fds_per_fragment(1);
         let (read_a, write_a) = cloexec_pipe();
@@ -707,6 +709,8 @@ mod tests {
 
     #[tokio::test]
     async fn rejects_truncated_ancillary_data_and_closes_partial_fds() {
+        #[cfg(all(target_os = "macos", feature = "macos-spawn-interpose"))]
+        let _serial = super::super::macos::tests::TEST_LOCK.lock().await;
         let (mut sender, mut receiver) = pair();
         receiver.set_max_fds_per_fragment(1);
         let (read_a, write_a) = cloexec_pipe();
@@ -749,6 +753,8 @@ mod tests {
 
     #[tokio::test]
     async fn dropping_an_unfinished_send_closes_staged_descriptors() {
+        #[cfg(all(target_os = "macos", feature = "macos-spawn-interpose"))]
+        let _serial = super::super::macos::tests::TEST_LOCK.lock().await;
         let (mut sender, _receiver) = pair();
         let (read_fd, write_fd) = cloexec_pipe();
         let mut frame = sender.send();

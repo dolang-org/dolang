@@ -256,7 +256,7 @@ impl ReadGuard {
 }
 
 #[cfg(all(test, target_os = "macos", feature = "macos-spawn-interpose"))]
-mod tests {
+pub(crate) mod tests {
     use std::os::fd::{AsFd, AsRawFd};
     use std::os::unix::net::UnixStream;
     use std::sync::Arc;
@@ -268,10 +268,11 @@ mod tests {
 
     use crate::transport::{Receiver, RecvFrame, SendFrame, Sender, unix};
 
-    /// Serializes the tests in this module: they all contend on the
-    /// process-wide `SPAWN_GUARD`, and the test harness runs tests on
-    /// parallel threads in one process.
-    static TEST_LOCK: Mutex<()> = Mutex::const_new(());
+    /// Serializes tests that fork/spawn child processes or assert immediate
+    /// pipe EOF/EPIPE on closed descriptors: `fork()` duplicates even
+    /// `FD_CLOEXEC` descriptors until the child calls `_exit()`, so a
+    /// concurrent fork can transiently keep another test's pipe open.
+    pub(crate) static TEST_LOCK: Mutex<()> = Mutex::const_new(());
 
     async fn transfer_one_fd() -> std::os::fd::OwnedFd {
         let (left, right) = UnixStream::pair().unwrap();
