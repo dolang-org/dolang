@@ -97,6 +97,8 @@ import _release _shell _vfs base64 digest io json proc progress rand shell shlex
     - Path
     - with_temp_dir
     - @BaseFile
+  regex:
+    - Regex
   url:
     - Url
   _vm.cloud_init: cloud_init
@@ -463,6 +465,7 @@ let BUNDLE_CHUNK = (1024 * 1024)
 # untrusted input, so its size is bounded.
 let MANIFEST_LIMIT = (1024 * 1024)
 let DIGEST_ALGORITHM = "blake3"
+let DIGEST_HEX @ Regex = Regex r"^[0-9a-f]{64}$"
 
 let DOLANG_PLATFORMS = Set $
   - x86_64-linux
@@ -2769,7 +2772,7 @@ def manifest_hex value@Str source@Path -> Str
   let parts = [...value.split ":" limit: 1]
   let algorithm = (parts.len == 2 && parts[0] || nil)
   let hex = (parts.len == 2 && parts[1].lower() || nil)
-  if (algorithm != DIGEST_ALGORITHM || hex == nil || hex.len == 0)
+  if (algorithm != DIGEST_ALGORITHM || hex == nil || !DIGEST_HEX.match(hex))
     throw std.ValueError "unsupported bundle disk digest: $value ($source)"
   hex
 
@@ -2917,7 +2920,7 @@ def extract_member bundle@Path member@ManifestMember dest@Path
 # key is known before anything is extracted.
 def bundle_image bundle@Path manifest@Manifest root@Path -> Path
   let disk = manifest.disk
-  let entry = (root / "images" / disk.hex)
+  let entry = (root / "images").subpath $disk.hex
   entry.create_dir all: true
   let destination = (entry / "image")
   let lock_path = (entry / "lock")
