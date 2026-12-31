@@ -4,8 +4,11 @@ version = "0.1.1"
 description = "Shell VFS daemon for Do language integrations."
 edition = "2024"
 license.workspace = true
+homepage.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+keywords = ["vfs", "filesystem", "remote", "dolang"]
+categories = ["filesystem", "command-line-utilities"]
 autobins = false
 
 

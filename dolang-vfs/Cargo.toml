@@ -4,8 +4,16 @@ version = "0.1.1"
 description = "Virtual filesystem library and extension interface for Do language integrations."
 edition = "2024"
 license.workspace = true
+homepage.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+keywords = ["vfs", "filesystem", "remote", "async", "cross-platform"]
+categories = ["filesystem", "asynchronous", "os"]
+
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 
 [lib]

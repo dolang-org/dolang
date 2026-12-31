@@ -3,9 +3,18 @@ name = "dolang"
 version = "0.1.1"
 description = "Embeddable public API for the Do language."
 edition = "2024"
+readme = "../README.md"
 license.workspace = true
+homepage.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+keywords = ["scripting", "language", "devops", "automation", "embed"]
+categories = ["compilers", "development-tools"]
+
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 
 [lib]

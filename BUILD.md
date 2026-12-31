@@ -48,7 +48,7 @@ provides archives named `dolang-<version>-<platform>.tar.gz`, where
 Download the archive for the host, extract its contents into `<PREFIX>/bin`,
 and add that directory to `PATH`. The archive contains `dolang`, `dolang-lsp`,
 and `dolang-vfs`. Unix archives also contain the `dodo`, `doze` and
-`dolang-test` symlinks.
+`dolang-test` symlinks; Windows archives also include `dolang-shim.exe`.
 
 For example:
 
