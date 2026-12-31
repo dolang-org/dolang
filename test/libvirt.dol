@@ -3,10 +3,12 @@
 import _release digest http.mock libvirt progress rand regex std sys transfer
   fs:
     - Path
+    - create_temp_dir
     - with_temp_dir
   test:
     - @TestFn
     - ignore
+    - shared
     - skip
     - fixture
     - test
@@ -58,12 +60,32 @@ def require_guest_host()
     ignore "the CI images require x86-64"
   require_programs ["virsh", "libvirtd", "qemu-img", "cloud-localds", "genisoimage", "ssh", "scp", "ssh-keygen"]
 
+def remove_dir dir @ Path -> nil
+  dir.remove all: true ignore: true
+  nil
+
+# Dedicated `/tmp` directories for session-mode libvirt's `XDG_CONFIG_HOME` and
+# `XDG_RUNTIME_DIR`, shared across the module and removed at teardown.
+#
+# Libvirt places QEMU's monitor socket under `$XDG_CONFIG_HOME/libvirt/qemu/lib`
+# instead of `$XDG_RUNTIME_DIR`, which overflows `sun_path` when `CACHE_DIR`
+# lives in a deep checkout path. Giving the session daemon its own runtime dir
+# too keeps it from holding a deleted config dir across tests or runs.
+#[shared teardown: remove_dir]
+def libvirt_dir() -> Path
+  let dir = create_temp_dir parent: /tmp
+  let runtime = (dir / "run")
+  runtime.create_dir()
+  runtime.update_metadata mode: 0o700
+  dir
+
 #[fixture]
 def cached[R @ {*(Sym): Value}]
   block@TestFn[R] ...rest@R <ScriptIn >ScriptOut
 do
   CACHE_DIR.create_dir all: true
-  env XDG_CACHE_HOME: $CACHE_DIR XDG_DATA_HOME: (CACHE_DIR / "local") XDG_CONFIG_HOME: (CACHE_DIR / "config") do block(...rest)
+  let lv = libvirt_dir()
+  env XDG_CACHE_HOME: $CACHE_DIR XDG_DATA_HOME: (CACHE_DIR / "local") XDG_CONFIG_HOME: (lv / "config") XDG_RUNTIME_DIR: (lv / "run") do block(...rest)
 
 # A digest that nothing hashes to, for asserting that a pin is checked at all.
 let WRONG_DIGEST = "blake3:0000000000000000000000000000000000000000000000000000000000000000"
@@ -94,12 +116,13 @@ def add_spec_is_checked_up_front()
 # here would otherwise not be looked at until a guest had been installed and
 # booted.
 #[test]
-def artifacts_are_fetched_before_anything_is_created()
+def artifacts_are_fetched_before_anything_is_created <ScriptIn >ScriptOut
   # `create` looks for a domain of the same name before it fetches anything,
   # which is the only part of this that touches libvirt.
   require_programs ["virsh", "libvirtd"]
   with_temp_dir do |dir|
-    env XDG_CACHE_HOME: (dir / "cache") XDG_DATA_HOME: (dir / "data") XDG_CONFIG_HOME: (dir / "config") do
+    let lv = libvirt_dir()
+    env XDG_CACHE_HOME: (dir / "cache") XDG_DATA_HOME: (dir / "data") XDG_CONFIG_HOME: (lv / "config") XDG_RUNTIME_DIR: (lv / "run") do
       let name = "dolang-libvirt-artifact-$(rand.str 8)"
       let workdir = (dir / "data" / APP / "libvirt" / "domains" / name)
       let image = (dir / "image.qcow2")
