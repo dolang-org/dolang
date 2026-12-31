@@ -265,8 +265,9 @@ pub(crate) trait Protocol<'v>: Boxable<Header> + Collect + 'v {
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
         if displays_as_type(strand, &this) {
-            debug_assert!(!Self::NAME.is_empty(), "type object without a name");
-            crate::fmt!(strand, w, "{}.{}", Self::MODULE, Self::NAME)
+            let vtbl = unsafe { this.as_erased().vtbl() };
+            debug_assert!(!vtbl.name.is_empty(), "type object without a name");
+            crate::fmt!(strand, w, "{}.{}", vtbl.module, vtbl.name)
         } else {
             Self::op_debug(this, strand, w)
         }
@@ -284,8 +285,9 @@ pub(crate) trait Protocol<'v>: Boxable<Header> + Collect + 'v {
             Self::op_display(this, strand, w)?;
             w.write_str(strand, ">")
         } else {
-            debug_assert!(!Self::NAME.is_empty(), "object without a debug form");
-            crate::fmt!(strand, w, "<{}.{}>", Self::MODULE, Self::NAME)
+            let vtbl = unsafe { this.as_erased().vtbl() };
+            debug_assert!(!vtbl.name.is_empty(), "object without a debug form");
+            crate::fmt!(strand, w, "<{}.{}>", vtbl.module, vtbl.name)
         }
     }
 

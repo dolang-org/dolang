@@ -3,7 +3,6 @@ use std::{
     cell::Cell,
     collections::{BTreeSet, HashSet},
     hash::{Hash, Hasher},
-    marker::PhantomData,
     mem,
     ops::{Deref, Range},
     path::Path,
@@ -40,18 +39,18 @@ pub(crate) struct Types<'v> {
     token_iter: Type<'v, TokenIter<'v>>,
     token: Type<'v, TokenObject>,
     node_id: Type<'v, NodeIdObject>,
-    node: Type<'v, NodeObject<NodeTag>>,
-    declaration: Type<'v, NodeObject<DeclarationTag>>,
-    import: Type<'v, NodeObject<ImportTag>>,
-    param: Type<'v, NodeObject<ParamTag>>,
-    block: Type<'v, NodeObject<BlockTag>>,
-    reference: Type<'v, NodeObject<ReferenceTag>>,
-    binder: Type<'v, NodeObject<BinderTag>>,
-    rest_binder: Type<'v, NodeObject<RestBinderTag>>,
-    rest_param: Type<'v, NodeObject<RestParamTag>>,
-    implicit_param: Type<'v, NodeObject<ImplicitParamTag>>,
-    type_expr: Type<'v, NodeObject<TypeExprTag>>,
-    type_item: Type<'v, NodeObject<TypeItemTag>>,
+    node: Type<'v, NodeObject>,
+    declaration: Type<'v, NodeObject>,
+    import: Type<'v, NodeObject>,
+    param: Type<'v, NodeObject>,
+    block: Type<'v, NodeObject>,
+    reference: Type<'v, NodeObject>,
+    binder: Type<'v, NodeObject>,
+    rest_binder: Type<'v, NodeObject>,
+    rest_param: Type<'v, NodeObject>,
+    implicit_param: Type<'v, NodeObject>,
+    type_expr: Type<'v, NodeObject>,
+    type_item: Type<'v, NodeObject>,
     concrete_nodes: ConcreteNodeTypes<'v>,
     diagnostic: Type<'v, Diagnostic>,
     span: Type<'v, Span>,
@@ -107,64 +106,64 @@ pub(crate) struct Global<'v> {
 }
 
 pub(crate) struct ConcreteNodeTypes<'v> {
-    root: Type<'v, NodeObject<RootTag>>,
-    class: Type<'v, NodeObject<ClassTag>>,
-    function: Type<'v, NodeObject<FunctionTag>>,
-    method: Type<'v, NodeObject<MethodTag>>,
-    special_method: Type<'v, NodeObject<SpecialMethodTag>>,
-    field: Type<'v, NodeObject<FieldTag>>,
-    bind: Type<'v, NodeObject<BindTag>>,
-    alias: Type<'v, NodeObject<AliasTag>>,
-    family: Type<'v, NodeObject<FamilyTag>>,
-    case: Type<'v, NodeObject<CaseTag>>,
-    alternative: Type<'v, NodeObject<AlternativeTag>>,
-    self_param: Type<'v, NodeObject<SelfParamTag>>,
-    import_module: Type<'v, NodeObject<ImportModuleTag>>,
-    import_item: Type<'v, NodeObject<ImportItemTag>>,
-    prelude_module: Type<'v, NodeObject<PreludeModuleTag>>,
-    prelude_item: Type<'v, NodeObject<PreludeItemTag>>,
-    positional_param: Type<'v, NodeObject<PositionalParamTag>>,
-    key_param: Type<'v, NodeObject<KeyParamTag>>,
-    mixed_rest_param: Type<'v, NodeObject<MixedRestParamTag>>,
-    pos_rest_param: Type<'v, NodeObject<PosRestParamTag>>,
-    key_rest_param: Type<'v, NodeObject<KeyRestParamTag>>,
-    input_param: Type<'v, NodeObject<InputParamTag>>,
-    output_param: Type<'v, NodeObject<OutputParamTag>>,
-    lambda: Type<'v, NodeObject<LambdaTag>>,
-    if_node: Type<'v, NodeObject<IfTag>>,
-    else_node: Type<'v, NodeObject<ElseTag>>,
-    arm: Type<'v, NodeObject<ArmTag>>,
-    while_node: Type<'v, NodeObject<WhileTag>>,
-    loop_node: Type<'v, NodeObject<LoopTag>>,
-    for_node: Type<'v, NodeObject<ForTag>>,
-    try_node: Type<'v, NodeObject<TryTag>>,
-    catch: Type<'v, NodeObject<CatchTag>>,
-    finally: Type<'v, NodeObject<FinallyTag>>,
-    for_elem: Type<'v, NodeObject<ForElemTag>>,
-    if_elem: Type<'v, NodeObject<IfElemTag>>,
-    decorator: Type<'v, NodeObject<DecoratorTag>>,
-    break_node: Type<'v, NodeObject<BreakTag>>,
-    continue_node: Type<'v, NodeObject<ContinueTag>>,
-    return_node: Type<'v, NodeObject<ReturnTag>>,
-    type_node: Type<'v, NodeObject<TypeTag>>,
-    pos_binder: Type<'v, NodeObject<PosBinderTag>>,
-    key_binder: Type<'v, NodeObject<KeyBinderTag>>,
-    mixed_rest_binder: Type<'v, NodeObject<MixedRestBinderTag>>,
-    pos_rest_binder: Type<'v, NodeObject<PosRestBinderTag>>,
-    key_rest_binder: Type<'v, NodeObject<KeyRestBinderTag>>,
-    name_type: Type<'v, NodeObject<NameTypeTag>>,
-    const_type: Type<'v, NodeObject<ConstTypeTag>>,
-    app_type: Type<'v, NodeObject<AppTypeTag>>,
-    schema_type: Type<'v, NodeObject<SchemaTypeTag>>,
-    parens_type: Type<'v, NodeObject<ParensTypeTag>>,
-    union_type: Type<'v, NodeObject<UnionTypeTag>>,
-    func_type: Type<'v, NodeObject<FuncTypeTag>>,
-    quant_type: Type<'v, NodeObject<QuantTypeTag>>,
-    pos_type_item: Type<'v, NodeObject<PosTypeItemTag>>,
-    key_type_item: Type<'v, NodeObject<KeyTypeItemTag>>,
-    any_pos_type_item: Type<'v, NodeObject<AnyPosTypeItemTag>>,
-    any_key_type_item: Type<'v, NodeObject<AnyKeyTypeItemTag>>,
-    open_type_item: Type<'v, NodeObject<OpenTypeItemTag>>,
+    root: Type<'v, NodeObject>,
+    class: Type<'v, NodeObject>,
+    function: Type<'v, NodeObject>,
+    method: Type<'v, NodeObject>,
+    special_method: Type<'v, NodeObject>,
+    field: Type<'v, NodeObject>,
+    bind: Type<'v, NodeObject>,
+    alias: Type<'v, NodeObject>,
+    family: Type<'v, NodeObject>,
+    case: Type<'v, NodeObject>,
+    alternative: Type<'v, NodeObject>,
+    self_param: Type<'v, NodeObject>,
+    import_module: Type<'v, NodeObject>,
+    import_item: Type<'v, NodeObject>,
+    prelude_module: Type<'v, NodeObject>,
+    prelude_item: Type<'v, NodeObject>,
+    positional_param: Type<'v, NodeObject>,
+    key_param: Type<'v, NodeObject>,
+    mixed_rest_param: Type<'v, NodeObject>,
+    pos_rest_param: Type<'v, NodeObject>,
+    key_rest_param: Type<'v, NodeObject>,
+    input_param: Type<'v, NodeObject>,
+    output_param: Type<'v, NodeObject>,
+    lambda: Type<'v, NodeObject>,
+    if_node: Type<'v, NodeObject>,
+    else_node: Type<'v, NodeObject>,
+    arm: Type<'v, NodeObject>,
+    while_node: Type<'v, NodeObject>,
+    loop_node: Type<'v, NodeObject>,
+    for_node: Type<'v, NodeObject>,
+    try_node: Type<'v, NodeObject>,
+    catch: Type<'v, NodeObject>,
+    finally: Type<'v, NodeObject>,
+    for_elem: Type<'v, NodeObject>,
+    if_elem: Type<'v, NodeObject>,
+    decorator: Type<'v, NodeObject>,
+    break_node: Type<'v, NodeObject>,
+    continue_node: Type<'v, NodeObject>,
+    return_node: Type<'v, NodeObject>,
+    type_node: Type<'v, NodeObject>,
+    pos_binder: Type<'v, NodeObject>,
+    key_binder: Type<'v, NodeObject>,
+    mixed_rest_binder: Type<'v, NodeObject>,
+    pos_rest_binder: Type<'v, NodeObject>,
+    key_rest_binder: Type<'v, NodeObject>,
+    name_type: Type<'v, NodeObject>,
+    const_type: Type<'v, NodeObject>,
+    app_type: Type<'v, NodeObject>,
+    schema_type: Type<'v, NodeObject>,
+    parens_type: Type<'v, NodeObject>,
+    union_type: Type<'v, NodeObject>,
+    func_type: Type<'v, NodeObject>,
+    quant_type: Type<'v, NodeObject>,
+    pos_type_item: Type<'v, NodeObject>,
+    key_type_item: Type<'v, NodeObject>,
+    any_pos_type_item: Type<'v, NodeObject>,
+    any_key_type_item: Type<'v, NodeObject>,
+    open_type_item: Type<'v, NodeObject>,
 }
 
 pub(crate) struct Tag;
@@ -175,53 +174,84 @@ impl StateTag for Tag {
 
 impl<'v> Global<'v> {
     pub(crate) fn new(builder: &mut Register<'v>) -> Self {
-        let node = builder.register_type();
-        let declaration = builder
-            .build_type::<NodeObject<DeclarationTag>>((), ())
-            .nominal_supertype(node)
-            .build();
-        let import = builder
-            .build_type::<NodeObject<ImportTag>>((), ())
-            .nominal_supertype(declaration)
-            .build();
-        let param = builder
-            .build_type::<NodeObject<ParamTag>>((), ())
-            .nominal_supertype(node)
-            .build();
-        let block = builder
-            .build_type::<NodeObject<BlockTag>>((), ())
-            .nominal_supertype(node)
-            .build();
-        let reference = builder
-            .build_type::<NodeObject<ReferenceTag>>((), ())
-            .nominal_supertype(node)
-            .build();
-        let binder = builder
-            .build_type::<NodeObject<BinderTag>>((), ())
-            .nominal_supertype(declaration)
-            .build();
-        let rest_param = builder
-            .build_type::<NodeObject<RestParamTag>>((), ())
-            .nominal_supertype(param)
-            .build();
-        let implicit_param = builder
-            .build_type::<NodeObject<ImplicitParamTag>>((), ())
-            .nominal_supertype(param)
-            .build();
-        let rest_binder = builder
-            .build_type::<NodeObject<RestBinderTag>>((), ())
-            .nominal_supertype(binder)
-            .build();
-        macro_rules! subtype {
-            ($tag:ty, $base:expr) => {
-                builder
-                    .build_type::<NodeObject<$tag>>((), ())
-                    .nominal_supertype($base)
-                    .build()
-            };
-        }
-        let type_expr = subtype!(TypeExprTag, node);
-        let type_item = subtype!(TypeItemTag, node);
+        let node = builder.build_type::<NodeObject>((), "Node").build();
+        let mut subtype = |name: &'static str, base: Type<'v, NodeObject>| {
+            builder
+                .build_type::<NodeObject>((), name)
+                .nominal_supertype(base)
+                .build()
+        };
+        let declaration = subtype("Declaration", node);
+        let import = subtype("Import", declaration);
+        let param = subtype("Param", node);
+        let block = subtype("Block", node);
+        let reference = subtype("Reference", node);
+        let binder = subtype("Binder", declaration);
+        let rest_param = subtype("RestParam", param);
+        let implicit_param = subtype("ImplicitParam", param);
+        let rest_binder = subtype("RestBinder", binder);
+        let type_expr = subtype("TypeExpr", node);
+        let type_item = subtype("TypeItem", node);
+        let concrete_nodes = ConcreteNodeTypes {
+            root: subtype("Root", node),
+            class: subtype("Class", declaration),
+            function: subtype("Function", declaration),
+            method: subtype("Method", declaration),
+            special_method: subtype("SpecialMethod", declaration),
+            field: subtype("Field", declaration),
+            bind: subtype("Bind", declaration),
+            alias: subtype("Alias", declaration),
+            family: subtype("Family", declaration),
+            case: subtype("Case", node),
+            alternative: subtype("Alternative", node),
+            self_param: subtype("SelfParam", declaration),
+            import_module: subtype("ImportModule", import),
+            import_item: subtype("ImportItem", import),
+            prelude_module: subtype("PreludeModule", import),
+            prelude_item: subtype("PreludeItem", import),
+            positional_param: subtype("PositionalParam", param),
+            key_param: subtype("KeyParam", param),
+            mixed_rest_param: subtype("MixedRestParam", rest_param),
+            pos_rest_param: subtype("PosRestParam", rest_param),
+            key_rest_param: subtype("KeyRestParam", rest_param),
+            input_param: subtype("InputParam", implicit_param),
+            output_param: subtype("OutputParam", implicit_param),
+            lambda: subtype("Lambda", block),
+            if_node: subtype("If", block),
+            else_node: subtype("Else", block),
+            arm: subtype("Arm", block),
+            while_node: subtype("While", block),
+            loop_node: subtype("Loop", block),
+            for_node: subtype("For", block),
+            try_node: subtype("Try", block),
+            catch: subtype("Catch", block),
+            finally: subtype("Finally", block),
+            for_elem: subtype("ForElem", block),
+            if_elem: subtype("IfElem", block),
+            decorator: subtype("Decorator", reference),
+            break_node: subtype("Break", reference),
+            continue_node: subtype("Continue", reference),
+            return_node: subtype("Return", reference),
+            type_node: subtype("Type", node),
+            pos_binder: subtype("PosBinder", binder),
+            key_binder: subtype("KeyBinder", binder),
+            mixed_rest_binder: subtype("MixedRestBinder", rest_binder),
+            pos_rest_binder: subtype("PosRestBinder", rest_binder),
+            key_rest_binder: subtype("KeyRestBinder", rest_binder),
+            name_type: subtype("NameType", type_expr),
+            const_type: subtype("ConstType", type_expr),
+            app_type: subtype("AppType", type_expr),
+            schema_type: subtype("SchemaType", type_expr),
+            parens_type: subtype("ParensType", type_expr),
+            union_type: subtype("UnionType", type_expr),
+            func_type: subtype("FuncType", type_expr),
+            quant_type: subtype("QuantType", type_expr),
+            pos_type_item: subtype("PosTypeItem", type_item),
+            key_type_item: subtype("KeyTypeItem", type_item),
+            any_pos_type_item: subtype("AnyPosTypeItem", type_item),
+            any_key_type_item: subtype("AnyKeyTypeItem", type_item),
+            open_type_item: subtype("OpenTypeItem", type_item),
+        };
         Self {
             types: Types {
                 unit: builder.register_type(),
@@ -241,66 +271,7 @@ impl<'v> Global<'v> {
                 implicit_param,
                 type_expr,
                 type_item,
-                concrete_nodes: ConcreteNodeTypes {
-                    root: subtype!(RootTag, node),
-                    class: subtype!(ClassTag, declaration),
-                    function: subtype!(FunctionTag, declaration),
-                    method: subtype!(MethodTag, declaration),
-                    special_method: subtype!(SpecialMethodTag, declaration),
-                    field: subtype!(FieldTag, declaration),
-                    bind: subtype!(BindTag, declaration),
-                    alias: subtype!(AliasTag, declaration),
-                    family: subtype!(FamilyTag, declaration),
-                    case: subtype!(CaseTag, node),
-                    alternative: subtype!(AlternativeTag, node),
-                    self_param: subtype!(SelfParamTag, declaration),
-                    import_module: subtype!(ImportModuleTag, import),
-                    import_item: subtype!(ImportItemTag, import),
-                    prelude_module: subtype!(PreludeModuleTag, import),
-                    prelude_item: subtype!(PreludeItemTag, import),
-                    positional_param: subtype!(PositionalParamTag, param),
-                    key_param: subtype!(KeyParamTag, param),
-                    mixed_rest_param: subtype!(MixedRestParamTag, rest_param),
-                    pos_rest_param: subtype!(PosRestParamTag, rest_param),
-                    key_rest_param: subtype!(KeyRestParamTag, rest_param),
-                    input_param: subtype!(InputParamTag, implicit_param),
-                    output_param: subtype!(OutputParamTag, implicit_param),
-                    lambda: subtype!(LambdaTag, block),
-                    if_node: subtype!(IfTag, block),
-                    else_node: subtype!(ElseTag, block),
-                    arm: subtype!(ArmTag, block),
-                    while_node: subtype!(WhileTag, block),
-                    loop_node: subtype!(LoopTag, block),
-                    for_node: subtype!(ForTag, block),
-                    try_node: subtype!(TryTag, block),
-                    catch: subtype!(CatchTag, block),
-                    finally: subtype!(FinallyTag, block),
-                    for_elem: subtype!(ForElemTag, block),
-                    if_elem: subtype!(IfElemTag, block),
-                    decorator: subtype!(DecoratorTag, reference),
-                    break_node: subtype!(BreakTag, reference),
-                    continue_node: subtype!(ContinueTag, reference),
-                    return_node: subtype!(ReturnTag, reference),
-                    type_node: subtype!(TypeTag, node),
-                    pos_binder: subtype!(PosBinderTag, binder),
-                    key_binder: subtype!(KeyBinderTag, binder),
-                    mixed_rest_binder: subtype!(MixedRestBinderTag, rest_binder),
-                    pos_rest_binder: subtype!(PosRestBinderTag, rest_binder),
-                    key_rest_binder: subtype!(KeyRestBinderTag, rest_binder),
-                    name_type: subtype!(NameTypeTag, type_expr),
-                    const_type: subtype!(ConstTypeTag, type_expr),
-                    app_type: subtype!(AppTypeTag, type_expr),
-                    schema_type: subtype!(SchemaTypeTag, type_expr),
-                    parens_type: subtype!(ParensTypeTag, type_expr),
-                    union_type: subtype!(UnionTypeTag, type_expr),
-                    func_type: subtype!(FuncTypeTag, type_expr),
-                    quant_type: subtype!(QuantTypeTag, type_expr),
-                    pos_type_item: subtype!(PosTypeItemTag, type_item),
-                    key_type_item: subtype!(KeyTypeItemTag, type_item),
-                    any_pos_type_item: subtype!(AnyPosTypeItemTag, type_item),
-                    any_key_type_item: subtype!(AnyKeyTypeItemTag, type_item),
-                    open_type_item: subtype!(OpenTypeItemTag, type_item),
-                },
+                concrete_nodes,
                 diagnostic: builder.register_type(),
                 span: builder.register_type(),
                 source_span: builder.register_type(),
@@ -645,45 +616,10 @@ pub(crate) struct NodeIdAnnex {
     unit: u64,
     id: compile::NodeId,
 }
-pub(crate) trait NodeMarker {
-    const NAME: &'static str;
-}
-pub(crate) struct NodeObject<T: NodeMarker> {
+pub(crate) struct NodeObject {
     /// The identity of the owning unit, as [`NodeIdAnnex::unit`]
     unit: u64,
     id: compile::NodeId,
-    marker: PhantomData<T>,
-}
-
-macro_rules! node_tags {
-    ($($tag:ident => $name:literal),* $(,)?) => {$ (
-        pub(crate) struct $tag;
-        impl NodeMarker for $tag { const NAME: &'static str = $name; }
-    )* };
-}
-node_tags! {
-    NodeTag=>"Node", DeclarationTag=>"Declaration", ImportTag=>"Import", ParamTag=>"Param",
-    BlockTag=>"Block", ReferenceTag=>"Reference", RootTag=>"Root", ClassTag=>"Class", FunctionTag=>"Function",
-    MethodTag=>"Method", SpecialMethodTag=>"SpecialMethod", FieldTag=>"Field", BindTag=>"Bind",
-    AliasTag=>"Alias", FamilyTag=>"Family", CaseTag=>"Case", AlternativeTag=>"Alternative",
-    SelfParamTag=>"SelfParam", ImportModuleTag=>"ImportModule", ImportItemTag=>"ImportItem",
-    PreludeModuleTag=>"PreludeModule", PreludeItemTag=>"PreludeItem", PositionalParamTag=>"PositionalParam",
-    KeyParamTag=>"KeyParam", RestParamTag=>"RestParam", MixedRestParamTag=>"MixedRestParam",
-    PosRestParamTag=>"PosRestParam", KeyRestParamTag=>"KeyRestParam",
-    ImplicitParamTag=>"ImplicitParam", InputParamTag=>"InputParam", OutputParamTag=>"OutputParam",
-    LambdaTag=>"Lambda", IfTag=>"If", ElseTag=>"Else", ArmTag=>"Arm",
-    WhileTag=>"While", LoopTag=>"Loop", ForTag=>"For", TryTag=>"Try", CatchTag=>"Catch", FinallyTag=>"Finally",
-    ForElemTag=>"ForElem", IfElemTag=>"IfElem", DecoratorTag=>"Decorator", BreakTag=>"Break",
-    ContinueTag=>"Continue", ReturnTag=>"Return", TypeTag=>"Type", BinderTag=>"Binder",
-    PosBinderTag=>"PosBinder", KeyBinderTag=>"KeyBinder", RestBinderTag=>"RestBinder",
-    MixedRestBinderTag=>"MixedRestBinder", PosRestBinderTag=>"PosRestBinder",
-    KeyRestBinderTag=>"KeyRestBinder", TypeExprTag=>"TypeExpr", NameTypeTag=>"NameType",
-    ConstTypeTag=>"ConstType", AppTypeTag=>"AppType", SchemaTypeTag=>"SchemaType",
-    ParensTypeTag=>"ParensType", UnionTypeTag=>"UnionType",
-    FuncTypeTag=>"FuncType", QuantTypeTag=>"QuantType", TypeItemTag=>"TypeItem",
-    PosTypeItemTag=>"PosTypeItem", KeyTypeItemTag=>"KeyTypeItem",
-    AnyPosTypeItemTag=>"AnyPosTypeItem", AnyKeyTypeItemTag=>"AnyKeyTypeItem",
-    OpenTypeItemTag=>"OpenTypeItem"
 }
 pub(crate) struct Diagnostic;
 pub(crate) struct Span;
@@ -928,6 +864,23 @@ fn with_unit<'v, 's, R>(
     value: &Value<'v>,
     f: impl for<'a> FnOnce(&mut Strand<'v, 's>, Instance<'v, 'a, UnitObject>) -> Result<'v, 's, R>,
 ) -> Result<'v, 's, R> {
+    let mut f = Some(f);
+    let mut out = None;
+    with_unit_inner(strand, value, &mut |strand, unit| {
+        out = Some(f.take().unwrap()(strand, unit)?);
+        Ok(())
+    })?;
+    Ok(out.unwrap())
+}
+
+fn with_unit_inner<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+    f: &mut dyn for<'a> FnMut(
+        &mut Strand<'v, 's>,
+        Instance<'v, 'a, UnitObject>,
+    ) -> Result<'v, 's, ()>,
+) -> Result<'v, 's, ()> {
     let cast = strand
         .state::<Tag>()
         .types
@@ -2088,23 +2041,15 @@ fn create_node_id<'v>(
     )
 }
 
-fn create_typed_node<'v, T: NodeMarker + 'static>(
+fn create_typed_node<'v>(
     strand: &mut Strand<'v, '_>,
-    ty: Type<'v, NodeObject<T>>,
+    ty: Type<'v, NodeObject>,
     owner: Instance<'v, '_, UnitObject>,
     unit: u64,
     id: compile::NodeId,
     out: &mut Slot<'v, '_>,
 ) {
-    ty.create(
-        strand,
-        NodeObject {
-            unit,
-            id,
-            marker: PhantomData,
-        },
-        &mut *out,
-    );
+    ty.create(strand, NodeObject { unit, id }, &mut *out);
     with_instance!(strand, ty.cast(out).unwrap(), |node| {
         strand.store(Mut::slot_mut::<OWNER>(&mut node.borrow_mut_unwrap()), owner)
     });
@@ -2116,90 +2061,31 @@ fn create_node<'v, 's>(
     id: compile::NodeId,
     out: &mut Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
-    enum Which {
-        Root,
-        Class,
-        Function,
-        Method,
-        SpecialMethod,
-        Field,
-        Bind,
-        Alias,
-        Family,
-        Case,
-        Alternative,
-        SelfParam,
-        ImportModule,
-        ImportItem,
-        PreludeModule,
-        PreludeItem,
-        PositionalParam,
-        KeyParam,
-        InputParam,
-        OutputParam,
-        MixedRestParam,
-        PosRestParam,
-        KeyRestParam,
-        Lambda,
-        If,
-        Else,
-        Arm,
-        While,
-        Loop,
-        For,
-        Try,
-        Catch,
-        Finally,
-        ForElem,
-        IfElem,
-        Decorator,
-        Break,
-        Continue,
-        Return,
-        Type,
-        PosBinder,
-        KeyBinder,
-        MixedRestBinder,
-        PosRestBinder,
-        KeyRestBinder,
-        NameType,
-        ConstType,
-        AppType,
-        SchemaType,
-        ParensType,
-        UnionType,
-        FuncType,
-        QuantType,
-        PosTypeItem,
-        KeyTypeItem,
-        AnyPosTypeItem,
-        AnyKeyTypeItem,
-        OpenTypeItem,
-    }
-    let (kind, unit) = {
+    let t = &strand.state::<Tag>().types.concrete_nodes;
+    let (ty, unit) = {
         let b = owner.borrow(strand)?;
-        let kind = match b.unit(strand)?.node(id).unwrap().kind() {
-            compile::Kind::Root => Which::Root,
-            compile::Kind::Class { .. } => Which::Class,
-            compile::Kind::Function { .. } => Which::Function,
-            compile::Kind::Method { .. } => Which::Method,
-            compile::Kind::SpecialMethod { .. } => Which::SpecialMethod,
-            compile::Kind::Field { .. } => Which::Field,
-            compile::Kind::Bind { .. } => Which::Bind,
-            compile::Kind::Alias { .. } => Which::Alias,
-            compile::Kind::Family { .. } => Which::Family,
-            compile::Kind::Case { .. } => Which::Case,
-            compile::Kind::Alternative { .. } => Which::Alternative,
-            compile::Kind::SelfParam { .. } => Which::SelfParam,
-            compile::Kind::ImportModule { .. } => Which::ImportModule,
-            compile::Kind::ImportItem { .. } => Which::ImportItem,
-            compile::Kind::PreludeModule { .. } => Which::PreludeModule,
-            compile::Kind::PreludeItem { .. } => Which::PreludeItem,
-            compile::Kind::PositionalParam { .. } => Which::PositionalParam,
-            compile::Kind::KeyParam { .. } => Which::KeyParam,
+        let ty = match b.unit(strand)?.node(id).unwrap().kind() {
+            compile::Kind::Root => t.root,
+            compile::Kind::Class { .. } => t.class,
+            compile::Kind::Function { .. } => t.function,
+            compile::Kind::Method { .. } => t.method,
+            compile::Kind::SpecialMethod { .. } => t.special_method,
+            compile::Kind::Field { .. } => t.field,
+            compile::Kind::Bind { .. } => t.bind,
+            compile::Kind::Alias { .. } => t.alias,
+            compile::Kind::Family { .. } => t.family,
+            compile::Kind::Case { .. } => t.case,
+            compile::Kind::Alternative { .. } => t.alternative,
+            compile::Kind::SelfParam { .. } => t.self_param,
+            compile::Kind::ImportModule { .. } => t.import_module,
+            compile::Kind::ImportItem { .. } => t.import_item,
+            compile::Kind::PreludeModule { .. } => t.prelude_module,
+            compile::Kind::PreludeItem { .. } => t.prelude_item,
+            compile::Kind::PositionalParam { .. } => t.positional_param,
+            compile::Kind::KeyParam { .. } => t.key_param,
             compile::Kind::ImplicitParam { kind } => match kind {
-                compile::ImplicitKind::In => Which::InputParam,
-                compile::ImplicitKind::Out => Which::OutputParam,
+                compile::ImplicitKind::In => t.input_param,
+                compile::ImplicitKind::Out => t.output_param,
                 _ => {
                     return Err(Error::unsupported(
                         strand,
@@ -2208,9 +2094,9 @@ fn create_node<'v, 's>(
                 }
             },
             compile::Kind::RestParam { kind, .. } => match kind {
-                compile::RestKind::Mixed => Which::MixedRestParam,
-                compile::RestKind::Pos => Which::PosRestParam,
-                compile::RestKind::Key => Which::KeyRestParam,
+                compile::RestKind::Mixed => t.mixed_rest_param,
+                compile::RestKind::Pos => t.pos_rest_param,
+                compile::RestKind::Key => t.key_rest_param,
                 _ => {
                     return Err(Error::unsupported(
                         strand,
@@ -2218,29 +2104,29 @@ fn create_node<'v, 's>(
                     ));
                 }
             },
-            compile::Kind::Lambda => Which::Lambda,
-            compile::Kind::If => Which::If,
-            compile::Kind::Else => Which::Else,
-            compile::Kind::Arm => Which::Arm,
-            compile::Kind::While => Which::While,
-            compile::Kind::Loop => Which::Loop,
-            compile::Kind::For => Which::For,
-            compile::Kind::Try => Which::Try,
-            compile::Kind::Catch => Which::Catch,
-            compile::Kind::Finally => Which::Finally,
-            compile::Kind::ForElem => Which::ForElem,
-            compile::Kind::IfElem => Which::IfElem,
-            compile::Kind::Decorator { .. } => Which::Decorator,
-            compile::Kind::Break { .. } => Which::Break,
-            compile::Kind::Continue { .. } => Which::Continue,
-            compile::Kind::Return { .. } => Which::Return,
-            compile::Kind::Type { .. } => Which::Type,
+            compile::Kind::Lambda => t.lambda,
+            compile::Kind::If => t.if_node,
+            compile::Kind::Else => t.else_node,
+            compile::Kind::Arm => t.arm,
+            compile::Kind::While => t.while_node,
+            compile::Kind::Loop => t.loop_node,
+            compile::Kind::For => t.for_node,
+            compile::Kind::Try => t.try_node,
+            compile::Kind::Catch => t.catch,
+            compile::Kind::Finally => t.finally,
+            compile::Kind::ForElem => t.for_elem,
+            compile::Kind::IfElem => t.if_elem,
+            compile::Kind::Decorator { .. } => t.decorator,
+            compile::Kind::Break { .. } => t.break_node,
+            compile::Kind::Continue { .. } => t.continue_node,
+            compile::Kind::Return { .. } => t.return_node,
+            compile::Kind::Type { .. } => t.type_node,
             compile::Kind::Binder { kind, .. } => match kind {
-                compile::BinderKind::Pos => Which::PosBinder,
-                compile::BinderKind::Key => Which::KeyBinder,
-                compile::BinderKind::Rest(compile::RestKind::Mixed) => Which::MixedRestBinder,
-                compile::BinderKind::Rest(compile::RestKind::Pos) => Which::PosRestBinder,
-                compile::BinderKind::Rest(compile::RestKind::Key) => Which::KeyRestBinder,
+                compile::BinderKind::Pos => t.pos_binder,
+                compile::BinderKind::Key => t.key_binder,
+                compile::BinderKind::Rest(compile::RestKind::Mixed) => t.mixed_rest_binder,
+                compile::BinderKind::Rest(compile::RestKind::Pos) => t.pos_rest_binder,
+                compile::BinderKind::Rest(compile::RestKind::Key) => t.key_rest_binder,
                 _ => {
                     return Err(Error::unsupported(
                         strand,
@@ -2248,20 +2134,20 @@ fn create_node<'v, 's>(
                     ));
                 }
             },
-            compile::Kind::NameType { .. } => Which::NameType,
-            compile::Kind::ConstType(_) => Which::ConstType,
-            compile::Kind::AppType { .. } => Which::AppType,
-            compile::Kind::SchemaType { .. } => Which::SchemaType,
-            compile::Kind::ParensType { .. } => Which::ParensType,
-            compile::Kind::UnionType { .. } => Which::UnionType,
-            compile::Kind::FuncType { .. } => Which::FuncType,
-            compile::Kind::QuantType { .. } => Which::QuantType,
+            compile::Kind::NameType { .. } => t.name_type,
+            compile::Kind::ConstType(_) => t.const_type,
+            compile::Kind::AppType { .. } => t.app_type,
+            compile::Kind::SchemaType { .. } => t.schema_type,
+            compile::Kind::ParensType { .. } => t.parens_type,
+            compile::Kind::UnionType { .. } => t.union_type,
+            compile::Kind::FuncType { .. } => t.func_type,
+            compile::Kind::QuantType { .. } => t.quant_type,
             compile::Kind::TypeItem { kind, .. } => match kind {
-                compile::TypeItemKind::Pos { .. } => Which::PosTypeItem,
-                compile::TypeItemKind::Key { .. } => Which::KeyTypeItem,
-                compile::TypeItemKind::AnyPos => Which::AnyPosTypeItem,
-                compile::TypeItemKind::AnyKey => Which::AnyKeyTypeItem,
-                compile::TypeItemKind::Open => Which::OpenTypeItem,
+                compile::TypeItemKind::Pos { .. } => t.pos_type_item,
+                compile::TypeItemKind::Key { .. } => t.key_type_item,
+                compile::TypeItemKind::AnyPos => t.any_pos_type_item,
+                compile::TypeItemKind::AnyKey => t.any_key_type_item,
+                compile::TypeItemKind::Open => t.open_type_item,
                 _ => {
                     return Err(Error::unsupported(
                         strand,
@@ -2271,85 +2157,19 @@ fn create_node<'v, 's>(
             },
             _ => unreachable!(),
         };
-        (kind, b.identity)
+        (ty, b.identity)
     };
-    let t = &strand.state::<Tag>().types.concrete_nodes;
-    macro_rules! make {
-        ($ty:expr,$tag:ty) => {{
-            let ty = $ty;
-            create_typed_node::<$tag>(strand, ty, owner, unit, id, out)
-        }};
-    }
-    match kind {
-        Which::Root => make!(t.root, RootTag),
-        Which::Class => make!(t.class, ClassTag),
-        Which::Function => make!(t.function, FunctionTag),
-        Which::Method => make!(t.method, MethodTag),
-        Which::SpecialMethod => make!(t.special_method, SpecialMethodTag),
-        Which::Field => make!(t.field, FieldTag),
-        Which::Bind => make!(t.bind, BindTag),
-        Which::Alias => make!(t.alias, AliasTag),
-        Which::Family => make!(t.family, FamilyTag),
-        Which::Case => make!(t.case, CaseTag),
-        Which::Alternative => make!(t.alternative, AlternativeTag),
-        Which::SelfParam => make!(t.self_param, SelfParamTag),
-        Which::ImportModule => make!(t.import_module, ImportModuleTag),
-        Which::ImportItem => make!(t.import_item, ImportItemTag),
-        Which::PreludeModule => make!(t.prelude_module, PreludeModuleTag),
-        Which::PreludeItem => make!(t.prelude_item, PreludeItemTag),
-        Which::PositionalParam => make!(t.positional_param, PositionalParamTag),
-        Which::KeyParam => make!(t.key_param, KeyParamTag),
-        Which::InputParam => make!(t.input_param, InputParamTag),
-        Which::OutputParam => make!(t.output_param, OutputParamTag),
-        Which::MixedRestParam => make!(t.mixed_rest_param, MixedRestParamTag),
-        Which::PosRestParam => make!(t.pos_rest_param, PosRestParamTag),
-        Which::KeyRestParam => make!(t.key_rest_param, KeyRestParamTag),
-        Which::Lambda => make!(t.lambda, LambdaTag),
-        Which::If => make!(t.if_node, IfTag),
-        Which::Else => make!(t.else_node, ElseTag),
-        Which::Arm => make!(t.arm, ArmTag),
-        Which::While => make!(t.while_node, WhileTag),
-        Which::Loop => make!(t.loop_node, LoopTag),
-        Which::For => make!(t.for_node, ForTag),
-        Which::Try => make!(t.try_node, TryTag),
-        Which::Catch => make!(t.catch, CatchTag),
-        Which::Finally => make!(t.finally, FinallyTag),
-        Which::ForElem => make!(t.for_elem, ForElemTag),
-        Which::IfElem => make!(t.if_elem, IfElemTag),
-        Which::Decorator => make!(t.decorator, DecoratorTag),
-        Which::Break => make!(t.break_node, BreakTag),
-        Which::Continue => make!(t.continue_node, ContinueTag),
-        Which::Return => make!(t.return_node, ReturnTag),
-        Which::Type => make!(t.type_node, TypeTag),
-        Which::PosBinder => make!(t.pos_binder, PosBinderTag),
-        Which::KeyBinder => make!(t.key_binder, KeyBinderTag),
-        Which::MixedRestBinder => make!(t.mixed_rest_binder, MixedRestBinderTag),
-        Which::PosRestBinder => make!(t.pos_rest_binder, PosRestBinderTag),
-        Which::KeyRestBinder => make!(t.key_rest_binder, KeyRestBinderTag),
-        Which::NameType => make!(t.name_type, NameTypeTag),
-        Which::ConstType => make!(t.const_type, ConstTypeTag),
-        Which::AppType => make!(t.app_type, AppTypeTag),
-        Which::SchemaType => make!(t.schema_type, SchemaTypeTag),
-        Which::ParensType => make!(t.parens_type, ParensTypeTag),
-        Which::UnionType => make!(t.union_type, UnionTypeTag),
-        Which::FuncType => make!(t.func_type, FuncTypeTag),
-        Which::QuantType => make!(t.quant_type, QuantTypeTag),
-        Which::PosTypeItem => make!(t.pos_type_item, PosTypeItemTag),
-        Which::KeyTypeItem => make!(t.key_type_item, KeyTypeItemTag),
-        Which::AnyPosTypeItem => make!(t.any_pos_type_item, AnyPosTypeItemTag),
-        Which::AnyKeyTypeItem => make!(t.any_key_type_item, AnyKeyTypeItemTag),
-        Which::OpenTypeItem => make!(t.open_type_item, OpenTypeItemTag),
-    }
+    create_typed_node(strand, ty, owner, unit, id, out);
     Ok(())
 }
 
-impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
-    const NAME: &'v str = T::NAME;
+impl<'v> Object<'v> for NodeObject {
+    const NAME: &'v str = "Node";
     const MODULE: &'v str = "compile";
     const SLOTS: usize = 1;
     type Annex = ();
     type Type = ();
-    type TypeAnnex = ();
+    type TypeAnnex = &'static str;
     fn eq<'a, 's>(
         this: Instance<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
@@ -2379,6 +2199,8 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
     }
 
     fn build<'a>(mut builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
+        let name = *builder.type_annex();
+        builder = builder.name(name);
         builder = builder.get("id", |this, strand, mut out| {
             let (unit, id) = {
                 let b = this.borrow(strand)?;
@@ -2422,7 +2244,7 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
             Ok(())
         });
         if matches!(
-            T::NAME,
+            name,
             "Class"
                 | "Function"
                 | "Method"
@@ -2452,7 +2274,7 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
             builder = builder.get("name", |this, strand, out| project_name(this, strand, out));
         }
         if matches!(
-            T::NAME,
+            name,
             "Class"
                 | "Function"
                 | "Method"
@@ -2465,12 +2287,12 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
         ) {
             builder = builder.get("is_pub", |this, strand, out| project_pub(this, strand, out));
         }
-        if matches!(T::NAME, "PositionalParam" | "KeyParam") {
+        if matches!(name, "PositionalParam" | "KeyParam") {
             builder = builder.get("default", |this, strand, out| {
                 project_default(this, strand, out)
             });
         }
-        if matches!(T::NAME, "MixedRestParam" | "PosRestParam" | "KeyRestParam") {
+        if matches!(name, "MixedRestParam" | "PosRestParam" | "KeyRestParam") {
             builder = builder.get("type_ellipsis", |this, strand, out| {
                 let span = with_node(this, strand, |n, _| match n.kind() {
                     compile::Kind::RestParam { type_ellipsis, .. } => type_ellipsis,
@@ -2484,36 +2306,36 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
                 Ok(())
             });
         }
-        if T::NAME == "KeyParam" {
+        if name == "KeyParam" {
             builder = builder.get("key", |this, strand, out| {
                 project_span_field(this, strand, "key", out)
             });
         }
         if matches!(
-            T::NAME,
+            name,
             "ImportModule" | "ImportItem" | "PreludeModule" | "PreludeItem"
         ) {
             builder = builder.get("module", |this, strand, out| {
                 project_import(this, strand, false, out)
             });
         }
-        if matches!(T::NAME, "ImportItem" | "PreludeItem") {
+        if matches!(name, "ImportItem" | "PreludeItem") {
             builder = builder.get("item", |this, strand, out| {
                 project_import(this, strand, true, out)
             });
         }
-        if T::NAME == "Decorator" {
+        if name == "Decorator" {
             builder = builder.get("callee", |this, strand, out| {
                 project_callee(this, strand, out)
             });
         }
-        if matches!(T::NAME, "Decorator" | "Break" | "Continue" | "Return") {
+        if matches!(name, "Decorator" | "Break" | "Continue" | "Return") {
             builder = builder.get("target", |this, strand, out| {
                 project_target(this, strand, out)
             });
         }
         if matches!(
-            T::NAME,
+            name,
             "Class"
                 | "Function"
                 | "Method"
@@ -2527,7 +2349,7 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
                 project_type_only(this, strand, out)
             });
         }
-        if T::NAME == "Alias" {
+        if name == "Alias" {
             builder = builder.get("opaque", |this, strand, out| {
                 let v = with_node(this, strand, |n, _| match n.kind() {
                     compile::Kind::Alias { opaque, .. } => opaque,
@@ -2561,26 +2383,26 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
                 }
             };
         }
-        if T::NAME == "Type" {
+        if name == "Type" {
             builder = builder.get(
                 "expr",
                 node_field!(compile::Kind::Type { expr, .. } => Some(expr)),
             );
         }
-        if T::NAME == "Case" {
+        if name == "Case" {
             builder = builder.get(
                 "result",
                 node_field!(compile::Kind::Case { result } => result),
             );
         }
-        if T::NAME == "Alternative" {
+        if name == "Alternative" {
             builder = builder.get(
                 "body",
                 node_field!(compile::Kind::Alternative { body } => Some(body)),
             );
         }
         if matches!(
-            T::NAME,
+            name,
             "PosBinder" | "KeyBinder" | "MixedRestBinder" | "PosRestBinder" | "KeyRestBinder"
         ) {
             builder = builder
@@ -2593,7 +2415,7 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
                     node_field!(compile::Kind::Binder { default, .. } => default),
                 );
         }
-        if matches!(T::NAME, "PosTypeItem" | "KeyTypeItem") {
+        if matches!(name, "PosTypeItem" | "KeyTypeItem") {
             builder = builder.get("quant", |this, strand, out| {
                 let quant = with_node(this, strand, |n, _| match n.kind() {
                     compile::Kind::TypeItem {
@@ -2614,10 +2436,10 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
                 Ok(())
             });
         }
-        if matches!(T::NAME, "PosTypeItem" | "KeyTypeItem" | "AnyKeyTypeItem") {
+        if matches!(name, "PosTypeItem" | "KeyTypeItem" | "AnyKeyTypeItem") {
             builder = builder.get("ty", node_field!(compile::Kind::TypeItem { ty, .. } => ty));
         }
-        match T::NAME {
+        match name {
             "NameType" => builder
                 .get("head", |this, strand, out| {
                     let head = with_node(this, strand, |n, _| match n.kind() {
@@ -2749,8 +2571,8 @@ impl<'v, T: NodeMarker + 'static> Object<'v> for NodeObject<T> {
 
 /// Project nodes of `this`'s unit: one node or `nil` from an `Option`, or an array
 /// from a `Vec`.
-fn project_nodes<'v, 's, T: NodeMarker + 'static>(
-    this: Instance<'v, '_, NodeObject<T>>,
+fn project_nodes<'v, 's>(
+    this: Instance<'v, '_, NodeObject>,
     strand: &mut Strand<'v, 's>,
     ids: impl ProjectNodes,
     mut out: Slot<'v, '_>,
@@ -2799,25 +2621,39 @@ impl ProjectNodes for Vec<compile::NodeId> {
     }
 }
 
-fn with_node<'v, 's, T: NodeMarker + 'static, R>(
-    this: Instance<'v, '_, NodeObject<T>>,
+fn with_node<'v, 's, R>(
+    this: Instance<'v, '_, NodeObject>,
     strand: &mut Strand<'v, 's>,
     f: impl FnOnce(compile::Node<'_>, u64) -> R,
 ) -> Result<'v, 's, R> {
+    let mut f = Some(f);
+    let mut out = None;
+    with_node_inner(this, strand, &mut |node, identity| {
+        out = Some(f.take().unwrap()(node, identity));
+    })?;
+    Ok(out.unwrap())
+}
+
+fn with_node_inner<'v, 's>(
+    this: Instance<'v, '_, NodeObject>,
+    strand: &mut Strand<'v, 's>,
+    f: &mut dyn FnMut(compile::Node<'_>, u64),
+) -> Result<'v, 's, ()> {
     let b = this.borrow(strand)?;
     let id = b.id;
-    with_unit(strand, Ref::slot::<OWNER>(&b), |strand, owner| {
+    with_unit_inner(strand, Ref::slot::<OWNER>(&b), &mut |strand, owner| {
         let ub = owner.borrow(strand)?;
         let unit = ub.unit(strand)?;
         let node = unit
             .node(id)
             .ok_or_else(|| Error::state_error(strand, "unit was emitted"))?;
-        Ok(f(node, ub.identity))
+        f(node, ub.identity);
+        Ok(())
     })
 }
 
-fn project_name<'v, 's, T: NodeMarker + 'static>(
-    this: Instance<'v, '_, NodeObject<T>>,
+fn project_name<'v, 's>(
+    this: Instance<'v, '_, NodeObject>,
     strand: &mut Strand<'v, 's>,
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
@@ -2856,8 +2692,8 @@ fn project_name<'v, 's, T: NodeMarker + 'static>(
     };
     Ok(())
 }
-fn project_pub<'v, 's, T: NodeMarker + 'static>(
-    this: Instance<'v, '_, NodeObject<T>>,
+fn project_pub<'v, 's>(
+    this: Instance<'v, '_, NodeObject>,
     strand: &mut Strand<'v, 's>,
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
@@ -2876,8 +2712,8 @@ fn project_pub<'v, 's, T: NodeMarker + 'static>(
     strand.store(out, v);
     Ok(())
 }
-fn project_default<'v, 's, T: NodeMarker + 'static>(
-    this: Instance<'v, '_, NodeObject<T>>,
+fn project_default<'v, 's>(
+    this: Instance<'v, '_, NodeObject>,
     strand: &mut Strand<'v, 's>,
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
@@ -2893,8 +2729,8 @@ fn project_default<'v, 's, T: NodeMarker + 'static>(
     };
     Ok(())
 }
-fn project_span_field<'v, 's, T: NodeMarker + 'static>(
-    this: Instance<'v, '_, NodeObject<T>>,
+fn project_span_field<'v, 's>(
+    this: Instance<'v, '_, NodeObject>,
     strand: &mut Strand<'v, 's>,
     _field: &str,
     out: Slot<'v, '_>,
@@ -2906,8 +2742,8 @@ fn project_span_field<'v, 's, T: NodeMarker + 'static>(
     create_span(strand.state::<Tag>(), strand, v, out);
     Ok(())
 }
-fn project_import<'v, 's, T: NodeMarker + 'static>(
-    this: Instance<'v, '_, NodeObject<T>>,
+fn project_import<'v, 's>(
+    this: Instance<'v, '_, NodeObject>,
     strand: &mut Strand<'v, 's>,
     item: bool,
     out: Slot<'v, '_>,
@@ -2931,8 +2767,8 @@ fn project_import<'v, 's, T: NodeMarker + 'static>(
     };
     Ok(())
 }
-fn project_target<'v, 's, T: NodeMarker + 'static>(
-    this: Instance<'v, '_, NodeObject<T>>,
+fn project_target<'v, 's>(
+    this: Instance<'v, '_, NodeObject>,
     strand: &mut Strand<'v, 's>,
     mut out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
@@ -2955,8 +2791,8 @@ fn project_target<'v, 's, T: NodeMarker + 'static>(
     };
     Ok(())
 }
-fn project_callee<'v, 's, T: NodeMarker + 'static>(
-    this: Instance<'v, '_, NodeObject<T>>,
+fn project_callee<'v, 's>(
+    this: Instance<'v, '_, NodeObject>,
     strand: &mut Strand<'v, 's>,
     mut out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
@@ -2971,8 +2807,8 @@ fn project_callee<'v, 's, T: NodeMarker + 'static>(
     };
     Ok(())
 }
-fn project_type_only<'v, 's, T: NodeMarker + 'static>(
-    this: Instance<'v, '_, NodeObject<T>>,
+fn project_type_only<'v, 's>(
+    this: Instance<'v, '_, NodeObject>,
     strand: &mut Strand<'v, 's>,
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {

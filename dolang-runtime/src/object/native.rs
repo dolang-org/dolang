@@ -419,6 +419,20 @@ impl<'v, 'a, T: Object<'v>> Instance<'v, 'a, T> {
         Annex(&self.receiver.annex().prefix.inner)
     }
 
+    /// Returns the Do type name of this instance's registered native type.
+    #[inline]
+    pub fn type_name(&self) -> &'v str {
+        // SAFETY: `self.receiver` is a live `ObjectWrap<'v, T>` receiver.
+        unsafe { self.receiver.as_header().as_ref().vtbl().name }
+    }
+
+    /// Returns the Do module name of this instance's registered native type.
+    #[inline]
+    pub fn type_module(&self) -> &'v str {
+        // SAFETY: `self.receiver` is a live `ObjectWrap<'v, T>` receiver.
+        unsafe { self.receiver.as_header().as_ref().vtbl().module }
+    }
+
     /// Reconstructs the [`Type`] handle for this instance's own type.
     ///
     /// Lets a fixed [`Object`] trait method (one not registered as a
@@ -521,8 +535,7 @@ pub trait Object<'v>: Sized + 'v {
         strand: &'a mut Strand<'v, 's>,
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
-        let _ = this;
-        crate::fmt!(strand, w, "<{}.{}>", Self::MODULE, Self::NAME)
+        crate::fmt!(strand, w, "<{}.{}>", this.type_module(), this.type_name())
     }
 
     /// Implements formatting according to a resolved specification.
@@ -2362,6 +2375,9 @@ impl<'v> Supers<'v> {
 /// monomorphic, avoiding duplication across the ~52 `Object` types.
 pub struct TypeBuilderInner<'v, 'a> {
     pub(crate) vm: &'a mut Register<'v>,
+    pub(crate) module: &'v str,
+    pub(crate) name: &'v str,
+    pub(crate) flags: TypeFlags,
     pub(crate) entries: Vec<(Sym<'v, 'v>, Entry<'v>)>,
     pub(crate) type_entries: Vec<(Sym<'v, 'v>, Entry<'v>)>,
     pub(crate) supers: Rc<Supers<'v>>,
@@ -2382,11 +2398,14 @@ impl<'v, 'a> DerefMut for TypeBuilderInner<'v, 'a> {
 }
 
 impl<'v, 'a> TypeBuilderInner<'v, 'a> {
-    fn new(vm: &'a mut Register<'v>) -> Self {
+    fn new(vm: &'a mut Register<'v>, module: &'v str, name: &'v str, flags: TypeFlags) -> Self {
         let supers = Rc::new(Supers::default());
         let arena = vm.inner.arena();
         Self {
             vm,
+            module,
+            name,
+            flags,
             entries: Vec::new(),
             type_entries: Vec::new(),
             supers: supers.clone(),
@@ -2457,12 +2476,24 @@ impl<'v, 'a> TypeBuilderInner<'v, 'a> {
     #[inline(never)]
     fn finish(
         mut self,
-        inst_vtbl_base: protocol::Vtbl<'v>,
-        type_vtbl_base: protocol::Vtbl<'v>,
+        mut inst_vtbl_base: protocol::Vtbl<'v>,
+        mut type_vtbl_base: protocol::Vtbl<'v>,
         type_mcall: TypeMcallFn<'v>,
         type_get: TypeGetFn<'v>,
         type_set: TypeSetFn<'v>,
     ) -> FinishResult<'v, 'a> {
+        assert!(
+            !(self.flags.contains(TypeFlags::FINAL) && self.flags.contains(TypeFlags::UNSEALED)),
+            "a final type can't be unsealed"
+        );
+        assert!(
+            !self.name.is_empty(),
+            "a native object type must have a non-empty name"
+        );
+        inst_vtbl_base.module = self.module;
+        inst_vtbl_base.name = self.name;
+        type_vtbl_base.module = self.module;
+        type_vtbl_base.name = self.name;
         // Universal defaults come after declared supertypes and local handlers.
         self.supertype(TypeObject::Value);
         // Synthesize delegated entries from abstract supertypes.
@@ -2615,6 +2646,7 @@ impl<'v, 'a> TypeBuilderInner<'v, 'a> {
 
         let type_vtbl = self.vm.inner.types.register(TypeVtbl {
             base: type_vtbl_base,
+            flags: self.flags,
             entries: type_entries.into(),
             members: members.into(),
             type_members: type_members.into(),
@@ -2673,12 +2705,57 @@ impl<'v, 'a, T: Object<'v>> TypeBuilder<'v, 'a, T> {
         type_value: T::Type,
         type_annex: T::TypeAnnex,
     ) -> Self {
+        let mut flags = TypeFlags::empty();
+        flags.set(TypeFlags::FINAL, T::FINAL);
+        flags.set(TypeFlags::UNSEALED, T::UNSEALED);
+        flags.set(TypeFlags::ABSTRACT, T::ABSTRACT);
         Self {
-            inner: TypeBuilderInner::new(vm),
+            inner: TypeBuilderInner::new(vm, T::MODULE, T::NAME, flags),
             type_value,
             type_annex,
             _phantom: PhantomData,
         }
+    }
+
+    /// Borrow the type's immutable annex while building the type.
+    #[inline]
+    pub fn type_annex(&self) -> &T::TypeAnnex {
+        &self.type_annex
+    }
+
+    /// Override [`Object::NAME`] for this registered Do type.
+    #[inline]
+    pub fn name(mut self, name: &'v str) -> Self {
+        self.inner.name = name;
+        self
+    }
+
+    /// Override [`Object::MODULE`] for this registered Do type.
+    #[inline]
+    pub fn module(mut self, module: &'v str) -> Self {
+        self.inner.module = module;
+        self
+    }
+
+    /// Override [`Object::ABSTRACT`] for this registered Do type.
+    #[inline]
+    pub fn is_abstract(mut self, is_abstract: bool) -> Self {
+        self.inner.flags.set(TypeFlags::ABSTRACT, is_abstract);
+        self
+    }
+
+    /// Override [`Object::UNSEALED`] for this registered Do type.
+    #[inline]
+    pub fn unsealed(mut self, unsealed: bool) -> Self {
+        self.inner.flags.set(TypeFlags::UNSEALED, unsealed);
+        self
+    }
+
+    /// Override [`Object::FINAL`] for this registered Do type.
+    #[inline]
+    pub fn is_final(mut self, is_final: bool) -> Self {
+        self.inner.flags.set(TypeFlags::FINAL, is_final);
+        self
     }
 
     /// Register a supertype that has no representation of its own, such as `Io`.
@@ -3316,17 +3393,11 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
     }
 
     fn op_inspect<'a>(this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
-        const {
-            assert!(!(T::FINAL && T::UNSEALED), "a final type can't be unsealed");
-        }
-        let mut flags = TypeFlags::empty();
-        flags.set(TypeFlags::FINAL, T::FINAL);
-        flags.set(TypeFlags::UNSEALED, T::UNSEALED);
-        flags.set(TypeFlags::ABSTRACT, T::ABSTRACT);
+        let vtbl = this.vtbl();
         Some(Inspect {
-            flags,
-            members: &this.vtbl().members,
-            type_members: &this.vtbl().type_members,
+            flags: vtbl.flags,
+            members: &vtbl.members,
+            type_members: &vtbl.type_members,
         })
     }
 
@@ -3336,8 +3407,9 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
         args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if T::ABSTRACT {
-            let name = format!("{}.{}", T::MODULE, T::NAME);
+        let vtbl = this.vtbl();
+        if vtbl.flags.contains(TypeFlags::ABSTRACT) {
+            let name = format!("{}.{}", vtbl.base.module, vtbl.base.name);
             return Err(abstract_call(strand, &name));
         }
         let ty = this.ty(strand.vm());
@@ -3379,7 +3451,11 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
                         TypeHandle::<ObjectWrap<'v, T>>::new(this.vtbl().inst_vtbl.cast())
                     })
                     .ok_or_else(|| {
-                        Error::type_error(strand, format!("expected {}.{}", T::MODULE, T::NAME))
+                        let vtbl = this.vtbl();
+                        Error::type_error(
+                            strand,
+                            format!("expected {}.{}", vtbl.base.module, vtbl.base.name),
+                        )
                     })
                     .map(gc::Base::as_ptr)?
                     .cast();
@@ -3811,6 +3887,8 @@ fn type_set_glue<'v, 'a, 's, T: Object<'v>>(
 pub(crate) struct TypeVtbl<'v> {
     /// Base vtable — must be first field for pointer-cast compatibility.
     pub(crate) base: Vtbl<'v>,
+    /// Type flags (FINAL, UNSEALED, ABSTRACT) for this registered type.
+    pub(crate) flags: TypeFlags,
     /// Unified namespace entries sorted ascending by `Sym`.
     pub(crate) entries: alias::Box<[(Sym<'v, 'v>, Entry<'v>)]>,
     /// Stable semantic description of the instance namespace advertised by

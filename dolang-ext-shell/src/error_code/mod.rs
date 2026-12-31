@@ -1,7 +1,5 @@
 use crate::global::ErrorTag;
 
-use std::marker::PhantomData;
-
 use dolang::runtime::value::fmt::Format;
 
 use dolang::runtime::object::fmt;
@@ -31,49 +29,123 @@ macro_rules! error_codes {
 
 mod generated;
 
-pub(crate) struct ErrorCode;
-pub(crate) struct Errno;
-pub(crate) struct FreeBsdErrno;
-pub(crate) struct LinuxErrno;
-pub(crate) struct MacosErrno;
-pub(crate) struct WinError;
-
-pub(crate) struct CodeObject<T>(PhantomData<T>);
-
-impl<T> Default for CodeObject<T> {
-    fn default() -> Self {
-        Self(PhantomData)
-    }
-}
+#[derive(Default)]
+pub(crate) struct CodeObject;
 
 pub(crate) struct CodeAnnex {
     value: i64,
     operating_system: Option<OperatingSystem>,
 }
 
-trait CodeType<'v>: Sized + 'v {
-    const NAME: &'v str;
-    const MODULE: &'v str;
-    const ERRNO: bool = false;
+pub(crate) struct CodeSpec {
+    name: &'static str,
+    module: &'static str,
+    errno: bool,
     /// The system whose codes these are. A type without one is an abstract supertype.
-    const OPERATING_SYSTEM: Option<OperatingSystem> = None;
-
-    fn value(raw: i32) -> i64 {
-        i64::from(raw)
-    }
-
-    fn name(_value: i64) -> Option<&'static str> {
-        None
-    }
-
-    fn code(_name: &str) -> Option<i32> {
-        None
-    }
-
-    fn raw(value: i128) -> Option<i32> {
-        i32::try_from(value).ok()
-    }
+    operating_system: Option<OperatingSystem>,
+    value: fn(i32) -> i64,
+    name_fn: fn(i64) -> Option<&'static str>,
+    code_fn: fn(&str) -> Option<i32>,
+    raw_fn: fn(i128) -> Option<i32>,
 }
+
+fn default_value(raw: i32) -> i64 {
+    i64::from(raw)
+}
+
+fn no_name(_value: i64) -> Option<&'static str> {
+    None
+}
+
+fn no_code(_name: &str) -> Option<i32> {
+    None
+}
+
+fn default_raw(value: i128) -> Option<i32> {
+    i32::try_from(value).ok()
+}
+
+pub(crate) static ERROR_CODE: CodeSpec = CodeSpec {
+    name: "ErrorCode",
+    module: "sys",
+    errno: false,
+    operating_system: None,
+    value: default_value,
+    name_fn: no_name,
+    code_fn: no_code,
+    raw_fn: default_raw,
+};
+
+pub(crate) static ERRNO: CodeSpec = CodeSpec {
+    name: "Errno",
+    module: "sys.unix",
+    errno: true,
+    operating_system: None,
+    value: default_value,
+    name_fn: no_name,
+    code_fn: no_code,
+    raw_fn: default_raw,
+};
+
+pub(crate) static FREEBSD_ERRNO: CodeSpec = CodeSpec {
+    name: "Errno",
+    module: "sys.freebsd",
+    errno: true,
+    operating_system: Some(OperatingSystem::FreeBsd),
+    value: default_value,
+    name_fn: |value| {
+        i32::try_from(value)
+            .ok()
+            .and_then(|value| generated::FREEBSD_ERRNO_BY_CODE.get(&value).copied())
+    },
+    code_fn: |name| generated::FREEBSD_ERRNO_BY_NAME.get(name).copied(),
+    raw_fn: default_raw,
+};
+
+pub(crate) static LINUX_ERRNO: CodeSpec = CodeSpec {
+    name: "Errno",
+    module: "sys.linux",
+    errno: true,
+    operating_system: Some(OperatingSystem::Linux),
+    value: default_value,
+    name_fn: |value| {
+        i32::try_from(value)
+            .ok()
+            .and_then(|value| generated::LINUX_ERRNO_BY_CODE.get(&value).copied())
+    },
+    code_fn: |name| generated::LINUX_ERRNO_BY_NAME.get(name).copied(),
+    raw_fn: default_raw,
+};
+
+pub(crate) static MACOS_ERRNO: CodeSpec = CodeSpec {
+    name: "Errno",
+    module: "sys.macos",
+    errno: true,
+    operating_system: Some(OperatingSystem::Macos),
+    value: default_value,
+    name_fn: |value| {
+        i32::try_from(value)
+            .ok()
+            .and_then(|value| generated::MACOS_ERRNO_BY_CODE.get(&value).copied())
+    },
+    code_fn: |name| generated::MACOS_ERRNO_BY_NAME.get(name).copied(),
+    raw_fn: default_raw,
+};
+
+pub(crate) static WIN_ERROR: CodeSpec = CodeSpec {
+    name: "WinError",
+    module: "sys.windows",
+    errno: false,
+    operating_system: Some(OperatingSystem::Windows),
+    value: |raw| i64::from(raw as u32),
+    name_fn: |value| {
+        u32::try_from(value)
+            .ok()
+            .and_then(dolang_winterop::error::win_error_name)
+    },
+    code_fn: |name| dolang_winterop::error::win_error_code(name).map(|value| value as i32),
+    raw_fn: |value| u32::try_from(value).ok().map(|value| value as i32),
+};
 
 pub(crate) fn system_code_name(
     operating_system: OperatingSystem,
@@ -88,13 +160,12 @@ pub(crate) fn system_code_name(
     }
 }
 
-impl<'v, T: CodeType<'v>> Object<'v> for CodeObject<T> {
-    const NAME: &'v str = T::NAME;
-    const MODULE: &'v str = T::MODULE;
-    const ABSTRACT: bool = T::OPERATING_SYSTEM.is_none();
+impl<'v> Object<'v> for CodeObject {
+    const NAME: &'v str = "ErrorCode";
+    const MODULE: &'v str = "sys";
     type Annex = CodeAnnex;
     type Type = ();
-    type TypeAnnex = ();
+    type TypeAnnex = &'static CodeSpec;
 
     async fn new<'a, 's>(
         this: Type<'v, Self>,
@@ -102,13 +173,15 @@ impl<'v, T: CodeType<'v>> Object<'v> for CodeObject<T> {
         args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
+        let spec = *this.annex(strand);
         unpack!(strand, args => value);
         let value = value
             .as_int(strand)
-            .and_then(T::raw)
+            .and_then(spec.raw_fn)
             .ok_or_else(|| Error::value(strand, "system error code is out of range"))?;
-        let operating_system =
-            T::OPERATING_SYSTEM.ok_or_else(|| Error::type_error(strand, "not instantiable"))?;
+        let operating_system = spec
+            .operating_system
+            .ok_or_else(|| Error::type_error(strand, "not instantiable"))?;
         create(strand, this, operating_system, value, out);
         Ok(())
     }
@@ -119,23 +192,29 @@ impl<'v, T: CodeType<'v>> Object<'v> for CodeObject<T> {
         index: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        let Some(operating_system) = T::OPERATING_SYSTEM else {
+        let spec = *this.annex(strand);
+        let Some(operating_system) = spec.operating_system else {
             return Err(Error::type_error(strand, "indexing not supported"));
         };
         let name = index
             .as_sym(strand)
             .ok_or_else(|| Error::type_error(strand, "expected `Sym`"))?;
-        let raw = T::code(name.as_str(strand)).ok_or_else(|| Error::index(strand))?;
+        let raw = (spec.code_fn)(name.as_str(strand)).ok_or_else(|| Error::index(strand))?;
         create(strand, this, operating_system, raw, out);
         Ok(())
     }
 
     fn build<'a>(mut builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
-        builder = builder.get("value", |this, strand, out| {
-            strand.store(out, this.annex().value);
-            Ok(())
-        });
-        if T::ERRNO {
+        let spec = *builder.type_annex();
+        builder = builder
+            .module(spec.module)
+            .name(spec.name)
+            .is_abstract(spec.operating_system.is_none())
+            .get("value", |this, strand, out| {
+                strand.store(out, this.annex().value);
+                Ok(())
+            });
+        if spec.errno {
             let linux = builder.sym("LINUX");
             let macos = builder.sym("MACOS");
             let freebsd = builder.sym("FREEBSD");
@@ -164,7 +243,8 @@ impl<'v, T: CodeType<'v>> Object<'v> for CodeObject<T> {
         strand: &'a mut Strand<'v, 's>,
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
-        if let Some(name) = T::name(this.annex().value) {
+        let spec = *this.ty(strand).annex(strand);
+        if let Some(name) = (spec.name_fn)(this.annex().value) {
             fmt!(strand, w, "{}", name)
         } else {
             fmt!(strand, w, "{}", this.annex().value)
@@ -176,111 +256,26 @@ impl<'v, T: CodeType<'v>> Object<'v> for CodeObject<T> {
         strand: &'a mut Strand<'v, 's>,
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
-        fmt!(strand, w, "<{}.{} ", T::MODULE, T::NAME)?;
+        fmt!(strand, w, "<{}.{} ", this.type_module(), this.type_name())?;
         Self::display(this, strand, w)?;
         fmt!(strand, w, ">")
     }
 }
 
-impl<'v> CodeType<'v> for ErrorCode {
-    const NAME: &'v str = "ErrorCode";
-    const MODULE: &'v str = "sys";
-}
-
-impl<'v> CodeType<'v> for Errno {
-    const NAME: &'v str = "Errno";
-    const MODULE: &'v str = "sys.unix";
-    const ERRNO: bool = true;
-}
-
-impl<'v> CodeType<'v> for FreeBsdErrno {
-    const NAME: &'v str = "Errno";
-    const MODULE: &'v str = "sys.freebsd";
-    const ERRNO: bool = true;
-    const OPERATING_SYSTEM: Option<OperatingSystem> = Some(OperatingSystem::FreeBsd);
-
-    fn name(value: i64) -> Option<&'static str> {
-        i32::try_from(value)
-            .ok()
-            .and_then(|value| generated::FREEBSD_ERRNO_BY_CODE.get(&value).copied())
-    }
-
-    fn code(name: &str) -> Option<i32> {
-        generated::FREEBSD_ERRNO_BY_NAME.get(name).copied()
-    }
-}
-
-impl<'v> CodeType<'v> for LinuxErrno {
-    const NAME: &'v str = "Errno";
-    const MODULE: &'v str = "sys.linux";
-    const ERRNO: bool = true;
-    const OPERATING_SYSTEM: Option<OperatingSystem> = Some(OperatingSystem::Linux);
-
-    fn name(value: i64) -> Option<&'static str> {
-        i32::try_from(value)
-            .ok()
-            .and_then(|value| generated::LINUX_ERRNO_BY_CODE.get(&value).copied())
-    }
-
-    fn code(name: &str) -> Option<i32> {
-        generated::LINUX_ERRNO_BY_NAME.get(name).copied()
-    }
-}
-
-impl<'v> CodeType<'v> for MacosErrno {
-    const NAME: &'v str = "Errno";
-    const MODULE: &'v str = "sys.macos";
-    const ERRNO: bool = true;
-    const OPERATING_SYSTEM: Option<OperatingSystem> = Some(OperatingSystem::Macos);
-
-    fn name(value: i64) -> Option<&'static str> {
-        i32::try_from(value)
-            .ok()
-            .and_then(|value| generated::MACOS_ERRNO_BY_CODE.get(&value).copied())
-    }
-
-    fn code(name: &str) -> Option<i32> {
-        generated::MACOS_ERRNO_BY_NAME.get(name).copied()
-    }
-}
-
-impl<'v> CodeType<'v> for WinError {
-    const NAME: &'v str = "WinError";
-    const MODULE: &'v str = "sys.windows";
-    const OPERATING_SYSTEM: Option<OperatingSystem> = Some(OperatingSystem::Windows);
-
-    fn value(raw: i32) -> i64 {
-        i64::from(raw as u32)
-    }
-
-    fn name(value: i64) -> Option<&'static str> {
-        u32::try_from(value)
-            .ok()
-            .and_then(dolang_winterop::error::win_error_name)
-    }
-
-    fn code(name: &str) -> Option<i32> {
-        dolang_winterop::error::win_error_code(name).map(|value| value as i32)
-    }
-
-    fn raw(value: i128) -> Option<i32> {
-        u32::try_from(value).ok().map(|value| value as i32)
-    }
-}
-
-fn create<'v, 's, T: CodeType<'v>>(
+fn create<'v, 's>(
     strand: &mut Strand<'v, 's>,
-    ty: Type<'v, CodeObject<T>>,
+    ty: Type<'v, CodeObject>,
     operating_system: OperatingSystem,
     raw: i32,
     out: impl Output<'v>,
 ) {
+    let spec = *ty.annex(strand);
     ty.create_with_annex(
         strand,
-        CodeObject::default(),
+        CodeObject,
         CodeAnnex {
-            value: T::value(raw),
-            operating_system: T::ERRNO.then_some(operating_system),
+            value: (spec.value)(raw),
+            operating_system: spec.errno.then_some(operating_system),
         },
         out,
     );

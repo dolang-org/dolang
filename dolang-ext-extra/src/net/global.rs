@@ -2,7 +2,7 @@ use dolang::runtime::{
     Sym, Type,
     vm::{Register, StateTag},
 };
-use dolang_ext_shell::{SysErrorObject, SysErrorType, register_sys_error};
+use dolang_ext_shell::{SysErrorObject, register_sys_error};
 
 use crate::net::{
     addr::{Ip4Addr, Ip6Addr, IpAddr},
@@ -13,21 +13,13 @@ use crate::net::{
     windows::Windows,
 };
 
-/// `net.ResolveError`, for a failed lookup no other `sys.Error` class fits.
-pub(crate) struct ResolveError;
-
-impl<'v> SysErrorType<'v> for ResolveError {
-    const NAME: &'v str = "ResolveError";
-    const MODULE: &'v str = "net";
-}
-
 pub(crate) struct Types<'v> {
     pub(crate) ip: Type<'v, IpAddr>,
     pub(crate) ip4: Type<'v, Ip4Addr>,
     pub(crate) ip6: Type<'v, Ip6Addr>,
     pub(crate) sock: Type<'v, SockAddr>,
     pub(crate) stream: Type<'v, BaseStream>,
-    pub(crate) resolve_error: Type<'v, SysErrorObject<ResolveError>>,
+    pub(crate) resolve_error: Type<'v, SysErrorObject>,
 }
 
 pub(crate) struct Syms<'v> {
@@ -65,7 +57,7 @@ impl<'v> Global<'v> {
                     .build(),
                 sock: builder.register_type(),
                 stream,
-                resolve_error: register_sys_error(builder),
+                resolve_error: register_sys_error(builder, "net", "ResolveError"),
             },
             syms: Syms {
                 scope: builder.sym("scope"),
