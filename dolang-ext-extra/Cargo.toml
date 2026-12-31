@@ -35,6 +35,7 @@ xz = ["async-compression?/xz"]
 crypto = [
   "dep:cryptokit-rs",
   "dep:ed25519-dalek",
+  "dep:futures",
   "dep:getrandom",
   "dep:js-sys",
   "dep:openssl",
@@ -42,6 +43,7 @@ crypto = [
   "dep:wasm-bindgen",
   "dep:wasm-bindgen-futures",
   "dep:web-sys",
+  "dep:windows-sys",
   "dep:zeroize",
 ]
 digest = [
@@ -591,6 +593,7 @@ features = [
   "Win32_NetworkManagement_IpHelper",
   "Win32_Networking_WinSock",
   "Win32_Security",
+  "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
   "Win32_System_IO",
   "Win32_System_Pipes",

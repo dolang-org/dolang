@@ -1,0 +1,211 @@
+# Hash-based message authentication codes (RFC 2104).
+
+@check strict
+
+import io: {Io}
+
+# Supertype for stateful HMAC handles.
+#
+# A state is a write-only [`Io`](io.Io) that authenticates the bytes written to
+# it, so it can be the destination of [`io.copy`](io.copy). Calling
+# [`finalize`](crypto.hmac.State.finalize) or
+# [`verify`](crypto.hmac.State.verify) consumes the handle; subsequent
+# operations raise [`StateError`](std.StateError).
+#
+# ## Example
+#
+# ```playground
+# #> import crypto.hmac:
+# #>   - Sha256
+# #>   - sha256
+# #> import io
+# #> import test:
+# #>   - assert_eq
+# let mac = Sha256 "secret"
+# io.copy (io.Cursor b"payload") $mac
+# assert_eq $mac.finalize() (sha256 "secret" "payload")
+# ```
+pub class State: Io
+  # Updates the HMAC state with the bytes of `data`.
+  #
+  # ## Returns
+  #
+  # The same state, for chaining.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the state has already been finalized.
+  pub def update
+    self
+    # Input to authenticate. To authenticate a stream, use [`io.copy`](io.copy).
+    data @ (Str | Bin)
+  do -> State
+    ...
+
+  # Finalizes the state and returns the authentication tag.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the state has already been finalized.
+  pub def finalize self -> Bin
+    ...
+
+  # Finalizes the state and compares the tag against `expected` in constant time.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the state has already been finalized.
+  pub def verify
+    self
+    # Expected authentication tag.
+    expected @ Bin
+  do -> Bool
+    ...
+
+# [`State`](crypto.hmac.State) handle for HMAC-SHA1.
+pub class Sha1: State
+  # Creates an HMAC-SHA1 state handle.
+  pub def (init)
+    self
+    # Secret key.
+    key @ (Str | Bin)
+  do
+    ...
+
+# [`State`](crypto.hmac.State) handle for HMAC-SHA256.
+pub class Sha256: State
+  # Creates an HMAC-SHA256 state handle.
+  pub def (init)
+    self
+    # Secret key.
+    key @ (Str | Bin)
+  do
+    ...
+
+# [`State`](crypto.hmac.State) handle for HMAC-SHA384.
+pub class Sha384: State
+  # Creates an HMAC-SHA384 state handle.
+  pub def (init)
+    self
+    # Secret key.
+    key @ (Str | Bin)
+  do
+    ...
+
+# [`State`](crypto.hmac.State) handle for HMAC-SHA512.
+pub class Sha512: State
+  # Creates an HMAC-SHA512 state handle.
+  pub def (init)
+    self
+    # Secret key.
+    key @ (Str | Bin)
+  do
+    ...
+
+# Computes an HMAC-SHA1 tag.
+#
+# ## Returns
+#
+# The 20-byte authentication tag.
+pub def sha1
+  # Secret key.
+  key @ (Str | Bin)
+  # Input to authenticate. An [`Io`](io.Io) is read to its end and stays open.
+  data @ (Str | Bin | Io)
+do -> Bin
+  ...
+
+# Computes an HMAC-SHA256 tag.
+#
+# ## Returns
+#
+# The 32-byte authentication tag.
+#
+# ## Example
+#
+# ```playground
+# #> import crypto.hmac:
+# #>   - sha256
+# #>   - verify_sha256
+# #> import test:
+# #>   - assert
+# let tag = sha256 "secret" "payload"
+# assert (verify_sha256 "secret" "payload" tag)
+# ```
+pub def sha256
+  # Secret key.
+  key @ (Str | Bin)
+  # Input to authenticate. An [`Io`](io.Io) is read to its end and stays open.
+  data @ (Str | Bin | Io)
+do -> Bin
+  ...
+
+# Computes an HMAC-SHA384 tag.
+#
+# ## Returns
+#
+# The 48-byte authentication tag.
+pub def sha384
+  # Secret key.
+  key @ (Str | Bin)
+  # Input to authenticate. An [`Io`](io.Io) is read to its end and stays open.
+  data @ (Str | Bin | Io)
+do -> Bin
+  ...
+
+# Computes an HMAC-SHA512 tag.
+#
+# ## Returns
+#
+# The 64-byte authentication tag.
+pub def sha512
+  # Secret key.
+  key @ (Str | Bin)
+  # Input to authenticate. An [`Io`](io.Io) is read to its end and stays open.
+  data @ (Str | Bin | Io)
+do -> Bin
+  ...
+
+# Computes HMAC-SHA1 and compares it against `expected` in constant time.
+pub def verify_sha1
+  # Secret key.
+  key @ (Str | Bin)
+  # Input to authenticate. An [`Io`](io.Io) is read to its end and stays open.
+  data @ (Str | Bin | Io)
+  # Expected 20-byte authentication tag.
+  expected @ Bin
+do -> Bool
+  ...
+
+# Computes HMAC-SHA256 and compares it against `expected` in constant time.
+pub def verify_sha256
+  # Secret key.
+  key @ (Str | Bin)
+  # Input to authenticate. An [`Io`](io.Io) is read to its end and stays open.
+  data @ (Str | Bin | Io)
+  # Expected 32-byte authentication tag.
+  expected @ Bin
+do -> Bool
+  ...
+
+# Computes HMAC-SHA384 and compares it against `expected` in constant time.
+pub def verify_sha384
+  # Secret key.
+  key @ (Str | Bin)
+  # Input to authenticate. An [`Io`](io.Io) is read to its end and stays open.
+  data @ (Str | Bin | Io)
+  # Expected 48-byte authentication tag.
+  expected @ Bin
+do -> Bool
+  ...
+
+# Computes HMAC-SHA512 and compares it against `expected` in constant time.
+pub def verify_sha512
+  # Secret key.
+  key @ (Str | Bin)
+  # Input to authenticate. An [`Io`](io.Io) is read to its end and stays open.
+  data @ (Str | Bin | Io)
+  # Expected 64-byte authentication tag.
+  expected @ Bin
+do -> Bool
+  ...

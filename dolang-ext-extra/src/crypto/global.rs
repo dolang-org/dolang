@@ -3,16 +3,31 @@ use dolang::runtime::{
     vm::{Register, StateTag},
 };
 
-use crate::crypto::ed25519::{PrivateKey, PublicKey};
+use crate::crypto::{
+    ed25519::{PrivateKey, PublicKey},
+    hkdf::HkdfPrk,
+    hmac::{HmacInstance, HmacState},
+};
 
 pub(crate) struct Types<'v> {
     pub(crate) ed25519_public_key: Type<'v, PublicKey>,
     pub(crate) ed25519_private_key: Type<'v, PrivateKey>,
+    pub(crate) hmac_state: Type<'v, HmacState>,
+    pub(crate) hmac_sha1: Type<'v, HmacInstance>,
+    pub(crate) hmac_sha256: Type<'v, HmacInstance>,
+    pub(crate) hmac_sha384: Type<'v, HmacInstance>,
+    pub(crate) hmac_sha512: Type<'v, HmacInstance>,
+    pub(crate) hkdf_sha256: Type<'v, HkdfPrk>,
+    pub(crate) hkdf_sha384: Type<'v, HkdfPrk>,
+    pub(crate) hkdf_sha512: Type<'v, HkdfPrk>,
 }
 
 pub(crate) struct Syms<'v> {
     pub(crate) format: Sym<'v, 'v>,
     pub(crate) raw: Sym<'v, 'v>,
+    pub(crate) salt: Sym<'v, 'v>,
+    pub(crate) info: Sym<'v, 'v>,
+    pub(crate) len: Sym<'v, 'v>,
 }
 
 pub(crate) struct Global<'v> {
@@ -28,14 +43,65 @@ impl StateTag for Tag {
 
 impl<'v> Global<'v> {
     pub(crate) fn new(builder: &mut Register<'v>) -> Self {
+        let hmac_state = builder.register_type::<HmacState>();
+        let hmac_sha1 = crate::crypto::hmac::build_type(
+            builder,
+            hmac_state,
+            "Sha1",
+            crate::crypto::hmac::HmacHash::Sha1,
+        );
+        let hmac_sha256 = crate::crypto::hmac::build_type(
+            builder,
+            hmac_state,
+            "Sha256",
+            crate::crypto::hmac::HmacHash::Sha256,
+        );
+        let hmac_sha384 = crate::crypto::hmac::build_type(
+            builder,
+            hmac_state,
+            "Sha384",
+            crate::crypto::hmac::HmacHash::Sha384,
+        );
+        let hmac_sha512 = crate::crypto::hmac::build_type(
+            builder,
+            hmac_state,
+            "Sha512",
+            crate::crypto::hmac::HmacHash::Sha512,
+        );
+        let hkdf_sha256 = crate::crypto::hkdf::build_type(
+            builder,
+            "Sha256",
+            crate::crypto::hkdf::HkdfHash::Sha256,
+        );
+        let hkdf_sha384 = crate::crypto::hkdf::build_type(
+            builder,
+            "Sha384",
+            crate::crypto::hkdf::HkdfHash::Sha384,
+        );
+        let hkdf_sha512 = crate::crypto::hkdf::build_type(
+            builder,
+            "Sha512",
+            crate::crypto::hkdf::HkdfHash::Sha512,
+        );
         Self {
             types: Types {
                 ed25519_public_key: builder.register_type(),
                 ed25519_private_key: builder.register_type(),
+                hmac_state,
+                hmac_sha1,
+                hmac_sha256,
+                hmac_sha384,
+                hmac_sha512,
+                hkdf_sha256,
+                hkdf_sha384,
+                hkdf_sha512,
             },
             syms: Syms {
                 format: builder.sym("format"),
                 raw: builder.sym("RAW"),
+                salt: builder.sym("salt"),
+                info: builder.sym("info"),
+                len: builder.sym("len"),
             },
         }
     }

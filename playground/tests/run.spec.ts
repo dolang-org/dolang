@@ -221,3 +221,33 @@ assert (!(small_pk.verify b"anything" small_sig))
   expect(result.error).toBeUndefined();
   expect(result.result).toBe('ed25519 passed');
 });
+
+test('crypto.hmac and crypto.hkdf delegate to SubtleCrypto in Wasm', async () => {
+  const { result } = await runSource(`import crypto.hmac
+import crypto.hkdf
+import io
+import test: {assert, assert_eq}
+def from_hex s@Str -> Bin
+  let buf = BinBuf()
+  for i = (0..s.len).by 2
+    buf.push (int (s[i..(i + 2)]) base: 16)
+  buf.freeze()
+let expected_mac = from_hex "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+assert_eq (crypto.hmac.sha256 "Jefe" "what do ya want for nothing?") $expected_mac
+assert (crypto.hmac.verify_sha256 "Jefe" (io.Cursor b"what do ya want for nothing?") expected_mac)
+assert_eq $(crypto.hmac.sha256 b"" b"").len 32
+let ikm = BinBuf()
+for _ = (0..22)
+  ikm.push 0x0b
+let ikm_bin = ikm.freeze()
+let salt = from_hex "000102030405060708090a0b0c"
+let info = from_hex "f0f1f2f3f4f5f6f7f8f9"
+let expected_okm = from_hex "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+assert_eq (crypto.hkdf.sha256 ikm_bin salt: salt info: info len: 42) $expected_okm
+let prk = crypto.hkdf.Sha256.extract $ikm_bin salt: $salt
+assert_eq (prk.expand info: info len: 42) $expected_okm
+assert_eq $(crypto.hkdf.sha256 b"" len: 16).len 16
+"hmac+hkdf passed"`);
+  expect(result.error).toBeUndefined();
+  expect(result.result).toBe('hmac+hkdf passed');
+});

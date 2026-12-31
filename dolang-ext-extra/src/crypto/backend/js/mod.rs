@@ -4,6 +4,8 @@ use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{Crypto, DomException, SubtleCrypto};
 
 pub(crate) mod ed25519;
+pub(crate) mod hkdf;
+pub(crate) mod hmac;
 
 pub(super) fn subtle_crypto<'v, 's>(strand: &mut Strand<'v, 's>) -> Result<'v, 's, SubtleCrypto> {
     let crypto = Reflect::get(&js_sys::global(), &JsValue::from_str("crypto"))
