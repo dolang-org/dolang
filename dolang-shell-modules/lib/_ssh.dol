@@ -101,6 +101,14 @@ do -> Array[Verbatim]
   if !(HOST_KEY_VALID.contains host_key)
     throw ValueError "ssh.with: invalid host-key policy: $host_key"
 
+  let known_hosts_arg @ (Str | nil) = if (known_hosts != nil)
+    let kh = str $known_hosts
+    if (kh == "" || kh.contains("\"") || kh.contains("\n") || kh.contains("\r") || kh.contains("\0"))
+      throw ValueError "invalid known_hosts path: $kh"
+    kh
+  else
+    nil
+
   let vfs_args = _vfs.vfs_args $cd $env login: $login_env encode: true
 
   $
@@ -131,8 +139,8 @@ do -> Array[Verbatim]
       :STRICT: => -o StrictHostKeyChecking=yes
       :ACCEPT_NEW: => -o StrictHostKeyChecking=accept-new
       :DEFAULT: => ...()
-    if (known_hosts != nil)
-      -o UserKnownHostsFile=$known_hosts
+    if (known_hosts_arg != nil)
+      -o UserKnownHostsFile="$known_hosts_arg"
     -- $host ...command.iter() ...vfs_args --stdio
 
 # A connection opened by [`session`](ssh.session).

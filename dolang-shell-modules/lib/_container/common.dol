@@ -4,6 +4,8 @@ import
   fs:
    - Path
   security.unix: unix
+  std:
+   - ValueError
   xdg
 
 pub def runtime_dir() -> Path
@@ -19,7 +21,15 @@ pub def cache_root() -> Path
   path
 
 pub def cache_dir id @ Str -> Path
-  let path = (cache_root() / "mounts" / id.replace "/" "_")
+  if (id == "" || id == "." || id == ".." || id.contains("\\") || id.contains("\0"))
+    throw ValueError "invalid cache mount id: $id"
+  for part = id.split("/")
+    if (part == "." || part == "..")
+      throw ValueError "invalid cache mount id: $id"
+  let sanitized = id.replace "/" "_"
+  if (sanitized == "" || sanitized == "." || sanitized == "..")
+    throw ValueError "invalid cache mount id: $id"
+  let path = (cache_root() / "mounts").subpath $sanitized
   if !path.exists()
     path.create_dir all: true
   path

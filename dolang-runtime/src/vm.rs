@@ -21,6 +21,9 @@ use futures::{
     stream::{FuturesUnordered, StreamExt},
 };
 
+/// Maximum size in bytes of a serialized bytecode file accepted by the VM.
+pub const MAX_BYTECODE_FILE_SIZE: usize = crate::bytecode::MAX_FILE_SIZE;
+
 use crate::{
     DebugCache, Func, Program, ProgramAnnex,
     arg::Args,

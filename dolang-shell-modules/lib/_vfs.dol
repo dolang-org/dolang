@@ -148,7 +148,9 @@ do -> Array[Str | Path]
   return $
     if cd
       -C $cd
-    ...unsets ...sets
+    ...unsets
+    "--"
+    ...sets
 
 pub def vfs_args
   cd @ (Path | Str | nil)

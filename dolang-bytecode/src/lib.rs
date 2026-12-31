@@ -301,6 +301,10 @@ pub(crate) mod limit {
     pub(crate) const BYTECODE_FILE_SIZE: usize = 100 * MIB;
 }
 
+/// Maximum size in bytes of a serialized bytecode file accepted by the
+/// verifier.
+pub const MAX_FILE_SIZE: usize = limit::BYTECODE_FILE_SIZE;
+
 #[repr(usize)]
 pub enum Builtin {
     Import,

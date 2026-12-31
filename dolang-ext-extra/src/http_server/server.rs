@@ -41,6 +41,7 @@ use http::{
     HeaderName, HeaderValue, Method, StatusCode,
     header::{CONTENT_LENGTH, HOST},
     request::Parts,
+    uri::Authority,
 };
 use hyper::body::{Body as _, Incoming};
 use tokio::{
@@ -318,6 +319,17 @@ pub(crate) struct ExchangeAnnex<'v> {
     exchange: Rc<Exchange>,
 }
 
+/// Validates a `Host` header or URI authority, rejecting empty hosts and
+/// userinfo (`@`) as well as any characters invalid in an HTTP authority
+/// (`/`, `?`, `#`, whitespace, etc.).
+fn valid_authority(raw: &str) -> Option<Authority> {
+    let authority: Authority = raw.parse().ok()?;
+    if authority.host().is_empty() || authority.as_str().contains('@') {
+        return None;
+    }
+    Some(authority)
+}
+
 /// The URL a request asked for. Its authority is the one the client named,
 /// or the connection's own address when it named none that parses.
 fn request_url(head: &Parts, local: SocketAddr) -> std::result::Result<url::Url, url::ParseError> {
@@ -329,8 +341,12 @@ fn request_url(head: &Parts, local: SocketAddr) -> std::result::Result<url::Url,
         .filter(|target| target.starts_with('/'))
         .unwrap_or("/");
     let named = match head.uri.authority() {
-        Some(authority) => Some(Cow::Borrowed(authority.as_str())),
-        None => head.headers.get(HOST).map(header_value_to_str),
+        Some(authority) => valid_authority(authority.as_str()),
+        None => head
+            .headers
+            .get(HOST)
+            .and_then(|value| value.to_str().ok())
+            .and_then(valid_authority),
     };
     let named = named.and_then(|host| url::Url::parse(&format!("http://{host}{target}")).ok());
     match named {
@@ -991,4 +1007,43 @@ pub(crate) fn configure<'v, 'a>(
                 None => serve_closed(strand, global, &block, out).await,
             }
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parts_with_host(host: Option<&str>, target: &str) -> Parts {
+        let mut builder = http::Request::builder().uri(target);
+        if let Some(host) = host {
+            builder = builder.header(HOST, host);
+        }
+        builder.body(()).unwrap().into_parts().0
+    }
+
+    #[test]
+    fn request_url_validates_host_header() {
+        let local: SocketAddr = "127.0.0.1:8080".parse().unwrap();
+
+        let ok = request_url(&parts_with_host(Some("example.com:8443"), "/a?b=1"), local).unwrap();
+        assert_eq!(ok.as_str(), "http://example.com:8443/a?b=1");
+
+        let ipv6 = request_url(&parts_with_host(Some("[::1]:9000"), "/"), local).unwrap();
+        assert_eq!(ipv6.as_str(), "http://[::1]:9000/");
+
+        for bad in [
+            "evil.com/injected",
+            "user@evil.com",
+            "evil.com?x=1",
+            "evil.com#frag",
+            "",
+        ] {
+            let url = request_url(&parts_with_host(Some(bad), "/real"), local).unwrap();
+            assert_eq!(
+                url.as_str(),
+                "http://127.0.0.1:8080/real",
+                "bad host: {bad}"
+            );
+        }
+    }
 }
