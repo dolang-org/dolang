@@ -234,6 +234,7 @@ version = "1.12"
 
 [workspace.dependencies.regex]
 version = "1.11"
+default-features = false
 
 
 [workspace.dependencies.rustc-hash]
@@ -310,11 +311,19 @@ panic = "abort"
 
 # Build scripts and their dependencies can't take LTO or `panic`, so under
 # dist nothing they use is shared with the binary. Build them as cheaply as
-# possible; bench and wasm inherit this.
+# possible; bench, dist-size and wasm inherit this.
 [profile.dist.build-override]
 opt-level = 0
 debug = false
 codegen-units = 256
+
+
+# Size-optimized distribution profile for binaries transferred over the network
+# or dropped into containers (e.g. `dolang-vfs`).
+[profile.dist-size]
+inherits = "dist"
+opt-level = "s"
+lto = "fat"
 
 
 # The playground's Wasm module, where download size matters more than raw

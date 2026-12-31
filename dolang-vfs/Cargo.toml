@@ -36,6 +36,7 @@ features = ["io-util", "sync", "rt", "macros", "time"]
 
 [dependencies.regex]
 workspace = true
+features = ["std", "perf-cache", "perf-dfa"]
 
 
 [dependencies.serde]
@@ -64,7 +65,7 @@ features = ["serde", "v4"]
 # `std::fs`, and no RPC peer.
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.tokio]
 workspace = true
-features = ["io-std", "rt-multi-thread", "fs", "net", "process"]
+features = ["io-std", "fs", "net", "process"]
 
 
 [target.'cfg(not(all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.tokio-util]
