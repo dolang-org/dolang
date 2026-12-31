@@ -1035,6 +1035,45 @@ def resolve_link output_parts@Seq[Str] target@UnixPath -> Path
     throw std.ValueError "empty output path"
   UnixPath.join(parent, target).normalize()
 
+let MAX_SYMLINK_HOPS = 40
+
+def push_reversed dst@Array[Str] parts@Seq[Str] -> nil
+  let i = parts.len
+  while (i > 0)
+    i = (i - 1)
+    dst.push $parts[i]
+
+def resolve_archive_link
+  output_parts @ Seq[Str]
+  target @ UnixPath
+  outputs @ Dict[Str, Placed]
+do -> Array[Str]
+  let current @ Array[Str] = [...output_parts[..(output_parts.len - 1)]]
+  let pending @ Array[Str] = []
+  push_reversed $pending $target.components
+  let hops = 0
+  while (pending.len > 0)
+    let seg = pending.pop()
+    if (seg == "" || seg == ".")
+      continue
+    if (seg == "..")
+      if (current.len == 0)
+        throw std.ValueError "link target escapes extraction root"
+      let _ = current.pop()
+      continue
+    current.push $seg
+    let candidate = outputs.get (record_path current)
+    if (candidate != nil && candidate.kind == :SYMLINK:)
+      hops = (hops + 1)
+      if (hops > MAX_SYMLINK_HOPS)
+        throw std.ValueError "symlink loop or excessive indirection"
+      let _ = current.pop()
+      let next_link = candidate.link
+      if (next_link != nil)
+        let next_target = (link_path next_link "symlink target")
+        push_reversed $pending $next_target.components
+  current
+
 def normalize_manifest
   entries @ Array[ArchiveEntry]
   strip @ (Int | :ROOT:)
@@ -1074,10 +1113,11 @@ do -> (Array[Placed], Dict[Str, Placed])
       continue
     if (item.kind == :SYMLINK:)
       let target = (link_path link "symlink target")
-      let resolved_parts = (resolve_link item.output_parts target).components
-      if (resolved_parts.len > 0 && resolved_parts[0] == "..")
-        throw std.ValueError "link target escapes extraction root"
-      item.resolved_link = (record_path resolved_parts)
+      let resolved_parts = (resolve_archive_link item.output_parts target outputs)
+      item.resolved_link = if (resolved_parts.len == 0)
+        "."
+      else
+        record_path $resolved_parts
     else if (item.kind == :HARDLINK:)
       let target_parts = (safe_components link "hard-link target")
       if (target_parts.len < count)
@@ -1109,7 +1149,7 @@ def apply_metadata path@Path item@Placed -> nil
   let modified = item.mtime
   let mode = item.mode
   if (sys.os_info().family != :WINDOWS: && mode != nil)
-    path.update_metadata mode: (mode & 0o7777)
+    path.update_metadata mode: (mode & 0o0777)
   if modified
     path.update_metadata :modified
 

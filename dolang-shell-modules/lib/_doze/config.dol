@@ -165,7 +165,7 @@ def parse_deps file@Path section@Str value@toml.DecodeValue out@Dict[Str, DepSpe
   let Dict(table) = value
   else throw ProjectError "$file: `$section` must be a table"
   for name entry = table
-    if (name == "" || name == "." || name == ".." || name.contains("/") || name.contains("\\") || name.contains("\0"))
+    if (name == "" || name.starts_with(".") || name.contains("/") || name.contains("\\") || name.contains("\0"))
       throw ProjectError "$file: invalid dependency name `$name` in `$section`"
     let Dict(fields) = entry
     else throw ProjectError "$file: `$section.$name` must be a table"
