@@ -157,7 +157,7 @@ impl Workspaces {
         }
         let config = root.join(CONFIG_FILE_NAME);
         let settings = match config.is_file() {
-            true => settings::read(&config, Some(&root))
+            true => settings::read(&config, &root, Some(&root))
                 .inspect_err(|err| {
                     log::error!("failed to load configuration {}: {err}", config.display())
                 })
@@ -602,7 +602,7 @@ impl Workspace {
         }
         let config = dir.join(CONFIG_FILE_NAME);
         let prelude = match config.is_file() {
-            true => match settings::read(&config, None) {
+            true => match settings::read(&config, &self.root, None) {
                 Ok(settings) => settings.prelude_over(|| self.prelude(dir)),
                 Err(err) => {
                     log::error!("failed to load configuration {}: {err}", config.display());

@@ -1,10 +1,13 @@
 //! The settings in a `.dolang-lsp.toml`.
 
-use std::{fs, path::Path, sync::Arc};
+use std::{io::Read, path::Path, sync::Arc};
 
 use toml::{Table, Value as TomlValue};
 
-use crate::module_path::ModulePath;
+use crate::module_path::{self, ModulePath};
+
+/// The largest `.dolang-lsp.toml` file read
+const MAX_SETTINGS_BYTES: u64 = 256 << 10;
 
 /// The file that configures a workspace, at its root, or a subtree below it
 pub(crate) const CONFIG_FILE_NAME: &str = ".dolang-lsp.toml";
@@ -73,12 +76,36 @@ impl Settings {
     }
 }
 
-/// Reads the configuration at `path`.  At a workspace's root, `root` is the
-/// root, which the module path is relative to; below it, `None`, and a
-/// `modules` table is an error.
-pub(crate) fn read(path: &Path, root: Option<&Path>) -> Result<Settings, String> {
-    let content =
-        fs::read_to_string(path).map_err(|e| format!("could not read {}: {e}", path.display()))?;
+/// Reads the configuration at `path`, which must lie inside `base`.  At a
+/// workspace's root, `root` is the root, which the module path is relative to;
+/// below it, `None`, and a `modules` table is an error.
+pub(crate) fn read(path: &Path, base: &Path, root: Option<&Path>) -> Result<Settings, String> {
+    let canonical_base = dunce::canonicalize(base)
+        .map_err(|e| format!("could not resolve {}: {e}", base.display()))?;
+    let canonical = module_path::contained(&canonical_base, path)
+        .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    let file = module_path::open_nonblocking(&canonical)
+        .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    if !file
+        .metadata()
+        .map_err(|e| format!("could not read {}: {e}", path.display()))?
+        .is_file()
+    {
+        return Err(format!(
+            "could not read {}: not a regular file",
+            path.display()
+        ));
+    }
+    let mut content = String::new();
+    file.take(MAX_SETTINGS_BYTES + 1)
+        .read_to_string(&mut content)
+        .map_err(|e| format!("could not read {}: {e}", path.display()))?;
+    if content.len() as u64 > MAX_SETTINGS_BYTES {
+        return Err(format!(
+            "could not read {}: larger than {MAX_SETTINGS_BYTES} bytes",
+            path.display()
+        ));
+    }
     let value = toml::from_str::<TomlValue>(&content)
         .map_err(|e| format!("invalid TOML in {}: {e}", path.display()))?;
     parse(&value, root)

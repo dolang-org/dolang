@@ -501,7 +501,7 @@ fn expand(base: &Path, entry: &str, roots: &mut Vec<PathBuf>) -> Result<(), Stri
 }
 
 /// The canonical path of `path`, which must lie under `base`.
-fn contained(base: &Path, path: &Path) -> Result<PathBuf, String> {
+pub(crate) fn contained(base: &Path, path: &Path) -> Result<PathBuf, String> {
     let canonical = dunce::canonicalize(path).map_err(|err| err.to_string())?;
     if canonical.starts_with(base) {
         Ok(canonical)
@@ -545,7 +545,7 @@ fn read_contained(root: &Path, path: &Path) -> Result<Option<(PathBuf, Stamp, St
     Ok(Some((canonical, stamp, text)))
 }
 
-fn open_nonblocking(path: &Path) -> io::Result<File> {
+pub(crate) fn open_nonblocking(path: &Path) -> io::Result<File> {
     let mut options = OpenOptions::new();
     options.read(true);
     #[cfg(unix)]

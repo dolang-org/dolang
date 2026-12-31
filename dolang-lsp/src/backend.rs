@@ -2471,8 +2471,10 @@ impl LanguageServer for Backend {
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
         let VersionedTextDocumentIdentifier { uri, version } = params.text_document;
-        let text = params.content_changes.into_iter().next().unwrap().text;
-        self.revise(&uri, version, text);
+        let Some(change) = params.content_changes.into_iter().last() else {
+            return;
+        };
+        self.revise(&uri, version, change.text);
     }
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
