@@ -4,8 +4,16 @@ version = "0.1.1"
 edition = "2024"
 description = "Asynchronous RPC with native handle passing on Unix and Windows."
 license.workspace = true
+homepage.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+keywords = ["rpc", "ipc", "async", "fd-passing", "handle-passing"]
+categories = ["asynchronous", "network-programming", "os"]
+
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 
 [lints.rust]

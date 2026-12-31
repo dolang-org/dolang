@@ -4,8 +4,11 @@ version = "0.1.1"
 description = "Optional VFS extensions (Windows registry, SCM, NetAPI) for dolang-vfs."
 edition = "2024"
 license.workspace = true
+homepage.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+keywords = ["vfs", "windows", "registry", "scm", "dolang"]
+categories = ["os::windows-apis", "filesystem"]
 
 
 [lib]

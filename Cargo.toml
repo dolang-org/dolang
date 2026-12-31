@@ -51,6 +51,7 @@ resolver = "3"
 
 [workspace.package]
 license = "Apache-2.0 OR MIT"
+homepage = "https://dolang-org.github.io/dolang/"
 repository = "https://github.com/dolang-org/dolang"
 rust-version = "1.93"
 
@@ -123,7 +124,6 @@ version = "0.1.1"
 [workspace.dependencies.dolang-ide]
 package = "dolang-private-ide"
 path = "dolang-private-ide"
-version = "0.1.1"
 
 
 [workspace.dependencies.dolang-vfs]

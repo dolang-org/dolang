@@ -1,9 +1,10 @@
 [package]
 name = "dolang-private-util"
 version = "0.1.1"
-description = "Shared utilities for Do language crates."
+description = "Internal shared utilities for Do language crates; no stability guarantees."
 edition = "2024"
 license.workspace = true
+homepage.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 

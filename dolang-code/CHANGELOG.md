@@ -1,6 +1,6 @@
 # Change Log
 
-## [Unreleased]
+## [0.1.1]
 
 - Initial release
 - Scripts run as tasks that start `dolang` directly, so paths and arguments

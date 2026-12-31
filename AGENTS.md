@@ -69,7 +69,7 @@ dodo lint-docs             # check for Markdown errors with rumdl
 After changes: `dodo fmt` → `dodo lint` (address warnings, consider if they
 indicate logic bugs).
 
-- **Rust edition**: 2024, **MSRV**: 1.92.0+
+- **Rust edition**: 2024, **MSRV**: 1.93+
 - **Extension tests**: Do extension and shell crates (`dolang-ext-*`,
   `dolang-shell*`, `dolang-wasm`, etc.) set `test = false` and `doctest = false`
   in `Cargo.toml` so builds and `cargo test` do not compile and link extra Rust

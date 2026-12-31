@@ -4,8 +4,20 @@ version = "0.1.1"
 description = "Portable Windows security-descriptor/SID/GUID primitives."
 edition = "2024"
 license.workspace = true
+homepage.workspace = true
 repository.workspace = true
 rust-version.workspace = true
+keywords = ["windows", "security-descriptor", "sid", "acl", "guid"]
+categories = ["os::windows-apis"]
+
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
 
 
 [lib]
