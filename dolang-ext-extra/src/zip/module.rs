@@ -886,7 +886,10 @@ impl<'v> Object<'v> for File {
                     .transpose()?;
 
                 const CHUNK_SIZE: usize = 8192;
-                let mut data = BinEmbryo::new_with_capacity(strand, size.unwrap_or(CHUNK_SIZE));
+                let mut data = BinEmbryo::new_with_capacity(
+                    strand,
+                    size.map_or(CHUNK_SIZE, |size| size.min(CHUNK_SIZE)),
+                );
                 let mut borrow = this.borrow_mut(strand)?;
                 let inner = borrow
                     .inner
@@ -899,7 +902,7 @@ impl<'v> Object<'v> for File {
                 loop {
                     let remaining = match size {
                         Some(size) if data.len() >= size => break,
-                        Some(size) => size - data.len(),
+                        Some(size) => (size - data.len()).min(CHUNK_SIZE),
                         None => CHUNK_SIZE,
                     };
                     data.reserve(strand, remaining);

@@ -1204,6 +1204,9 @@ class TarUnpack
     finish_links $root $placed $outputs
     finish_metadata $root $placed
 
+# Upper bound on a ZIP symlink target length read into memory.
+let MAX_SYMLINK_TARGET_BYTES = 8192
+
 class ZipUnpack
   field source @ Path
 
@@ -1224,9 +1227,17 @@ class ZipUnpack
           throw std.ValueError "unsupported ZIP entry type: $raw"
         let parts = (safe_components raw "archive path")
         let link = if (kind == :SYMLINK:)
+          if (entry.size > MAX_SYMLINK_TARGET_BYTES)
+            throw std.ValueError "ZIP symlink target is too large: $raw"
           entry.open do |file|
-            let target = (file.read(entry.size + 1))
-            file.read 1
+            let target = (file.read (MAX_SYMLINK_TARGET_BYTES + 1))
+            if (target.len > MAX_SYMLINK_TARGET_BYTES)
+              throw std.ValueError "ZIP symlink target is too large: $raw"
+            if (target.len != entry.size)
+              throw std.ValueError "ZIP symlink size mismatch: $raw"
+            let trailing = (file.read 1)
+            if (trailing.len > 0)
+              throw std.ValueError "oversized ZIP symlink entry: $raw"
             str $target
         else
           nil
@@ -1255,7 +1266,9 @@ class ZipUnpack
                 let copied = io.copy $entry $indicator.track(file) size: $item.size
                 if (copied < item.size)
                   throw std.ValueError "truncated ZIP entry: $(item.raw)"
-                entry.read 1
+                let trailing = (entry.read 1)
+                if (trailing.len > 0)
+                  throw std.ValueError "oversized ZIP entry: $(item.raw)"
     finish_links $root $placed $outputs
     finish_metadata $root $placed
 

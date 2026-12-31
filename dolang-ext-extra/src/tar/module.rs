@@ -728,15 +728,27 @@ impl<'v> Object<'v> for TarEntry {
                                 "tar entry is no longer active",
                             ));
                         }
-                        let mut data = BinEmbryo::new_with_capacity(strand, size);
-                        let spare = &mut data.spare_capacity_mut()[..size];
-                        let read = borrow
-                            .cursor
-                            .read(spare, some)
-                            .await
-                            .map_err(|err| frame_error(strand, err))?;
-                        // SAFETY: `read` initialized that many spare bytes.
-                        unsafe { data.advance(read) };
+                        const CHUNK_SIZE: usize = 8192;
+                        let mut data = BinEmbryo::new_with_capacity(strand, size.min(CHUNK_SIZE));
+                        loop {
+                            let remaining = size - data.len();
+                            if remaining == 0 {
+                                break;
+                            }
+                            let step = remaining.min(CHUNK_SIZE);
+                            data.reserve(strand, step);
+                            let spare = &mut data.spare_capacity_mut()[..step];
+                            let read = borrow
+                                .cursor
+                                .read(spare, some)
+                                .await
+                                .map_err(|err| frame_error(strand, err))?;
+                            // SAFETY: `read` initialized that many spare bytes.
+                            unsafe { data.advance(read) };
+                            if read == 0 || some {
+                                break;
+                            }
+                        }
                         data.finish(strand, out);
                         Ok(())
                     }

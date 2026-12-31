@@ -313,3 +313,13 @@ def native_consumers_use_a_file()
     archive.open "data.gz" do |file|
       compress.decompress $file :GZIP: do |stream|
         assert_eq (stream.read_all_str()) "hello\n"
+
+#[test, vfs]
+def large_read_size_does_not_overallocate()
+  zip.open "huge-read.zip" "w" do |archive|
+    archive.open "small.txt" do |file|
+      file.write "hello"
+
+  zip.open "huge-read.zip" do |archive|
+    archive.open "small.txt" do |file|
+      assert_eq (file.read (1 << 40)) b"hello"

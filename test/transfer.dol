@@ -737,3 +737,34 @@ def extraction_rejects_duplicates()
     archive.entry item size: 1 do |entry| entry.write a
     archive.entry item size: 1 do |entry| entry.write b
   assert_throws $ValueError do transfer.unpack duplicate.tar out
+
+def patch_zip_uncompressed_size data@Bin size_le@Bin -> Bin
+  let Int(lpos) = data.find b"PK\x03\x04"
+  else throw std.RuntimeError "missing local file header"
+  let Int(cpos) = data.find b"PK\x01\x02"
+  else throw std.RuntimeError "missing central directory header"
+  let buf = BinBuf()
+  let _ = buf.write
+    (data[..(lpos + 22)])
+    $size_le
+    (data[(lpos + 26)..(cpos + 24)])
+    $size_le
+    (data[(cpos + 28)..])
+  buf.freeze()
+
+#[test, vfs]
+def extraction_rejects_oversized_zip_entry()
+  zip.open oversized.zip w do |archive|
+    archive.open data.txt compression: :DEFLATE: do |file|
+      file.write "hello world"
+  let patched = patch_zip_uncompressed_size (Path("oversized.zip").read()) b"\x05\x00\x00\x00"
+  Path("oversized.zip").write $patched
+  assert_throws $ValueError do transfer.unpack oversized.zip out
+
+#[test, vfs]
+def extraction_rejects_oversized_zip_symlink()
+  zip.open huge-link.zip w do |archive|
+    archive.symlink "target.txt" "link"
+  let patched = patch_zip_uncompressed_size (Path("huge-link.zip").read()) b"\x00\x00\x00\x40"
+  Path("huge-link.zip").write $patched
+  assert_throws $ValueError do transfer.unpack huge-link.zip out
