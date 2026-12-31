@@ -676,7 +676,7 @@ impl Table {
     pub(crate) fn intern<'a>(
         &'a self,
         db: &Database,
-        resolve: &impl Resolve,
+        resolve: &dyn Resolve,
     ) -> (Vec<TypeId>, Vec<Stale<'a>>) {
         let mut ids: Vec<TypeId> = Vec::with_capacity(self.types.len());
         let mut resolved: Vec<Option<DeclId>> = Vec::with_capacity(self.types.len());

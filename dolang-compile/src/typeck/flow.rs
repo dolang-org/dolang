@@ -1348,7 +1348,7 @@ impl<'a, 'u> Flow<'a, 'u> {
         if self.step.diverged.is_none() {
             trace!(
                 "{}: {}",
-                self.tables.locate(self.unit, span),
+                self.tables.locate(self.unit, &span),
                 match decided {
                     true => "never returns",
                     false => "gives nothing yet",

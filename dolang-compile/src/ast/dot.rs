@@ -1,4 +1,4 @@
-use std::{fmt::Write, io, ops::ControlFlow};
+use std::{fmt::Write, ops::ControlFlow};
 
 use dot_writer::{Attributes, Color, NodeId, Shape, Style};
 
@@ -70,10 +70,8 @@ impl<'a, 'b> DotVisitor<'a, 'b> {
     }
 }
 
-impl<'a, 'b> Visit for DotVisitor<'a, 'b> {
-    type Break = io::Error;
-
-    fn node<T: Node + ?Sized>(&mut self, node: &T) -> ControlFlow<Self::Break> {
+impl Visit for DotVisitor<'_, '_> {
+    fn node(&mut self, node: &dyn Node) -> ControlFlow<()> {
         let span = node.span();
         let kind = node.kind();
 
@@ -104,12 +102,7 @@ impl<'a, 'b> Visit for DotVisitor<'a, 'b> {
         })
     }
 
-    fn token(
-        &mut self,
-        token: Token,
-        span: Span,
-        _node: Option<doc::Id>,
-    ) -> ControlFlow<Self::Break> {
+    fn token(&mut self, token: Token, span: Span, _node: Option<doc::Id>) -> ControlFlow<()> {
         let label = self.make_token_label(token, span);
 
         if self.compact && matches!(token, Token::Delim | Token::Keyword | Token::StringDelim) {

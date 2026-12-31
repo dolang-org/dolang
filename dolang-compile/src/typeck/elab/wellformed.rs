@@ -305,7 +305,7 @@ impl Check<'_, '_> {
         if !matches!(verdict, Verdict::Holds) {
             let mut message = String::new();
             let _ = diag.message(&mut message);
-            let location = self.tables.locate(span.unit, span.span);
+            let location = self.tables.locate(span.unit, &span.span);
             match verdict {
                 Verdict::Undecided(residual) => dolang_util::debug_eprintln!(
                     topic: "typeck.wf",

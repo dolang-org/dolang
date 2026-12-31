@@ -134,7 +134,7 @@ impl Check<'_, '_> {
                     {
                         let mut message = String::new();
                         let _ = diag.message(&mut message);
-                        let location = self.tables.locate(reference.unit, reference.span);
+                        let location = self.tables.locate(reference.unit, &reference.span);
                         dolang_util::debug_eprintln!(topic: "typeck.wf", "{location}: fails: {message}");
                     }
                     self.diags.push((reference.unit, Diag::new(diag)));

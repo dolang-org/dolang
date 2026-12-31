@@ -12,7 +12,7 @@ use crate::{diag, source};
 
 impl Tables<'_> {
     /// A span of `unit` as `path:line:column`
-    pub(crate) fn locate(&self, unit: UnitId, span: impl Locate) -> String {
+    pub(crate) fn locate(&self, unit: UnitId, span: &dyn Locate) -> String {
         let info = self.info(unit);
         let Some(span) = span.locate(info) else {
             return format!("{}:?", info.path.display());
@@ -31,19 +31,19 @@ impl Tables<'_> {
 /// sliced
 pub(crate) trait Locate {
     /// Where it is in a unit, if anywhere
-    fn locate(self, info: &UnitInfo<'_>) -> Option<diag::Span>;
+    fn locate(&self, info: &UnitInfo<'_>) -> Option<diag::Span>;
 }
 
 impl Locate for diag::Span {
-    fn locate(self, _: &UnitInfo<'_>) -> Option<diag::Span> {
-        (self != diag::INVALID_SPAN).then_some(self)
+    fn locate(&self, _: &UnitInfo<'_>) -> Option<diag::Span> {
+        (*self != diag::INVALID_SPAN).then_some(*self)
     }
 }
 
 impl Locate for source::Span {
-    fn locate(self, info: &UnitInfo<'_>) -> Option<diag::Span> {
-        let source = info.source.filter(|_| self != source::Span::INVALID)?;
-        Some(source.file.locate(self))
+    fn locate(&self, info: &UnitInfo<'_>) -> Option<diag::Span> {
+        let source = info.source.filter(|_| *self != source::Span::INVALID)?;
+        Some(source.file.locate(*self))
     }
 }
 
@@ -62,7 +62,7 @@ pub(super) fn elab(analysis: &Analysis, tables: &Tables<'_>) {
                     continue;
                 }
                 let ty = judged.ty(Style::Full);
-                let location = tables.locate(unit, node.span());
+                let location = tables.locate(unit, &node.span());
                 debug_eprintln!(topic: "typeck.elab", "{location}: {role:?}: {ty}");
             }
         }

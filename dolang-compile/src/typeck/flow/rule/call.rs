@@ -305,7 +305,7 @@ impl Flow<'_, '_> {
         }
         trace!(
             "{}: call of {} gives {}",
-            self.tables.locate(self.unit, span),
+            self.tables.locate(self.unit, &span),
             self.trace_type(callee_type),
             self.trace_type(given)
         );
@@ -428,7 +428,7 @@ impl Flow<'_, '_> {
         if checked && !sensitive {
             trace!(
                 "{}: {} can't use its context, so it's finished now",
-                self.tables.locate(self.unit, call.span),
+                self.tables.locate(self.unit, &call.span),
                 self.trace_type(call.callee)
             );
         }
@@ -678,7 +678,7 @@ impl Flow<'_, '_> {
         trace!(
             "{}: sub-rule of a held argument",
             self.tables
-                .locate(self.unit, held.prepared.span().unwrap_or(INVALID_SPAN))
+                .locate(self.unit, &held.prepared.span().unwrap_or(INVALID_SPAN))
         );
         let delta = {
             let mut fork = rule.solver.fork(gas);
@@ -757,7 +757,7 @@ impl Flow<'_, '_> {
         trace!(
             "{}: sub-rule spent {} of {}: {}",
             self.tables
-                .locate(self.unit, held.prepared.span().unwrap_or(INVALID_SPAN)),
+                .locate(self.unit, &held.prepared.span().unwrap_or(INVALID_SPAN)),
             own.used(),
             own.limit(),
             own.counts()
@@ -1076,7 +1076,7 @@ impl Eval<'_, '_, '_> {
             let given = target.gives(given, bottom);
             trace!(
                 "{}: alternative {} gives {}",
-                flow.tables.locate(flow.unit, call.span),
+                flow.tables.locate(flow.unit, &call.span),
                 flow.trace_type(callee),
                 flow.trace_type(given)
             );
