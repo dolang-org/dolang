@@ -2,26 +2,17 @@ use std::{ffi::c_void, ptr, sync::OnceLock};
 
 use dolang::runtime::{Error, Result, Strand};
 use windows_sys::Win32::Security::Cryptography::{
-    BCRYPT_ALG_HANDLE, BCRYPT_HKDF_ALGORITHM, BCRYPT_HKDF_HASH_ALGORITHM,
-    BCRYPT_HKDF_PRK_AND_FINALIZE, BCRYPT_HKDF_SALT_AND_FINALIZE, BCRYPT_KEY_HANDLE,
-    BCRYPT_OBJECT_LENGTH, BCryptBuffer, BCryptBufferDesc, BCryptDestroyKey,
-    BCryptGenerateSymmetricKey, BCryptGetProperty, BCryptKeyDerivation,
-    BCryptOpenAlgorithmProvider, BCryptSetProperty, KDF_HKDF_INFO,
+    BCRYPT_HKDF_ALGORITHM, BCRYPT_HKDF_HASH_ALGORITHM, BCRYPT_HKDF_PRK_AND_FINALIZE,
+    BCRYPT_HKDF_SALT_AND_FINALIZE, BCRYPT_KEY_HANDLE, BCryptBuffer, BCryptBufferDesc,
+    BCryptDestroyKey, BCryptGenerateSymmetricKey, BCryptKeyDerivation, BCryptSetProperty,
+    KDF_HKDF_INFO,
 };
 use zeroize::Zeroize;
 
-use super::{bcrypt_err, hmac::InnerHmac};
+use super::{AlgInfo, bcrypt_err, hmac::InnerHmac, open_provider};
 use crate::crypto::{hkdf::HkdfHash, hmac::HmacHash};
 
 const BCRYPTBUFFER_VERSION: u32 = 0;
-
-struct AlgInfo {
-    handle: BCRYPT_ALG_HANDLE,
-    object_len: usize,
-}
-
-unsafe impl Send for AlgInfo {}
-unsafe impl Sync for AlgInfo {}
 
 struct KeyGuard {
     handle: BCRYPT_KEY_HANDLE,
@@ -43,34 +34,7 @@ impl Drop for KeyGuard {
 fn hkdf_provider() -> std::result::Result<&'static AlgInfo, i32> {
     static PROVIDER: OnceLock<std::result::Result<AlgInfo, i32>> = OnceLock::new();
     PROVIDER
-        .get_or_init(|| {
-            let mut handle: BCRYPT_ALG_HANDLE = ptr::null_mut();
-            let status = unsafe {
-                BCryptOpenAlgorithmProvider(&mut handle, BCRYPT_HKDF_ALGORITHM, ptr::null(), 0)
-            };
-            if status < 0 {
-                return Err(status);
-            }
-            let mut obj_len: u32 = 0;
-            let mut result_len: u32 = 0;
-            let status = unsafe {
-                BCryptGetProperty(
-                    handle,
-                    BCRYPT_OBJECT_LENGTH,
-                    (&raw mut obj_len).cast::<u8>(),
-                    std::mem::size_of::<u32>() as u32,
-                    &mut result_len,
-                    0,
-                )
-            };
-            if status < 0 {
-                return Err(status);
-            }
-            Ok(AlgInfo {
-                handle,
-                object_len: obj_len as usize,
-            })
-        })
+        .get_or_init(|| open_provider(BCRYPT_HKDF_ALGORITHM, 0))
         .as_ref()
         .map_err(|&s| s)
 }

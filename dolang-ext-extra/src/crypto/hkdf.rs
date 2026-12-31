@@ -11,7 +11,10 @@ use dolang::runtime::{
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::crypto::{backend::hkdf as backend, global::Tag, module::as_secret_bytes};
+use crate::{
+    crypto::{global::Tag, module::as_secret_bytes},
+    crypto_backend::hkdf as backend,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HkdfHash {

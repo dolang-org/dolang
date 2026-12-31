@@ -19,7 +19,7 @@ use futures::io::{AsyncReadExt as _, AsyncWrite};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use subtle::ConstantTimeEq;
 
-use crate::crypto::{backend::hmac::InnerHmac, module::as_secret_bytes};
+use crate::{crypto::module::as_secret_bytes, crypto_backend::hmac::InnerHmac};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum HmacHash {

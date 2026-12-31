@@ -1,9 +1,8 @@
-mod backend;
 mod ed25519;
 mod extension;
 mod global;
-mod hkdf;
-mod hmac;
+pub(crate) mod hkdf;
+pub(crate) mod hmac;
 mod module;
 
 pub use extension::CryptoExt;

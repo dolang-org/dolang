@@ -10,6 +10,9 @@ pub mod compress;
 #[cfg(feature = "crypto")]
 pub mod crypto;
 
+#[cfg(any(feature = "crypto", feature = "digest"))]
+mod crypto_backend;
+
 #[cfg(feature = "digest")]
 pub mod digest;
 

@@ -10,9 +10,9 @@ use dolang::runtime::{
 use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
-use crate::crypto::{
-    backend::ed25519::{InnerPrivateKey, InnerPublicKey},
-    global::{Global, Tag},
+use crate::{
+    crypto::global::{Global, Tag},
+    crypto_backend::ed25519::{InnerPrivateKey, InnerPublicKey},
 };
 
 /// The 8 canonically encoded small-order (8-torsion) points on Ed25519.

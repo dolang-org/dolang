@@ -11,6 +11,11 @@ import io: {Io}
 # writes to a stream. Bytes written from several strands are hashed in the
 # order they arrive, and those given to one call stay together.
 #
+# Call [`copy`](digest.State.copy) to branch a checkpoint from the running
+# state. Calling [`finalize`](digest.State.finalize) consumes the handle, sets
+# `writable` to `false`, and causes subsequent operations to raise
+# [`StateError`](std.StateError).
+#
 # ## Example
 #
 # ```playground
@@ -22,15 +27,47 @@ import io: {Io}
 # #>   - assert_eq
 # let state = Sha256()
 # io.copy (io.Cursor b"abc") $state
-# assert_eq $state.digest() (sha256 "abc")
+# assert_eq $state.finalize() (sha256 "abc")
 # ```
 pub class State: Io
+  # Returns an independent copy of the running state.
+  #
+  # Subsequent updates to either state do not affect the other.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the state has already been finalized.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import digest:
+  # #>   - Blake3
+  # #>   - blake3
+  # #> import test:
+  # #>   - assert_eq
+  # let base = Blake3()
+  # base.update "abc"
+  # let branch = base.copy()
+  # base.update "def"
+  # branch.update "xyz"
+  # assert_eq (base.finalize()) (blake3 "abcdef")
+  # assert_eq (branch.finalize()) (blake3 "abcxyz")
+  # ```
+  pub def copy self -> State
+    ...
+
   # Returns the current digest bytes without consuming the handle.
   #
   # ## Returns
   #
   # A snapshot of the digest so far, which includes everything already written.
-  # The state doesn't need a [`flush`](io.Io.flush) first.
+  # The state doesn't need a [`flush`](io.Io.flush) first. Equivalent to
+  # `self.copy().finalize()`.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the state has already been finalized.
   #
   # ## Example
   #
@@ -51,11 +88,38 @@ pub class State: Io
   pub def digest self -> Bin
     ...
 
+  # Finalizes the state and returns the digest bytes.
+  #
+  # The handle is unusable afterward (`writable` is `false`).
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the state has already been finalized.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import digest:
+  # #>   - Blake3
+  # #>   - blake3
+  # #> import test:
+  # #>   - assert_eq
+  # let state = Blake3()
+  # state.update "abc"
+  # assert_eq (state.finalize()) (blake3 "abc")
+  # ```
+  pub def finalize self -> Bin
+    ...
+
   # Updates the digest state with the bytes of `data`.
   #
   # ## Returns
   #
   # The same state, for chaining.
+  #
+  # ## Errors
+  #
+  # [`StateError`](std.StateError) if the state has already been finalized.
   #
   # ## Example
   #

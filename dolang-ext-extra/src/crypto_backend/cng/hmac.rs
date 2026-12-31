@@ -2,58 +2,14 @@ use std::{ptr, sync::OnceLock};
 
 use dolang::runtime::{Result, Strand};
 use windows_sys::Win32::Security::Cryptography::{
-    BCRYPT_ALG_HANDLE, BCRYPT_ALG_HANDLE_HMAC_FLAG, BCRYPT_HASH_HANDLE, BCRYPT_OBJECT_LENGTH,
-    BCRYPT_SHA1_ALGORITHM, BCRYPT_SHA256_ALGORITHM, BCRYPT_SHA384_ALGORITHM,
-    BCRYPT_SHA512_ALGORITHM, BCryptCreateHash, BCryptDestroyHash, BCryptFinishHash,
-    BCryptGetProperty, BCryptHashData, BCryptOpenAlgorithmProvider,
+    BCRYPT_ALG_HANDLE_HMAC_FLAG, BCRYPT_HASH_HANDLE, BCRYPT_SHA1_ALGORITHM,
+    BCRYPT_SHA256_ALGORITHM, BCRYPT_SHA384_ALGORITHM, BCRYPT_SHA512_ALGORITHM, BCryptCreateHash,
+    BCryptDestroyHash, BCryptFinishHash, BCryptHashData,
 };
 use zeroize::Zeroize;
 
-use super::bcrypt_err;
+use super::{AlgInfo, bcrypt_err, open_provider};
 use crate::crypto::hmac::{HmacHash, MacBytes, ct_eq_mac};
-
-struct AlgInfo {
-    handle: BCRYPT_ALG_HANDLE,
-    object_len: usize,
-}
-
-// CNG algorithm provider handles are safe to share across threads for the process lifetime.
-unsafe impl Send for AlgInfo {}
-unsafe impl Sync for AlgInfo {}
-
-fn open_hmac_provider(alg_id: windows_sys::core::PCWSTR) -> std::result::Result<AlgInfo, i32> {
-    let mut handle: BCRYPT_ALG_HANDLE = ptr::null_mut();
-    let status = unsafe {
-        BCryptOpenAlgorithmProvider(
-            &mut handle,
-            alg_id,
-            ptr::null(),
-            BCRYPT_ALG_HANDLE_HMAC_FLAG,
-        )
-    };
-    if status < 0 {
-        return Err(status);
-    }
-    let mut obj_len: u32 = 0;
-    let mut result_len: u32 = 0;
-    let status = unsafe {
-        BCryptGetProperty(
-            handle,
-            BCRYPT_OBJECT_LENGTH,
-            (&raw mut obj_len).cast::<u8>(),
-            std::mem::size_of::<u32>() as u32,
-            &mut result_len,
-            0,
-        )
-    };
-    if status < 0 {
-        return Err(status);
-    }
-    Ok(AlgInfo {
-        handle,
-        object_len: obj_len as usize,
-    })
-}
 
 fn provider_for(hash: HmacHash) -> std::result::Result<&'static AlgInfo, i32> {
     static SHA1: OnceLock<std::result::Result<AlgInfo, i32>> = OnceLock::new();
@@ -66,7 +22,7 @@ fn provider_for(hash: HmacHash) -> std::result::Result<&'static AlgInfo, i32> {
         HmacHash::Sha384 => (&SHA384, BCRYPT_SHA384_ALGORITHM),
         HmacHash::Sha512 => (&SHA512, BCRYPT_SHA512_ALGORITHM),
     };
-    cell.get_or_init(|| open_hmac_provider(alg_id))
+    cell.get_or_init(|| open_provider(alg_id, BCRYPT_ALG_HANDLE_HMAC_FLAG))
         .as_ref()
         .map_err(|&s| s)
 }
