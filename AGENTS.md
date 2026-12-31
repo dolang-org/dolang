@@ -29,8 +29,8 @@ Internal support crates: **dolang-private-build**, **dolang-private-test**
 
 Extensions: `dolang-ext-*` crates, registered via the `extension!` macro.
 
-Tests: `language-regression/tests/` (core language), `dolang-ext-*/tests/`
-(per-extension tests), `test/` (shell integration tests).
+Tests: `language-regression/tests/` (core language), `test/` (shell and
+extension integration tests).
 
 Crates may have `ARCHITECTURE.md` files with design notes. Before writing or
 editing one, read
@@ -70,6 +70,12 @@ After changes: `dodo fmt` → `dodo lint` (address warnings, consider if they
 indicate logic bugs).
 
 - **Rust edition**: 2024, **MSRV**: 1.92.0+
+- **Extension tests**: Do extension and shell crates (`dolang-ext-*`,
+  `dolang-shell*`, `dolang-wasm`, etc.) set `test = false` and `doctest = false`
+  in `Cargo.toml` so builds and `cargo test` do not compile and link extra Rust
+  test harnesses. Do **not** add Rust unit tests (`#[cfg(test)]`) to Do
+  extensions unless there is simply no way to adequately test the behavior
+  through Do (`test/` or `language-regression/tests/`).
 - **Lifetimes**: prefer anonymous lifetimes (`&Foo`, `Bar<'_>`) unless a
   lifetime *must* be repeated or referencecd (e.g. it appears in both argument
   and return position, it comes from an ambient trait/impl bound/binder, or two

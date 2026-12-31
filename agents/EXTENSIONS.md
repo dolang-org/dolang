@@ -17,6 +17,10 @@ the extension's feature and the features of everything the stub imports are
 enabled, and forward the feature from each crate that links the extension
 (`dolang-shell`, `dolang-wasm`).
 
+Extension crates set `test = false` and `doctest = false` in `Cargo.toml`. Write
+tests in Do under `test/` rather than adding Rust `#[cfg(test)]` unit tests,
+unless there is simply no way to adequately test the behavior through Do.
+
 ## Extension Entry Point
 
 ```rust

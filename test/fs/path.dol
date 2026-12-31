@@ -449,3 +449,51 @@ def path_subpath_and_absolute_base()
   assert_eq ((windows_fs.Path "C:rel").absolute (windows_fs.Path r"C:\base")) (windows_fs.Path r"C:\base\rel")
   assert_eq ((windows_fs.Path r"D:\abs").absolute (windows_fs.Path r"C:\base")) (windows_fs.Path r"D:\abs")
   assert_eq ((unix_fs.Path "a/b").absolute (windows_fs.Path r"C:\base")) (windows_fs.Path r"C:\base\a\b")
+
+#[test]
+def windows_drive_relative_resolution_with_base()
+  # Lexical construction leaves drive-relative and relative paths unchanged.
+  assert_eq (str (windows_fs.Path "D:foo")) "D:foo"
+  assert_eq (str (windows_fs.Path "foo")) "foo"
+
+  let work = windows_fs.Path r"C:\work"
+  let lower_work = windows_fs.Path r"c:\work"
+  let verbatim_work = windows_fs.Path r"\\?\C:\work"
+  let unc_work = windows_fs.Path r"\\server\share\dir"
+  let unix_work = unix_fs.Path "/work"
+
+  # Relative, rooted, absolute, and drive-relative Windows paths against C:\work.
+  env {"=D:": nil, "=C:": nil} do
+    assert_eq (str ((windows_fs.Path "D:foo").absolute work)) r"D:\foo"
+    assert_eq (str ((windows_fs.Path r"foo\bar").absolute work)) r"C:\work\foo\bar"
+    assert_eq (str ((windows_fs.Path r"\foo").absolute work)) r"C:\foo"
+    assert_eq (str ((windows_fs.Path r"D:\foo").absolute work)) r"D:\foo"
+    assert_eq (str ((windows_fs.Path "D:").absolute work)) r"D:\"
+
+  # Current drive resolves against base, ignoring =C:, case-insensitively and for verbatim bases.
+  env {"=C:": r"C:\x"} do
+    assert_eq (str ((windows_fs.Path "C:foo").absolute work)) r"C:\work\foo"
+  assert_eq (str ((windows_fs.Path "c:foo").absolute work)) r"C:\work\foo"
+  assert_eq (str ((windows_fs.Path "C:foo").absolute lower_work)) r"c:\work\foo"
+  assert_eq (str ((windows_fs.Path "C:foo").absolute verbatim_work)) r"\\?\C:\work\foo"
+  assert_eq (str ((windows_fs.Path "C:").absolute work)) r"C:\work"
+
+  # Other drive resolves against its =D: variable, including from a UNC base.
+  env {"=D:": r"D:\x"} do
+    assert_eq (str ((windows_fs.Path "D:foo").absolute work)) r"D:\x\foo"
+    assert_eq (str ((windows_fs.Path "d:foo").absolute work)) r"D:\x\foo"
+    assert_eq (str ((windows_fs.Path "D:").absolute work)) r"D:\x"
+    assert_eq (str ((windows_fs.Path "D:foo").absolute unc_work)) r"D:\x\foo"
+
+  # Invalid =D: values fall back to the drive root.
+  for bad = ["x", "D:x", r"E:\x", ""]
+    env {"=D:": bad} do
+      assert_eq (str ((windows_fs.Path "D:foo").absolute work)) r"D:\foo"
+
+  # Unix paths and Unix bases skip drive resolution and convert relative paths only.
+  env {"=D:": r"D:\x"} do
+    assert_eq (str ((unix_fs.Path "D:foo").absolute unix_work)) "/work/D:foo"
+    assert_eq (str ((windows_fs.Path r"foo\bar").absolute unix_work)) "/work/foo/bar"
+    assert_eq (str ((windows_fs.Path r"C:\foo").absolute unix_work)) r"C:\foo"
+    assert_throws $ValueError do (windows_fs.Path r"\foo").absolute $unix_work
+    assert_throws $ValueError do (windows_fs.Path "D:foo").absolute $unix_work
