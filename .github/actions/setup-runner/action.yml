@@ -46,11 +46,11 @@ runs:
 
     - name: Install Rust toolchain
       if: inputs.rust == 'true' && inputs.target != 'x86_64-freebsd'
-      uses: dtolnay/rust-toolchain@stable
+      uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
     - name: Rust cache
       if: inputs.rust == 'true' && inputs.target != 'x86_64-freebsd'
-      uses: Swatinem/rust-cache@v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       with:
         save-if: ${{ inputs.save-cache == 'true' }}
 
@@ -86,7 +86,7 @@ runs:
     - name: Restore CI gold image
       id: vm-gold-cache
       if: inputs.target == 'x86_64-freebsd'
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
         path: |
           ${{ runner.temp }}/dolang-freebsd-gold.dolvm
@@ -108,7 +108,7 @@ runs:
     - name: Restore CI VM build cache
       id: vm-build-cache
       if: inputs.target == 'x86_64-freebsd'
-      uses: actions/cache/restore@v5
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
         path: ${{ runner.temp }}/dolang-freebsd-cache
         key: freebsd-cargo-v2-${{ hashFiles('Cargo.lock') }}
@@ -136,7 +136,7 @@ runs:
 
     # The counterpart to "Restore CI gold image" above. Placed here, right
     # after the bundle is minted, rather than left to run automatically at the
-    # end of the job: this is a plain `actions/cache/save@v5` rather than the
+    # end of the job: this is a plain `actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5` rather than the
     # combined action's post-job hook, so it needs an explicit spot to run
     # from. Skipped on an exact restore hit for the same reason the guest build
     # cache is: nothing changed, so saving would only re-upload what is already
@@ -148,7 +148,7 @@ runs:
       if: >
         inputs.target == 'x86_64-freebsd' && inputs.save-cache == 'true' &&
         steps.vm-gold-cache.outputs.cache-hit != 'true'
-      uses: actions/cache/save@v5
+      uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
       with:
         path: |
           ${{ runner.temp }}/dolang-freebsd-gold.dolvm

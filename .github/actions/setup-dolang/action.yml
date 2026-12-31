@@ -79,7 +79,81 @@ runs:
           cd "$shell_install_dir"
           gh release download "$DOLANG_VERSION" \
             --pattern "$artifact" \
+            --pattern "SHA256SUMS" \
+            --pattern "SHA256SUMS.sig" \
             --dir .
+          node - "${GITHUB_WORKSPACE}/dolang-shell-modules/resource/verify-key-1" "$artifact" <<'EOF'
+          const crypto = require("crypto");
+          const fs = require("fs");
+
+          const [keyPath, artifactName] = process.argv.slice(2);
+          const rawKey = Buffer.from(fs.readFileSync(keyPath, "utf8").trim(), "base64");
+          if (rawKey.length !== 32) {
+            throw new Error(`unexpected verify-key-1 length: ${rawKey.length}`);
+          }
+          const spkiPrefix = Buffer.from("302a300506032b6570032100", "hex");
+          const publicKey = crypto.createPublicKey({
+            key: Buffer.concat([spkiPrefix, rawKey]),
+            format: "der",
+            type: "spki",
+          });
+
+          const manifest = fs.readFileSync("SHA256SUMS");
+          const sigLines = fs
+            .readFileSync("SHA256SUMS.sig", "utf8")
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .filter(Boolean);
+
+          let verified = false;
+          for (const line of sigLines) {
+            const m = /^([A-Za-z0-9._-]+)\s+([A-Za-z0-9+/]+={0,2})$/.exec(line);
+            if (!m) {
+              throw new Error(`malformed signature line in SHA256SUMS.sig`);
+            }
+            if (m[1] !== "verify-key-1") continue;
+            const sig = Buffer.from(m[2], "base64");
+            if (!crypto.verify(null, manifest, publicKey, sig)) {
+              throw new Error("SHA256SUMS.sig verification failed for verify-key-1");
+            }
+            verified = true;
+          }
+          if (!verified) {
+            throw new Error("SHA256SUMS.sig does not contain a verify-key-1 signature");
+          }
+
+          let expectedHex = null;
+          for (const line of manifest.toString("utf8").split(/\r?\n/)) {
+            if (!line) continue;
+            const m = /^([0-9a-fA-F]{64})  (.+)$/.exec(line);
+            if (!m) {
+              throw new Error(`malformed line in SHA256SUMS`);
+            }
+            if (m[2] === artifactName) {
+              expectedHex = m[1].toLowerCase();
+              break;
+            }
+          }
+          if (!expectedHex) {
+            throw new Error(`SHA256SUMS has no entry for ${artifactName}`);
+          }
+
+          const actualHex = crypto
+            .createHash("sha256")
+            .update(fs.readFileSync(artifactName))
+            .digest("hex");
+          if (
+            !crypto.timingSafeEqual(
+              Buffer.from(actualHex, "hex"),
+              Buffer.from(expectedHex, "hex")
+            )
+          ) {
+            throw new Error(
+              `SHA-256 mismatch for ${artifactName}: expected ${expectedHex}, got ${actualHex}`
+            );
+          }
+          console.log(`Verified ${artifactName} (sha256:${actualHex}, signed by verify-key-1)`);
+        EOF
           tar -xzf "$artifact"
         )
         digest=$(sha256sum "$shell_install_dir/$artifact" | cut -c1-16)
