@@ -145,7 +145,7 @@ impl Ident {
 }
 
 impl Node for Ident {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(
             Token::Variable,
             self.span,
@@ -191,7 +191,7 @@ impl Body for Block {
 }
 
 impl<T: Node> Node for ExprBody<T> {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         self.elems.accept(visit)
     }
 
@@ -226,7 +226,7 @@ impl<T> For<T> {
 }
 
 impl<T: Node> Node for For<T> {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Keyword, self.for_span, None)?;
         visit.node(&self.bind)?;
         if let Some(expr) = &self.expr {
@@ -275,11 +275,7 @@ pub(crate) struct CondPattern {
 /// Visit the condition of an `if` or `while` together with its pattern bind, if
 /// any, in source order.  The two bind forms put the pattern on opposite sides of
 /// the scrutinee, so the order cannot be fixed by the caller.
-fn accept_cond<'a, V: Visit>(
-    bind: Option<&'a CondPattern>,
-    cond: &'a Expr,
-    visit: &'a mut V,
-) -> ControlFlow<V::Break> {
+fn accept_cond(bind: Option<&CondPattern>, cond: &Expr, visit: &mut dyn Visit) -> ControlFlow<()> {
     let Some(bind) = bind else {
         return visit.node(cond);
     };
@@ -350,7 +346,7 @@ impl<T> If<T> {
 }
 
 impl<T: Node> Node for IfBranch<T> {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Keyword, self.span, None)?;
         accept_cond(self.bind.as_ref(), &self.expr, visit)?;
         if let Some(arrow_span) = self.arrow_span {
@@ -365,7 +361,7 @@ impl<T: Node> Node for IfBranch<T> {
 }
 
 impl<T: Node> Node for If<T> {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         // Visit first if branch
         visit.node(&self.tbranch)?;
 
@@ -426,7 +422,7 @@ impl<T> Arm<T> {
 }
 
 impl<T: Node> Node for Arm<T> {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.node(&self.pattern)?;
         if let Some(guard) = &self.guard {
             visit.token(Token::Keyword, guard.if_span, None)?;
@@ -480,7 +476,7 @@ impl<T> Match<T> {
 }
 
 impl<T: Node> Node for Match<T> {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Keyword, self.match_span, None)?;
         visit.node(&self.scrutinee)?;
         for arm in &self.arms {
@@ -501,7 +497,7 @@ pub(crate) struct Expand {
 }
 
 impl Node for Expand {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Sigil, self.ellipsis_span, None)?;
         visit.node(&self.expr)?;
         if let Some(span) = &self.delim_span {
@@ -521,7 +517,7 @@ pub(crate) struct Single {
 }
 
 impl Node for Single {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         self.expr.accept(visit)?;
         if let Some(span) = self.delim_span {
             visit.token(Token::Delim, span, None)?
@@ -543,7 +539,7 @@ pub(crate) enum ArrayElem {
 }
 
 impl Node for ArrayElem {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self {
             ArrayElem::Single(node) => node.accept(visit),
             ArrayElem::Expand(node) => node.accept(visit),
@@ -583,7 +579,7 @@ impl Pair {
 }
 
 impl Node for Pair {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.node(&self.key)?;
         if let Some(colon_span) = self.colon_span {
             visit.token(Token::Delim, colon_span, None)?;
@@ -649,7 +645,7 @@ impl DictElem {
 }
 
 impl Node for DictElem {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self {
             DictElem::Single(node) => node.accept(visit),
             DictElem::Key(node) => node.accept(visit),
@@ -1317,7 +1313,7 @@ impl Expr {
 }
 
 impl Node for Expr {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self {
             Expr::Literal(span) => visit.token(Token::Literal, *span, None),
             Expr::Ident(ident) => ident.accept(visit),
@@ -1681,7 +1677,7 @@ pub(crate) enum LValue {
 }
 
 impl Node for LValue {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self {
             LValue::Ident(ident) => visit.node(ident),
             LValue::Field {
@@ -1733,7 +1729,7 @@ pub(crate) struct Key {
 }
 
 impl Node for Key {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Key, self.key_span, None)?;
         visit.token(Token::Delim, self.colon_span, None)?;
         visit.node(&self.expr)?;
@@ -1772,7 +1768,7 @@ impl Arg {
 }
 
 impl Node for Arg {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self {
             Arg::Pos(expr) => expr.accept(visit),
             Arg::Expand(node) => node.accept(visit),
@@ -1827,9 +1823,11 @@ impl PatBind {
 }
 
 impl Node for PatBind {
-    const TRANSPARENT: bool = true;
+    fn is_transparent(&self) -> bool {
+        true
+    }
 
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self {
             PatBind::Ident(ident) => visit.token(
                 Token::Variable,
@@ -1909,7 +1907,7 @@ impl PatItem {
 }
 
 impl Node for PatItem {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         if let PatItem::Pos { bind, .. }
         | PatItem::Key { bind, .. }
         | PatItem::ConstKey { bind, .. } = self
@@ -2000,7 +1998,9 @@ impl<T: Node, U> Node for U
 where
     U: Deref<Target = [T]>,
 {
-    const TRANSPARENT: bool = true;
+    fn is_transparent(&self) -> bool {
+        true
+    }
 
     fn span(&self) -> Span {
         if self.deref().is_empty() {
@@ -2009,7 +2009,7 @@ where
         self.deref().first().unwrap().span() | self.deref().last().unwrap().span()
     }
 
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         for node in self.as_ref().iter() {
             node.trans(visit)?
         }
@@ -2070,7 +2070,7 @@ impl Pattern {
 }
 
 impl Node for Pattern {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self {
             Pattern::Constant { expr, .. } => expr.accept(visit),
             Pattern::Ident(PatIdent { ident, ty, default }) => {
@@ -2153,7 +2153,7 @@ pub(crate) struct TypeAlias {
 }
 
 impl Node for TypeAlias {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         if let Some(span) = self.pub_span {
             visit.token(Token::Keyword, span, None)?;
         }
@@ -2235,7 +2235,7 @@ pub(crate) struct TypeFamily {
 }
 
 impl Node for TypeFamily {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         if let Some(span) = self.pub_span {
             visit.token(Token::Keyword, span, None)?;
         }
@@ -2270,7 +2270,7 @@ impl Node for TypeFamily {
 }
 
 impl Node for Let {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         if let Some(span) = self.pub_span {
             visit.token(Token::Keyword, span, None)?;
         }
@@ -2300,7 +2300,7 @@ pub(crate) struct Bind {
 }
 
 impl Node for Bind {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Keyword, self.bind_span, None)?;
         visit.node(&self.expr)?;
         if let Some(arrow_span) = self.arrow_span {
@@ -2326,7 +2326,7 @@ pub(crate) struct Assign {
 }
 
 impl Node for Assign {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.node(&self.lhs)?;
         visit.token(Token::Operator, self.equal_span, None)?;
         visit.node(&self.rhs)
@@ -2348,7 +2348,7 @@ pub(crate) struct While {
 }
 
 impl Node for While {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Keyword, self.while_span, None)?;
         accept_cond(self.bind.as_ref(), &self.expr, visit)?;
         if let Some(arrow_span) = self.arrow_span {
@@ -2371,7 +2371,7 @@ pub(crate) struct Loop {
 }
 
 impl Node for Loop {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Keyword, self.loop_span, None)?;
         if let Some(arrow_span) = self.arrow_span {
             visit.token(Token::Operator, arrow_span, None)?;
@@ -2407,11 +2407,11 @@ pub(crate) struct TypeOnly {
 }
 
 /// Visit the name an import item binds.
-fn accept_import_bind<'a, V: Visit>(
-    bind: &'a Ident,
+fn accept_import_bind(
+    bind: &Ident,
     type_only: &Option<TypeOnly>,
-    visit: &'a mut V,
-) -> ControlFlow<V::Break> {
+    visit: &mut dyn Visit,
+) -> ControlFlow<()> {
     match type_only {
         Some(type_only) => visit.token(Token::Type, bind.span, type_only.node),
         None => visit.node(bind),
@@ -2444,7 +2444,7 @@ impl ImportItem {
 }
 
 impl Node for ImportItem {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self {
             ImportItem::Renamed {
                 item,
@@ -2515,7 +2515,7 @@ pub(crate) enum ImportElement {
 }
 
 impl Node for ImportElement {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self {
             ImportElement::ModuleAsIs {
                 module,
@@ -2582,7 +2582,7 @@ impl Node for Import {
             | self.elements.last().as_ref().unwrap().span()
     }
 
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         if let Some(span) = self.pub_span {
             visit.token(Token::Keyword, span, None)?;
         }
@@ -2671,7 +2671,7 @@ pub(crate) struct Return {
 }
 
 impl Node for Return {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Keyword, self.span, None)?;
         if let Some(expr) = &self.expr {
             visit.node(expr)?;
@@ -2690,7 +2690,7 @@ pub(crate) struct Throw {
 }
 
 impl Node for Throw {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Keyword, self.span, None)?;
         visit.node(&self.expr)
     }
@@ -2725,7 +2725,7 @@ pub(crate) struct Try {
 }
 
 impl Node for CatchHandler {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Keyword, self.catch_span, None)?;
         if let Some(class_expr) = &self.class_expr {
             visit.node(class_expr)?;
@@ -2742,7 +2742,7 @@ impl Node for CatchHandler {
 }
 
 impl Node for Try {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Keyword, self.try_span, None)?;
         visit.node(&self.body)?;
         for handler in &self.handlers {
@@ -2768,7 +2768,7 @@ pub(crate) enum PrimStmt {
 }
 
 impl Node for NlGuard {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.node(&*self.body)
     }
 
@@ -2778,7 +2778,7 @@ impl Node for NlGuard {
 }
 
 impl Node for PrimStmt {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self {
             PrimStmt::Expr(expr) => expr.accept(visit),
             PrimStmt::If(node) => node.accept(visit),
@@ -2833,7 +2833,7 @@ impl Decorator {
 }
 
 impl Node for Decorator {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         if let Some(span) = self.open_span {
             visit.token(Token::Delim, span, None)?;
         }
@@ -2878,7 +2878,7 @@ impl Def {
 }
 
 impl Node for Def {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         self.decorators.accept(visit)?;
         if let Some(span) = self.pub_span {
             visit.token(Token::Keyword, span, None)?;
@@ -2932,7 +2932,7 @@ pub(crate) struct Method {
 }
 
 impl Node for Method {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         self.decorators.accept(visit)?;
         if let Some(span) = self.pub_span {
             visit.token(Token::Keyword, span, None)?;
@@ -3092,7 +3092,7 @@ impl Class {
 }
 
 impl Node for Class {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         self.decorators.accept(visit)?;
         if let Some(span) = self.pub_span {
             visit.token(Token::Keyword, span, None)?;
@@ -3148,7 +3148,7 @@ pub(crate) struct ClassSuper {
 }
 
 impl Node for ClassSuper {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         if let Some(span) = self.minus_span {
             visit.token(Token::Operator, span, None)?;
         }
@@ -3180,7 +3180,7 @@ pub(crate) struct ClassBody {
 }
 
 impl Node for ClassBody {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         self.members.accept(visit)
     }
 
@@ -3195,7 +3195,7 @@ pub(crate) enum ClassMember {
 }
 
 impl Node for ClassMember {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self {
             ClassMember::Field(field) => field.accept(visit),
             ClassMember::Method(method) => method.accept(visit),
@@ -3250,7 +3250,7 @@ pub(crate) enum FieldInit {
 }
 
 impl Node for FieldDecl {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         for decorator in &self.decorators {
             visit.node(decorator)?;
         }
@@ -3376,7 +3376,7 @@ impl Stmt {
 }
 
 impl Node for Stmt {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self {
             Stmt::Assign(node) => node.accept(visit),
             Stmt::Bind(node) => node.accept(visit),
@@ -3457,7 +3457,7 @@ impl Check {
 }
 
 impl Node for Check {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Annotation, self.at_span, None)?;
         visit.token(Token::Keyword, self.check_span, None)?;
         visit.token(Token::Constant, self.preset_span, None)?;
@@ -3484,7 +3484,7 @@ pub(crate) struct Block {
 }
 
 impl Node for Block {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         if let Some(check) = &self.check {
             visit.node(check)?;
         }
@@ -3532,7 +3532,7 @@ impl Function {
 }
 
 impl Node for Function {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         self.params.accept(visit)?;
         // The implicits are written among the parameters, but the list holds at
         // most one of each, so they are visited after them
@@ -3556,7 +3556,7 @@ impl Node for Function {
 pub struct Root(pub(crate) Function);
 
 impl Node for Root {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         self.0.accept(visit)
     }
 

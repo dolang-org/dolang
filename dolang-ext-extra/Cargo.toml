@@ -351,6 +351,7 @@ optional = true
 
 [dependencies.regex]
 workspace = true
+features = ["std", "perf", "unicode"]
 optional = true
 
 
@@ -515,6 +516,7 @@ features = ["extra_traits"]
 
 [target.'cfg(unix)'.build-dependencies.regex]
 workspace = true
+features = ["std", "perf", "unicode"]
 
 [target.'cfg(unix)'.build-dependencies.regex-automata]
 version = "0.4"

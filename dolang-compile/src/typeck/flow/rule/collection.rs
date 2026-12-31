@@ -426,7 +426,7 @@ impl Flow<'_, '_> {
         }
         trace!(
             "{}: {} candidates, {}",
-            self.tables.locate(self.unit, span),
+            self.tables.locate(self.unit, &span),
             candidates.len(),
             match chosen[..] {
                 [] => "none fits the dict".to_owned(),

@@ -344,9 +344,20 @@ async fn helper_mcall<'v, 'a, 's>(
 
 /// Answers `Io`'s inherited members for a native receiver that forwards to `Io` by hand:
 /// the `Sink` methods and the helpers. Any other method raises as [`helper_mcall`] does.
+#[inline]
 pub(crate) async fn recv_mcall<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    recv_mcall_inner(strand, &mut rcvr, method, args, out).await
+}
+
+async fn recv_mcall_inner<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     method: Sym<'v, 'a>,
     mut args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
@@ -359,9 +370,19 @@ pub(crate) async fn recv_mcall<'v, 'a, 's>(
 }
 
 /// Binds `Io`'s inherited methods for a native receiver that forwards to `Io` by hand.
+#[inline]
 pub(crate) fn recv_get<'v, 'a, 's>(
     strand: &'a mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    field: Sym<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    recv_get_inner(strand, &mut rcvr, field, out)
+}
+
+fn recv_get_inner<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     field: Sym<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {

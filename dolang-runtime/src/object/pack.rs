@@ -1418,7 +1418,8 @@ impl<'v> Protocol<'v> for Class {
         with_slots!(strand, |mut acc| {
             source_items(strand, &source, Slot::reborrow(&mut acc)).await?;
             let embryo = strand.builtin_types().pack.embryo(strand);
-            embryo.finish_imm(strand, Pack::new(take_source_items(strand, &acc)), out);
+            let items = take_source_items(strand, &acc);
+            embryo.finish_imm(strand, Pack::new(items), out);
             Ok(())
         })
     }

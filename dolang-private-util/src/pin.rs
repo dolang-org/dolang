@@ -57,9 +57,7 @@ impl Seg {
         }
     }
 
-    #[inline]
-    fn push<T>(&self, value: T) -> Result<NonNull<Entry<T>>, (T, usize)> {
-        let layout = Layout::new::<Entry<T>>();
+    fn alloc_raw(&self, layout: Layout) -> Result<(NonNull<u8>, NonNull<u8>), usize> {
         unsafe {
             let cur = self.cur.get();
             let space = self.size - cur.offset_from_unsigned(NonNull::from_ref(&self.data).cast());
@@ -69,33 +67,28 @@ impl Seg {
                 .checked_add(size)
                 .expect("impossibly large allocation");
             if total > space {
-                return Err((
-                    value,
-                    layout
-                        .align()
-                        .checked_add(size)
-                        .expect("impossibly large allocation"),
-                ));
+                return Err(layout
+                    .align()
+                    .checked_add(size)
+                    .expect("impossibly large allocation"));
             }
             let start = cur.add(align);
-            ptr::write(
-                start.cast().as_ptr(),
-                Entry {
-                    last_seg: NonNull::from_ref(self),
-                    last_cur: cur,
-                    value,
-                },
-            );
             self.cur.set(start.add(size));
-            Ok(start.cast())
+            Ok((start, cur))
         }
     }
 }
 
+#[derive(Clone, Copy)]
 #[repr(C)]
-struct Entry<T> {
+struct EntryHeader {
     last_seg: NonNull<Seg>,
     last_cur: NonNull<u8>,
+}
+
+#[repr(C)]
+struct Entry<T> {
+    header: EntryHeader,
     value: T,
 }
 
@@ -161,14 +154,25 @@ impl Drop for Arena {
 }
 
 impl Arena {
-    #[inline]
-    fn push<T>(&self, value: T) -> NonNull<Entry<T>> {
+    fn alloc_raw(&self, layout: Layout) -> (NonNull<u8>, NonNull<Seg>, NonNull<u8>) {
         unsafe {
             let seg = self.seg.get();
-            let (value, needed) = match (*seg.as_ptr()).push(value) {
-                Ok(entry) => return entry,
-                Err(err) => err,
-            };
+            if let Ok((start, last_cur)) = (*seg.as_ptr()).alloc_raw(layout) {
+                return (start, seg, last_cur);
+            }
+            self.alloc_raw_slow(layout)
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn alloc_raw_slow(&self, layout: Layout) -> (NonNull<u8>, NonNull<Seg>, NonNull<u8>) {
+        unsafe {
+            let seg = self.seg.get();
+            let needed = layout
+                .align()
+                .checked_add(layout.size())
+                .expect("impossibly large allocation");
             let mut size = (*seg.as_ptr())
                 .size
                 .checked_mul(2)
@@ -180,41 +184,63 @@ impl Arena {
             }
             let seg = Seg::alloc(size, Some(seg));
             self.seg.set(seg);
-            (*seg.as_ptr()).push(value).unwrap_unchecked()
+            let (start, last_cur) = (*seg.as_ptr()).alloc_raw(layout).unwrap_unchecked();
+            (start, seg, last_cur)
         }
     }
 
     #[inline]
-    unsafe fn pop<T>(&self, entry: NonNull<Entry<T>>) {
+    fn push<T>(&self, value: T) -> NonNull<Entry<T>> {
+        let (start, last_seg, last_cur) = self.alloc_raw(Layout::new::<Entry<T>>());
+        let entry = start.cast::<Entry<T>>();
         unsafe {
-            let last_seg = entry.as_ref().last_seg;
-            let last_cur = entry.as_ref().last_cur;
-            // Must drop contents *first*, which drops any nested Pinned guard;
-            // segment/offset updates will then occur in LIFO order as required
-            ptr::drop_in_place(entry.as_ptr());
+            ptr::write(
+                entry.as_ptr(),
+                Entry {
+                    header: EntryHeader { last_seg, last_cur },
+                    value,
+                },
+            );
+        }
+        entry
+    }
+
+    unsafe fn pop_raw(&self, entry: NonNull<u8>, size: usize, header: EntryHeader) {
+        unsafe {
             // Free the entry only if it is on top: last in its own segment (`last_seg`),
             // with every newer segment empty.  An entry above it belongs to a pinned future
             // that was leaked rather than dropped; its memory must stay valid, so leave
             // everything in place.
-            let end = entry.cast::<u8>().add(size_of::<Entry<T>>());
-            if (*last_seg.as_ptr()).cur.get() != end {
+            let end = entry.add(size);
+            if (*header.last_seg.as_ptr()).cur.get() != end {
                 return leaked();
             }
             let mut seg = self.seg.get();
-            while seg != last_seg {
+            while seg != header.last_seg {
                 if !Seg::is_empty(seg) {
                     return leaked();
                 }
                 seg = (*seg.as_ptr()).prev.unwrap_unchecked();
             }
-            while self.seg.get() != last_seg {
+            while self.seg.get() != header.last_seg {
                 self.seg.update(|seg| {
                     let prev = (*seg.as_ptr()).prev.unwrap_unchecked();
                     Seg::dealloc(seg);
                     prev
                 })
             }
-            (*self.seg.get().as_ptr()).cur.set(last_cur);
+            (*self.seg.get().as_ptr()).cur.set(header.last_cur);
+        }
+    }
+
+    #[inline]
+    unsafe fn pop<T>(&self, entry: NonNull<Entry<T>>) {
+        unsafe {
+            let header = entry.as_ref().header;
+            // Must drop contents *first*, which drops any nested Pinned guard;
+            // segment/offset updates will then occur in LIFO order as required
+            ptr::drop_in_place(entry.as_ptr());
+            self.pop_raw(entry.cast(), size_of::<Entry<T>>(), header);
         }
     }
 

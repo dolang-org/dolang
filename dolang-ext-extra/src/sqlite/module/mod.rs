@@ -162,6 +162,11 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
 
             if let Some(block) = block {
                 with_slots!(strand, |mut wrapper, mut tmp| {
+                    #[cfg(unix)]
+                    let agent = {
+                        let vfs = dolang_ext_shell::vfs(strand);
+                        (!vfs.is_direct()).then_some(vfs)
+                    };
                     global.types.connection.create_with_annex(
                         strand,
                         Connection,
@@ -173,8 +178,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
                             pending_close: Cell::new(false),
                             epoch: Cell::new(0),
                             #[cfg(unix)]
-                            agent: (!dolang_ext_shell::vfs(strand).is_direct())
-                                .then(|| dolang_ext_shell::vfs(strand)),
+                            agent,
                             busy_retries,
                             busy_min_wait,
                             busy_max_wait,

@@ -38,14 +38,18 @@ workspace = true
 workspace = true
 
 
-[dependencies.dolang-vfs-ext]
+[target.'cfg(windows)'.dependencies.dolang-vfs-ext]
 workspace = true
 optional = true
 
 
 [dependencies.tokio]
 workspace = true
-features = ["io-std", "io-util", "macros", "net", "rt", "signal"]
+features = ["io-util", "macros", "net", "rt", "signal"]
+
+[target.'cfg(not(unix))'.dependencies.tokio]
+workspace = true
+features = ["io-std"]
 
 [dependencies.tokio-util]
 version = "0.7"

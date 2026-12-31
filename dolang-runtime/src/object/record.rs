@@ -270,10 +270,10 @@ impl<'v> Record<'v> {
     /// was none.
     fn remove(
         &mut self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         key: &Key<'v, '_>,
         instance: Option<i64>,
-        out: impl Output<'v>,
+        out: Slot<'v, '_>,
     ) -> bool {
         let Some(slot) = self.remove_index(key, instance) else {
             return false;
@@ -601,7 +601,7 @@ impl<'v> Protocol<'v> for Record<'v> {
                 let instance = instance(strand, instance_arg)?;
                 if this
                     .borrow_mut(strand)?
-                    .remove(strand, &key, instance, &mut out)
+                    .remove(strand, &key, instance, Slot::reborrow(&mut out))
                 {
                     return Ok(());
                 }
@@ -638,7 +638,7 @@ impl<'v> Protocol<'v> for Record<'v> {
                             let embryo = tuple::embryo(strand, found.is_some() as usize);
                             // SAFETY: the tuple is allocated; the copy moves straight into it
                             let found = found.map(|value| unsafe { value.dup() });
-                            embryo.finish(strand, found, &mut values);
+                            embryo.finish(strand, found, Slot::reborrow(&mut values));
                             drop(record);
                             values.op_iter(strand, out).await
                         });

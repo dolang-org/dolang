@@ -27,7 +27,6 @@ pub use unit_id::UnitId;
 
 use std::{
     borrow::Cow,
-    convert::Infallible,
     error,
     fmt::{self, Display},
     io::{self, Write},
@@ -323,9 +322,7 @@ struct CallAdapter<'a, 'b, 'e> {
 struct CallIdentAdapter<'a, 'b, 'e>(&'b mut VisitAdapter<'a, 'e>);
 
 impl visit::Visit for CallIdentAdapter<'_, '_, '_> {
-    type Break = Infallible;
-
-    fn node<T: AstNode + ?Sized>(&mut self, node: &T) -> ControlFlow<Self::Break> {
+    fn node(&mut self, node: &dyn AstNode) -> ControlFlow<()> {
         self.0.node(node)
     }
 
@@ -334,7 +331,7 @@ impl visit::Visit for CallIdentAdapter<'_, '_, '_> {
         _token: Token,
         span: source::Span,
         node: Option<doc::Id>,
-    ) -> ControlFlow<Self::Break> {
+    ) -> ControlFlow<()> {
         self.0
             .emit_token(Token::Variable, span, node, Context::Call)
     }
@@ -343,9 +340,7 @@ impl visit::Visit for CallIdentAdapter<'_, '_, '_> {
 struct MethodAdapter<'a, 'b, 'e>(&'b mut VisitAdapter<'a, 'e>);
 
 impl visit::Visit for MethodAdapter<'_, '_, '_> {
-    type Break = Infallible;
-
-    fn node<T: AstNode + ?Sized>(&mut self, node: &T) -> ControlFlow<Self::Break> {
+    fn node(&mut self, node: &dyn AstNode) -> ControlFlow<()> {
         self.0.node(node)
     }
 
@@ -354,7 +349,7 @@ impl visit::Visit for MethodAdapter<'_, '_, '_> {
         token: Token,
         span: source::Span,
         node: Option<doc::Id>,
-    ) -> ControlFlow<Self::Break> {
+    ) -> ControlFlow<()> {
         let context = match token {
             Token::Field => Context::Call,
             _ => Context::None,
@@ -364,9 +359,7 @@ impl visit::Visit for MethodAdapter<'_, '_, '_> {
 }
 
 impl visit::Visit for CallAdapter<'_, '_, '_> {
-    type Break = Infallible;
-
-    fn node<T: AstNode + ?Sized>(&mut self, node: &T) -> ControlFlow<Self::Break> {
+    fn node(&mut self, node: &dyn AstNode) -> ControlFlow<()> {
         if self.seen_arg0 {
             node.accept(self.parent)
         } else {
@@ -388,7 +381,7 @@ impl visit::Visit for CallAdapter<'_, '_, '_> {
         token: Token,
         span: source::Span,
         node: Option<doc::Id>,
-    ) -> ControlFlow<Self::Break> {
+    ) -> ControlFlow<()> {
         self.parent.emit_token(token, span, node, Context::None)
     }
 }
@@ -1096,7 +1089,7 @@ impl VisitAdapter<'_, '_> {
         span: source::Span,
         node: Option<doc::Id>,
         context: Context,
-    ) -> ControlFlow<Infallible> {
+    ) -> ControlFlow<()> {
         let diag_span = self.file.locate(span);
         let node = node.map(public_node_id);
         self.emit.emit(token, diag_span, node, context);
@@ -1105,9 +1098,7 @@ impl VisitAdapter<'_, '_> {
 }
 
 impl visit::Visit for VisitAdapter<'_, '_> {
-    type Break = Infallible;
-
-    fn node<T: AstNode + ?Sized>(&mut self, node: &T) -> ControlFlow<Self::Break> {
+    fn node(&mut self, node: &dyn AstNode) -> ControlFlow<()> {
         if matches!(node.kind(), NodeKind::Call) {
             node.accept(&mut CallAdapter {
                 parent: self,
@@ -1123,7 +1114,7 @@ impl visit::Visit for VisitAdapter<'_, '_> {
         token: Token,
         span: source::Span,
         node: Option<doc::Id>,
-    ) -> ControlFlow<Self::Break> {
+    ) -> ControlFlow<()> {
         self.emit_token(token, span, node, Context::None)
     }
 }
@@ -1221,9 +1212,7 @@ struct ImportsVisit<'a, 'f> {
 }
 
 impl visit::Visit for ImportsVisit<'_, '_> {
-    type Break = Infallible;
-
-    fn node<T: AstNode + ?Sized>(&mut self, node: &T) -> ControlFlow<Self::Break> {
+    fn node(&mut self, node: &dyn AstNode) -> ControlFlow<()> {
         if matches!(node.kind(), NodeKind::Import) {
             self.import = true;
             let flow = node.accept(self);
@@ -1239,7 +1228,7 @@ impl visit::Visit for ImportsVisit<'_, '_> {
         token: Token,
         span: source::Span,
         _node: Option<doc::Id>,
-    ) -> ControlFlow<Self::Break> {
+    ) -> ControlFlow<()> {
         // A type's path names modules too, but imports none
         if self.import && matches!(token, Token::ModuleName) {
             self.modules.push(self.file.str(span));
@@ -1816,7 +1805,7 @@ impl Unit<'_> {
             import: false,
             modules: Vec::new(),
         };
-        let ControlFlow::Continue(()) = self.ast.accept(&mut visit);
+        let _ = self.ast.accept(&mut visit);
         let mut modules = visit.modules;
         modules.extend(
             (self.prelude.iter())
@@ -1835,8 +1824,8 @@ impl Unit<'_> {
     ///
     /// # Arguments
     /// - `tokens`: Where to send semantic tokens.
-    pub fn tokens(&self, tokens: &mut impl EmitToken) {
-        let ControlFlow::Continue(()) = self.ast.accept(&mut VisitAdapter {
+    pub fn tokens(&self, tokens: &mut dyn EmitToken) {
+        let _ = self.ast.accept(&mut VisitAdapter {
             file: &self.file,
             emit: tokens,
         });
@@ -1952,7 +1941,7 @@ impl Compiler<'_> {
 #[cfg(feature = "debug")]
 impl Compiler<'_> {
     /// Generate a graphviz DOT representation of an AST
-    fn ast_to_dot<N: AstNode + ?Sized>(&self, ast: &N, writer: &mut impl Write) -> io::Result<()> {
+    fn ast_to_dot(&self, ast: &dyn AstNode, writer: &mut dyn Write) -> io::Result<()> {
         use crate::ast::{dot::DotVisitor, visit::Visit};
         use dot_writer::DotWriter;
 
@@ -1960,14 +1949,12 @@ impl Compiler<'_> {
         writer.set_pretty_print(true);
         let mut digraph = writer.digraph();
         let mut visitor = DotVisitor::new(&mut digraph, self);
-        match visitor.node(ast) {
-            ControlFlow::Continue(()) => Ok(()),
-            ControlFlow::Break(e) => Err(e),
-        }
+        let _ = visitor.node(ast);
+        Ok(())
     }
 
     /// Exports an AST to a DOT file under `DOLANG_EXPORT_DOT`, if it is set.
-    fn export_ast_dot<N: AstNode + ?Sized>(&self, ast: &N, res: bool) -> io::Result<()> {
+    fn export_ast_dot(&self, ast: &dyn AstNode, res: bool) -> io::Result<()> {
         let ext = if res { "res.dot" } else { "ast.dot" };
         if let Some(out) = dot_path(self.file.path(), ext)? {
             self.ast_to_dot(ast, &mut std::fs::File::create(&out)?)?;

@@ -47,7 +47,8 @@ impl<'v> CallFrame<'v> {
     }
 
     /// Pop the top value into `out`.
-    unsafe fn pop(&self, alloc: &mut impl Alloc<'v>, out: impl Output<'v>) {
+    #[inline]
+    unsafe fn pop(&self, alloc: &mut dyn Alloc<'v>, out: impl Output<'v>) {
         // Move before dropping `sp`, so the value never leaves the scanned range
         unsafe { alloc.store(out, self.top_slot()) }
         self.sp.update(|s| s - 1);
@@ -58,7 +59,7 @@ impl<'v> CallFrame<'v> {
         unsafe { self.slots.get_unchecked(self.sp.get() - 1).slot() }
     }
 
-    unsafe fn discard(&self, alloc: &mut impl Alloc<'v>, count: usize) {
+    unsafe fn discard(&self, alloc: &mut dyn Alloc<'v>, count: usize) {
         let end = self.sp.get();
         self.sp.update(|s| s - count);
         unsafe {
@@ -68,11 +69,11 @@ impl<'v> CallFrame<'v> {
         }
     }
 
-    unsafe fn dup(&self, alloc: &mut impl Alloc<'v>) {
+    unsafe fn dup(&self, alloc: &mut dyn Alloc<'v>) {
         unsafe { self.pick(alloc, 0) }
     }
 
-    unsafe fn pick(&self, alloc: &mut impl Alloc<'v>, depth: usize) {
+    unsafe fn pick(&self, alloc: &mut dyn Alloc<'v>, depth: usize) {
         unsafe { self.push_local(alloc, self.sp.get() - 1 - depth) }
     }
 
@@ -86,7 +87,7 @@ impl<'v> CallFrame<'v> {
     }
 
     /// Push a copy of slot `index`.
-    unsafe fn push_local(&self, alloc: &mut impl Alloc<'v>, index: usize) {
+    unsafe fn push_local(&self, alloc: &mut dyn Alloc<'v>, index: usize) {
         unsafe {
             let cell = self.slots.get_unchecked(index);
             alloc.store(self.push(), cell)

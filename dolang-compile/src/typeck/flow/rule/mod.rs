@@ -673,7 +673,7 @@ impl<'a> Flow<'a, '_> {
         };
         trace!(
             "{}: {} make spent {} of {} on {} checks: {}",
-            self.tables.locate(self.unit, span),
+            self.tables.locate(self.unit, &span),
             if default { "defaulting" } else { "plain" },
             gas.used(),
             gas.limit(),

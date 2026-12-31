@@ -1,6 +1,9 @@
 #![deny(warnings)]
 
-#[cfg(any(feature = "winnet", feature = "winreg", feature = "winscm"))]
+#[cfg(all(
+    windows,
+    any(feature = "winnet", feature = "winreg", feature = "winscm")
+))]
 extern crate dolang_vfs_ext;
 
 #[cfg(not(asan))]

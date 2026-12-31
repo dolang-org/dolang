@@ -9,9 +9,19 @@ use crate::{
     vm::AllocExt,
 };
 
+#[inline]
 pub(crate) fn int_get<'v, 'a, 's>(
     strand: &mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    field: Sym<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    int_get_inner(strand, &mut rcvr, field, out)
+}
+
+fn int_get_inner<'v, 'a, 's>(
+    strand: &mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     field: Sym<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
@@ -32,9 +42,19 @@ pub(crate) fn int_get<'v, 'a, 's>(
     }
 }
 
+#[inline]
 pub(crate) fn float_get<'v, 'a, 's>(
     strand: &mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    field: Sym<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    float_get_inner(strand, &mut rcvr, field, out)
+}
+
+fn float_get_inner<'v, 'a, 's>(
+    strand: &mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     field: Sym<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
@@ -43,7 +63,7 @@ pub(crate) fn float_get<'v, 'a, 's>(
             BoundMethod::create(strand, rcvr, field, out);
             Ok(())
         }
-        _ => int_get(strand, rcvr, field, out),
+        _ => int_get_inner(strand, rcvr, field, out),
     }
 }
 
@@ -71,7 +91,7 @@ fn extrema<'v, 'a, 's>(
 
 fn default_mcall<'v, 'a, 's>(
     strand: &mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    rcvr: &mut dyn Input<'v>,
     method: Sym<'v, 'a>,
     mut args: Args<'v, 'a>,
     mut out: Slot<'v, 'a>,
@@ -98,9 +118,21 @@ fn default_mcall<'v, 'a, 's>(
     }
 }
 
+#[inline]
 pub(crate) fn int_mcall<'v, 'a, 's>(
     strand: &mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    value: i128,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    int_mcall_inner(strand, &mut rcvr, value, method, args, out)
+}
+
+fn int_mcall_inner<'v, 'a, 's>(
+    strand: &mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     value: i128,
     method: Sym<'v, 'a>,
     args: Args<'v, 'a>,
@@ -128,9 +160,21 @@ pub(crate) fn int_mcall<'v, 'a, 's>(
     }
 }
 
+#[inline]
 pub(crate) fn float_mcall<'v, 'a, 's>(
     strand: &mut Strand<'v, 's>,
-    rcvr: impl Input<'v>,
+    mut rcvr: impl Input<'v>,
+    value: f64,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    float_mcall_inner(strand, &mut rcvr, value, method, args, out)
+}
+
+fn float_mcall_inner<'v, 'a, 's>(
+    strand: &mut Strand<'v, 's>,
+    rcvr: &mut dyn Input<'v>,
     value: f64,
     method: Sym<'v, 'a>,
     args: Args<'v, 'a>,

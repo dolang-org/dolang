@@ -417,7 +417,7 @@ async fn run_member<'v, 's>(
                 }),
                 Err((mut e, expected)) => {
                     e.get_value(strand, &mut err);
-                    e.backtrace_object(strand, &mut backtrace);
+                    e.backtrace_object(strand, Slot::reborrow(&mut backtrace));
                     with_pin!(strand, handle, |handle| {
                         let mut handle = handle
                             .borrow_mut()

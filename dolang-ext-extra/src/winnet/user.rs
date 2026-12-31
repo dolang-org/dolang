@@ -515,12 +515,11 @@ pub(crate) fn configure_module<'v, 'a>(
         })
         .function("users", async move |strand, args, out| {
             unpack!(strand, args =>);
-            global.types.users.create_with_annex(
-                strand,
-                Users(user::enumerate(&dolang_ext_shell::vfs(strand))),
-                global,
-                out,
-            );
+            let users = Users(user::enumerate(&dolang_ext_shell::vfs(strand)));
+            global
+                .types
+                .users
+                .create_with_annex(strand, users, global, out);
             Ok(())
         })
         .function("create_user", async move |strand, args, out| {

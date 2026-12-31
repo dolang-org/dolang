@@ -574,49 +574,53 @@ fn orderly_disconnect(error: &Error) -> bool {
     )
 }
 
-async fn serve_connection(
+fn serve_connection(
     rpc: dolang_rpc::server::Server<VfsProtocol>,
     connection: Arc<Connection>,
-) -> Result<()> {
-    rpc.serve(async move |mut context, Request { vfs, kind }| {
-        let response = if matches!(kind, RequestKind::Stop) {
-            connection.handle_stop(&mut context, vfs).await
-        } else if let Err(error) = connection.select(&context, vfs.clone()) {
-            Err(error)
-        } else {
-            let connection = connection.select(&context, vfs).unwrap();
-            match kind {
-                RequestKind::Spawn(request) => {
-                    connection.handle_spawn_rpc(&mut context, request).await
+) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<()>> + Send>> {
+    Box::pin(async move {
+        rpc.serve(async move |mut context, Request { vfs, kind }| {
+            let response = if matches!(kind, RequestKind::Stop) {
+                connection.handle_stop(&mut context, vfs).await
+            } else if let Err(error) = connection.select(&context, vfs.clone()) {
+                Err(error)
+            } else {
+                let connection = connection.select(&context, vfs).unwrap();
+                match kind {
+                    RequestKind::Spawn(request) => {
+                        connection.handle_spawn_rpc(&mut context, request).await
+                    }
+                    RequestKind::ChildWait { child } => {
+                        connection.handle_child_wait(&mut context, child).await
+                    }
+                    RequestKind::ChildTerminate { child } => {
+                        connection.handle_child_terminate(&mut context, child).await
+                    }
+                    RequestKind::ChildKill { child } => {
+                        connection.handle_child_kill(&context, child).await
+                    }
+                    RequestKind::ChildClose { child } => {
+                        connection.handle_child_close(&context, child)
+                    }
+                    RequestKind::FileRead { file, offset, len } => {
+                        connection
+                            .handle_file_read(context, file, offset, len)
+                            .await;
+                        return;
+                    }
+                    RequestKind::StdioRecvRead { stdio, len } => {
+                        connection.handle_stdio_recv_read(context, stdio, len).await;
+                        return;
+                    }
+                    RequestKind::Stop => unreachable!(),
+                    request => connection.handle(&mut context, request).await,
                 }
-                RequestKind::ChildWait { child } => {
-                    connection.handle_child_wait(&mut context, child).await
-                }
-                RequestKind::ChildTerminate { child } => {
-                    connection.handle_child_terminate(&mut context, child).await
-                }
-                RequestKind::ChildKill { child } => {
-                    connection.handle_child_kill(&context, child).await
-                }
-                RequestKind::ChildClose { child } => connection.handle_child_close(&context, child),
-                RequestKind::FileRead { file, offset, len } => {
-                    connection
-                        .handle_file_read(context, file, offset, len)
-                        .await;
-                    return;
-                }
-                RequestKind::StdioRecvRead { stdio, len } => {
-                    connection.handle_stdio_recv_read(context, stdio, len).await;
-                    return;
-                }
-                RequestKind::Stop => unreachable!(),
-                request => connection.handle(&mut context, request).await,
-            }
-        };
-        context.respond(response);
+            };
+            context.respond(response);
+        })
+        .await?;
+        Ok(())
     })
-    .await?;
-    Ok(())
 }
 
 impl Connection {

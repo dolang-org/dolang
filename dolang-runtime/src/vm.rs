@@ -203,10 +203,11 @@ pub trait AllocExt<'v>: Alloc<'v> {
     /// Does nothing if no lazy setup is declared under `K`, so a crate can move between eager
     /// and lazy registration without affecting callers.
     fn force<K: StateTag>(&mut self) {
-        let vm = self.alloc_vm(private::Sealed);
+        let mut alloc = self;
+        let vm = alloc.alloc_vm(private::Sealed);
         let unit = vm.lazy.borrow().by_tag.get(&TypeId::of::<K>()).copied();
         if let Some(unit) = unit {
-            force_lazy_unit(self, unit);
+            force_lazy_unit(&mut alloc, unit);
         }
     }
 
@@ -222,50 +223,52 @@ pub trait AllocExt<'v>: Alloc<'v> {
     }
 
     /// Store `input` into `out`.
+    #[inline]
     fn store(&mut self, mut out: impl Output<'v>, mut input: impl Input<'v>) {
         let mut alloc = self;
-        let slot = Output::as_slot(&mut out, crate::value::private::Sealed);
+        let slot = out.as_slot(crate::value::private::Sealed);
         input.input_take(&mut alloc, slot, crate::value::private::Sealed);
     }
 
     /// Swap the values of two outputs.
+    #[inline]
     fn swap(&mut self, mut a: impl Output<'v>, mut b: impl Output<'v>) {
-        let mut a = Output::as_slot(&mut a, crate::value::private::Sealed);
-        let mut b = Output::as_slot(&mut b, crate::value::private::Sealed);
+        let mut a = a.as_slot(crate::value::private::Sealed);
+        let mut b = b.as_slot(crate::value::private::Sealed);
         Slot::swap_raw(&mut a, &mut b);
     }
 
     /// Store a new empty array into `out`.
-    fn new_array(&mut self, out: impl Output<'v>) {
+    #[inline]
+    fn new_array(&mut self, mut out: impl Output<'v>) {
         let mut alloc = self;
-        let types = alloc.alloc_vm(private::Sealed).builtin_types();
-        types.array.create(&mut alloc, array::Array::new(), out)
+        new_array_inner(&mut alloc, Slot::from_output(&mut out))
     }
 
     /// Store a new empty dict into `out`.
-    fn new_dict(&mut self, out: impl Output<'v>) {
+    #[inline]
+    fn new_dict(&mut self, mut out: impl Output<'v>) {
         let mut alloc = self;
-        let types = alloc.alloc_vm(private::Sealed).builtin_types();
-        types.dict.create(&mut alloc, dict::Dict::new(), out)
+        new_dict_inner(&mut alloc, Slot::from_output(&mut out))
     }
 
     /// Store a new empty set into `out`.
-    fn new_set(&mut self, out: impl Output<'v>) {
+    #[inline]
+    fn new_set(&mut self, mut out: impl Output<'v>) {
         let mut alloc = self;
-        let types = alloc.alloc_vm(private::Sealed).builtin_types();
-        types.set.create(&mut alloc, set::Set::new(), out)
+        new_set_inner(&mut alloc, Slot::from_output(&mut out))
     }
 
     /// Intern `name` and store the symbol into `out`, as the `sym` function does.
-    fn intern_sym(&mut self, name: &str, out: impl Output<'v>) {
-        let vm = self.alloc_vm(private::Sealed);
-        // SAFETY: stored into the scanned `out` at once
-        let sym = unsafe { Value::from_object(vm.sym_register_obj(name)) };
-        self.store(out, sym);
+    #[inline]
+    fn intern_sym(&mut self, name: &str, mut out: impl Output<'v>) {
+        let mut alloc = self;
+        intern_sym_inner(&mut alloc, name, Slot::from_output(&mut out));
     }
 
     /// Store a callable wrapping the async Rust function `func` into `out`.
-    fn native_function<F>(&mut self, func: F, out: impl Output<'v>)
+    #[inline]
+    fn native_function<F>(&mut self, func: F, mut out: impl Output<'v>)
     where
         F: for<'a, 's> AsyncFn(
                 &mut Strand<'v, 's>,
@@ -275,11 +278,10 @@ pub trait AllocExt<'v>: Alloc<'v> {
             + 'v,
     {
         let mut alloc = self;
-        let types = alloc.alloc_vm(private::Sealed).builtin_types();
-        types.native_function.create_imm(
+        native_function_inner(
             &mut alloc,
             NativeFunction::new(func, "<native>", "<function>"),
-            out,
+            Slot::from_output(&mut out),
         )
     }
 
@@ -288,6 +290,7 @@ pub trait AllocExt<'v>: Alloc<'v> {
     ///
     /// A closure cannot ordinarily capture a `Value`; `func` receives `bound` as its
     /// second argument instead.
+    #[inline]
     fn bound_function<F>(&mut self, func: F, mut bound: impl Input<'v>, mut out: impl Output<'v>)
     where
         F: for<'a, 's> AsyncFn(
@@ -299,49 +302,91 @@ pub trait AllocExt<'v>: Alloc<'v> {
             + 'v,
     {
         let mut alloc = self;
-        let mut out = Slot::from_output(&mut out);
-        // Root the bound value in `out` while the function is allocated.
-        bound.input_take(
+        bound_function_inner(
             &mut alloc,
-            Slot::reborrow(&mut out),
-            crate::value::private::Sealed,
-        );
-        let types = alloc.alloc_vm(private::Sealed).builtin_types();
-        let embryo = types.native_function.embryo(&mut alloc);
-        // SAFETY: the function is allocated; the bound value moves from the rooted `out`
-        // into its payload with no allocation in between
-        let bound = unsafe { ValueCell::from_value(out.take(&mut alloc)) };
-        embryo.finish_imm(
-            &mut alloc,
-            NativeFunction::bound(func).with_bound(bound),
-            out,
+            NativeFunction::bound(func),
+            &mut bound,
+            Slot::from_output(&mut out),
         )
     }
 
     /// Store a lazy array view of `owner`, projected by `view`, into `out`.
+    #[inline]
     fn array_view<I: ArrayLike<'v>>(
         &mut self,
         owner: Instance<'v, '_, I::Object>,
         view: I,
-        out: impl Output<'v>,
+        mut out: impl Output<'v>,
     ) {
         let mut alloc = self;
-        array_view::create(&mut alloc, owner, view, out)
+        array_view::create(&mut alloc, owner, view, Slot::from_output(&mut out))
     }
 
     /// Store a dictionary view of `owner`, projected by `view`, into `out`.
+    #[inline]
     fn dict_view<I: DictLike<'v>>(
         &mut self,
         owner: Instance<'v, '_, I::Object>,
         view: I,
-        out: impl Output<'v>,
+        mut out: impl Output<'v>,
     ) {
         let mut alloc = self;
-        dict_view::create(&mut alloc, owner, view, out)
+        dict_view::create(&mut alloc, owner, view, Slot::from_output(&mut out))
     }
 }
 
 impl<'v, A: Alloc<'v> + ?Sized> AllocExt<'v> for A {}
+
+fn new_array_inner<'v>(alloc: &mut dyn Alloc<'v>, out: Slot<'v, '_>) {
+    let types = alloc.alloc_vm(private::Sealed).builtin_types();
+    types.array.create(alloc, array::Array::new(), out)
+}
+
+fn new_dict_inner<'v>(alloc: &mut dyn Alloc<'v>, out: Slot<'v, '_>) {
+    let types = alloc.alloc_vm(private::Sealed).builtin_types();
+    types.dict.create(alloc, dict::Dict::new(), out)
+}
+
+fn new_set_inner<'v>(alloc: &mut dyn Alloc<'v>, out: Slot<'v, '_>) {
+    let types = alloc.alloc_vm(private::Sealed).builtin_types();
+    types.set.create(alloc, set::Set::new(), out)
+}
+
+fn intern_sym_inner<'v>(alloc: &mut dyn Alloc<'v>, name: &str, out: Slot<'v, '_>) {
+    let vm = alloc.alloc_vm(private::Sealed);
+    // SAFETY: stored into the scanned `out` at once
+    let sym = unsafe { Value::from_object(vm.sym_register_obj(name)) };
+    alloc.store(out, sym);
+}
+
+fn native_function_inner<'v>(
+    alloc: &mut dyn Alloc<'v>,
+    func: NativeFunction<'v>,
+    out: Slot<'v, '_>,
+) {
+    let types = alloc.alloc_vm(private::Sealed).builtin_types();
+    types.native_function.create_imm(alloc, func, out)
+}
+
+fn bound_function_inner<'v>(
+    alloc: &mut dyn Alloc<'v>,
+    func: NativeFunction<'v>,
+    bound: &mut dyn Input<'v>,
+    mut out: Slot<'v, '_>,
+) {
+    // Root the bound value in `out` while the function is allocated.
+    bound.input_take(
+        alloc,
+        Slot::reborrow(&mut out),
+        crate::value::private::Sealed,
+    );
+    let types = alloc.alloc_vm(private::Sealed).builtin_types();
+    let embryo = types.native_function.embryo(alloc);
+    // SAFETY: the function is allocated; the bound value moves from the rooted `out`
+    // into its payload with no allocation in between
+    let bound = unsafe { ValueCell::from_value(out.take(alloc)) };
+    embryo.finish_imm(alloc, func.with_bound(bound), out)
+}
 
 type LazyInit<'v> = Box<dyn FnOnce(&mut Register<'v>) + 'v>;
 
@@ -371,7 +416,7 @@ pub(crate) struct LazyTable<'v> {
 /// Run the setup of a lazy unit unless it has already run.
 ///
 /// Requiring `Alloc` ties forcing to a context that may allocate.
-pub(crate) fn force_lazy_unit<'v, A: Alloc<'v> + ?Sized>(alloc: &mut A, unit: usize) {
+pub(crate) fn force_lazy_unit<'v>(alloc: &mut dyn Alloc<'v>, unit: usize) {
     let vm = alloc.alloc_vm(private::Sealed);
     let init = {
         let mut lazy = vm.lazy.borrow_mut();
@@ -749,7 +794,7 @@ impl<'v> Vm<'v> {
     unsafe fn load_bytecode(
         strand: &mut Strand<'v, '_>,
         bytecode: Bytecode,
-        importer: impl Input<'v>,
+        importer: &mut dyn Input<'v>,
     ) -> Gc<'v, Program<'v>> {
         let Bytecode {
             bytes,
@@ -1005,7 +1050,7 @@ impl<'v, 'a> ModuleBuilder<'v, 'a> {
     fn push_value(
         &mut self,
         sym: Sym<'v, 'v>,
-        create: impl FnOnce(&mut Register<'v>, Slot<'v, '_>),
+        create: &mut dyn FnMut(&mut Register<'v>, Slot<'v, '_>),
     ) {
         let index = {
             let mut contents = self.staging.contents.borrow_mut();
@@ -1020,6 +1065,15 @@ impl<'v, 'a> ModuleBuilder<'v, 'a> {
         };
         // SAFETY: the cell was just staged, and nothing else reaches it while the slot lives
         create(self.vm, unsafe { cell.slot() });
+    }
+
+    fn push_native_function(&mut self, name: &str, func: NativeFunction<'v>) {
+        let sym = self.vm.sym(name);
+        let handle = self.vm.inner.builtin_types.native_function;
+        let mut func = Some(func);
+        self.push_value(sym, &mut |vm, out| {
+            handle.create_imm(vm, func.take().unwrap(), out)
+        });
     }
 
     /// Create a native function in the module with the given name.
@@ -1059,11 +1113,9 @@ impl<'v, 'a> ModuleBuilder<'v, 'a> {
             ) -> Result<'v, 's, ()>
             + 'v,
     {
-        let sym = self.vm.sym(name);
-        let handle = self.vm.inner.builtin_types.native_function;
-        let name = self.vm.inner.string(name);
-        let func = NativeFunction::new(f, self.name, name);
-        self.push_value(sym, |vm, out| handle.create_imm(vm, func, out));
+        let interned = self.vm.inner.string(name);
+        let func = NativeFunction::new(f, self.name, interned);
+        self.push_native_function(name, func);
         self
     }
 
@@ -1076,11 +1128,9 @@ impl<'v, 'a> ModuleBuilder<'v, 'a> {
             ) -> Result<'v, 's, ()>
             + 'v,
     {
-        let sym = self.vm.sym(name);
-        let handle = self.vm.inner.builtin_types.native_function;
-        let name = self.vm.inner.string(name);
-        let func = NativeFunction::without_frame(f, self.name, name);
-        self.push_value(sym, |vm, out| handle.create_imm(vm, func, out));
+        let interned = self.vm.inner.string(name);
+        let func = NativeFunction::without_frame(f, self.name, interned);
+        self.push_native_function(name, func);
         self
     }
 
@@ -1125,10 +1175,17 @@ impl<'v, 'a> ModuleBuilder<'v, 'a> {
     /// builder.value("PI", std::f64::consts::PI)
     /// builder.value("version", "1.0.0")
     /// ```
-    pub fn value(mut self, name: &str, value: impl Input<'v>) -> Self {
-        let sym = self.vm.sym(name);
-        self.push_value(sym, |vm, out| vm.store(out, value));
+    #[inline]
+    pub fn value(mut self, name: &str, mut value: impl Input<'v>) -> Self {
+        self.push_input(name, &mut value);
         self
+    }
+
+    fn push_input(&mut self, name: &str, value: &mut dyn Input<'v>) {
+        let sym = self.vm.sym(name);
+        self.push_value(sym, &mut |vm, out| {
+            value.input_take(vm, out, crate::value::private::Sealed);
+        });
     }
 
     /// Register a computed value getter in the module.
@@ -1169,7 +1226,10 @@ impl<'v, 'a> ModuleBuilder<'v, 'a> {
         T::Annex: Default,
     {
         let sym = self.vm.sym(name);
-        self.push_value(sym, |vm, out| ty.create(vm, value, out));
+        let mut value = Some(value);
+        self.push_value(sym, &mut |vm, out| {
+            ty.create(vm, value.take().unwrap(), out)
+        });
         self
     }
 
@@ -1182,7 +1242,11 @@ impl<'v, 'a> ModuleBuilder<'v, 'a> {
         annex: T::Annex,
     ) -> Self {
         let sym = self.vm.sym(name);
-        self.push_value(sym, |vm, out| ty.create_with_annex(vm, value, annex, out));
+        let mut payload = Some((value, annex));
+        self.push_value(sym, &mut |vm, out| {
+            let (value, annex) = payload.take().unwrap();
+            ty.create_with_annex(vm, value, annex, out)
+        });
         self
     }
 
@@ -1876,29 +1940,33 @@ impl Bytecode {
     /// # Arguments
     /// - `strand`: current strand
     /// - `out`: set to the returned value on success
+    #[inline]
     pub async fn run<'v, 's>(
         self,
         strand: &mut Strand<'v, 's>,
-        out: impl Output<'v>,
+        mut out: impl Output<'v>,
     ) -> Result<'v, 's, ()> {
-        self.run_inner(strand, Nil, out).await
+        self.run_inner(strand, &mut Nil, Slot::from_output(&mut out))
+            .await
     }
 
     /// Run bytecode with a program-bound import handler.
+    #[inline]
     pub async fn run_with_importer<'v, 's>(
         self,
         strand: &mut Strand<'v, 's>,
-        importer: impl Input<'v>,
-        out: impl Output<'v>,
+        mut importer: impl Input<'v>,
+        mut out: impl Output<'v>,
     ) -> Result<'v, 's, ()> {
-        self.run_inner(strand, importer, out).await
+        self.run_inner(strand, &mut importer, Slot::from_output(&mut out))
+            .await
     }
 
     async fn run_inner<'v, 's>(
         self,
         strand: &mut Strand<'v, 's>,
-        importer: impl Input<'v>,
-        mut out: impl Output<'v>,
+        importer: &mut dyn Input<'v>,
+        out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
         // SAFETY: the program moves straight into the frame, which `run` links into the
         // strand's scanned stack before anything allocates
@@ -1907,12 +1975,7 @@ impl Bytecode {
             CallFrame::new(loaded, 0, None, Some(strand.fp))
         };
         // SAFETY: no arguments to unpack
-        unsafe {
-            strand
-                .vm()
-                .run(strand, &frame, None, Slot::from_output(&mut out))
-                .await
-        }
+        unsafe { strand.vm().run(strand, &frame, None, out).await }
     }
 }
 

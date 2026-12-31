@@ -178,6 +178,8 @@ pub(crate) struct BuiltinTypes<'v> {
     pub(crate) channel_send: TypeHandle<'v, channel::SenderObj<'v>>,
     pub(crate) class_object: TypeHandle<'v, class::ClassObject<'v>>,
     pub(crate) class_type_proxy: TypeHandle<'v, class::ClassTypeProxyObj<'v>>,
+    pub(crate) native_type_proxy: TypeHandle<'v, native::NativeTypeProxyObj<'v>>,
+    pub(crate) native_type_scope: TypeHandle<'v, native::NativeTypeScopeObj<'v>>,
     pub(crate) impl_proxy: TypeHandle<'v, impl_proxy::ImplProxyObj<'v>>,
     pub(crate) impl_type: TypeHandle<'v, impl_proxy::ImplTypeObj>,
     pub(crate) class_instance: TypeHandle<'v, class::ClassInstance<'v>>,
@@ -280,6 +282,8 @@ impl<'v> BuiltinTypes<'v> {
             channel_send: types.register_type_handle(),
             class_object: types.register_type_handle(),
             class_type_proxy: types.register_type_handle(),
+            native_type_proxy: types.register_type_handle(),
+            native_type_scope: types.register_type_handle(),
             impl_proxy: types.register_type_handle(),
             impl_type: types.register_type_handle(),
             class_instance: types.register_type_handle(),
@@ -741,9 +745,19 @@ impl<'v> BoundMethod<'v> {
         unsafe { Sym::from_tag(self.method.tag()) }
     }
 
+    #[inline]
     pub(crate) fn create(
-        alloc: &mut impl Alloc<'v>,
-        rcvr: impl Input<'v>,
+        alloc: &mut dyn Alloc<'v>,
+        mut rcvr: impl Input<'v>,
+        method: Sym<'v, '_>,
+        out: Slot<'v, '_>,
+    ) {
+        Self::create_inner(alloc, &mut rcvr, method, out);
+    }
+
+    fn create_inner(
+        alloc: &mut dyn Alloc<'v>,
+        rcvr: &mut dyn Input<'v>,
         method: Sym<'v, '_>,
         out: Slot<'v, '_>,
     ) {

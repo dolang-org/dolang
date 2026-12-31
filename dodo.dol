@@ -981,10 +981,10 @@ dodo.rules $
       let is_mac = spec.tuple.ends_with "-darwin"
       let vfs_spec = if is_linux
         Spec $args
-          profile: dist
+          profile: dist-size
           tuple: $(spec.tuple.without_suffix "-gnu")-musl
       else
-        spec
+        Spec $args profile: dist-size
 
       # A shipped Windows binary must not depend on the Visual C++
       # redistributable: the default MSVC link imports `VCRUNTIME140.dll`,
@@ -995,7 +995,7 @@ dodo.rules $
       # statically absorbs the UCRT along with it, leaving imports on OS DLLs
       # only.
       with_build_env $spec do
-        vfs_spec.cargo build --bin dolang-vfs
+        vfs_spec.cargo build -p dolang-shell-vfs --bin dolang-vfs
         if is_windows_target
           spec.cargo build --bin dolang-shim
         with_lsp_bundle $spec do spec.cargo build -p dolang-lsp --bin dolang-lsp

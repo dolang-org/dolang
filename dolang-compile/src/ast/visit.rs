@@ -8,12 +8,17 @@ use crate::source::Span;
 use super::doc;
 
 pub trait Node {
-    const TRANSPARENT: bool = false;
+    fn is_transparent(&self) -> bool {
+        false
+    }
 
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break>;
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()>;
 
-    fn trans<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
-        if Self::TRANSPARENT {
+    fn trans(&self, visit: &mut dyn Visit) -> ControlFlow<()>
+    where
+        Self: Sized,
+    {
+        if self.is_transparent() {
             self.accept(visit)
         } else {
             visit.node(self)
@@ -32,19 +37,12 @@ pub trait Node {
 struct SpanVisit(Span);
 
 impl Visit for SpanVisit {
-    type Break = ();
-
-    fn node<T: Node + ?Sized>(&mut self, node: &T) -> ControlFlow<Self::Break> {
+    fn node(&mut self, node: &dyn Node) -> ControlFlow<()> {
         self.0 = self.0 | node.span();
         ControlFlow::Continue(())
     }
 
-    fn token(
-        &mut self,
-        _leaf: Token,
-        span: Span,
-        _node: Option<doc::Id>,
-    ) -> ControlFlow<Self::Break> {
+    fn token(&mut self, _leaf: Token, span: Span, _node: Option<doc::Id>) -> ControlFlow<()> {
         self.0 = self.0 | span;
         ControlFlow::Continue(())
     }
@@ -96,15 +94,8 @@ pub enum Token {
 }
 
 pub trait Visit {
-    type Break;
-
-    fn node<T: Node + ?Sized>(&mut self, node: &T) -> ControlFlow<Self::Break>;
-    fn token(
-        &mut self,
-        token: Token,
-        span: Span,
-        node: Option<doc::Id>,
-    ) -> ControlFlow<Self::Break>;
+    fn node(&mut self, node: &dyn Node) -> ControlFlow<()>;
+    fn token(&mut self, token: Token, span: Span, node: Option<doc::Id>) -> ControlFlow<()>;
 }
 
 /// Classification of AST nodes

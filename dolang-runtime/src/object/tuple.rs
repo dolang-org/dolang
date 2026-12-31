@@ -47,9 +47,9 @@ where
 
 /// Creates a tuple from `iter` and places it into `out`.
 pub(crate) fn create<'v, I: IntoIterator<Item = Value<'v>>>(
-    alloc: &mut impl Alloc<'v>,
+    alloc: &mut dyn Alloc<'v>,
     iter: I,
-    out: impl Output<'v>,
+    out: Slot<'v, '_>,
 ) where
     I::IntoIter: ExactSizeIterator,
 {
@@ -63,11 +63,21 @@ pub(crate) fn create<'v, I: IntoIterator<Item = Value<'v>>>(
 ///
 /// The tuple is allocated first, then the key built, so nothing is held loose across an
 /// allocation; `value` is duplicated straight into the tuple.
+#[inline]
 pub(crate) fn create_pair<'v>(
-    alloc: &mut impl Alloc<'v>,
-    key: impl Input<'v>,
+    alloc: &mut dyn Alloc<'v>,
+    mut key: impl Input<'v>,
     value: &Value<'v>,
-    out: impl Output<'v>,
+    mut out: impl Output<'v>,
+) {
+    create_pair_inner(alloc, &mut key, value, Slot::from_output(&mut out));
+}
+
+fn create_pair_inner<'v>(
+    alloc: &mut dyn Alloc<'v>,
+    key: &mut dyn Input<'v>,
+    value: &Value<'v>,
+    out: Slot<'v, '_>,
 ) {
     let embryo = embryo(alloc, 2);
     // SAFETY: the tuple is allocated; the key and the copy of `value` move straight into
@@ -78,7 +88,7 @@ pub(crate) fn create_pair<'v>(
 
 /// Allocates a tuple of `len` elements without initializing it; see
 /// [`ObjEmbryo`](super::protocol::ObjEmbryo) for the contract.
-pub(crate) fn embryo<'v>(alloc: &mut impl Alloc<'v>, len: usize) -> TupleEmbryo<'v> {
+pub(crate) fn embryo<'v>(alloc: &mut dyn Alloc<'v>, len: usize) -> TupleEmbryo<'v> {
     let vm = alloc.alloc_vm(crate::vm::private::Sealed);
     TupleEmbryo(unsafe { gc::Embryo::new_tail(vm.arena(), len) })
 }
@@ -94,9 +104,9 @@ impl<'v> TupleEmbryo<'v> {
     /// allocated for.
     pub(crate) fn finish(
         self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         iter: impl IntoIterator<Item = Value<'v>>,
-        out: impl Output<'v>,
+        out: Slot<'v, '_>,
     ) {
         let vm = alloc.alloc_vm(crate::vm::private::Sealed);
         let header = unsafe { Header::new(vm.arena(), vm.builtin_types().tuple.vtbl) };
@@ -115,9 +125,9 @@ impl<'v> TupleEmbryo<'v> {
     /// for.
     pub(crate) fn finish_moving<'a>(
         self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         slots: impl IntoIterator<Item = Slot<'v, 'a>>,
-        out: impl Output<'v>,
+        out: Slot<'v, '_>,
     ) where
         'v: 'a,
     {
@@ -157,7 +167,7 @@ impl<'v, 'a> GcObjPin<'v, 'a, TupleObj<'v>> {
 pub(crate) fn from_args<'v, 's>(
     strand: &mut Strand<'v, 's>,
     args: Args<'v, '_>,
-    out: impl Output<'v>,
+    out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
     let args = args.positional(strand)?;
     let embryo = embryo(strand, args.len());
@@ -169,7 +179,7 @@ pub(crate) fn from_args<'v, 's>(
 pub(crate) async fn from_builtin_args<'v, 's>(
     strand: &mut Strand<'v, 's>,
     mut args: Args<'v, '_>,
-    out: impl Output<'v>,
+    out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
     let spreads = args
         .reborrow()
@@ -205,7 +215,7 @@ pub(crate) async fn from_builtin_args<'v, 's>(
 /// The values gather in slots pushed onto a frame until the tuple is allocated.
 async fn gather<'v, 's>(
     strand: &mut Strand<'v, 's>,
-    out: impl Output<'v>,
+    out: Slot<'v, '_>,
     fill: impl AsyncFnOnce(&mut Strand<'v, 's>, &mut TupleSpread<'v, '_>) -> Result<'v, 's, ()>,
 ) -> Result<'v, 's, ()> {
     with_slots_dynamic!(strand, 0, |mut values| {

@@ -24,48 +24,74 @@ use dolang::runtime::{
 };
 use futures::io::{AsyncReadExt as _, AsyncWrite};
 
-/// A hash function's running state.
-trait Algorithm: Default + Send + Unpin + 'static {
-    const TYPE_NAME: &'static str;
+/// Fixed-capacity buffer for a finished digest (up to SHA-512's 64 bytes).
+struct DigestBytes {
+    buf: [u8; 64],
+    len: u8,
+}
 
+impl DigestBytes {
+    fn new(bytes: &[u8]) -> Self {
+        let mut buf = [0u8; 64];
+        buf[..bytes.len()].copy_from_slice(bytes);
+        Self {
+            buf,
+            len: bytes.len() as u8,
+        }
+    }
+}
+
+impl AsRef<[u8]> for DigestBytes {
+    fn as_ref(&self) -> &[u8] {
+        &self.buf[..usize::from(self.len)]
+    }
+}
+
+/// A hash function's running state.
+trait Algorithm: Send + Unpin + 'static {
     fn absorb(&mut self, bytes: &[u8]);
 
     /// The digest of the bytes absorbed so far.
-    fn finish(&self) -> impl AsRef<[u8]> + use<Self>;
+    fn finish(&self) -> DigestBytes;
 }
 
 impl Algorithm for blake3::Hasher {
-    const TYPE_NAME: &'static str = "Blake3";
-
     fn absorb(&mut self, bytes: &[u8]) {
         self.update(bytes);
     }
 
-    fn finish(&self) -> impl AsRef<[u8]> + use<> {
-        *self.finalize().as_bytes()
+    fn finish(&self) -> DigestBytes {
+        DigestBytes::new(self.finalize().as_bytes())
     }
 }
 
 macro_rules! algorithm {
-    ($ty:ty, $name:literal) => {
+    ($ty:ty) => {
         impl Algorithm for $ty {
-            const TYPE_NAME: &'static str = $name;
-
             fn absorb(&mut self, bytes: &[u8]) {
                 digest::Digest::update(self, bytes);
             }
 
-            fn finish(&self) -> impl AsRef<[u8]> + use<> {
-                digest::Digest::finalize(self.clone())
+            fn finish(&self) -> DigestBytes {
+                DigestBytes::new(&digest::Digest::finalize(self.clone()))
             }
         }
     };
 }
 
-algorithm!(md5::Md5, "Md5");
-algorithm!(sha1::Sha1, "Sha1");
-algorithm!(sha2::Sha256, "Sha256");
-algorithm!(sha2::Sha512, "Sha512");
+algorithm!(md5::Md5);
+algorithm!(sha1::Sha1);
+algorithm!(sha2::Sha256);
+algorithm!(sha2::Sha512);
+
+fn make_algorithm<T: Algorithm + Default>() -> Box<dyn Algorithm> {
+    Box::new(T::default())
+}
+
+struct AlgorithmSpec {
+    name: &'static str,
+    make: fn() -> Box<dyn Algorithm>,
+}
 
 /// Up to [`BYTE_STREAM_CHUNK_SIZE`] bytes. The storage grows as needed, is zeroed once, and
 /// is reused.
@@ -105,19 +131,24 @@ impl Buffer {
 }
 
 /// Where the hasher is.
-enum Stage<T> {
-    Idle(T),
+enum Stage {
+    Idle(Box<dyn Algorithm>),
     /// A blocking task is absorbing a buffer, and returns both. The task is kept here rather
     /// than in the operation that started it, so that dropping the operation loses nothing.
-    Busy(Task<T>),
+    Busy(Task),
+    /// Transient state while moving the hasher into a blocking task.
+    Empty,
 }
 
-type Task<T> = Pin<Box<dyn Future<Output = (T, Buffer)> + Send>>;
+type Task = Pin<Box<dyn Future<Output = (Box<dyn Algorithm>, Buffer)> + Send>>;
 
 /// Starts absorbing `buf` into `hasher` on the blocking pool, or hands them back if there is
 /// no tokio runtime.
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-fn offload<T: Algorithm>(mut hasher: T, buf: Buffer) -> std::result::Result<Task<T>, (T, Buffer)> {
+fn offload(
+    mut hasher: Box<dyn Algorithm>,
+    buf: Buffer,
+) -> std::result::Result<Task, (Box<dyn Algorithm>, Buffer)> {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return Err((hasher, buf));
     };
@@ -133,40 +164,40 @@ fn offload<T: Algorithm>(mut hasher: T, buf: Buffer) -> std::result::Result<Task
 
 /// Hands back its arguments, as there is no blocking pool.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
-fn offload<T: Algorithm>(hasher: T, buf: Buffer) -> std::result::Result<Task<T>, (T, Buffer)> {
+fn offload(
+    hasher: Box<dyn Algorithm>,
+    buf: Buffer,
+) -> std::result::Result<Task, (Box<dyn Algorithm>, Buffer)> {
     Err((hasher, buf))
 }
 
 /// A writer that hashes what it is given.
-struct Hashing<T> {
-    stage: Stage<T>,
+struct Hashing {
+    stage: Stage,
     /// The bytes that follow those the hasher has been given.
     buf: Buffer,
     /// The storage of the last buffer hashed.
     spare: Buffer,
 }
 
-impl<T: Algorithm> Hashing<T> {
-    fn new() -> Self {
+impl Hashing {
+    fn new(hasher: Box<dyn Algorithm>) -> Self {
         Self {
-            stage: Stage::Idle(T::default()),
+            stage: Stage::Idle(hasher),
             buf: Buffer::default(),
             spare: Buffer::default(),
         }
     }
 
-    /// Waits for the blocking task, if there is one, and returns the hasher.
-    fn poll_idle(&mut self, cx: &mut Context<'_>) -> Poll<&mut T> {
+    /// Waits for the blocking task, if there is one.
+    fn poll_idle(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         if let Stage::Busy(task) = &mut self.stage {
             let (hasher, mut buf) = ready!(task.as_mut().poll(cx));
             buf.len = 0;
             self.spare = buf;
             self.stage = Stage::Idle(hasher);
         }
-        match &mut self.stage {
-            Stage::Idle(hasher) => Poll::Ready(hasher),
-            Stage::Busy(_) => unreachable!("the task is done"),
-        }
+        Poll::Ready(())
     }
 
     /// Waits until the buffer has room, starting to hash it if it is full.
@@ -176,7 +207,10 @@ impl<T: Algorithm> Hashing<T> {
         if !self.buf.is_full() {
             return Poll::Ready(());
         }
-        let hasher = mem::take(ready!(self.poll_idle(cx)));
+        ready!(self.poll_idle(cx));
+        let Stage::Idle(hasher) = mem::replace(&mut self.stage, Stage::Empty) else {
+            unreachable!("the hasher is idle");
+        };
         let full = mem::replace(&mut self.buf, mem::take(&mut self.spare));
         match offload(hasher, full) {
             Ok(task) => self.stage = Stage::Busy(task),
@@ -190,14 +224,14 @@ impl<T: Algorithm> Hashing<T> {
     }
 
     /// Hashes the buffer inline and returns the hasher, or `None` if a task has it.
-    fn drain(&mut self) -> Option<&T> {
+    fn drain(&mut self) -> Option<&dyn Algorithm> {
         match &mut self.stage {
             Stage::Idle(hasher) => {
                 hasher.absorb(self.buf.bytes());
                 self.buf.len = 0;
-                Some(hasher)
+                Some(&**hasher)
             }
-            Stage::Busy(_) => None,
+            Stage::Busy(_) | Stage::Empty => None,
         }
     }
 
@@ -221,13 +255,13 @@ impl<T: Algorithm> Hashing<T> {
     }
 
     /// Waits for everything written so far to be hashed, and returns the digest.
-    async fn finish(&mut self) -> impl AsRef<[u8]> + use<T> {
-        poll_fn(|cx| self.poll_idle(cx).map(|_| ())).await;
+    async fn finish(&mut self) -> DigestBytes {
+        poll_fn(|cx| self.poll_idle(cx)).await;
         self.drain().expect("the hasher is idle").finish()
     }
 }
 
-impl<T: Algorithm> AsyncWrite for Hashing<T> {
+impl AsyncWrite for Hashing {
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -281,9 +315,9 @@ struct DigestState;
 ///
 /// Its methods never hold a borrow while they wait, so calls from several strands queue for
 /// the shared writer instead of conflicting.
-struct Digestible<T>(Shared<Hashing<T>>);
+struct Digestible(Shared<Hashing>);
 
-impl<T: Algorithm> Digestible<T> {
+impl Digestible {
     /// Hashes `pieces` with nothing in between, and returns their total size.
     async fn write<'v, 's>(
         strand: &mut Strand<'v, 's>,
@@ -321,7 +355,7 @@ impl<T: Algorithm> Digestible<T> {
             let digest = state
                 .0
                 .try_lock()
-                .and_then(|mut hashing| hashing.drain().map(T::finish));
+                .and_then(|mut hashing| hashing.drain().map(Algorithm::finish));
             if let Some(digest) = digest {
                 drop(state);
                 strand.store(out, digest.as_ref());
@@ -336,9 +370,9 @@ impl<T: Algorithm> Digestible<T> {
 }
 
 /// Lends handles that write to a state.
-struct Lend<'a, T>(&'a Shared<Hashing<T>>);
+struct Lend<'a>(&'a Shared<Hashing>);
 
-impl<'v, T: Algorithm> IntoByteIo<'v> for Lend<'_, T> {
+impl<'v> IntoByteIo<'v> for Lend<'_> {
     fn caps<'s>(&mut self, _strand: &mut Strand<'v, 's>) -> Result<'v, 's, IoCaps> {
         Ok(IoCaps::WRITE)
     }
@@ -360,12 +394,12 @@ impl<'v> Object<'v> for DigestState {
     }
 }
 
-impl<'v, T: Algorithm> Object<'v> for Digestible<T> {
-    const NAME: &'v str = T::TYPE_NAME;
+impl<'v> Object<'v> for Digestible {
+    const NAME: &'v str = "State";
     const MODULE: &'v str = "digest";
     type Annex = ();
     type Type = ();
-    type TypeAnnex = ();
+    type TypeAnnex = AlgorithmSpec;
 
     async fn new<'a, 's>(
         this: Type<'v, Self>,
@@ -374,7 +408,8 @@ impl<'v, T: Algorithm> Object<'v> for Digestible<T> {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         unpack!(strand, args =>);
-        this.create(strand, Self(Shared::new(Hashing::new())), out);
+        let hasher = (this.annex(strand).make)();
+        this.create(strand, Self(Shared::new(Hashing::new(hasher))), out);
         Ok(())
     }
 
@@ -390,7 +425,9 @@ impl<'v, T: Algorithm> Object<'v> for Digestible<T> {
     }
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
+        let name = builder.type_annex().name;
         let mut builder = builder
+            .name(name)
             .supertype(TypeObject::Io)
             .get("writable", |_this, strand, out| {
                 strand.store(out, true);
@@ -427,69 +464,75 @@ impl<'v, T: Algorithm> Object<'v> for Digestible<T> {
 }
 
 /// Hashes all of `value`: a `Str`, a `Bin`, or a byte I/O provider to read to its end.
-async fn one_shot<'v, 's, T: Algorithm>(
+async fn one_shot<'v, 's>(
     strand: &mut Strand<'v, 's>,
+    make: fn() -> Box<dyn Algorithm>,
     value: Slot<'v, '_>,
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
-    let mut hashing = Hashing::<T>::new();
+    let mut hasher = make();
     if let Some(piece) = Piece::new(strand, &value) {
         let bytes = piece.bytes();
         if bytes.len() <= BYTE_STREAM_CHUNK_SIZE {
-            let mut hasher = T::default();
             hasher.absorb(bytes);
             strand.store(out, hasher.finish().as_ref());
             return Ok(());
         }
+        let mut hashing = Hashing::new(hasher);
         hashing.push(bytes).await;
-    } else {
-        let handle = io::get(strand, &value, |strand, caps| {
-            if !caps.contains(IoCaps::READ) {
-                return Err(Error::value(strand, "data must be readable"));
-            }
-            Ok(())
-        })
-        .map_err(|err| {
-            if err.kind() == ErrorKind::Unsupported {
-                Error::type_error(strand, "expected `Str`, `Bin`, or a byte I/O provider")
-            } else {
-                err
-            }
-        })?;
-        let mut reader = handle.into_read().expect("data is readable");
-        loop {
-            // Hashes a full buffer while the reads below fill the other one.
-            poll_fn(|cx| hashing.poll_room(cx)).await;
-            let space = hashing.buf.space(BYTE_STREAM_CHUNK_SIZE);
-            let read = reader.read(space).await.into_do_io(strand)?;
-            if read == 0 {
-                break;
-            }
-            hashing.buf.len += read;
+        let digest = hashing.finish().await;
+        strand.store(out, digest.as_ref());
+        return Ok(());
+    }
+    let mut hashing = Hashing::new(hasher);
+    let handle = io::get(strand, &value, |strand, caps| {
+        if !caps.contains(IoCaps::READ) {
+            return Err(Error::value(strand, "data must be readable"));
         }
+        Ok(())
+    })
+    .map_err(|err| {
+        if err.kind() == ErrorKind::Unsupported {
+            Error::type_error(strand, "expected `Str`, `Bin`, or a byte I/O provider")
+        } else {
+            err
+        }
+    })?;
+    let mut reader = handle.into_read().expect("data is readable");
+    loop {
+        // Hashes a full buffer while the reads below fill the other one.
+        poll_fn(|cx| hashing.poll_room(cx)).await;
+        let space = hashing.buf.space(BYTE_STREAM_CHUNK_SIZE);
+        let read = reader.read(space).await.into_do_io(strand)?;
+        if read == 0 {
+            break;
+        }
+        hashing.buf.len += read;
     }
     let digest = hashing.finish().await;
     strand.store(out, digest.as_ref());
     Ok(())
 }
 
-fn build_type<'v, T: Algorithm>(
+fn build_type<'v>(
     builder: &mut Register<'v>,
     state: Type<'v, DigestState>,
-) -> Type<'v, Digestible<T>> {
+    name: &'static str,
+    make: fn() -> Box<dyn Algorithm>,
+) -> Type<'v, Digestible> {
     builder
-        .build_type::<Digestible<T>>((), ())
+        .build_type::<Digestible>((), AlgorithmSpec { name, make })
         .nominal_supertype(state)
         .build()
 }
 
 pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>) {
     let state = builder.register_type::<DigestState>();
-    let blake3 = build_type::<blake3::Hasher>(builder, state);
-    let md5 = build_type::<md5::Md5>(builder, state);
-    let sha1 = build_type::<sha1::Sha1>(builder, state);
-    let sha256 = build_type::<sha2::Sha256>(builder, state);
-    let sha512 = build_type::<sha2::Sha512>(builder, state);
+    let blake3 = build_type(builder, state, "Blake3", make_algorithm::<blake3::Hasher>);
+    let md5 = build_type(builder, state, "Md5", make_algorithm::<md5::Md5>);
+    let sha1 = build_type(builder, state, "Sha1", make_algorithm::<sha1::Sha1>);
+    let sha256 = build_type(builder, state, "Sha256", make_algorithm::<sha2::Sha256>);
+    let sha512 = build_type(builder, state, "Sha512", make_algorithm::<sha2::Sha512>);
 
     builder
         .module("digest")
@@ -501,23 +544,23 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>) {
         .value("Sha512", sha512)
         .function("blake3", async move |strand, args, out| {
             unpack!(strand, args => value);
-            one_shot::<blake3::Hasher>(strand, value, out).await
+            one_shot(strand, make_algorithm::<blake3::Hasher>, value, out).await
         })
         .function("md5", async move |strand, args, out| {
             unpack!(strand, args => value);
-            one_shot::<md5::Md5>(strand, value, out).await
+            one_shot(strand, make_algorithm::<md5::Md5>, value, out).await
         })
         .function("sha1", async move |strand, args, out| {
             unpack!(strand, args => value);
-            one_shot::<sha1::Sha1>(strand, value, out).await
+            one_shot(strand, make_algorithm::<sha1::Sha1>, value, out).await
         })
         .function("sha256", async move |strand, args, out| {
             unpack!(strand, args => value);
-            one_shot::<sha2::Sha256>(strand, value, out).await
+            one_shot(strand, make_algorithm::<sha2::Sha256>, value, out).await
         })
         .function("sha512", async move |strand, args, out| {
             unpack!(strand, args => value);
-            one_shot::<sha2::Sha512>(strand, value, out).await
+            one_shot(strand, make_algorithm::<sha2::Sha512>, value, out).await
         })
         .commit();
 }

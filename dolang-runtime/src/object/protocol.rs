@@ -11,7 +11,6 @@ use dolang_bytecode::{Rest, Variadic};
 use crate::{
     arg::Args,
     error::{Error, ErrorKind, Result},
-    frame::Native,
     gc::{
         self, Boxable, Boxed, Collect,
         arena::{self, Arena, Upcast},
@@ -266,8 +265,9 @@ pub(crate) trait Protocol<'v>: Boxable<Header> + Collect + 'v {
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
         if displays_as_type(strand, &this) {
-            debug_assert!(!Self::NAME.is_empty(), "type object without a name");
-            crate::fmt!(strand, w, "{}.{}", Self::MODULE, Self::NAME)
+            let vtbl = unsafe { this.as_erased().vtbl() };
+            debug_assert!(!vtbl.name.is_empty(), "type object without a name");
+            crate::fmt!(strand, w, "{}.{}", vtbl.module, vtbl.name)
         } else {
             Self::op_debug(this, strand, w)
         }
@@ -285,8 +285,9 @@ pub(crate) trait Protocol<'v>: Boxable<Header> + Collect + 'v {
             Self::op_display(this, strand, w)?;
             w.write_str(strand, ">")
         } else {
-            debug_assert!(!Self::NAME.is_empty(), "object without a debug form");
-            crate::fmt!(strand, w, "<{}.{}>", Self::MODULE, Self::NAME)
+            let vtbl = unsafe { this.as_erased().vtbl() };
+            debug_assert!(!vtbl.name.is_empty(), "object without a debug form");
+            crate::fmt!(strand, w, "<{}.{}>", vtbl.module, vtbl.name)
         }
     }
 
@@ -296,7 +297,7 @@ pub(crate) trait Protocol<'v>: Boxable<Header> + Collect + 'v {
         spec: &Spec,
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
-        default_fmt::<Self>(this, strand, spec, w)
+        default_fmt(this.as_erased(), strand, spec, w)
     }
 
     fn op_bool<'a, 's>(
@@ -842,8 +843,8 @@ impl<'v, 'a> Unpack<'v, 'a> {
     /// Stores an empty tuple in `out`.
     ///
     /// A source without positional items uses this to fill an [`UnpackItem::PosRest`].
-    pub fn empty_pos_rest<'s>(strand: &mut Strand<'v, 's>, out: impl Output<'v>) {
-        tuple::create(strand, [], out);
+    pub fn empty_pos_rest<'s>(strand: &mut Strand<'v, 's>, mut out: impl Output<'v>) {
+        tuple::create(strand, [], Slot::from_output(&mut out));
     }
 
     /// Stores `std.null`, the empty iterator, in `out`.
@@ -1146,8 +1147,8 @@ impl<'v, 'a> Iterator for UnpackIter<'v, 'a> {
     }
 }
 
-pub(crate) fn default_fmt<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
-    this: Recv<'v, 'a, T>,
+pub(crate) fn default_fmt<'v, 's>(
+    this: ErasedRecv<'v, '_>,
     strand: &mut Strand<'v, 's>,
     spec: &Spec,
     w: &mut dyn Format<'v>,
@@ -1166,13 +1167,15 @@ pub(crate) fn default_fmt<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     if spec.sign.is_some() || spec.alt || spec.fill == Fill::Zero {
         return Err(Error::type_error(strand, "unsupported format option"));
     }
-    let mut pad = Pad::new(*spec, w);
-    match kind {
-        Kind::Str => T::op_display(this, strand, &mut pad)?,
-        Kind::Dbg => T::op_debug(this, strand, &mut pad)?,
-        Kind::Verbatim => T::op_verbatim(this, strand, &mut pad)?,
+    let vtbl = unsafe { this.header.as_ref().vtbl() };
+    let fmt_op = match kind {
+        Kind::Str => FmtOp::Display,
+        Kind::Dbg => FmtOp::Debug,
+        Kind::Verbatim => FmtOp::Verbatim,
         _ => unreachable!(),
-    }
+    };
+    let mut pad = Pad::new(*spec, w);
+    (vtbl.op_convert)(this, strand, fmt_op, &mut pad, &&())?;
     pad.finish(strand)
 }
 
@@ -1265,6 +1268,10 @@ pub(crate) struct Vtbl<'v> {
     /// Ensure 'v is invariant.
     /// This prevents "mixing" of objects from different GC arenas.
     phantom: PhantomData<&'v mut &'v ()>,
+    pub(crate) module: &'v str,
+    pub(crate) name: &'v str,
+    pub(crate) native_frames: bool,
+    pub(crate) special_mcall: bool,
     op_type: for<'a, 's> fn(
         this: ErasedRecv<'v, 'a>,
         strand: &'a mut Strand<'v, 's>,
@@ -1440,6 +1447,10 @@ impl<'v> Vtbl<'v> {
         Self {
             base: *Boxed::<Header, T>::vtbl(),
             phantom: PhantomData,
+            module: T::MODULE,
+            name: T::NAME,
+            native_frames: T::NATIVE_FRAMES,
+            special_mcall: T::SPECIAL_MCALL,
             op_type: op_type_glue::<T>,
             op_subtype: op_subtype_glue::<T>,
             op_inspect: op_inspect_glue::<T>,
@@ -1509,27 +1520,34 @@ impl<'v, T: ?Sized + 'v> TypeHandle<'v, T> {
 }
 
 impl<'v, T: Protocol<'v, Annex: Sized>> TypeHandle<'v, T> {
-    pub(crate) fn create(&self, alloc: &mut impl Alloc<'v>, value: T, out: impl Output<'v>)
+    #[inline]
+    pub(crate) fn create(&self, alloc: &mut dyn Alloc<'v>, value: T, mut out: impl Output<'v>)
     where
         T::Annex: Default,
     {
-        self.embryo(alloc).finish(alloc, value, out)
+        self.embryo(alloc).finish_with_annex(
+            alloc,
+            value,
+            Default::default(),
+            Slot::from_output(&mut out),
+        )
     }
 
+    #[inline]
     pub(crate) fn create_with_annex(
         &self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         value: T,
         annex: T::Annex,
-        out: impl Output<'v>,
+        mut out: impl Output<'v>,
     ) {
         self.embryo(alloc)
-            .finish_with_annex(alloc, value, annex, out)
+            .finish_with_annex(alloc, value, annex, Slot::from_output(&mut out))
     }
 
     /// Allocates an object of this type without initializing it; see
     /// [`ObjEmbryo`].
-    pub(crate) fn embryo(&self, alloc: &mut impl Alloc<'v>) -> ObjEmbryo<'v, T> {
+    pub(crate) fn embryo(&self, alloc: &mut dyn Alloc<'v>) -> ObjEmbryo<'v, T> {
         let vm = alloc.alloc_vm(crate::vm::private::Sealed);
         ObjEmbryo {
             embryo: unsafe { gc::Embryo::new_sized(vm.arena()) },
@@ -1549,11 +1567,11 @@ where
     /// can move references from rooted locations straight into the annex.
     pub(crate) fn create_tail(
         &self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         value: T,
         prefix: impl FnOnce() -> P,
         iter: impl IntoIterator<Item = E, IntoIter: ExactSizeIterator>,
-        out: impl Output<'v>,
+        out: Slot<'v, '_>,
     ) {
         let iter = iter.into_iter();
         let vm = alloc.alloc_vm(crate::vm::private::Sealed);
@@ -1577,8 +1595,9 @@ where
     gc::Imm<T>: Protocol<'v, Annex = T>,
 {
     /// Creates an immutable object with state `state` and places it into `out`.
-    pub(crate) fn create_imm(&self, alloc: &mut impl Alloc<'v>, state: T, out: impl Output<'v>) {
-        self.create_with_annex(alloc, gc::Imm::UNIT, state, out)
+    #[inline]
+    pub(crate) fn create_imm(&self, alloc: &mut dyn Alloc<'v>, state: T, mut out: impl Output<'v>) {
+        self.create_with_annex(alloc, gc::Imm::UNIT, state, Slot::from_output(&mut out))
     }
 }
 
@@ -1597,25 +1616,32 @@ impl<'v, T: gc::ImmState> ObjEmbryo<'v, gc::Imm<T>>
 where
     gc::Imm<T>: Protocol<'v, Annex = T>,
 {
-    pub(crate) fn finish_imm(self, alloc: &mut impl Alloc<'v>, state: T, out: impl Output<'v>) {
-        self.finish_with_annex(alloc, gc::Imm::UNIT, state, out)
+    #[inline]
+    pub(crate) fn finish_imm(self, alloc: &mut dyn Alloc<'v>, state: T, mut out: impl Output<'v>) {
+        self.finish_with_annex(alloc, gc::Imm::UNIT, state, Slot::from_output(&mut out))
     }
 }
 
 impl<'v, T: Protocol<'v, Annex: Sized>> ObjEmbryo<'v, T> {
-    pub(crate) fn finish(self, alloc: &mut impl Alloc<'v>, value: T, out: impl Output<'v>)
+    #[inline]
+    pub(crate) fn finish(self, alloc: &mut dyn Alloc<'v>, value: T, mut out: impl Output<'v>)
     where
         T::Annex: Default,
     {
-        self.finish_with_annex(alloc, value, Default::default(), out)
+        self.finish_with_annex(
+            alloc,
+            value,
+            Default::default(),
+            Slot::from_output(&mut out),
+        )
     }
 
     pub(crate) fn finish_with_annex(
         self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         value: T,
         annex: T::Annex,
-        out: impl Output<'v>,
+        out: Slot<'v, '_>,
     ) {
         let vm = alloc.alloc_vm(crate::vm::private::Sealed);
         let arena = vm.arena();
@@ -1725,7 +1751,7 @@ impl<'v, 'a, T: ?Sized + Boxable<Header>> Recv<'v, 'a, T> {
         }
     }
 
-    unsafe fn from_erased(receiver: ErasedRecv<'v, 'a>) -> Self {
+    pub(crate) unsafe fn from_erased(receiver: ErasedRecv<'v, 'a>) -> Self {
         unsafe {
             Self {
                 receiver: gc::Pin::from_raw(receiver.header.cast()),
@@ -1749,6 +1775,13 @@ impl<'v, 'a, T: ?Sized + Boxable<Header>> Recv<'v, 'a, T> {
     pub(crate) fn with_delegator(mut self, delegator: &'a Value<'v>) -> Self {
         self.delegator = Some(delegator);
         self
+    }
+
+    pub(crate) fn as_erased(&self) -> ErasedRecv<'v, 'a> {
+        ErasedRecv {
+            header: self.receiver.as_header(),
+            delegator: self.delegator,
+        }
     }
 
     pub(crate) fn as_header(&self) -> NonNull<Header> {
@@ -1831,7 +1864,7 @@ impl<'v, 'a, T: ?Sized + Protocol<'v>> Input<'v> for Recv<'v, 'a, T> {
     }
 }
 
-impl<'v, 'a, T: ?Sized + Protocol<'v>> Input<'v> for &Recv<'v, 'a, T> {
+impl<'v, 'a> Input<'v> for ErasedRecv<'v, 'a> {
     #[inline]
     fn input_take<'b>(
         &'b mut self,
@@ -1843,9 +1876,22 @@ impl<'v, 'a, T: ?Sized + Protocol<'v>> Input<'v> for &Recv<'v, 'a, T> {
         alloc.store(out, unsafe {
             match self.delegator {
                 Some(delegator) => delegator.dup(),
-                None => Value::from_object(self.receiver.to_strong()),
+                None => Value::from_header(self.header),
             }
         });
+        None
+    }
+}
+
+impl<'v, 'a, T: ?Sized + Protocol<'v>> Input<'v> for &Recv<'v, 'a, T> {
+    #[inline]
+    fn input_take<'b>(
+        &'b mut self,
+        alloc: &mut dyn Alloc<'v>,
+        out: Slot<'v, '_>,
+        sealed: Sealed,
+    ) -> Option<Slot<'v, 'b>> {
+        self.as_erased().input_take(alloc, out, sealed);
         None
     }
 }
@@ -1864,23 +1910,24 @@ impl<'v, T: ?Sized + Protocol<'v>> Input<'v> for &GcObj<'v, T> {
     }
 }
 
-/// Run `$body` with `$strand` rebound to `T`'s native frame for `$method`, if the frame
-/// links: `T` leaves [`Protocol::NATIVE_FRAMES`] on and the operation is the first native
-/// step of a logical operation (see [`Strand::start_op`]).  Otherwise `$body` runs in the
-/// caller's frame, one call level deeper for a type with frames.  `owning` copies the
-/// method name into an error's backtrace, for a name that lives only as long as the call.
-macro_rules! glue_frame {
-    ($T:ident, $this:ident, $strand:ident, $method:expr, $body:expr $(,)?) => {
-        glue_frame!(@finish finish, $T, $this, $strand, $method, $body)
+/// Run `$body` with `$strand` rebound to `$vtbl`'s native frame for `$method`, if the frame
+/// links: `$vtbl.native_frames` is on and the operation is the first native step of a logical
+/// operation (see [`Strand::start_op`]).  Otherwise `$body` runs in the caller's frame, one
+/// call level deeper for a type with frames.  `owning` copies the method name into an error's
+/// backtrace, for a name that lives only as long as the call.
+macro_rules! vtbl_frame {
+    (owning $vtbl:expr, $strand:ident, $method:expr, $body:expr $(,)?) => {
+        vtbl_frame!(@finish finish_owning_method, $vtbl, $strand, $method, $body)
     };
-    (owning $T:ident, $this:ident, $strand:ident, $method:expr, $body:expr $(,)?) => {
-        glue_frame!(@finish finish_owning_method, $T, $this, $strand, $method, $body)
+    ($vtbl:expr, $strand:ident, $method:expr, $body:expr $(,)?) => {
+        vtbl_frame!(@finish finish, $vtbl, $strand, $method, $body)
     };
-    (@finish $finish:ident, $T:ident, $this:ident, $strand:ident, $method:expr, $body:expr) => {{
-        if $T::NATIVE_FRAMES && $strand.links_frame() {
-            let frame = Native {
-                module: Cow::Borrowed($T::MODULE),
-                receiver: Cow::Borrowed($T::NAME),
+    (@finish $finish:ident, $vtbl:expr, $strand:ident, $method:expr, $body:expr) => {{
+        let vtbl: &$crate::object::protocol::Vtbl<'_> = $vtbl;
+        if vtbl.native_frames && $strand.links_frame() {
+            let frame = $crate::frame::Native {
+                module: ::std::borrow::Cow::Borrowed(vtbl.module),
+                receiver: ::std::borrow::Cow::Borrowed(vtbl.name),
                 method: $method,
                 parent: Some($strand.fp),
             };
@@ -1890,7 +1937,7 @@ macro_rules! glue_frame {
             let $strand = &mut *scope;
             let res = $body;
             scope.$finish(res)
-        } else if $T::NATIVE_FRAMES {
+        } else if vtbl.native_frames {
             let _depth = $strand.inner.push_call_depth()?;
             $body
         } else {
@@ -1898,8 +1945,9 @@ macro_rules! glue_frame {
         }
     }};
 }
+pub(crate) use vtbl_frame;
 
-/// The name of `method` as a frame's method, for `glue_frame!` with `owning`.
+/// The name of `method` as a frame's method, for `vtbl_frame!` with `owning`.
 ///
 /// # Safety
 ///
@@ -1910,9 +1958,90 @@ pub(crate) unsafe fn frame_method<'v>(method: Sym<'v, '_>, vm: &Vm<'v>) -> &'v s
 }
 
 #[derive(Clone, Copy)]
-struct ErasedRecv<'v, 'a> {
+pub(crate) struct ErasedRecv<'v, 'a> {
     header: NonNull<Header>,
     delegator: Option<&'a Value<'v>>,
+}
+
+impl<'v, 'a> ErasedRecv<'v, 'a> {
+    pub(crate) fn from_parts(header: NonNull<Header>, delegator: Option<&'a Value<'v>>) -> Self {
+        Self { header, delegator }
+    }
+
+    fn is(&self, value: &Value<'v>) -> bool {
+        match self.delegator {
+            Some(delegator) => value.repr_eq(delegator),
+            None => value.repr_eq_obj(self.header),
+        }
+    }
+
+    #[inline]
+    unsafe fn vtbl(&self) -> &'v Vtbl<'v> {
+        unsafe { self.header.as_ref().vtbl() }
+    }
+}
+
+impl FmtOp {
+    fn method_name(self) -> &'static str {
+        match self {
+            FmtOp::Verbatim => "(verbatim)",
+            FmtOp::Display => "(str)",
+            FmtOp::Debug => "(dbg)",
+        }
+    }
+}
+
+impl UnaryOp {
+    fn method_name(self) -> &'static str {
+        match self {
+            UnaryOp::Neg => "(neg)",
+            UnaryOp::Bnot => "(bnot)",
+        }
+    }
+}
+
+impl BinOp {
+    fn method_name(self) -> &'static str {
+        match self {
+            BinOp::Eq => "(eq)",
+            BinOp::Req => "(req)",
+            BinOp::Ne => "(ne)",
+            BinOp::Rne => "(rne)",
+            BinOp::Band => "(band)",
+            BinOp::Rband => "(rband)",
+            BinOp::Bor => "(bor)",
+            BinOp::Rbor => "(rbor)",
+            BinOp::Bxor => "(bxor)",
+            BinOp::Rbxor => "(rbxor)",
+            BinOp::Shl => "(shl)",
+            BinOp::Rshl => "(rshl)",
+            BinOp::Shr => "(shr)",
+            BinOp::Rshr => "(rshr)",
+            BinOp::Add => "(add)",
+            BinOp::Radd => "(radd)",
+            BinOp::Sub => "(sub)",
+            BinOp::Rsub => "(rsub)",
+            BinOp::Mul => "(mul)",
+            BinOp::Rmul => "(rmul)",
+            BinOp::Div => "(div)",
+            BinOp::Rdiv => "(rdiv)",
+            BinOp::Ediv => "(ediv)",
+            BinOp::Rediv => "(rediv)",
+            BinOp::Mod => "(mod)",
+            BinOp::Rmod => "(rmod)",
+        }
+    }
+}
+
+impl CmpOp {
+    fn method_name(self) -> &'static str {
+        match self {
+            CmpOp::Lt => "(lt)",
+            CmpOp::Lte => "(lte)",
+            CmpOp::Gt => "(gt)",
+            CmpOp::Gte => "(gte)",
+        }
+    }
 }
 
 fn op_type_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -1948,9 +2077,7 @@ fn op_fill_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     native: Slot<'v, 'a>,
     _: &'a &'v (),
 ) -> Result<'v, 's, ()> {
-    glue_frame!(T, this, strand, Some(Cow::Borrowed("(fill)")), unsafe {
-        T::op_fill(Recv::from_erased(this), strand, type_obj, native)
-    })
+    unsafe { T::op_fill(Recv::from_erased(this), strand, type_obj, native) }
 }
 
 fn op_provide_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -1958,13 +2085,7 @@ fn op_provide_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     request: &mut Request<'v, 's, '_>,
     _: &'a &'v (),
 ) -> Result<'v, 's, ()> {
-    let (strand, answer) = request.parts();
-    glue_frame!(T, this, strand, Some(Cow::Borrowed("(provide)")), unsafe {
-        T::op_provide(
-            Recv::from_erased(this),
-            &mut Request::new(strand, &mut *answer),
-        )
-    })
+    unsafe { T::op_provide(Recv::from_erased(this), request) }
 }
 
 fn op_call_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -1976,13 +2097,7 @@ fn op_call_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
 ) -> Pinned<'v, 's, 'a, ()> {
     unsafe {
         strand.pin_future_call(async move |strand| {
-            glue_frame!(
-                T,
-                this,
-                strand,
-                None,
-                T::op_call(Recv::from_erased(this), strand, args, out).await
-            )
+            T::op_call(Recv::from_erased(this), strand, args, out).await
         })
     }
 }
@@ -1997,16 +2112,7 @@ fn op_mcall_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
 ) -> Pinned<'v, 's, 'a, ()> {
     unsafe {
         strand.pin_future_call(async move |strand| {
-            // SAFETY: the frame lives within the call, and `owning` copies the name out
-            let name = frame_method(method, strand.vm());
-            glue_frame!(owning T, this, strand, Some(Cow::Borrowed(name)), {
-                let this = Recv::from_erased(this);
-                if T::SPECIAL_MCALL && is_special_mcall(method.tag()) {
-                    special_mcall_direct(this, strand, method, args, out).await
-                } else {
-                    T::op_mcall(this, strand, method, args, out).await
-                }
-            })
+            T::op_mcall(Recv::from_erased(this), strand, method, args, out).await
         })
     }
 }
@@ -2021,11 +2127,7 @@ fn op_tcall_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
 ) -> Pinned<'v, 's, 'a, ()> {
     unsafe {
         strand.pin_future_call(async move |strand| {
-            // SAFETY: the frame lives within the call, and `owning` copies the name out
-            let name = frame_method(method, strand.vm());
-            glue_frame!(owning T, this, strand, Some(Cow::Borrowed(name)), {
-                T::op_tcall(Recv::from_erased(this), strand, method, args, out).await
-            })
+            T::op_tcall(Recv::from_erased(this), strand, method, args, out).await
         })
     }
 }
@@ -2037,19 +2139,14 @@ fn op_convert_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     w: &mut dyn Format<'v>,
     _: &'a &'v (),
 ) -> Result<'v, 's, ()> {
-    let method = match op {
-        FmtOp::Verbatim => "(verbatim)",
-        FmtOp::Display => "(str)",
-        FmtOp::Debug => "(dbg)",
-    };
-    glue_frame!(T, this, strand, Some(Cow::Borrowed(method)), unsafe {
+    unsafe {
         let this = Recv::from_erased(this);
         match op {
             FmtOp::Verbatim => T::op_verbatim(this, strand, w),
             FmtOp::Display => T::op_display(this, strand, w),
             FmtOp::Debug => T::op_debug(this, strand, w),
         }
-    })
+    }
 }
 
 fn op_fmt_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -2059,9 +2156,7 @@ fn op_fmt_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     w: &mut dyn Format<'v>,
     _: &'a &'v (),
 ) -> Result<'v, 's, ()> {
-    glue_frame!(T, this, strand, Some(Cow::Borrowed("(fmt)")), unsafe {
-        T::op_fmt(Recv::from_erased(this), strand, spec, w)
-    })
+    unsafe { T::op_fmt(Recv::from_erased(this), strand, spec, w) }
 }
 
 fn to_bool_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -2069,9 +2164,7 @@ fn to_bool_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     strand: &'a mut Strand<'v, 's>,
     _: &'a &'v (),
 ) -> Result<'v, 's, bool> {
-    glue_frame!(T, this, strand, Some(Cow::Borrowed("(bool)")), unsafe {
-        T::op_bool(Recv::from_erased(this), strand)
-    })
+    unsafe { T::op_bool(Recv::from_erased(this), strand) }
 }
 
 fn op_unary_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -2081,17 +2174,13 @@ fn op_unary_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     out: Slot<'v, '_>,
     _: &'a &'v (),
 ) -> Result<'v, 's, ()> {
-    let method = match op {
-        UnaryOp::Neg => "(neg)",
-        UnaryOp::Bnot => "(bnot)",
-    };
-    glue_frame!(T, this, strand, Some(Cow::Borrowed(method)), unsafe {
+    unsafe {
         let this = Recv::from_erased(this);
         match op {
             UnaryOp::Neg => T::op_neg(this, strand, out),
             UnaryOp::Bnot => T::op_bnot(this, strand, out),
         }
-    })
+    }
 }
 
 fn op_bin_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -2102,35 +2191,7 @@ fn op_bin_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     out: Slot<'v, '_>,
     _: &'a &'v (),
 ) -> Result<'v, 's, ()> {
-    let method = match op {
-        BinOp::Eq => "(eq)",
-        BinOp::Req => "(req)",
-        BinOp::Ne => "(ne)",
-        BinOp::Rne => "(rne)",
-        BinOp::Band => "(band)",
-        BinOp::Rband => "(rband)",
-        BinOp::Bor => "(bor)",
-        BinOp::Rbor => "(rbor)",
-        BinOp::Bxor => "(bxor)",
-        BinOp::Rbxor => "(rbxor)",
-        BinOp::Shl => "(shl)",
-        BinOp::Rshl => "(rshl)",
-        BinOp::Shr => "(shr)",
-        BinOp::Rshr => "(rshr)",
-        BinOp::Add => "(add)",
-        BinOp::Radd => "(radd)",
-        BinOp::Sub => "(sub)",
-        BinOp::Rsub => "(rsub)",
-        BinOp::Mul => "(mul)",
-        BinOp::Rmul => "(rmul)",
-        BinOp::Div => "(div)",
-        BinOp::Rdiv => "(rdiv)",
-        BinOp::Ediv => "(ediv)",
-        BinOp::Rediv => "(rediv)",
-        BinOp::Mod => "(mod)",
-        BinOp::Rmod => "(rmod)",
-    };
-    glue_frame!(T, this, strand, Some(Cow::Borrowed(method)), unsafe {
+    unsafe {
         let this = Recv::from_erased(this);
         match op {
             BinOp::Eq => T::op_eq(this, strand, other, out),
@@ -2160,7 +2221,7 @@ fn op_bin_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
             BinOp::Mod => T::op_mod(this, strand, other, out),
             BinOp::Rmod => T::op_rmod(this, strand, other, out),
         }
-    })
+    }
 }
 
 fn op_cmp_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -2171,13 +2232,7 @@ fn op_cmp_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     out: Slot<'v, '_>,
     _: &'a &'v (),
 ) -> Result<'v, 's, ()> {
-    let method = match op {
-        CmpOp::Lt => "(lt)",
-        CmpOp::Lte => "(lte)",
-        CmpOp::Gt => "(gt)",
-        CmpOp::Gte => "(gte)",
-    };
-    glue_frame!(T, this, strand, Some(Cow::Borrowed(method)), unsafe {
+    unsafe {
         let this = Recv::from_erased(this);
         match op {
             CmpOp::Lt => T::op_lt(this, strand, other, out),
@@ -2185,7 +2240,7 @@ fn op_cmp_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
             CmpOp::Gt => T::op_gt(this, strand, other, out),
             CmpOp::Gte => T::op_gte(this, strand, other, out),
         }
-    })
+    }
 }
 
 fn op_get_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -2195,15 +2250,7 @@ fn op_get_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     out: Slot<'v, 'a>,
     _: &'a &'v (),
 ) -> Result<'v, 's, ()> {
-    // SAFETY: the vtbl matches the receiver
-    let recv = unsafe { Recv::<T>::from_erased(this) };
-    if T::SPECIAL_MCALL && is_universal_member(field) {
-        BoundMethod::create(strand, &recv, field, out);
-        return Ok(());
-    }
-    glue_frame!(T, this, strand, Some(Cow::Borrowed("(get)")), {
-        T::op_get(recv, strand, field, out)
-    })
+    unsafe { T::op_get(Recv::from_erased(this), strand, field, out) }
 }
 
 fn op_set_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -2213,9 +2260,7 @@ fn op_set_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     value: Slot<'v, 'a>,
     _: &'a &'v (),
 ) -> Result<'v, 's, ()> {
-    glue_frame!(T, this, strand, Some(Cow::Borrowed("(set)")), unsafe {
-        T::op_set(Recv::from_erased(this), strand, field, value)
-    })
+    unsafe { T::op_set(Recv::from_erased(this), strand, field, value) }
 }
 
 fn op_index_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -2225,9 +2270,7 @@ fn op_index_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     out: Slot<'v, 'a>,
     _: &'a &'v (),
 ) -> Result<'v, 's, ()> {
-    glue_frame!(T, this, strand, Some(Cow::Borrowed("(index)")), unsafe {
-        T::op_index(Recv::from_erased(this), strand, index, out)
-    })
+    unsafe { T::op_index(Recv::from_erased(this), strand, index, out) }
 }
 
 fn op_assign_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -2237,9 +2280,7 @@ fn op_assign_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     value: Slot<'v, 'a>,
     _: &'a &'v (),
 ) -> Result<'v, 's, ()> {
-    glue_frame!(T, this, strand, Some(Cow::Borrowed("(assign)")), unsafe {
-        T::op_assign(Recv::from_erased(this), strand, index, value)
-    })
+    unsafe { T::op_assign(Recv::from_erased(this), strand, index, value) }
 }
 
 fn op_hash_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -2248,9 +2289,7 @@ fn op_hash_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     hasher: &mut DefaultHasher,
     _: &'a &'v (),
 ) -> Result<'v, 's, ()> {
-    glue_frame!(T, this, strand, Some(Cow::Borrowed("(hash)")), unsafe {
-        T::op_hash(Recv::from_erased(this), strand, hasher)
-    })
+    unsafe { T::op_hash(Recv::from_erased(this), strand, hasher) }
 }
 
 fn op_next_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
@@ -2261,13 +2300,7 @@ fn op_next_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
 ) -> Pinned<'v, 's, 'a, bool> {
     unsafe {
         strand.pin_future_call(async move |strand| {
-            glue_frame!(
-                T,
-                this,
-                strand,
-                Some(Cow::Borrowed("(next)")),
-                T::op_next(Recv::from_erased(this), strand, out).await
-            )
+            T::op_next(Recv::from_erased(this), strand, out).await
         })
     }
 }
@@ -2280,13 +2313,7 @@ fn op_put_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
 ) -> Pinned<'v, 's, 'a, ()> {
     unsafe {
         strand.pin_future_call(async move |strand| {
-            glue_frame!(
-                T,
-                this,
-                strand,
-                Some(Cow::Borrowed("(put)")),
-                T::op_put(Recv::from_erased(this), strand, item).await
-            )
+            T::op_put(Recv::from_erased(this), strand, item).await
         })
     }
 }
@@ -2299,13 +2326,7 @@ fn op_iter_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
 ) -> Pinned<'v, 's, 'a, ()> {
     unsafe {
         strand.pin_future_call(async move |strand| {
-            glue_frame!(
-                T,
-                this,
-                strand,
-                Some(Cow::Borrowed("(iter)")),
-                T::op_iter(Recv::from_erased(this), strand, out).await
-            )
+            T::op_iter(Recv::from_erased(this), strand, out).await
         })
     }
 }
@@ -2318,13 +2339,7 @@ fn op_sink_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
 ) -> Pinned<'v, 's, 'a, ()> {
     unsafe {
         strand.pin_future_call(async move |strand| {
-            glue_frame!(
-                T,
-                this,
-                strand,
-                Some(Cow::Borrowed("(sink)")),
-                T::op_sink(Recv::from_erased(this), strand, out).await
-            )
+            T::op_sink(Recv::from_erased(this), strand, out).await
         })
     }
 }
@@ -2337,13 +2352,7 @@ fn op_spread_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
 ) -> Pinned<'v, 's, 'a, ()> {
     unsafe {
         strand.pin_future_call(async move |strand| {
-            glue_frame!(
-                T,
-                this,
-                strand,
-                Some(Cow::Borrowed("(spread)")),
-                T::op_spread(Recv::from_erased(this), strand, sink).await
-            )
+            T::op_spread(Recv::from_erased(this), strand, sink).await
         })
     }
 }
@@ -2356,13 +2365,7 @@ fn op_unpack_glue<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
 ) -> Pinned<'v, 's, 'a, ()> {
     unsafe {
         strand.pin_future_call(async move |strand| {
-            glue_frame!(
-                T,
-                this,
-                strand,
-                Some(Cow::Borrowed("(unpack)")),
-                T::op_unpack(Recv::from_erased(this), strand, unpack).await
-            )
+            T::op_unpack(Recv::from_erased(this), strand, unpack).await
         })
     }
 }
@@ -2871,34 +2874,372 @@ pub(crate) trait Dispatch<'v, 'a> {
     ) -> Result<'v, 's, ()>;
 }
 
+impl<'v, 'a> ErasedRecv<'v, 'a> {
+    async fn dispatch_call<'s>(
+        self,
+        strand: &'a mut Strand<'v, 's>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            None,
+            (vtbl.op_call)(self, strand, args, out, &&()).await
+        )
+    }
+
+    async fn dispatch_mcall<'s>(
+        self,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        // SAFETY: the frame lives within the call, and `owning` copies the name out
+        let name = unsafe { frame_method(method, strand.vm()) };
+        vtbl_frame!(owning vtbl, strand, Some(Cow::Borrowed(name)), {
+            if vtbl.special_mcall && is_special_mcall(method.tag()) {
+                special_mcall_direct(self, strand, method, args, out).await
+            } else {
+                (vtbl.op_mcall)(self, strand, method, args, out, &&()).await
+            }
+        })
+    }
+
+    async fn dispatch_tcall<'s>(
+        self,
+        strand: &'a mut Strand<'v, 's>,
+        method: Sym<'v, 'a>,
+        args: Args<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        // SAFETY: the frame lives within the call, and `owning` copies the name out
+        let name = unsafe { frame_method(method, strand.vm()) };
+        vtbl_frame!(
+            owning vtbl,
+            strand,
+            Some(Cow::Borrowed(name)),
+            (vtbl.op_tcall)(self, strand, method, args, out, &&()).await
+        )
+    }
+
+    fn dispatch_fill<'s>(
+        self,
+        strand: &'a mut Strand<'v, 's>,
+        type_obj: &Value<'v>,
+        native: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(fill)")),
+            (vtbl.op_fill)(self, strand, type_obj, native, &&())
+        )
+    }
+
+    fn dispatch_provide<'s>(self, request: &mut Request<'v, 's, '_>) -> Result<'v, 's, ()>
+    where
+        'v: 'a,
+    {
+        let vtbl = unsafe { self.vtbl() };
+        let (strand, answer) = request.parts();
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(provide)")),
+            (vtbl.op_provide)(self, &mut Request::new(strand, &mut *answer), &&())
+        )
+    }
+
+    fn dispatch_convert<'s>(
+        self,
+        strand: &mut Strand<'v, 's>,
+        op: FmtOp,
+        w: &mut dyn Format<'v>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed(op.method_name())),
+            (vtbl.op_convert)(self, strand, op, w, &&())
+        )
+    }
+
+    fn dispatch_fmt<'s>(
+        self,
+        strand: &mut Strand<'v, 's>,
+        spec: &Spec,
+        w: &mut dyn Format<'v>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(fmt)")),
+            (vtbl.op_fmt)(self, strand, spec, w, &&())
+        )
+    }
+
+    fn dispatch_bool<'s>(self, strand: &mut Strand<'v, 's>) -> Result<'v, 's, bool> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(bool)")),
+            (vtbl.op_bool)(self, strand, &&())
+        )
+    }
+
+    fn dispatch_unary<'s>(
+        self,
+        strand: &mut Strand<'v, 's>,
+        op: UnaryOp,
+        out: Slot<'v, '_>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed(op.method_name())),
+            (vtbl.op_unary)(self, strand, op, out, &&())
+        )
+    }
+
+    fn dispatch_bin<'s>(
+        self,
+        strand: &mut Strand<'v, 's>,
+        op: BinOp,
+        other: &Value<'v>,
+        out: Slot<'v, '_>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed(op.method_name())),
+            (vtbl.op_bin)(self, strand, op, other, out, &&())
+        )
+    }
+
+    fn dispatch_cmp<'s>(
+        self,
+        strand: &mut Strand<'v, 's>,
+        op: CmpOp,
+        other: &Value<'v>,
+        out: Slot<'v, '_>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed(op.method_name())),
+            (vtbl.op_cmp)(self, strand, op, other, out, &&())
+        )
+    }
+
+    fn dispatch_get<'s>(
+        self,
+        strand: &'a mut Strand<'v, 's>,
+        field: Sym<'v, 'a>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        if vtbl.special_mcall && is_universal_member(field) {
+            BoundMethod::create(strand, self, field, out);
+            return Ok(());
+        }
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(get)")),
+            (vtbl.op_get)(self, strand, field, out, &&())
+        )
+    }
+
+    fn dispatch_set<'s>(
+        self,
+        strand: &'a mut Strand<'v, 's>,
+        field: Sym<'v, 'a>,
+        value: Slot<'v, '_>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(set)")),
+            (vtbl.op_set)(self, strand, field, value, &&())
+        )
+    }
+
+    fn dispatch_index<'s>(
+        self,
+        strand: &'a mut Strand<'v, 's>,
+        index: &Value<'v>,
+        out: Slot<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(index)")),
+            (vtbl.op_index)(self, strand, index, out, &&())
+        )
+    }
+
+    fn dispatch_assign<'s>(
+        self,
+        strand: &'a mut Strand<'v, 's>,
+        index: Slot<'v, 'a>,
+        value: Slot<'v, '_>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(assign)")),
+            (vtbl.op_assign)(self, strand, index, value, &&())
+        )
+    }
+
+    fn dispatch_hash<'s>(
+        self,
+        strand: &mut Strand<'v, 's>,
+        hasher: &mut DefaultHasher,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(hash)")),
+            (vtbl.op_hash)(self, strand, hasher, &&())
+        )
+    }
+
+    async fn dispatch_next<'s>(
+        self,
+        strand: &'a mut Strand<'v, 's>,
+        out: Slot<'v, '_>,
+    ) -> Result<'v, 's, bool> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(next)")),
+            (vtbl.op_next)(self, strand, out, &&()).await
+        )
+    }
+
+    async fn dispatch_put<'s>(
+        self,
+        strand: &'a mut Strand<'v, 's>,
+        item: Slot<'v, '_>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(put)")),
+            (vtbl.op_put)(self, strand, item, &&()).await
+        )
+    }
+
+    async fn dispatch_iter<'s>(
+        self,
+        strand: &'a mut Strand<'v, 's>,
+        out: Slot<'v, '_>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(iter)")),
+            (vtbl.op_iter)(self, strand, out, &&()).await
+        )
+    }
+
+    async fn dispatch_sink<'s>(
+        self,
+        strand: &'a mut Strand<'v, 's>,
+        out: Slot<'v, '_>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(sink)")),
+            (vtbl.op_sink)(self, strand, out, &&()).await
+        )
+    }
+
+    async fn dispatch_spread<'s>(
+        self,
+        strand: &'a mut Strand<'v, 's>,
+        sink: &'a mut dyn Spread<'v, 's>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(spread)")),
+            (vtbl.op_spread)(self, strand, sink, &&()).await
+        )
+    }
+
+    async fn dispatch_unpack<'s>(
+        self,
+        strand: &'a mut Strand<'v, 's>,
+        unpack: Unpack<'v, 'a>,
+    ) -> Result<'v, 's, ()> {
+        let vtbl = unsafe { self.vtbl() };
+        vtbl_frame!(
+            vtbl,
+            strand,
+            Some(Cow::Borrowed("(unpack)")),
+            (vtbl.op_unpack)(self, strand, unpack, &&()).await
+        )
+    }
+}
+
 impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
-    fn op_call<'s>(
+    async fn op_call<'s>(
         &self,
         strand: &'a mut Strand<'v, 's>,
         args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
-    ) -> impl Future<Output = Result<'v, 's, ()>> {
-        unsafe { invoke!(self, op_call, strand, args, out) }
+    ) -> Result<'v, 's, ()> {
+        unsafe { self.as_recv() }
+            .dispatch_call(strand, args, out)
+            .await
     }
 
-    fn op_mcall<'s>(
+    async fn op_mcall<'s>(
         &self,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
         args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
-    ) -> impl Future<Output = Result<'v, 's, ()>> {
-        unsafe { invoke!(self, op_mcall, strand, method, args, out) }
+    ) -> Result<'v, 's, ()> {
+        unsafe { self.as_recv() }
+            .dispatch_mcall(strand, method, args, out)
+            .await
     }
 
-    fn op_tcall<'s>(
+    async fn op_tcall<'s>(
         &self,
         strand: &'a mut Strand<'v, 's>,
         method: Sym<'v, 'a>,
         args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
-    ) -> impl Future<Output = Result<'v, 's, ()>> {
-        unsafe { invoke!(self, op_tcall, strand, method, args, out) }
+    ) -> Result<'v, 's, ()> {
+        unsafe { self.as_recv() }
+            .dispatch_tcall(strand, method, args, out)
+            .await
     }
 
     fn op_fill<'s>(
@@ -2907,14 +3248,14 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         type_obj: &Value<'v>,
         native: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_fill, strand, type_obj, native) }
+        unsafe { self.as_recv() }.dispatch_fill(strand, type_obj, native)
     }
 
     fn op_provide<'s>(&self, request: &mut Request<'v, 's, '_>) -> Result<'v, 's, ()>
     where
         'v: 'a,
     {
-        unsafe { invoke!(self, op_provide, request) }
+        unsafe { self.as_recv() }.dispatch_provide(request)
     }
 
     fn op_type<'s>(&self, strand: &'a mut Strand<'v, 's>, out: Slot<'v, 'a>) {
@@ -2934,7 +3275,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         strand: &'a mut Strand<'v, 's>,
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_convert, strand, FmtOp::Verbatim, w) }
+        unsafe { self.as_recv() }.dispatch_convert(strand, FmtOp::Verbatim, w)
     }
 
     fn op_display<'s>(
@@ -2942,7 +3283,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         strand: &'a mut Strand<'v, 's>,
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_convert, strand, FmtOp::Display, w) }
+        unsafe { self.as_recv() }.dispatch_convert(strand, FmtOp::Display, w)
     }
 
     fn op_debug<'s>(
@@ -2950,7 +3291,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         strand: &'a mut Strand<'v, 's>,
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_convert, strand, FmtOp::Debug, w) }
+        unsafe { self.as_recv() }.dispatch_convert(strand, FmtOp::Debug, w)
     }
 
     fn op_fmt<'s>(
@@ -2959,11 +3300,11 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         spec: &Spec,
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_fmt, strand, spec, w) }
+        unsafe { self.as_recv() }.dispatch_fmt(strand, spec, w)
     }
 
     fn op_bool<'s>(&self, strand: &'a mut Strand<'v, 's>) -> Result<'v, 's, bool> {
-        unsafe { invoke!(self, op_bool, strand) }
+        unsafe { self.as_recv() }.dispatch_bool(strand)
     }
 
     fn op_eq<'s>(
@@ -2972,7 +3313,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Eq, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Eq, other, out)
     }
     fn op_req<'s>(
         &self,
@@ -2980,7 +3321,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Req, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Req, other, out)
     }
 
     fn op_ne<'s>(
@@ -2989,7 +3330,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Ne, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Ne, other, out)
     }
     fn op_rne<'s>(
         &self,
@@ -2997,15 +3338,15 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Rne, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Rne, other, out)
     }
 
     fn op_neg<'s>(&self, strand: &'a mut Strand<'v, 's>, out: Slot<'v, '_>) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_unary, strand, UnaryOp::Neg, out) }
+        unsafe { self.as_recv() }.dispatch_unary(strand, UnaryOp::Neg, out)
     }
 
     fn op_bnot<'s>(&self, strand: &'a mut Strand<'v, 's>, out: Slot<'v, '_>) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_unary, strand, UnaryOp::Bnot, out) }
+        unsafe { self.as_recv() }.dispatch_unary(strand, UnaryOp::Bnot, out)
     }
 
     fn op_band<'s>(
@@ -3014,7 +3355,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Band, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Band, other, out)
     }
     fn op_rband<'s>(
         &self,
@@ -3022,7 +3363,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Rband, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Rband, other, out)
     }
 
     fn op_bor<'s>(
@@ -3031,7 +3372,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Bor, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Bor, other, out)
     }
     fn op_rbor<'s>(
         &self,
@@ -3039,7 +3380,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Rbor, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Rbor, other, out)
     }
 
     fn op_bxor<'s>(
@@ -3048,7 +3389,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Bxor, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Bxor, other, out)
     }
     fn op_rbxor<'s>(
         &self,
@@ -3056,7 +3397,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Rbxor, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Rbxor, other, out)
     }
 
     fn op_shl<'s>(
@@ -3065,7 +3406,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Shl, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Shl, other, out)
     }
     fn op_rshl<'s>(
         &self,
@@ -3073,7 +3414,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Rshl, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Rshl, other, out)
     }
 
     fn op_shr<'s>(
@@ -3082,7 +3423,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Shr, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Shr, other, out)
     }
     fn op_rshr<'s>(
         &self,
@@ -3090,7 +3431,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Rshr, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Rshr, other, out)
     }
 
     fn op_add<'s>(
@@ -3099,7 +3440,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Add, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Add, other, out)
     }
     fn op_radd<'s>(
         &self,
@@ -3107,7 +3448,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Radd, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Radd, other, out)
     }
 
     fn op_sub<'s>(
@@ -3116,7 +3457,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Sub, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Sub, other, out)
     }
 
     fn op_rsub<'s>(
@@ -3125,7 +3466,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Rsub, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Rsub, other, out)
     }
 
     fn op_mul<'s>(
@@ -3134,7 +3475,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Mul, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Mul, other, out)
     }
     fn op_rmul<'s>(
         &self,
@@ -3142,7 +3483,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Rmul, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Rmul, other, out)
     }
 
     fn op_div<'s>(
@@ -3151,7 +3492,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Div, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Div, other, out)
     }
 
     fn op_rdiv<'s>(
@@ -3160,7 +3501,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Rdiv, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Rdiv, other, out)
     }
 
     fn op_ediv<'s>(
@@ -3169,7 +3510,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Ediv, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Ediv, other, out)
     }
 
     fn op_rediv<'s>(
@@ -3178,7 +3519,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Rediv, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Rediv, other, out)
     }
 
     fn op_mod<'s>(
@@ -3187,7 +3528,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Mod, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Mod, other, out)
     }
 
     fn op_rmod<'s>(
@@ -3196,7 +3537,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_bin, strand, BinOp::Rmod, other, out) }
+        unsafe { self.as_recv() }.dispatch_bin(strand, BinOp::Rmod, other, out)
     }
 
     fn op_lt<'s>(
@@ -3205,7 +3546,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_cmp, strand, CmpOp::Lt, other, out) }
+        unsafe { self.as_recv() }.dispatch_cmp(strand, CmpOp::Lt, other, out)
     }
 
     fn op_lte<'s>(
@@ -3214,7 +3555,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_cmp, strand, CmpOp::Lte, other, out) }
+        unsafe { self.as_recv() }.dispatch_cmp(strand, CmpOp::Lte, other, out)
     }
 
     fn op_gt<'s>(
@@ -3223,7 +3564,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_cmp, strand, CmpOp::Gt, other, out) }
+        unsafe { self.as_recv() }.dispatch_cmp(strand, CmpOp::Gt, other, out)
     }
 
     fn op_gte<'s>(
@@ -3232,7 +3573,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         other: &Value<'v>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_cmp, strand, CmpOp::Gte, other, out) }
+        unsafe { self.as_recv() }.dispatch_cmp(strand, CmpOp::Gte, other, out)
     }
 
     fn op_get<'s>(
@@ -3241,7 +3582,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_get, strand, field, out) }
+        unsafe { self.as_recv() }.dispatch_get(strand, field, out)
     }
 
     fn op_set<'s>(
@@ -3250,7 +3591,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         field: Sym<'v, 'a>,
         value: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_set, strand, field, value) }
+        unsafe { self.as_recv() }.dispatch_set(strand, field, value)
     }
 
     fn op_index<'s>(
@@ -3259,7 +3600,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         index: &Value<'v>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_index, strand, index, out) }
+        unsafe { self.as_recv() }.dispatch_index(strand, index, out)
     }
 
     fn op_assign<'s>(
@@ -3268,7 +3609,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         index: Slot<'v, 'a>,
         value: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_assign, strand, index, value) }
+        unsafe { self.as_recv() }.dispatch_assign(strand, index, value)
     }
 
     fn op_hash<'s>(
@@ -3276,7 +3617,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         strand: &'a mut Strand<'v, 's>,
         hasher: &mut DefaultHasher,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_hash, strand, hasher) }
+        unsafe { self.as_recv() }.dispatch_hash(strand, hasher)
     }
 
     async fn op_next<'s>(
@@ -3284,7 +3625,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         strand: &'a mut Strand<'v, 's>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, bool> {
-        unsafe { invoke!(self, op_next, strand, out) }.await
+        unsafe { self.as_recv() }.dispatch_next(strand, out).await
     }
 
     async fn op_put<'s>(
@@ -3292,7 +3633,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         strand: &'a mut Strand<'v, 's>,
         item: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_put, strand, item) }.await
+        unsafe { self.as_recv() }.dispatch_put(strand, item).await
     }
 
     async fn op_iter<'s>(
@@ -3300,7 +3641,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         strand: &'a mut Strand<'v, 's>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_iter, strand, out) }.await
+        unsafe { self.as_recv() }.dispatch_iter(strand, out).await
     }
 
     async fn op_sink<'s>(
@@ -3308,7 +3649,7 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         strand: &'a mut Strand<'v, 's>,
         out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_sink, strand, out) }.await
+        unsafe { self.as_recv() }.dispatch_sink(strand, out).await
     }
 
     async fn op_spread<'s>(
@@ -3316,7 +3657,9 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         strand: &'a mut Strand<'v, 's>,
         sink: &'a mut dyn Spread<'v, 's>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_spread, strand, sink) }.await
+        unsafe { self.as_recv() }
+            .dispatch_spread(strand, sink)
+            .await
     }
 
     async fn op_unpack<'s>(
@@ -3324,7 +3667,9 @@ impl<'v, 'a, T: AsRecv<'v, 'a>> Dispatch<'v, 'a> for T {
         strand: &'a mut Strand<'v, 's>,
         unpack: Unpack<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        unsafe { invoke!(self, op_unpack, strand, unpack) }.await
+        unsafe { self.as_recv() }
+            .dispatch_unpack(strand, unpack)
+            .await
     }
 }
 
@@ -3410,7 +3755,7 @@ pub(crate) async fn abstract_tcall<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
         return Err(Error::type_error(strand, "invalid type for unbound method"));
     }
     special_mcall_direct(
-        this.with_delegator(&instance),
+        this.with_delegator(&instance).as_erased(),
         strand,
         method,
         trailing,
@@ -3431,9 +3776,19 @@ pub(crate) fn is_universal_member(field: Sym<'_, '_>) -> bool {
 }
 
 /// Return a bound method for a member every value has.
+#[inline]
 pub(crate) fn instance_get_fallback<'v, 'a, 's>(
     strand: &mut Strand<'v, 's>,
-    receiver: impl Input<'v>,
+    mut receiver: impl Input<'v>,
+    field: Sym<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    instance_get_fallback_inner(strand, &mut receiver, field, out)
+}
+
+fn instance_get_fallback_inner<'v, 'a, 's>(
+    strand: &mut Strand<'v, 's>,
+    receiver: &mut dyn Input<'v>,
     field: Sym<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
@@ -3448,9 +3803,20 @@ pub(crate) fn instance_get_fallback<'v, 'a, 's>(
 /// Handle the special methods every value supports when called by name, for a
 /// receiver whose `Protocol` impl, if any, doesn't dispatch them itself: a primitive or
 /// a class instance. Any other symbol is a missing field.
+#[inline]
 pub(crate) fn instance_mcall_fallback<'v, 'a, 's>(
     strand: &mut Strand<'v, 's>,
-    receiver: impl Input<'v>,
+    mut receiver: impl Input<'v>,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    instance_mcall_fallback_inner(strand, &mut receiver, method, args, out)
+}
+
+fn instance_mcall_fallback_inner<'v, 'a, 's>(
+    strand: &mut Strand<'v, 's>,
+    receiver: &mut dyn Input<'v>,
     method: Sym<'v, 'a>,
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
@@ -3467,9 +3833,9 @@ pub(crate) fn instance_mcall_fallback<'v, 'a, 's>(
 /// Handle a special method called by name on `this`, for an impl that turns
 /// [`Protocol::SPECIAL_MCALL`] off: `T`'s own operation. Any other symbol is a missing
 /// field.
-pub(crate) async fn recv_special_mcall<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
-    strand: &mut Strand<'v, 's>,
-    this: Recv<'v, 'a, T>,
+pub(crate) async fn recv_special_mcall<'v, 'a, 's>(
+    strand: &'a mut Strand<'v, 's>,
+    this: ErasedRecv<'v, 'a>,
     method: Sym<'v, 'a>,
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
@@ -3491,7 +3857,7 @@ pub(crate) async fn recv_mcall<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
     if is_special_mcall(method.tag()) {
-        return recv_special_mcall(strand, this, method, args, out).await;
+        return recv_special_mcall(strand, this.as_erased(), method, args, out).await;
     }
     with_slots!(strand, |mut func| {
         T::op_get(this, strand, method, Slot::reborrow(&mut func))?;
@@ -3527,19 +3893,21 @@ pub(crate) fn is_special_mcall(tag: sym::Tag) -> bool {
         )
 }
 
-/// Dispatch the special method `method` on `this` straight to `T`'s operation, which
-/// pushes no frame of its own.
-pub(crate) async fn special_mcall_direct<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
-    this: Recv<'v, 'a, T>,
-    strand: &mut Strand<'v, 's>,
+/// Dispatch the special method `method` on `this` through its [`Vtbl`].
+pub(crate) async fn special_mcall_direct<'v, 'a, 's>(
+    this: ErasedRecv<'v, 'a>,
+    strand: &'a mut Strand<'v, 's>,
     method: Sym<'v, 'a>,
     args: Args<'v, 'a>,
     out: Slot<'v, 'a>,
 ) -> Result<'v, 's, ()> {
+    // SAFETY: `this.header` is pinned for `'a` and its vtbl lives for `'v`.
+    let vtbl = unsafe { this.header.as_ref().vtbl() };
+
     macro_rules! fmt_op {
-        ($op:ident $(, $arg:expr)*) => {{
+        ($op:expr) => {{
             let mut format = StrEmbryo::new();
-            T::$op(this, strand $(, $arg)*, &mut format)?;
+            (vtbl.op_convert)(this, strand, $op, &mut format, &&())?;
             format.finish(strand, out);
         }};
     }
@@ -3550,57 +3918,52 @@ pub(crate) async fn special_mcall_direct<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
         ($op:ident $(, identity $same:literal)?) => {{
             unpack!(strand, args => other);
             let mut out = out;
-            match T::$op(this.clone(), strand, &other, Slot::reborrow(&mut out)) {
-                $(Err(err) if err.kind() == ErrorKind::Unsupported => match this.delegator() {
-                    Some(delegator) => strand.store(out, delegator.repr_eq(&other) == $same),
-                    None => with_slots!(strand, |mut receiver| {
-                        strand.store(Slot::reborrow(&mut receiver), &this);
-                        strand.store(out, receiver.repr_eq(&other) == $same);
-                    }),
-                },)?
+            match (vtbl.op_bin)(this, strand, BinOp::$op, &other, Slot::reborrow(&mut out), &&()) {
+                $(Err(err) if err.kind() == ErrorKind::Unsupported => {
+                    strand.store(out, this.is(&other) == $same);
+                })?
                 result => result?,
             }
         }};
     }
 
     match method.tag() {
-        sym::CALL_METHOD => return T::op_call(this, strand, args, out).await,
+        sym::CALL_METHOD => return (vtbl.op_call)(this, strand, args, out, &&()).await,
         sym::ITER_METHOD => {
             unpack!(strand, args =>);
-            T::op_iter(this, strand, out).await?;
+            (vtbl.op_iter)(this, strand, out, &&()).await?;
         }
         sym::SINK_METHOD => {
             unpack!(strand, args =>);
-            T::op_sink(this, strand, out).await?;
+            (vtbl.op_sink)(this, strand, out, &&()).await?;
         }
         sym::NEXT_METHOD => {
             unpack!(strand, args =>);
-            if !T::op_next(this, strand, out).await? {
+            if !(vtbl.op_next)(this, strand, out, &&()).await? {
                 return Err(Error::iter_stop(strand));
             }
         }
         sym::PUT_METHOD => {
             unpack!(strand, args => item);
-            T::op_put(this, strand, item).await?;
+            (vtbl.op_put)(this, strand, item, &&()).await?;
         }
         sym::INDEX_METHOD => {
             unpack!(strand, args => index);
-            T::op_index(this, strand, &index, out)?;
+            (vtbl.op_index)(this, strand, &index, out, &&())?;
         }
         sym::ASSIGN_METHOD => {
             unpack!(strand, args => index, value);
-            T::op_assign(this, strand, index, value)?;
+            (vtbl.op_assign)(this, strand, index, value, &&())?;
         }
         sym::GET_METHOD => {
             unpack!(strand, args => field);
             let field = field
                 .as_sym(strand)
                 .ok_or_else(|| Error::type_error(strand, "field: expected `Sym`"))?;
-            // As the `op_get` glue would
-            if T::SPECIAL_MCALL && is_universal_member(field) {
-                BoundMethod::create(strand, &this, field, out);
+            if vtbl.special_mcall && is_universal_member(field) {
+                BoundMethod::create(strand, this, field, out);
             } else {
-                T::op_get(this, strand, field, out)?;
+                (vtbl.op_get)(this, strand, field, out, &&())?;
             }
         }
         sym::SET_METHOD => {
@@ -3608,71 +3971,76 @@ pub(crate) async fn special_mcall_direct<'v, 'a, 's, T: ?Sized + Protocol<'v>>(
             let field = field
                 .as_sym(strand)
                 .ok_or_else(|| Error::type_error(strand, "field: expected `Sym`"))?;
-            T::op_set(this, strand, field, value)?;
+            (vtbl.op_set)(this, strand, field, value, &&())?;
         }
         sym::VERBATIM_METHOD => {
             unpack!(strand, args =>);
-            fmt_op!(op_verbatim)
+            fmt_op!(FmtOp::Verbatim)
         }
         sym::STR_METHOD => {
             unpack!(strand, args =>);
-            fmt_op!(op_display)
+            fmt_op!(FmtOp::Display)
         }
         sym::DBG_METHOD => {
             unpack!(strand, args =>);
-            fmt_op!(op_debug)
+            fmt_op!(FmtOp::Debug)
         }
         sym::FMT_METHOD => {
             unpack!(strand, args => spec);
             let spec = crate::stdlib::fmt::spec_of(strand, &spec)?;
-            fmt_op!(op_fmt, &spec)
+            let mut format = StrEmbryo::new();
+            (vtbl.op_fmt)(this, strand, &spec, &mut format, &&())?;
+            format.finish(strand, out);
         }
         sym::BOOL_METHOD => {
             unpack!(strand, args =>);
-            let b = T::op_bool(this, strand)?;
+            let b = (vtbl.op_bool)(this, strand, &&())?;
             strand.store(out, b);
         }
         sym::HASH_METHOD => {
             unpack!(strand, args =>);
             let mut hasher = strand.vm().hasher();
-            T::op_hash(this, strand, &mut hasher)?;
+            (vtbl.op_hash)(this, strand, &mut hasher, &&())?;
             strand.store(out, hasher.finish());
         }
         sym::NEG_METHOD => {
             unpack!(strand, args =>);
-            T::op_neg(this, strand, out)?;
+            (vtbl.op_unary)(this, strand, UnaryOp::Neg, out, &&())?;
         }
         sym::BNOT_METHOD => {
             unpack!(strand, args =>);
-            T::op_bnot(this, strand, out)?;
+            (vtbl.op_unary)(this, strand, UnaryOp::Bnot, out, &&())?;
         }
-        sym::EQ_METHOD => binary!(op_eq, identity true),
-        sym::REQ_METHOD => binary!(op_req),
-        sym::NE_METHOD => binary!(op_ne, identity false),
-        sym::RNE_METHOD => binary!(op_rne),
-        sym::LT_METHOD => binary!(op_lt),
-        sym::ADD_METHOD => binary!(op_add),
-        sym::RADD_METHOD => binary!(op_radd),
-        sym::SUB_METHOD => binary!(op_sub),
-        sym::RSUB_METHOD => binary!(op_rsub),
-        sym::MUL_METHOD => binary!(op_mul),
-        sym::RMUL_METHOD => binary!(op_rmul),
-        sym::DIV_METHOD => binary!(op_div),
-        sym::RDIV_METHOD => binary!(op_rdiv),
-        sym::EDIV_METHOD => binary!(op_ediv),
-        sym::REDIV_METHOD => binary!(op_rediv),
-        sym::MOD_METHOD => binary!(op_mod),
-        sym::RMOD_METHOD => binary!(op_rmod),
-        sym::BAND_METHOD => binary!(op_band),
-        sym::RBAND_METHOD => binary!(op_rband),
-        sym::BOR_METHOD => binary!(op_bor),
-        sym::RBOR_METHOD => binary!(op_rbor),
-        sym::BXOR_METHOD => binary!(op_bxor),
-        sym::RBXOR_METHOD => binary!(op_rbxor),
-        sym::SHL_METHOD => binary!(op_shl),
-        sym::RSHL_METHOD => binary!(op_rshl),
-        sym::SHR_METHOD => binary!(op_shr),
-        sym::RSHR_METHOD => binary!(op_rshr),
+        sym::EQ_METHOD => binary!(Eq, identity true),
+        sym::REQ_METHOD => binary!(Req),
+        sym::NE_METHOD => binary!(Ne, identity false),
+        sym::RNE_METHOD => binary!(Rne),
+        sym::LT_METHOD => {
+            unpack!(strand, args => other);
+            (vtbl.op_cmp)(this, strand, CmpOp::Lt, &other, out, &&())?;
+        }
+        sym::ADD_METHOD => binary!(Add),
+        sym::RADD_METHOD => binary!(Radd),
+        sym::SUB_METHOD => binary!(Sub),
+        sym::RSUB_METHOD => binary!(Rsub),
+        sym::MUL_METHOD => binary!(Mul),
+        sym::RMUL_METHOD => binary!(Rmul),
+        sym::DIV_METHOD => binary!(Div),
+        sym::RDIV_METHOD => binary!(Rdiv),
+        sym::EDIV_METHOD => binary!(Ediv),
+        sym::REDIV_METHOD => binary!(Rediv),
+        sym::MOD_METHOD => binary!(Mod),
+        sym::RMOD_METHOD => binary!(Rmod),
+        sym::BAND_METHOD => binary!(Band),
+        sym::RBAND_METHOD => binary!(Rband),
+        sym::BOR_METHOD => binary!(Bor),
+        sym::RBOR_METHOD => binary!(Rbor),
+        sym::BXOR_METHOD => binary!(Bxor),
+        sym::RBXOR_METHOD => binary!(Rbxor),
+        sym::SHL_METHOD => binary!(Shl),
+        sym::RSHL_METHOD => binary!(Rshl),
+        sym::SHR_METHOD => binary!(Shr),
+        sym::RSHR_METHOD => binary!(Rshr),
         _ => unreachable!("special_mcall_direct requires a special method"),
     }
     Ok(())

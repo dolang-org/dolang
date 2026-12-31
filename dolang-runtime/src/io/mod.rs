@@ -124,10 +124,19 @@ pub trait IntoByteIo<'v> {
 /// provides no [`ByteIo`] raises [`ErrorKind::Unsupported`](crate::error::ErrorKind), so
 /// a caller can replace that error with its own. An error from the provider is raised as
 /// is.
+#[inline]
 pub fn get<'v, 's>(
     strand: &mut Strand<'v, 's>,
     value: &Value<'v>,
     mut accept: impl FnMut(&mut Strand<'v, 's>, IoCaps) -> crate::error::Result<'v, 's, ()>,
+) -> crate::error::Result<'v, 's, ByteHandle> {
+    get_inner(strand, value, &mut accept)
+}
+
+fn get_inner<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+    accept: &mut dyn FnMut(&mut Strand<'v, 's>, IoCaps) -> crate::error::Result<'v, 's, ()>,
 ) -> crate::error::Result<'v, 's, ByteHandle> {
     value.query::<ByteIo, _>(strand, |strand, io| {
         let caps = io.caps(strand)?;
@@ -177,10 +186,19 @@ pub(crate) enum Target {
 ///
 /// `accept` and the errors are as for [`get`]. A stream served through its methods must
 /// read or write.
+#[inline]
 pub(crate) fn target<'v, 's>(
     strand: &mut Strand<'v, 's>,
     value: &Value<'v>,
     mut accept: impl FnMut(&mut Strand<'v, 's>, IoCaps) -> crate::error::Result<'v, 's, ()>,
+) -> crate::error::Result<'v, 's, Target> {
+    target_inner(strand, value, &mut accept)
+}
+
+fn target_inner<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+    accept: &mut dyn FnMut(&mut Strand<'v, 's>, IoCaps) -> crate::error::Result<'v, 's, ()>,
 ) -> crate::error::Result<'v, 's, Target> {
     value.query::<ByteIo, _>(strand, |strand, io| {
         let caps = io.caps(strand)?;

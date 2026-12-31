@@ -200,10 +200,10 @@ impl<'v, I: DictLike<'v>> DictView<'v, I> {
 
 /// Store a new dictionary view of `owner` into `out`.
 pub(crate) fn create<'v, I: DictLike<'v>>(
-    alloc: &mut impl Alloc<'v>,
+    alloc: &mut dyn Alloc<'v>,
     owner: Instance<'v, '_, I::Object>,
     view: I,
-    out: impl Output<'v>,
+    out: Slot<'v, '_>,
 ) {
     let vm = alloc.alloc_vm(crate::vm::private::Sealed);
     let ty = owner.ty(vm);

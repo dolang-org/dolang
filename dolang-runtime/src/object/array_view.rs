@@ -137,7 +137,7 @@ impl<'v, I: ArrayLike<'v>> ArrayView<'v, I> {
         out: impl Output<'v>,
     ) -> Result<'v, 's, ()> {
         with_slots!(strand, |mut parent| {
-            create(strand, owner, view, &mut parent);
+            create(strand, owner, view, Slot::reborrow(&mut parent));
             let parent = parent
                 .downcast_ref(strand.builtin_types().array_view)
                 .expect("array view");
@@ -181,7 +181,7 @@ impl<'v, I: ArrayLike<'v>> ArrayView<'v, I> {
         unpack: NativeUnpack<'v, '_>,
     ) -> Result<'v, 's, ()> {
         with_slots!(strand, |mut parent| {
-            create(strand, owner, view, &mut parent);
+            create(strand, owner, view, Slot::reborrow(&mut parent));
             let parent = parent
                 .downcast_ref(strand.builtin_types().array_view)
                 .expect("array view");
@@ -198,7 +198,7 @@ impl<'v, I: ArrayLike<'v>> ArrayView<'v, I> {
         unpack: NativeUnpack<'v, '_>,
     ) -> Result<'v, 's, ()> {
         with_slots!(strand, |mut parent| {
-            create(strand, owner, view, &mut parent);
+            create(strand, owner, view, Slot::reborrow(&mut parent));
             let parent = parent
                 .downcast_ref(strand.builtin_types().array_view)
                 .expect("array view");
@@ -209,10 +209,10 @@ impl<'v, I: ArrayLike<'v>> ArrayView<'v, I> {
 
 /// Store a new array view of `owner` into `out`.
 pub(crate) fn create<'v, I: ArrayLike<'v>>(
-    alloc: &mut impl Alloc<'v>,
+    alloc: &mut dyn Alloc<'v>,
     owner: Instance<'v, '_, I::Object>,
     view: I,
-    out: impl Output<'v>,
+    out: Slot<'v, '_>,
 ) {
     let vm = alloc.alloc_vm(crate::vm::private::Sealed);
     let ty = owner.ty(vm);

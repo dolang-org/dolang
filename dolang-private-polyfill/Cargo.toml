@@ -17,3 +17,4 @@ test = false
 
 [dependencies.regex]
 workspace = true
+features = ["std", "perf", "unicode"]

@@ -35,7 +35,7 @@ use std::{io::stderr, os::fd::AsFd};
 
 pub use crate::term::{ansi_enabled, terminal_line_ending, terminal_output, write_terminal_line};
 pub use crate::{
-    error::{ErrorExt, ResultExt, SysErrorObject, SysErrorType, register_sys_error, sys_error_or},
+    error::{ErrorExt, ResultExt, SysErrorObject, register_sys_error, sys_error_or},
     extension::Shell,
     global::ProgramSource,
     network::{Network, NetworkRoute, host_cwd, network, require_host_network},

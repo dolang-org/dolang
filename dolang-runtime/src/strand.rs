@@ -1864,7 +1864,7 @@ impl<'v, 's> Strand<'v, 's> {
     ///
     /// # Panics
     /// Panics if `items` yields a different number of items than its length.
-    pub fn tuple<I>(&mut self, items: I, out: impl Output<'v>)
+    pub fn tuple<I>(&mut self, items: I, mut out: impl Output<'v>)
     where
         I: IntoIterator,
         I::Item: Input<'v>,
@@ -1880,7 +1880,7 @@ impl<'v, 's> Strand<'v, 's> {
             }
             assert!(items.next().is_none(), "tuple items more than their length");
             let embryo = tuple::embryo(strand, len);
-            embryo.finish_moving(strand, cells.iter_mut(), out)
+            embryo.finish_moving(strand, cells.iter_mut(), Slot::from_output(&mut out))
         })
     }
 
@@ -1889,11 +1889,21 @@ impl<'v, 's> Strand<'v, 's> {
     ///
     /// Use this for items that must be created rather than taken, such as native
     /// objects. An error from `fill` ends the build and leaves `out` unchanged.
+    #[inline]
     pub fn tuple_with(
         &mut self,
         len: usize,
         mut fill: impl FnMut(&mut Strand<'v, 's>, usize, Slot<'v, '_>) -> Result<'v, 's, ()>,
-        out: impl Output<'v>,
+        mut out: impl Output<'v>,
+    ) -> Result<'v, 's, ()> {
+        self.tuple_with_inner(len, &mut fill, Slot::from_output(&mut out))
+    }
+
+    fn tuple_with_inner(
+        &mut self,
+        len: usize,
+        fill: &mut dyn FnMut(&mut Strand<'v, 's>, usize, Slot<'v, '_>) -> Result<'v, 's, ()>,
+        out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
         let strand = self;
         with_slots_dynamic!(strand, len, |mut cells| {
@@ -1907,7 +1917,22 @@ impl<'v, 's> Strand<'v, 's> {
     }
 
     /// Store a new range from `start` to `end` into `out`.
-    pub fn range(&mut self, start: impl Input<'v>, end: impl Input<'v>, out: impl Output<'v>) {
+    #[inline]
+    pub fn range(
+        &mut self,
+        mut start: impl Input<'v>,
+        mut end: impl Input<'v>,
+        mut out: impl Output<'v>,
+    ) {
+        self.range_inner(&mut start, &mut end, Slot::from_output(&mut out));
+    }
+
+    fn range_inner(
+        &mut self,
+        start: &mut dyn Input<'v>,
+        end: &mut dyn Input<'v>,
+        out: Slot<'v, '_>,
+    ) {
         let strand = self;
         with_slots!(strand, |mut start_slot, mut end_slot| {
             strand.store(Slot::reborrow(&mut start_slot), start);
@@ -2125,7 +2150,12 @@ impl<'v, 's> Strand<'v, 's> {
     }
 
     /// Get current iterator.
-    pub fn input(&mut self, out: impl Output<'v>) {
+    #[inline]
+    pub fn input(&mut self, mut out: impl Output<'v>) {
+        self.input_inner(Slot::from_output(&mut out));
+    }
+
+    fn input_inner(&mut self, out: Slot<'v, '_>) {
         let inner = self.inner;
         // SAFETY: nothing writes the cell during the read, and the copy moves straight
         // into `out`
@@ -2133,7 +2163,12 @@ impl<'v, 's> Strand<'v, 's> {
     }
 
     /// Get current sink.
-    pub fn output(&mut self, out: impl Output<'v>) {
+    #[inline]
+    pub fn output(&mut self, mut out: impl Output<'v>) {
+        self.output_inner(Slot::from_output(&mut out));
+    }
+
+    fn output_inner(&mut self, out: Slot<'v, '_>) {
         let inner = self.inner;
         // SAFETY: nothing writes the cell during the read, and the copy moves straight
         // into `out`
@@ -2338,7 +2373,7 @@ impl<'v, 's> Strand<'v, 's> {
                             "non-local jumps cannot escape a strand"
                         );
                         e.get_value(strand, &mut poison_err);
-                        e.backtrace_object(strand, &mut poison_bt);
+                        e.backtrace_object(strand, Slot::reborrow(&mut poison_bt));
                         true
                     }
                 };

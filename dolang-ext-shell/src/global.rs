@@ -24,19 +24,10 @@ use tokio_util::compat::{Compat, TokioAsyncReadCompatExt as _, TokioAsyncWriteCo
 
 use crate::{
     console::HostConsole,
-    error::{
-        AddrInUseError, AddrNotAvailableError, AlreadyExistsError, ArgumentListTooLongError,
-        BrokenPipeError, ConnectionAbortedError, ConnectionRefusedError, ConnectionResetError,
-        CrossesDevicesError, DeadlockError, DirectoryNotEmptyError, ExecutableFileBusyError,
-        FileTooLargeError, HostUnreachableError, InterruptedError, InvalidDataError,
-        InvalidFilenameError, InvalidInputError, IsADirectoryError, NetworkDownError,
-        NetworkUnreachableError, NotADirectoryError, NotConnectedError, NotFoundError,
-        NotSeekableError, OutOfMemoryError, PermissionDeniedError, ProcError, QuotaExceededError,
-        ReadOnlyFilesystemError, ResourceBusyError, StaleNetworkFileHandleError, StorageFullError,
-        SysError, SysErrorObject, TimedOutError, TooManyLinksError, UnexpectedEofError,
-        UnsupportedError, WouldBlockError, WriteZeroError,
+    error::{ProcError, SysErrorObject},
+    error_code::{
+        CodeObject, ERRNO, ERROR_CODE, FREEBSD_ERRNO, LINUX_ERRNO, MACOS_ERRNO, WIN_ERROR,
     },
-    error_code::{CodeObject, Errno, ErrorCode, FreeBsdErrno, LinuxErrno, MacosErrno, WinError},
     fs::{
         FS_UNIX, FS_WINDOWS,
         access_mask::AccessMask as FileAccessMask,
@@ -454,51 +445,51 @@ pub(crate) struct ErrorGlobal<'v> {
 }
 
 pub(crate) struct ErrorTypes<'v> {
-    pub(crate) error_code: Type<'v, CodeObject<ErrorCode>>,
-    pub(crate) errno: Type<'v, CodeObject<Errno>>,
-    pub(crate) freebsd_errno: Type<'v, CodeObject<FreeBsdErrno>>,
-    pub(crate) linux_errno: Type<'v, CodeObject<LinuxErrno>>,
-    pub(crate) macos_errno: Type<'v, CodeObject<MacosErrno>>,
-    pub(crate) win_error: Type<'v, CodeObject<WinError>>,
-    pub(crate) sys_error: Type<'v, SysErrorObject<SysError>>,
-    pub(crate) invalid_input: Type<'v, SysErrorObject<InvalidInputError>>,
-    pub(crate) not_found: Type<'v, SysErrorObject<NotFoundError>>,
-    pub(crate) permission_denied: Type<'v, SysErrorObject<PermissionDeniedError>>,
-    pub(crate) already_exists: Type<'v, SysErrorObject<AlreadyExistsError>>,
-    pub(crate) timed_out: Type<'v, SysErrorObject<TimedOutError>>,
-    pub(crate) unsupported: Type<'v, SysErrorObject<UnsupportedError>>,
-    pub(crate) connection_refused: Type<'v, SysErrorObject<ConnectionRefusedError>>,
-    pub(crate) connection_reset: Type<'v, SysErrorObject<ConnectionResetError>>,
-    pub(crate) host_unreachable: Type<'v, SysErrorObject<HostUnreachableError>>,
-    pub(crate) network_unreachable: Type<'v, SysErrorObject<NetworkUnreachableError>>,
-    pub(crate) connection_aborted: Type<'v, SysErrorObject<ConnectionAbortedError>>,
-    pub(crate) not_connected: Type<'v, SysErrorObject<NotConnectedError>>,
-    pub(crate) addr_in_use: Type<'v, SysErrorObject<AddrInUseError>>,
-    pub(crate) addr_not_available: Type<'v, SysErrorObject<AddrNotAvailableError>>,
-    pub(crate) network_down: Type<'v, SysErrorObject<NetworkDownError>>,
-    pub(crate) broken_pipe: Type<'v, SysErrorObject<BrokenPipeError>>,
-    pub(crate) would_block: Type<'v, SysErrorObject<WouldBlockError>>,
-    pub(crate) not_adirectory: Type<'v, SysErrorObject<NotADirectoryError>>,
-    pub(crate) is_adirectory: Type<'v, SysErrorObject<IsADirectoryError>>,
-    pub(crate) directory_not_empty: Type<'v, SysErrorObject<DirectoryNotEmptyError>>,
-    pub(crate) read_only_filesystem: Type<'v, SysErrorObject<ReadOnlyFilesystemError>>,
-    pub(crate) stale_network_file_handle: Type<'v, SysErrorObject<StaleNetworkFileHandleError>>,
-    pub(crate) write_zero: Type<'v, SysErrorObject<WriteZeroError>>,
-    pub(crate) storage_full: Type<'v, SysErrorObject<StorageFullError>>,
-    pub(crate) not_seekable: Type<'v, SysErrorObject<NotSeekableError>>,
-    pub(crate) quota_exceeded: Type<'v, SysErrorObject<QuotaExceededError>>,
-    pub(crate) file_too_large: Type<'v, SysErrorObject<FileTooLargeError>>,
-    pub(crate) resource_busy: Type<'v, SysErrorObject<ResourceBusyError>>,
-    pub(crate) executable_file_busy: Type<'v, SysErrorObject<ExecutableFileBusyError>>,
-    pub(crate) deadlock: Type<'v, SysErrorObject<DeadlockError>>,
-    pub(crate) crosses_devices: Type<'v, SysErrorObject<CrossesDevicesError>>,
-    pub(crate) too_many_links: Type<'v, SysErrorObject<TooManyLinksError>>,
-    pub(crate) invalid_filename: Type<'v, SysErrorObject<InvalidFilenameError>>,
-    pub(crate) argument_list_too_long: Type<'v, SysErrorObject<ArgumentListTooLongError>>,
-    pub(crate) invalid_data: Type<'v, SysErrorObject<InvalidDataError>>,
-    pub(crate) interrupted: Type<'v, SysErrorObject<InterruptedError>>,
-    pub(crate) unexpected_eof: Type<'v, SysErrorObject<UnexpectedEofError>>,
-    pub(crate) out_of_memory: Type<'v, SysErrorObject<OutOfMemoryError>>,
+    pub(crate) error_code: Type<'v, CodeObject>,
+    pub(crate) errno: Type<'v, CodeObject>,
+    pub(crate) freebsd_errno: Type<'v, CodeObject>,
+    pub(crate) linux_errno: Type<'v, CodeObject>,
+    pub(crate) macos_errno: Type<'v, CodeObject>,
+    pub(crate) win_error: Type<'v, CodeObject>,
+    pub(crate) sys_error: Type<'v, SysErrorObject>,
+    pub(crate) invalid_input: Type<'v, SysErrorObject>,
+    pub(crate) not_found: Type<'v, SysErrorObject>,
+    pub(crate) permission_denied: Type<'v, SysErrorObject>,
+    pub(crate) already_exists: Type<'v, SysErrorObject>,
+    pub(crate) timed_out: Type<'v, SysErrorObject>,
+    pub(crate) unsupported: Type<'v, SysErrorObject>,
+    pub(crate) connection_refused: Type<'v, SysErrorObject>,
+    pub(crate) connection_reset: Type<'v, SysErrorObject>,
+    pub(crate) host_unreachable: Type<'v, SysErrorObject>,
+    pub(crate) network_unreachable: Type<'v, SysErrorObject>,
+    pub(crate) connection_aborted: Type<'v, SysErrorObject>,
+    pub(crate) not_connected: Type<'v, SysErrorObject>,
+    pub(crate) addr_in_use: Type<'v, SysErrorObject>,
+    pub(crate) addr_not_available: Type<'v, SysErrorObject>,
+    pub(crate) network_down: Type<'v, SysErrorObject>,
+    pub(crate) broken_pipe: Type<'v, SysErrorObject>,
+    pub(crate) would_block: Type<'v, SysErrorObject>,
+    pub(crate) not_adirectory: Type<'v, SysErrorObject>,
+    pub(crate) is_adirectory: Type<'v, SysErrorObject>,
+    pub(crate) directory_not_empty: Type<'v, SysErrorObject>,
+    pub(crate) read_only_filesystem: Type<'v, SysErrorObject>,
+    pub(crate) stale_network_file_handle: Type<'v, SysErrorObject>,
+    pub(crate) write_zero: Type<'v, SysErrorObject>,
+    pub(crate) storage_full: Type<'v, SysErrorObject>,
+    pub(crate) not_seekable: Type<'v, SysErrorObject>,
+    pub(crate) quota_exceeded: Type<'v, SysErrorObject>,
+    pub(crate) file_too_large: Type<'v, SysErrorObject>,
+    pub(crate) resource_busy: Type<'v, SysErrorObject>,
+    pub(crate) executable_file_busy: Type<'v, SysErrorObject>,
+    pub(crate) deadlock: Type<'v, SysErrorObject>,
+    pub(crate) crosses_devices: Type<'v, SysErrorObject>,
+    pub(crate) too_many_links: Type<'v, SysErrorObject>,
+    pub(crate) invalid_filename: Type<'v, SysErrorObject>,
+    pub(crate) argument_list_too_long: Type<'v, SysErrorObject>,
+    pub(crate) invalid_data: Type<'v, SysErrorObject>,
+    pub(crate) interrupted: Type<'v, SysErrorObject>,
+    pub(crate) unexpected_eof: Type<'v, SysErrorObject>,
+    pub(crate) out_of_memory: Type<'v, SysErrorObject>,
     pub(crate) proc_error: Type<'v, ProcError>,
 }
 
@@ -515,195 +506,144 @@ impl StateTag for ErrorTag {
 
 impl<'v> ErrorGlobal<'v> {
     pub(crate) fn new(builder: &mut Register<'v>, local: LocalKey<'v, Local>) -> Self {
-        let error_code = builder.register_type::<CodeObject<ErrorCode>>();
+        use dolang_vfs::error::ErrorKind;
+
+        let error_code = builder.build_type::<CodeObject>((), &ERROR_CODE).build();
         let errno = builder
-            .build_type::<CodeObject<Errno>>((), ())
+            .build_type::<CodeObject>((), &ERRNO)
             .nominal_supertype(error_code)
             .build();
         let sys_error = builder
-            .build_type::<SysErrorObject<SysError>>((), ())
+            .build_type::<SysErrorObject>((), ErrorKind::Other)
+            .name("Error")
+            .unsealed(true)
             .nominal_supertype(TypeObject::RuntimeError)
             .build();
+        let freebsd_errno = builder
+            .build_type::<CodeObject>((), &FREEBSD_ERRNO)
+            .nominal_supertype(errno)
+            .build();
+        let linux_errno = builder
+            .build_type::<CodeObject>((), &LINUX_ERRNO)
+            .nominal_supertype(errno)
+            .build();
+        let macos_errno = builder
+            .build_type::<CodeObject>((), &MACOS_ERRNO)
+            .nominal_supertype(errno)
+            .build();
+        let win_error = builder
+            .build_type::<CodeObject>((), &WIN_ERROR)
+            .nominal_supertype(error_code)
+            .build();
+        let mut sub_err = |name: &'v str, kind: ErrorKind, extra: Option<TypeObject>| {
+            let mut b = builder
+                .build_type::<SysErrorObject>((), kind)
+                .name(name)
+                .nominal_supertype(sys_error);
+            if let Some(extra) = extra {
+                b = b.nominal_supertype(extra);
+            }
+            b.build()
+        };
+        let types = ErrorTypes {
+            error_code,
+            errno,
+            freebsd_errno,
+            linux_errno,
+            macos_errno,
+            win_error,
+            sys_error,
+            invalid_input: sub_err(
+                "InvalidInputError",
+                ErrorKind::InvalidInput,
+                Some(TypeObject::ValueError),
+            ),
+            not_found: sub_err("NotFoundError", ErrorKind::NotFound, None),
+            permission_denied: sub_err("PermissionDeniedError", ErrorKind::PermissionDenied, None),
+            already_exists: sub_err("AlreadyExistsError", ErrorKind::AlreadyExists, None),
+            timed_out: sub_err(
+                "TimedOutError",
+                ErrorKind::TimedOut,
+                Some(TypeObject::TimedOutError),
+            ),
+            unsupported: sub_err(
+                "UnsupportedError",
+                ErrorKind::Unsupported,
+                Some(TypeObject::UnsupportedError),
+            ),
+            connection_refused: sub_err(
+                "ConnectionRefusedError",
+                ErrorKind::ConnectionRefused,
+                None,
+            ),
+            connection_reset: sub_err("ConnectionResetError", ErrorKind::ConnectionReset, None),
+            host_unreachable: sub_err("HostUnreachableError", ErrorKind::HostUnreachable, None),
+            network_unreachable: sub_err(
+                "NetworkUnreachableError",
+                ErrorKind::NetworkUnreachable,
+                None,
+            ),
+            connection_aborted: sub_err(
+                "ConnectionAbortedError",
+                ErrorKind::ConnectionAborted,
+                None,
+            ),
+            not_connected: sub_err("NotConnectedError", ErrorKind::NotConnected, None),
+            addr_in_use: sub_err("AddrInUseError", ErrorKind::AddrInUse, None),
+            addr_not_available: sub_err("AddrNotAvailableError", ErrorKind::AddrNotAvailable, None),
+            network_down: sub_err("NetworkDownError", ErrorKind::NetworkDown, None),
+            broken_pipe: sub_err("BrokenPipeError", ErrorKind::BrokenPipe, None),
+            would_block: sub_err("WouldBlockError", ErrorKind::WouldBlock, None),
+            not_adirectory: sub_err("NotADirectoryError", ErrorKind::NotADirectory, None),
+            is_adirectory: sub_err("IsADirectoryError", ErrorKind::IsADirectory, None),
+            directory_not_empty: sub_err(
+                "DirectoryNotEmptyError",
+                ErrorKind::DirectoryNotEmpty,
+                None,
+            ),
+            read_only_filesystem: sub_err(
+                "ReadOnlyFilesystemError",
+                ErrorKind::ReadOnlyFilesystem,
+                None,
+            ),
+            stale_network_file_handle: sub_err(
+                "StaleNetworkFileHandleError",
+                ErrorKind::StaleNetworkFileHandle,
+                None,
+            ),
+            write_zero: sub_err("WriteZeroError", ErrorKind::WriteZero, None),
+            storage_full: sub_err("StorageFullError", ErrorKind::StorageFull, None),
+            not_seekable: sub_err("NotSeekableError", ErrorKind::NotSeekable, None),
+            quota_exceeded: sub_err("QuotaExceededError", ErrorKind::QuotaExceeded, None),
+            file_too_large: sub_err("FileTooLargeError", ErrorKind::FileTooLarge, None),
+            resource_busy: sub_err("ResourceBusyError", ErrorKind::ResourceBusy, None),
+            executable_file_busy: sub_err(
+                "ExecutableFileBusyError",
+                ErrorKind::ExecutableFileBusy,
+                None,
+            ),
+            deadlock: sub_err("DeadlockError", ErrorKind::Deadlock, None),
+            crosses_devices: sub_err("CrossesDevicesError", ErrorKind::CrossesDevices, None),
+            too_many_links: sub_err("TooManyLinksError", ErrorKind::TooManyLinks, None),
+            invalid_filename: sub_err("InvalidFilenameError", ErrorKind::InvalidFilename, None),
+            argument_list_too_long: sub_err(
+                "ArgumentListTooLongError",
+                ErrorKind::ArgumentListTooLong,
+                None,
+            ),
+            invalid_data: sub_err(
+                "InvalidDataError",
+                ErrorKind::InvalidData,
+                Some(TypeObject::DataError),
+            ),
+            interrupted: sub_err("InterruptedError", ErrorKind::Interrupted, None),
+            unexpected_eof: sub_err("UnexpectedEofError", ErrorKind::UnexpectedEof, None),
+            out_of_memory: sub_err("OutOfMemoryError", ErrorKind::OutOfMemory, None),
+            proc_error: builder.register_type(),
+        };
         Self {
             local,
-            types: ErrorTypes {
-                error_code,
-                errno,
-                freebsd_errno: builder
-                    .build_type::<CodeObject<FreeBsdErrno>>((), ())
-                    .nominal_supertype(errno)
-                    .build(),
-                linux_errno: builder
-                    .build_type::<CodeObject<LinuxErrno>>((), ())
-                    .nominal_supertype(errno)
-                    .build(),
-                macos_errno: builder
-                    .build_type::<CodeObject<MacosErrno>>((), ())
-                    .nominal_supertype(errno)
-                    .build(),
-                win_error: builder
-                    .build_type::<CodeObject<WinError>>((), ())
-                    .nominal_supertype(error_code)
-                    .build(),
-                sys_error,
-                invalid_input: builder
-                    .build_type::<SysErrorObject<InvalidInputError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .nominal_supertype(TypeObject::ValueError)
-                    .build(),
-                not_found: builder
-                    .build_type::<SysErrorObject<NotFoundError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                permission_denied: builder
-                    .build_type::<SysErrorObject<PermissionDeniedError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                already_exists: builder
-                    .build_type::<SysErrorObject<AlreadyExistsError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                timed_out: builder
-                    .build_type::<SysErrorObject<TimedOutError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .nominal_supertype(TypeObject::TimedOutError)
-                    .build(),
-                unsupported: builder
-                    .build_type::<SysErrorObject<UnsupportedError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .nominal_supertype(TypeObject::UnsupportedError)
-                    .build(),
-                connection_refused: builder
-                    .build_type::<SysErrorObject<ConnectionRefusedError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                connection_reset: builder
-                    .build_type::<SysErrorObject<ConnectionResetError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                host_unreachable: builder
-                    .build_type::<SysErrorObject<HostUnreachableError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                network_unreachable: builder
-                    .build_type::<SysErrorObject<NetworkUnreachableError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                connection_aborted: builder
-                    .build_type::<SysErrorObject<ConnectionAbortedError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                not_connected: builder
-                    .build_type::<SysErrorObject<NotConnectedError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                addr_in_use: builder
-                    .build_type::<SysErrorObject<AddrInUseError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                addr_not_available: builder
-                    .build_type::<SysErrorObject<AddrNotAvailableError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                network_down: builder
-                    .build_type::<SysErrorObject<NetworkDownError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                broken_pipe: builder
-                    .build_type::<SysErrorObject<BrokenPipeError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                would_block: builder
-                    .build_type::<SysErrorObject<WouldBlockError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                not_adirectory: builder
-                    .build_type::<SysErrorObject<NotADirectoryError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                is_adirectory: builder
-                    .build_type::<SysErrorObject<IsADirectoryError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                directory_not_empty: builder
-                    .build_type::<SysErrorObject<DirectoryNotEmptyError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                read_only_filesystem: builder
-                    .build_type::<SysErrorObject<ReadOnlyFilesystemError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                stale_network_file_handle: builder
-                    .build_type::<SysErrorObject<StaleNetworkFileHandleError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                write_zero: builder
-                    .build_type::<SysErrorObject<WriteZeroError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                storage_full: builder
-                    .build_type::<SysErrorObject<StorageFullError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                not_seekable: builder
-                    .build_type::<SysErrorObject<NotSeekableError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                quota_exceeded: builder
-                    .build_type::<SysErrorObject<QuotaExceededError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                file_too_large: builder
-                    .build_type::<SysErrorObject<FileTooLargeError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                resource_busy: builder
-                    .build_type::<SysErrorObject<ResourceBusyError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                executable_file_busy: builder
-                    .build_type::<SysErrorObject<ExecutableFileBusyError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                deadlock: builder
-                    .build_type::<SysErrorObject<DeadlockError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                crosses_devices: builder
-                    .build_type::<SysErrorObject<CrossesDevicesError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                too_many_links: builder
-                    .build_type::<SysErrorObject<TooManyLinksError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                invalid_filename: builder
-                    .build_type::<SysErrorObject<InvalidFilenameError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                argument_list_too_long: builder
-                    .build_type::<SysErrorObject<ArgumentListTooLongError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                invalid_data: builder
-                    .build_type::<SysErrorObject<InvalidDataError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .nominal_supertype(TypeObject::DataError)
-                    .build(),
-                interrupted: builder
-                    .build_type::<SysErrorObject<InterruptedError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                unexpected_eof: builder
-                    .build_type::<SysErrorObject<UnexpectedEofError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                out_of_memory: builder
-                    .build_type::<SysErrorObject<OutOfMemoryError>>((), ())
-                    .nominal_supertype(sys_error)
-                    .build(),
-                proc_error: builder.register_type(),
-            },
+            types,
             syms: ErrorSyms {
                 code: builder.sym("code"),
                 paths: builder.sym("paths"),

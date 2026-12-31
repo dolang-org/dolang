@@ -13,7 +13,7 @@ use crate::{
     strand::{Strand, StrandInner},
     sym::{self, Sym},
     unpack,
-    value::{Output, Slot, Value},
+    value::{Slot, Value},
     vm::{Alloc, AllocExt},
 };
 
@@ -540,13 +540,12 @@ impl<'v> Protocol<'v> for SenderObj<'v> {
 /// The receiver is created into `recv` first, then copied from there into the sender
 /// once the sender is allocated.
 pub(crate) fn pair<'v>(
-    alloc: &mut impl Alloc<'v>,
+    alloc: &mut dyn Alloc<'v>,
     limit: usize,
-    send: impl Output<'v>,
-    mut recv: impl Output<'v>,
+    send: Slot<'v, '_>,
+    mut recv: Slot<'v, '_>,
 ) {
     let types = alloc.alloc_vm(crate::vm::private::Sealed).builtin_types();
-    let mut recv = Slot::from_output(&mut recv);
     let receiver = Receiver {
         queue: VecDeque::new(),
         senders: Waiters::default(),

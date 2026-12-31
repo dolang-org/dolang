@@ -21,7 +21,7 @@ use crate::{
     object::{pack, tuple},
     sig,
     strand::Strand,
-    value::{Input, Output, Slot, Value, ValueCell},
+    value::{Input, Slot, Value, ValueCell},
     vm::{Alloc, AllocExt},
 };
 
@@ -392,12 +392,7 @@ impl<'v> Gc<'v, Upvars<'v>> {
     /// # Safety
     ///
     /// `index` must be in bounds.
-    pub(crate) unsafe fn var(
-        &self,
-        alloc: &mut impl Alloc<'v>,
-        index: usize,
-        out: impl Output<'v>,
-    ) {
+    pub(crate) unsafe fn var(&self, alloc: &mut dyn Alloc<'v>, index: usize, out: Slot<'v, '_>) {
         // SAFETY: a transient pin; duplicating a cell cannot collect
         let cell = unsafe { self.pin_unchecked().annex().tail.get_unchecked(index) };
         alloc.store(out, cell)
@@ -410,9 +405,9 @@ impl<'v> Gc<'v, Upvars<'v>> {
     /// `index` must be in bounds, and nothing may borrow the variable.
     pub(crate) unsafe fn set_var(
         &self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         index: usize,
-        value: impl Input<'v>,
+        value: &mut dyn Input<'v>,
     ) {
         // SAFETY: a transient pin; dropping the old value may run a finalizer, which
         // has no strand and cannot collect
@@ -510,7 +505,7 @@ impl<'v> CallFrame<'v> {
     /// - `index` must be valid in the target upvar frame
     pub(crate) unsafe fn get_upvar(
         &self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         index: usize,
         depth: usize,
         out: Slot<'v, '_>,
@@ -527,7 +522,7 @@ impl<'v> CallFrame<'v> {
     /// - `index` must be valid in the target upvar frame
     pub(crate) unsafe fn set_upvar(
         &self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         index: usize,
         depth: usize,
         src: Slot<'v, '_>,

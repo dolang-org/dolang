@@ -468,7 +468,7 @@ impl Solver<'_> {
         &self,
         roots: impl IntoIterator<Item = (Term, Variance)>,
         purpose: Walk,
-        visit: &mut impl FnMut(InferVarId, Variance) -> Vec<Term>,
+        visit: &mut dyn FnMut(InferVarId, Variance) -> Vec<Term>,
     ) -> Result<(), Residual> {
         let mut pending: Vec<(Term, Variance)> = roots.into_iter().collect();
         while let Some((term, variance)) = pending.pop() {
@@ -488,7 +488,7 @@ impl Solver<'_> {
         term: Term,
         variance: Variance,
         purpose: Walk,
-        visit: &mut impl FnMut(InferVarId, Variance),
+        visit: &mut dyn FnMut(InferVarId, Variance),
         local: u32,
         depth: usize,
     ) -> Result<(), Residual> {

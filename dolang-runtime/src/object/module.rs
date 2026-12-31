@@ -144,14 +144,14 @@ impl<'v> Protocol<'v> for ModuleObj<'v> {
         this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         field: Sym<'v, 'a>,
-        value: Slot<'v, 'a>,
+        mut value: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         let re = this.get();
         match re.map.binary_search_by_key(&field, |(s, _)| *s) {
             Ok(index) => {
                 unsafe {
                     re.upvars
-                        .set_var(strand, re.map.get_unchecked(index).1, value);
+                        .set_var(strand, re.map.get_unchecked(index).1, &mut value);
                 }
                 Ok(())
             }
@@ -231,7 +231,12 @@ impl<'v> Protocol<'v> for Iter<'v> {
         with_slots!(strand, |mut value| {
             with_pin!(strand, this_borrow.module, |module| {
                 // SAFETY: the map's indices are in bounds
-                unsafe { module.get().upvars.var(strand, var, &mut value) }
+                unsafe {
+                    module
+                        .get()
+                        .upvars
+                        .var(strand, var, Slot::reborrow(&mut value))
+                }
             });
             tuple::create_pair(strand, sym, &value, out);
         });
@@ -604,7 +609,7 @@ impl<'v> Protocol<'v> for Namespace<'v> {
                     Ok(index) => {
                         let var = module.map[index].1;
                         // Safety: nothing borrows across a write to an upvar
-                        unsafe { module.upvars.set_var(strand, var, value) };
+                        unsafe { module.upvars.set_var(strand, var, &mut value) };
                         return Ok(());
                     }
                     Err(_) => return Err(Error::field(strand, field)),

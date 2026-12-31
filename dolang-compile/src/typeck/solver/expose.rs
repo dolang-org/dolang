@@ -3,6 +3,9 @@
 
 use super::*;
 
+pub(super) type MroFlaggedVisit<'a, T> =
+    dyn FnMut(Visited<'_>, bool) -> Result<Option<T>, Issue> + 'a;
+
 impl Solver<'_> {
     /// A declaration's outer type binders, empty if it is not generic
     pub(super) fn decl_binders(&self, decl: DeclId) -> &[Binder] {
@@ -751,7 +754,7 @@ impl Solver<'_> {
         current: Nominal,
         path: &mut FxHashSet<DeclId>,
         depth: usize,
-        visit: &mut impl FnMut(Visited<'_>) -> Result<Option<T>, Issue>,
+        visit: &mut dyn FnMut(Visited<'_>) -> Result<Option<T>, Issue>,
     ) -> Result<Option<T>, Issue> {
         self.mro(current, Supertypes::All, path, depth, visit)
     }
@@ -763,7 +766,7 @@ impl Solver<'_> {
         supertypes: Supertypes,
         path: &mut FxHashSet<DeclId>,
         depth: usize,
-        visit: &mut impl FnMut(Visited<'_>) -> Result<Option<T>, Issue>,
+        visit: &mut dyn FnMut(Visited<'_>) -> Result<Option<T>, Issue>,
     ) -> Result<Option<T>, Issue> {
         self.mro_flagged(
             current,
@@ -785,7 +788,7 @@ impl Solver<'_> {
         walk: MroWalk,
         path: &mut FxHashSet<DeclId>,
         depth: usize,
-        visit: &mut impl FnMut(Visited<'_>, bool) -> Result<Option<T>, Issue>,
+        visit: &mut MroFlaggedVisit<'_, T>,
     ) -> Result<Option<T>, Issue> {
         let mut found = None;
         self.mro_each(current, walk, path, depth, &mut |visited, inherited| {

@@ -32,8 +32,9 @@ use super::{
     BoundMethod,
     interface::Request,
     protocol::{
-        self, GcObj, Inspect, Member, MemberKind, Protocol, TypeFlags, TypeHandle, abstract_call,
-        concrete_tcall, is_special_mcall, recv_special_mcall, special_mcall_direct,
+        self, ErasedRecv, GcObj, Inspect, Member, MemberKind, Protocol, TypeFlags, TypeHandle,
+        abstract_call, concrete_tcall, frame_method, is_special_mcall, recv_special_mcall,
+        special_mcall_direct, vtbl_frame,
     },
 };
 use dolang_util::alias;
@@ -418,6 +419,20 @@ impl<'v, 'a, T: Object<'v>> Instance<'v, 'a, T> {
         Annex(&self.receiver.annex().prefix.inner)
     }
 
+    /// Returns the Do type name of this instance's registered native type.
+    #[inline]
+    pub fn type_name(&self) -> &'v str {
+        // SAFETY: `self.receiver` is a live `ObjectWrap<'v, T>` receiver.
+        unsafe { self.receiver.as_header().as_ref().vtbl().name }
+    }
+
+    /// Returns the Do module name of this instance's registered native type.
+    #[inline]
+    pub fn type_module(&self) -> &'v str {
+        // SAFETY: `self.receiver` is a live `ObjectWrap<'v, T>` receiver.
+        unsafe { self.receiver.as_header().as_ref().vtbl().module }
+    }
+
     /// Reconstructs the [`Type`] handle for this instance's own type.
     ///
     /// Lets a fixed [`Object`] trait method (one not registered as a
@@ -520,8 +535,7 @@ pub trait Object<'v>: Sized + 'v {
         strand: &'a mut Strand<'v, 's>,
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
-        let _ = this;
-        crate::fmt!(strand, w, "<{}.{}>", Self::MODULE, Self::NAME)
+        crate::fmt!(strand, w, "<{}.{}>", this.type_module(), this.type_name())
     }
 
     /// Implements formatting according to a resolved specification.
@@ -1518,7 +1532,7 @@ impl<'v, T: Object<'v>> Protocol<'v> for ObjectWrap<'v, T> {
             }
         } else {
             if is_special_mcall(method.tag()) {
-                special_mcall_direct(this, strand, method, args, out).await
+                special_mcall_direct(this.as_erased(), strand, method, args, out).await
             } else {
                 T::method(Instance::from_recv(&this), strand, method, args, out).await
             }
@@ -2009,20 +2023,37 @@ impl<'v, T: Object<'v>> Type<'v, T> {
     }
 
     /// Instantiates a native object and places it into the provided output
-    pub fn create(&self, alloc: &mut impl Alloc<'v>, value: T, out: impl Output<'v>)
+    #[inline]
+    pub fn create(&self, alloc: &mut dyn Alloc<'v>, value: T, mut out: impl Output<'v>)
     where
         T::Annex: Default,
     {
-        self.create_with_annex(alloc, value, Default::default(), out)
+        self.create_with_annex_inner(
+            alloc,
+            value,
+            Default::default(),
+            Slot::from_output(&mut out),
+        )
     }
 
     /// Instantiates a native object with an annex and places it into the provided output
+    #[inline]
     pub fn create_with_annex(
         &self,
-        alloc: &mut impl Alloc<'v>,
+        alloc: &mut dyn Alloc<'v>,
         value: T,
         annex: T::Annex,
-        out: impl Output<'v>,
+        mut out: impl Output<'v>,
+    ) {
+        self.create_with_annex_inner(alloc, value, annex, Slot::from_output(&mut out))
+    }
+
+    fn create_with_annex_inner(
+        &self,
+        alloc: &mut dyn Alloc<'v>,
+        value: T,
+        annex: T::Annex,
+        out: Slot<'v, '_>,
     ) {
         self.vtbl.create_tail(
             alloc,
@@ -2344,6 +2375,9 @@ impl<'v> Supers<'v> {
 /// monomorphic, avoiding duplication across the ~52 `Object` types.
 pub struct TypeBuilderInner<'v, 'a> {
     pub(crate) vm: &'a mut Register<'v>,
+    pub(crate) module: &'v str,
+    pub(crate) name: &'v str,
+    pub(crate) flags: TypeFlags,
     pub(crate) entries: Vec<(Sym<'v, 'v>, Entry<'v>)>,
     pub(crate) type_entries: Vec<(Sym<'v, 'v>, Entry<'v>)>,
     pub(crate) supers: Rc<Supers<'v>>,
@@ -2364,11 +2398,14 @@ impl<'v, 'a> DerefMut for TypeBuilderInner<'v, 'a> {
 }
 
 impl<'v, 'a> TypeBuilderInner<'v, 'a> {
-    fn new(vm: &'a mut Register<'v>) -> Self {
+    fn new(vm: &'a mut Register<'v>, module: &'v str, name: &'v str, flags: TypeFlags) -> Self {
         let supers = Rc::new(Supers::default());
         let arena = vm.inner.arena();
         Self {
             vm,
+            module,
+            name,
+            flags,
             entries: Vec::new(),
             type_entries: Vec::new(),
             supers: supers.clone(),
@@ -2439,9 +2476,24 @@ impl<'v, 'a> TypeBuilderInner<'v, 'a> {
     #[inline(never)]
     fn finish(
         mut self,
-        inst_vtbl_base: protocol::Vtbl<'v>,
-        type_vtbl_base: protocol::Vtbl<'v>,
+        mut inst_vtbl_base: protocol::Vtbl<'v>,
+        mut type_vtbl_base: protocol::Vtbl<'v>,
+        type_mcall: TypeMcallFn<'v>,
+        type_get: TypeGetFn<'v>,
+        type_set: TypeSetFn<'v>,
     ) -> FinishResult<'v, 'a> {
+        assert!(
+            !(self.flags.contains(TypeFlags::FINAL) && self.flags.contains(TypeFlags::UNSEALED)),
+            "a final type can't be unsealed"
+        );
+        assert!(
+            !self.name.is_empty(),
+            "a native object type must have a non-empty name"
+        );
+        inst_vtbl_base.module = self.module;
+        inst_vtbl_base.name = self.name;
+        type_vtbl_base.module = self.module;
+        type_vtbl_base.name = self.name;
         // Universal defaults come after declared supertypes and local handlers.
         self.supertype(TypeObject::Value);
         // Synthesize delegated entries from abstract supertypes.
@@ -2594,10 +2646,14 @@ impl<'v, 'a> TypeBuilderInner<'v, 'a> {
 
         let type_vtbl = self.vm.inner.types.register(TypeVtbl {
             base: type_vtbl_base,
+            flags: self.flags,
             entries: type_entries.into(),
             members: members.into(),
             type_members: type_members.into(),
             inst_vtbl,
+            type_mcall,
+            type_get,
+            type_set,
         });
 
         FinishResult {
@@ -2649,12 +2705,57 @@ impl<'v, 'a, T: Object<'v>> TypeBuilder<'v, 'a, T> {
         type_value: T::Type,
         type_annex: T::TypeAnnex,
     ) -> Self {
+        let mut flags = TypeFlags::empty();
+        flags.set(TypeFlags::FINAL, T::FINAL);
+        flags.set(TypeFlags::UNSEALED, T::UNSEALED);
+        flags.set(TypeFlags::ABSTRACT, T::ABSTRACT);
         Self {
-            inner: TypeBuilderInner::new(vm),
+            inner: TypeBuilderInner::new(vm, T::MODULE, T::NAME, flags),
             type_value,
             type_annex,
             _phantom: PhantomData,
         }
+    }
+
+    /// Borrow the type's immutable annex while building the type.
+    #[inline]
+    pub fn type_annex(&self) -> &T::TypeAnnex {
+        &self.type_annex
+    }
+
+    /// Override [`Object::NAME`] for this registered Do type.
+    #[inline]
+    pub fn name(mut self, name: &'v str) -> Self {
+        self.inner.name = name;
+        self
+    }
+
+    /// Override [`Object::MODULE`] for this registered Do type.
+    #[inline]
+    pub fn module(mut self, module: &'v str) -> Self {
+        self.inner.module = module;
+        self
+    }
+
+    /// Override [`Object::ABSTRACT`] for this registered Do type.
+    #[inline]
+    pub fn is_abstract(mut self, is_abstract: bool) -> Self {
+        self.inner.flags.set(TypeFlags::ABSTRACT, is_abstract);
+        self
+    }
+
+    /// Override [`Object::UNSEALED`] for this registered Do type.
+    #[inline]
+    pub fn unsealed(mut self, unsealed: bool) -> Self {
+        self.inner.flags.set(TypeFlags::UNSEALED, unsealed);
+        self
+    }
+
+    /// Override [`Object::FINAL`] for this registered Do type.
+    #[inline]
+    pub fn is_final(mut self, is_final: bool) -> Self {
+        self.inner.flags.set(TypeFlags::FINAL, is_final);
+        self
     }
 
     /// Register a supertype that has no representation of its own, such as `Io`.
@@ -2940,7 +3041,13 @@ impl<'v, 'a, T: Object<'v>> TypeBuilder<'v, 'a, T> {
     pub fn build(self) -> Type<'v, T> {
         let inst_vtbl_base = protocol::Vtbl::new::<ObjectWrap<'v, T>>();
         let type_vtbl_base = protocol::Vtbl::new::<TypeObjectWrap<'v, T>>();
-        let result = self.inner.finish(inst_vtbl_base, type_vtbl_base);
+        let result = self.inner.finish(
+            inst_vtbl_base,
+            type_vtbl_base,
+            type_mcall_glue::<T>,
+            type_get_glue::<T>,
+            type_set_glue::<T>,
+        );
 
         let ty = Type {
             vtbl: unsafe { TypeHandle::new(result.inst_vtbl.cast()) },
@@ -2949,15 +3056,11 @@ impl<'v, 'a, T: Object<'v>> TypeBuilder<'v, 'a, T> {
             class_instance: result.vm.inner.builtin_types().class_instance,
         };
 
-        let proxy = result.vm.inner.types.register_type_handle();
-        let scope = result.vm.inner.types.register_type_handle();
         let vm: &'v Vm<'v> = result.vm.inner;
         let embryo = ty.type_vtbl.embryo(result.vm);
         // SAFETY: the object is allocated; the supertypes move from their rooted cells
         // into its annex with no allocation in between
         let annex = alias::Box::new(TypeAnnexInner {
-            proxy,
-            scope,
             inner: self.type_annex,
             supertypes: unsafe { Supers::take(&result.supers.abstract_types) },
             nominal_supertypes: unsafe { Supers::take(&result.supers.nominal) },
@@ -3103,8 +3206,6 @@ pub(crate) struct TypeObjectWrap<'v, T: Object<'v>>(
 /// accessible directly via [`Type::annex`].  The `Type<'v,T>` itself can be
 /// reconstituted from the type object header via [`Type::from_type_header`].
 pub(crate) struct TypeAnnexInner<'v, T: Object<'v>> {
-    proxy: TypeHandle<'v, gc::Imm<NativeTypeProxy<'v, T>>>,
-    scope: TypeHandle<'v, gc::Imm<NativeTypeScope<'v, T>>>,
     pub(crate) inner: T::TypeAnnex,
     pub(crate) supertypes: alias::Box<[Value<'v>]>,
     pub(crate) nominal_supertypes: alias::Box<[Value<'v>]>,
@@ -3193,7 +3294,7 @@ impl<'v, T: Object<'v>> TypeObjectWrap<'v, T> {
         } else if method.tag() == sym::CALL_METHOD {
             Self::op_call(this, strand, args, out).await
         } else if is_special_mcall(method.tag()) {
-            special_mcall_direct(this, strand, method, args, out).await
+            special_mcall_direct(this.as_erased(), strand, method, args, out).await
         } else {
             T::type_method(this.ty(strand.vm()), strand, method, args, out).await
         }
@@ -3256,12 +3357,12 @@ impl<'v, T: Object<'v>> TypeObjectWrap<'v, T> {
             return;
         };
         with_slots!(strand, |mut namespace| {
-            let embryo = this.annex().scope.embryo(strand);
+            let embryo = strand.builtin_types().native_type_scope.embryo(strand);
             let scope = NativeTypeScope {
+                header: this.as_header(),
                 // SAFETY: the scope is allocated; the pinned receiver is copied straight
                 // into its payload
                 native: unsafe { Value::from_object(this.to_strong()) },
-                ty: this.ty(strand.vm()),
                 // SAFETY: as for `native`
                 receiver: unsafe { receiver.dup() },
             };
@@ -3281,28 +3382,22 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
         strand: &'a mut Strand<'v, 's>,
         out: Slot<'v, 'a>,
     ) {
-        let embryo = this.annex().proxy.embryo(strand);
+        let embryo = strand.builtin_types().native_type_proxy.embryo(strand);
         let proxy = NativeTypeProxy {
+            header: this.as_header(),
             // SAFETY: the proxy is allocated; the pinned receiver is copied straight into
             // its payload
             native: unsafe { Value::from_object(this.to_strong()) },
-            ty: this.ty(strand.vm()),
         };
         embryo.finish_imm(strand, proxy, out);
     }
 
     fn op_inspect<'a>(this: Recv<'v, 'a, Self>, _vm: &Vm<'v>) -> Option<Inspect<'v, 'a>> {
-        const {
-            assert!(!(T::FINAL && T::UNSEALED), "a final type can't be unsealed");
-        }
-        let mut flags = TypeFlags::empty();
-        flags.set(TypeFlags::FINAL, T::FINAL);
-        flags.set(TypeFlags::UNSEALED, T::UNSEALED);
-        flags.set(TypeFlags::ABSTRACT, T::ABSTRACT);
+        let vtbl = this.vtbl();
         Some(Inspect {
-            flags,
-            members: &this.vtbl().members,
-            type_members: &this.vtbl().type_members,
+            flags: vtbl.flags,
+            members: &vtbl.members,
+            type_members: &vtbl.type_members,
         })
     }
 
@@ -3312,8 +3407,9 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
         args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        if T::ABSTRACT {
-            let name = format!("{}.{}", T::MODULE, T::NAME);
+        let vtbl = this.vtbl();
+        if vtbl.flags.contains(TypeFlags::ABSTRACT) {
+            let name = format!("{}.{}", vtbl.base.module, vtbl.base.name);
             return Err(abstract_call(strand, &name));
         }
         let ty = this.ty(strand.vm());
@@ -3331,7 +3427,7 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
         if this.delegator().is_some() || this.entry(method).is_some() {
             Self::type_mcall(this, strand, method, args, out).await
         } else if is_special_mcall(method.tag()) {
-            recv_special_mcall(strand, this, method, args, out).await
+            recv_special_mcall(strand, this.as_erased(), method, args, out).await
         } else {
             T::type_method(this.ty(strand.vm()), strand, method, args, out).await
         }
@@ -3355,7 +3451,11 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
                         TypeHandle::<ObjectWrap<'v, T>>::new(this.vtbl().inst_vtbl.cast())
                     })
                     .ok_or_else(|| {
-                        Error::type_error(strand, format!("expected {}.{}", T::MODULE, T::NAME))
+                        let vtbl = this.vtbl();
+                        Error::type_error(
+                            strand,
+                            format!("expected {}.{}", vtbl.base.module, vtbl.base.name),
+                        )
                     })
                     .map(gc::Base::as_ptr)?
                     .cast();
@@ -3458,33 +3558,48 @@ impl<'v, T: Object<'v>> Protocol<'v> for TypeObjectWrap<'v, T> {
 }
 
 /// A native type's metaclass, exposing only its type-object namespace.
-struct NativeTypeProxy<'v, T: Object<'v>> {
+pub(crate) struct NativeTypeProxy<'v> {
+    header: NonNull<protocol::Header>,
     native: Value<'v>,
-    ty: Type<'v, T>,
 }
+
+pub(crate) type NativeTypeProxyObj<'v> = gc::Imm<NativeTypeProxy<'v>>;
 
 /// Keeps a saved bound method in the native type namespace, even if its
 /// receiver has an instance method with the same name.
-struct NativeTypeScope<'v, T: Object<'v>> {
+pub(crate) struct NativeTypeScope<'v> {
+    header: NonNull<protocol::Header>,
     native: Value<'v>,
-    ty: Type<'v, T>,
     receiver: Value<'v>,
 }
 
-unsafe impl<'v, T: Object<'v>> gc::ImmState for NativeTypeScope<'v, T> {
+pub(crate) type NativeTypeScopeObj<'v> = gc::Imm<NativeTypeScope<'v>>;
+
+unsafe impl<'v> gc::ImmState for NativeTypeScope<'v> {
     const CYCLIC: bool = true;
 }
 
-impl<'v, T: Object<'v>> gc::Annex for NativeTypeScope<'v, T> {
+impl<'v> gc::Annex for NativeTypeScope<'v> {
     fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         self.native.accept(visit)?;
         self.receiver.accept(visit)
     }
 }
 
-impl<'v, T: Object<'v>> Protocol<'v> for gc::Imm<NativeTypeScope<'v, T>> {
-    const MODULE: &'v str = T::MODULE;
-    const NAME: &'v str = T::NAME;
+impl<'v> NativeTypeScope<'v> {
+    #[inline]
+    fn type_vtbl(&self) -> &'v TypeVtbl<'v> {
+        // SAFETY: `self.header` belongs to a `TypeObjectWrap<'v, T>` singleton whose vtbl is a `TypeVtbl<'v>`.
+        unsafe {
+            NonNull::from_ref(self.header.as_ref().vtbl())
+                .cast::<TypeVtbl<'v>>()
+                .as_ref()
+        }
+    }
+}
+
+impl<'v> Protocol<'v> for gc::Imm<NativeTypeScope<'v>> {
+    const NATIVE_FRAMES: bool = false;
     const TYPE_OBJECT: bool = true;
 
     fn op_type<'a, 's>(
@@ -3519,37 +3634,43 @@ impl<'v, T: Object<'v>> Protocol<'v> for gc::Imm<NativeTypeScope<'v, T>> {
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
         let scope = this.get();
-        let native = Recv::new(singleton_pin(
-            scope.native.downcast_ref(scope.ty.type_vtbl).unwrap(),
-        ))
-        .with_delegator(&scope.receiver);
-        TypeObjectWrap::type_mcall(native, strand, method, args, out).await
+        let vtbl = scope.type_vtbl();
+        let native = ErasedRecv::from_parts(scope.header, Some(&scope.receiver));
+        // SAFETY: the frame lives within the call, and `owning` copies the name out
+        let name = unsafe { frame_method(method, strand.vm()) };
+        vtbl_frame!(
+            owning & vtbl.base,
+            strand,
+            Some(std::borrow::Cow::Borrowed(name)),
+            (vtbl.type_mcall)(native, strand, method, args, out, &&()).await
+        )
     }
 }
 
-impl<'v, T: Object<'v>> NativeTypeProxy<'v, T> {
-    fn native(&self) -> Recv<'v, '_, TypeObjectWrap<'v, T>> {
-        Recv::new(singleton_pin(
-            self.native
-                .downcast_ref(self.ty.type_vtbl)
-                .expect("native type proxy wraps its registered singleton"),
-        ))
+impl<'v> NativeTypeProxy<'v> {
+    #[inline]
+    fn type_vtbl(&self) -> &'v TypeVtbl<'v> {
+        // SAFETY: `self.header` belongs to a `TypeObjectWrap<'v, T>` singleton whose vtbl is a `TypeVtbl<'v>`.
+        unsafe {
+            NonNull::from_ref(self.header.as_ref().vtbl())
+                .cast::<TypeVtbl<'v>>()
+                .as_ref()
+        }
     }
 }
 
-unsafe impl<'v, T: Object<'v>> gc::ImmState for NativeTypeProxy<'v, T> {
+unsafe impl<'v> gc::ImmState for NativeTypeProxy<'v> {
     const CYCLIC: bool = true;
 }
 
-impl<'v, T: Object<'v>> gc::Annex for NativeTypeProxy<'v, T> {
+impl<'v> gc::Annex for NativeTypeProxy<'v> {
     fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         self.native.accept(visit)
     }
 }
 
-impl<'v, T: Object<'v>> Protocol<'v> for gc::Imm<NativeTypeProxy<'v, T>> {
-    const MODULE: &'v str = T::MODULE;
-    const NAME: &'v str = T::NAME;
+impl<'v> Protocol<'v> for gc::Imm<NativeTypeProxy<'v>> {
+    const NATIVE_FRAMES: bool = false;
     const TYPE_OBJECT: bool = true;
 
     fn op_type<'a, 's>(
@@ -3577,7 +3698,7 @@ impl<'v, T: Object<'v>> Protocol<'v> for gc::Imm<NativeTypeProxy<'v, T>> {
         other: &Value<'v>,
         mut out: Slot<'v, '_>,
     ) -> Result<'v, 's, ()> {
-        let proxy_type = this.get().native().annex().proxy;
+        let proxy_type = strand.builtin_types().native_type_proxy;
         let Some(other) = other.downcast_ref(proxy_type) else {
             return Err(Error::unsupported(strand, "`==`"));
         };
@@ -3599,11 +3720,18 @@ impl<'v, T: Object<'v>> Protocol<'v> for gc::Imm<NativeTypeProxy<'v, T>> {
     }
 
     fn op_debug<'a, 's>(
-        _this: Recv<'v, 'a, Self>,
+        this: Recv<'v, 'a, Self>,
         strand: &'a mut Strand<'v, 's>,
         w: &mut dyn Format<'v>,
     ) -> Result<'v, 's, ()> {
-        crate::fmt!(strand, w, "<type of {}.{}>", T::MODULE, T::NAME)
+        let vtbl = this.get().type_vtbl();
+        crate::fmt!(
+            strand,
+            w,
+            "<type of {}.{}>",
+            vtbl.base.module,
+            vtbl.base.name
+        )
     }
 
     /// A metatype has no name of its own, so it displays as its debug form.
@@ -3621,14 +3749,22 @@ impl<'v, T: Object<'v>> Protocol<'v> for gc::Imm<NativeTypeProxy<'v, T>> {
         field: Sym<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        match this.get().native().entry(field) {
-            Some(Entry::Method(_)) => (),
-            Some(_) => return Err(Error::field(strand, field)),
-            // Dynamic methods are resolved when the unbound callable is invoked.
-            None => (),
-        }
-        BoundMethod::create(strand, &this, field, out);
-        Ok(())
+        let vtbl = this.get().type_vtbl();
+        vtbl_frame!(
+            &vtbl.base,
+            strand,
+            Some(std::borrow::Cow::Borrowed("(get)")),
+            {
+                match vtbl.entry(field) {
+                    Some(Entry::Method(_)) => (),
+                    Some(_) => return Err(Error::field(strand, field)),
+                    // Dynamic methods are resolved when the unbound callable is invoked.
+                    None => (),
+                }
+                BoundMethod::create(strand, &this, field, out);
+                Ok(())
+            }
+        )
     }
 
     async fn op_mcall<'a, 's>(
@@ -3638,38 +3774,109 @@ impl<'v, T: Object<'v>> Protocol<'v> for gc::Imm<NativeTypeProxy<'v, T>> {
         args: Args<'v, 'a>,
         out: Slot<'v, 'a>,
     ) -> Result<'v, 's, ()> {
-        unpack!(strand, args => receiver, ...trailing);
         let proxy = this.get();
-        if !receiver.is_instance_of(strand, TypeObject::Type)
-            || !receiver.op_subtype(strand, &proxy.native)
-        {
-            return Err(Error::type_error(strand, "invalid native type object"));
-        }
-        let native = proxy.native().with_delegator(&receiver);
-        if native.entry(method).is_some() {
-            return TypeObjectWrap::type_mcall(native, strand, method, trailing, out).await;
-        }
-        match method.tag() {
-            sym::GET_METHOD => {
-                unpack!(strand, trailing => field);
-                let field = field
-                    .as_sym(strand)
-                    .ok_or_else(|| Error::type_error(strand, "expected a symbol"))?;
-                TypeObjectWrap::type_get(native, strand, field, out)
+        let vtbl = proxy.type_vtbl();
+        // SAFETY: the frame lives within the call, and `owning` copies the name out
+        let name = unsafe { frame_method(method, strand.vm()) };
+        vtbl_frame!(
+            owning & vtbl.base,
+            strand,
+            Some(std::borrow::Cow::Borrowed(name)),
+            {
+                unpack!(strand, args => receiver, ...trailing);
+                if !receiver.is_instance_of(strand, TypeObject::Type)
+                    || !receiver.op_subtype(strand, &proxy.native)
+                {
+                    return Err(Error::type_error(strand, "invalid native type object"));
+                }
+                let native = ErasedRecv::from_parts(proxy.header, Some(&receiver));
+                if vtbl.entry(method).is_some() {
+                    return (vtbl.type_mcall)(native, strand, method, trailing, out, &&()).await;
+                }
+                match method.tag() {
+                    sym::GET_METHOD => {
+                        unpack!(strand, trailing => field);
+                        let field = field
+                            .as_sym(strand)
+                            .ok_or_else(|| Error::type_error(strand, "expected a symbol"))?;
+                        (vtbl.type_get)(native, strand, field, out, &&())
+                    }
+                    sym::SET_METHOD => {
+                        unpack!(strand, trailing => field, value);
+                        let field = field
+                            .as_sym(strand)
+                            .ok_or_else(|| Error::type_error(strand, "expected a symbol"))?;
+                        with_slots!(strand, |mut slot| {
+                            strand.store(Slot::reborrow(&mut slot), value);
+                            (vtbl.type_set)(native, strand, field, slot, &&())
+                        })
+                    }
+                    _ => (vtbl.type_mcall)(native, strand, method, trailing, out, &&()).await,
+                }
             }
-            sym::SET_METHOD => {
-                unpack!(strand, trailing => field, value);
-                let field = field
-                    .as_sym(strand)
-                    .ok_or_else(|| Error::type_error(strand, "expected a symbol"))?;
-                with_slots!(strand, |mut slot| {
-                    strand.store(Slot::reborrow(&mut slot), value);
-                    TypeObjectWrap::type_set(native, strand, field, slot)
-                })
-            }
-            _ => TypeObjectWrap::type_mcall(native, strand, method, trailing, out).await,
-        }
+        )
     }
+}
+
+type TypeMcallFn<'v> = for<'a, 's> fn(
+    this: ErasedRecv<'v, 'a>,
+    strand: &'a mut Strand<'v, 's>,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+    _: &'a &'v (),
+) -> Pinned<'v, 's, 'a, ()>;
+
+type TypeGetFn<'v> = for<'a, 's> fn(
+    this: ErasedRecv<'v, 'a>,
+    strand: &'a mut Strand<'v, 's>,
+    field: Sym<'v, 'a>,
+    out: Slot<'v, 'a>,
+    _: &'a &'v (),
+) -> Result<'v, 's, ()>;
+
+type TypeSetFn<'v> = for<'a, 's> fn(
+    this: ErasedRecv<'v, 'a>,
+    strand: &'a mut Strand<'v, 's>,
+    field: Sym<'v, 'a>,
+    value: Slot<'v, 'a>,
+    _: &'a &'v (),
+) -> Result<'v, 's, ()>;
+
+fn type_mcall_glue<'v, 'a, 's, T: Object<'v>>(
+    this: ErasedRecv<'v, 'a>,
+    strand: &'a mut Strand<'v, 's>,
+    method: Sym<'v, 'a>,
+    args: Args<'v, 'a>,
+    out: Slot<'v, 'a>,
+    _: &'a &'v (),
+) -> Pinned<'v, 's, 'a, ()> {
+    unsafe {
+        strand.pin_future_call(async move |strand| {
+            TypeObjectWrap::<T>::type_mcall(Recv::from_erased(this), strand, method, args, out)
+                .await
+        })
+    }
+}
+
+fn type_get_glue<'v, 'a, 's, T: Object<'v>>(
+    this: ErasedRecv<'v, 'a>,
+    strand: &'a mut Strand<'v, 's>,
+    field: Sym<'v, 'a>,
+    out: Slot<'v, 'a>,
+    _: &'a &'v (),
+) -> Result<'v, 's, ()> {
+    unsafe { TypeObjectWrap::<T>::type_get(Recv::from_erased(this), strand, field, out) }
+}
+
+fn type_set_glue<'v, 'a, 's, T: Object<'v>>(
+    this: ErasedRecv<'v, 'a>,
+    strand: &'a mut Strand<'v, 's>,
+    field: Sym<'v, 'a>,
+    value: Slot<'v, 'a>,
+    _: &'a &'v (),
+) -> Result<'v, 's, ()> {
+    unsafe { TypeObjectWrap::<T>::type_set(Recv::from_erased(this), strand, field, value) }
 }
 
 /// Extension vtable for type object singletons.
@@ -3680,6 +3887,8 @@ impl<'v, T: Object<'v>> Protocol<'v> for gc::Imm<NativeTypeProxy<'v, T>> {
 pub(crate) struct TypeVtbl<'v> {
     /// Base vtable — must be first field for pointer-cast compatibility.
     pub(crate) base: Vtbl<'v>,
+    /// Type flags (FINAL, UNSEALED, ABSTRACT) for this registered type.
+    pub(crate) flags: TypeFlags,
     /// Unified namespace entries sorted ascending by `Sym`.
     pub(crate) entries: alias::Box<[(Sym<'v, 'v>, Entry<'v>)]>,
     /// Stable semantic description of the instance namespace advertised by
@@ -3690,6 +3899,9 @@ pub(crate) struct TypeVtbl<'v> {
     pub(crate) type_members: alias::Box<[Member<'v, 'v>]>,
     /// Reference to the instance vtbl for unbound instance method dispatch.
     pub(crate) inst_vtbl: NonNull<ObjectVtbl<'v>>,
+    pub(crate) type_mcall: TypeMcallFn<'v>,
+    pub(crate) type_get: TypeGetFn<'v>,
+    pub(crate) type_set: TypeSetFn<'v>,
 }
 
 impl<'v> TypeVtbl<'v> {

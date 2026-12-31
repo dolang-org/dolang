@@ -383,12 +383,12 @@ impl TypeParam {
 
 /// The tokens of a type's name, `head` resolving to `node`. A dotted name
 /// begins with an import, so all but its last part name modules.
-pub(crate) fn accept_type_path<V: Visit>(
+pub(crate) fn accept_type_path(
     head: Span,
     fields: &[Span],
     node: Option<doc::Id>,
-    visit: &mut V,
-) -> ControlFlow<V::Break> {
+    visit: &mut dyn Visit,
+) -> ControlFlow<()> {
     let module = |last| if last { Token::Type } else { Token::ModuleName };
     visit.token(module(fields.is_empty()), head, node)?;
     for (index, field) in fields.iter().enumerate() {
@@ -399,7 +399,7 @@ pub(crate) fn accept_type_path<V: Visit>(
 }
 
 impl Node for TypeExpr {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self {
             TypeExpr::Name { head, fields, res } => {
                 accept_type_path(*head, fields, res.and_then(|res| res.node), visit)
@@ -513,7 +513,7 @@ impl Node for TypeExpr {
 }
 
 impl Node for TypeParam {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         if let Some(span) = self.dash_span {
             visit.token(Token::Operator, span, None)?;
         }
@@ -561,7 +561,7 @@ impl Node for TypeParam {
     }
 }
 
-fn visit_quant<V: Visit>(visit: &mut V, quant: &Option<TypeQuant>) -> ControlFlow<V::Break> {
+fn visit_quant(visit: &mut dyn Visit, quant: &Option<TypeQuant>) -> ControlFlow<()> {
     match quant {
         Some(TypeQuant::Opt(span)) => visit.token(Token::Operator, *span, None),
         Some(TypeQuant::Star(span) | TypeQuant::Include(span)) => {
@@ -572,7 +572,7 @@ fn visit_quant<V: Visit>(visit: &mut V, quant: &Option<TypeQuant>) -> ControlFlo
 }
 
 impl Node for Annot {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         self.with_ellipsis(None).accept(visit)
     }
 
@@ -582,7 +582,7 @@ impl Node for Annot {
 }
 
 impl Node for Binders {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Delim, self.bracket_span.left_char(), None)?;
         self.binders.accept(visit)?;
         visit.token(Token::Delim, self.bracket_span.right_char(), None)
@@ -594,7 +594,7 @@ impl Node for Binders {
 }
 
 impl Node for Binder {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         match self.kind {
             BinderKind::Pos => {}
             BinderKind::Key { colon_span } => visit.token(Token::Sigil, colon_span, None)?,
@@ -620,7 +620,7 @@ impl Node for Binder {
 }
 
 impl Node for RetType {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Operator, self.arrow_span, None)?;
         visit.node(&self.ty)
     }
@@ -631,7 +631,7 @@ impl Node for RetType {
 }
 
 impl Node for Implicit {
-    fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+    fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
         visit.token(Token::Sigil, self.sigil_span, None)?;
         visit.node(&self.ty)
     }
@@ -645,7 +645,7 @@ impl Annot {
     pub(crate) fn with_ellipsis(&self, ellipsis: Option<Span>) -> impl Node + '_ {
         struct RestAnnot<'a>(&'a Annot, Option<Span>);
         impl Node for RestAnnot<'_> {
-            fn accept<'a, V: Visit>(&'a self, visit: &'a mut V) -> ControlFlow<V::Break> {
+            fn accept(&self, visit: &mut dyn Visit) -> ControlFlow<()> {
                 visit.token(Token::Annotation, self.0.at_span, None)?;
                 if let Some(span) = self.1 {
                     visit.token(Token::Sigil, span, None)?;
