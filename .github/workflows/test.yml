@@ -44,8 +44,8 @@ jobs:
           full='[
             {"target": "x86_64-linux",   "os": "ubuntu-latest",     "pr": true},
             {"target": "aarch64-linux",  "os": "ubuntu-24.04-arm",  "pr": false},
-            {"target": "x86_64-windows", "os": "windows-latest",    "pr": true},
-            {"target": "aarch64-windows","os": "windows-11-arm",    "pr": false},
+            {"target": "x86_64-windows", "os": "windows-latest",    "pr": false},
+            {"target": "aarch64-windows","os": "windows-11-arm",    "pr": true},
             {"target": "aarch64-macos",  "os": "macos-15",          "pr": false},
             {"target": "x86_64-macos",   "os": "macos-15-intel",    "pr": true},
             {"target": "x86_64-freebsd", "os": "ubuntu-latest",     "pr": false}
@@ -99,32 +99,35 @@ jobs:
         if: github.event_name != 'pull_request' || endsWith(matrix.target, '-linux')
         run: dodo.run lint
 
-      # Docs and Wasm lints ride on this leg in PRs, since it is rarely the
-      # long pole. Docs Pages runs them, along with the site build and the
-      # playground tests, on master pushes.
-      - name: Setup Python
-        if: github.event_name == 'pull_request' && matrix.target == 'x86_64-macos'
-        uses: actions/setup-python@v6
-        with:
-          python-version: "3.12"
+      # Docs and Wasm lints ride on Windows ARM64 in PRs to keep them off the
+      # slow x86_64-macos leg. rumdl has no Windows ARM64 release, so unpack
+      # the x86_64 binary to run under emulation. Docs Pages runs both lints,
+      # along with the site build and the playground tests, on master pushes.
+      - name: Install rumdl
+        if: github.event_name == 'pull_request' && matrix.target == 'aarch64-windows'
+        run: |
+          import transfer
+
+          let version = "0.5.0"
+          let sha256 = "c2da1f27c39135ebc71a2922a811e9a3d86c8845d0fa84c1dce48d5d5440373e"
+          let url = "https://github.com/rvben/rumdl/releases/download/v$version/rumdl-v$version-x86_64-pc-windows-msvc.zip"
+          let dir = (fs.Path(env["RUNNER_TEMP"]) / "rumdl")
+          transfer.unpack $url $dir format: :ZIP: digest: sha256:$sha256
+          run (dir / "rumdl.exe") --version
+          fs.append $env["GITHUB_PATH"] |
+            $dir
 
       - name: Lint docs and Wasm
-        if: github.event_name == 'pull_request' && matrix.target == 'x86_64-macos'
+        if: github.event_name == 'pull_request' && matrix.target == 'aarch64-windows'
         run: |
-          run python -m pip install --only-binary=rumdl rumdl
           run rustup target add wasm32-unknown-unknown
           dodo.run lint-docs
-          # Apple's clang has no WebAssembly backend, which the compression
-          # codecs' C code needs; the runner image has a versioned Homebrew
-          # LLVM too, whose version changes with the image.
-          let formulae = sub do run brew list --formula
-          let versioned = formulae.split("\n").filter(do |name| name.starts_with("llvm@"))
-          let formula = versioned.max key: (do |name| int(name[5..])) default: nil
-          if (formula == nil)
-            throw std.RuntimeError "the runner image has no Homebrew llvm@ formula"
-          let llvm = sub do run brew --prefix $formula
-          env CC_wasm32_unknown_unknown: "$llvm/bin/clang" do
-            dodo.run wasm-lint
+          # Pass upstream LLVM's clang and llvm-ar explicitly so cc picks them
+          # over MSVC for the compression codecs' C code targeting wasm32.
+          env
+            CC_wasm32_unknown_unknown: clang
+            AR_wasm32_unknown_unknown: llvm-ar
+            do dodo.run wasm-lint
 
       # Includes the required typecheck-test gate.
       - name: Run tests
