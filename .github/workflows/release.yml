@@ -54,9 +54,9 @@ jobs:
           - target: aarch64-windows
             os: windows-11-arm
           - target: aarch64-macos
-            os: macos-15
+            os: macos-latest
           - target: x86_64-macos
-            os: macos-15-intel
+            os: macos-26-intel
           - target: x86_64-freebsd
             os: ubuntu-latest
     env:

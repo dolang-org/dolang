@@ -46,8 +46,8 @@ jobs:
             {"target": "aarch64-linux",  "os": "ubuntu-24.04-arm",  "pr": false},
             {"target": "x86_64-windows", "os": "windows-latest",    "pr": false},
             {"target": "aarch64-windows","os": "windows-11-arm",    "pr": true},
-            {"target": "aarch64-macos",  "os": "macos-15",          "pr": false},
-            {"target": "x86_64-macos",   "os": "macos-15-intel",    "pr": true},
+            {"target": "aarch64-macos",  "os": "macos-latest",      "pr": false},
+            {"target": "x86_64-macos",   "os": "macos-26-intel",    "pr": true},
             {"target": "x86_64-freebsd", "os": "ubuntu-latest",     "pr": false}
           ]'
           if [ "$EVENT_NAME" = pull_request ]; then
