@@ -230,28 +230,28 @@ def typed_paths()
   else
     assert_type $unix_fs.Path $empty_joined
 
-  assert_throws $TypeError do unix_fs.Path (windows_fs.Path r"C:\foo")
-  assert_throws $TypeError do unix_fs.Path (windows_fs.Path r"\\server\share\foo")
-  assert_throws $TypeError do unix_fs.Path (windows_fs.Path "file.txt:stream")
-  assert_throws $TypeError do windows_fs.Path (unix_fs.Path "/foo")
-  assert_throws $TypeError do ((unix_fs.Path "foo") / (windows_fs.Path r"C:\foo"))
+  assert_throws $ValueError do unix_fs.Path (windows_fs.Path r"C:\foo")
+  assert_throws $ValueError do unix_fs.Path (windows_fs.Path r"\\server\share\foo")
+  assert_throws $ValueError do unix_fs.Path (windows_fs.Path "file.txt:stream")
+  assert_throws $ValueError do windows_fs.Path (unix_fs.Path "/foo")
+  assert_throws $ValueError do ((unix_fs.Path "foo") / (windows_fs.Path r"C:\foo"))
 
   if (sys.os_info().family == :WINDOWS:)
     let foreign = unix_fs.Path "test/fs/path.dol"
     assert_eq (exists foreign) true
     assert_eq $foreign.exists() true
-    assert_throws $TypeError do exists (unix_fs.Path "/foo")
-    assert_throws $TypeError do (unix_fs.Path "/foo").exists()
-    assert_throws $TypeError do (unix_fs.Path "/foo").metadata()
-    assert_throws $TypeError do (unix_fs.Path "/foo").open()
+    assert_throws $ValueError do exists (unix_fs.Path "/foo")
+    assert_throws $ValueError do (unix_fs.Path "/foo").exists()
+    assert_throws $ValueError do (unix_fs.Path "/foo").metadata()
+    assert_throws $ValueError do (unix_fs.Path "/foo").open()
   else
     let foreign = windows_fs.Path r"test\fs\path.dol"
     assert_eq (exists foreign) true
     assert_eq $foreign.exists() true
-    assert_throws $TypeError do exists (windows_fs.Path r"C:\foo")
-    assert_throws $TypeError do (windows_fs.Path r"C:\foo").exists()
-    assert_throws $TypeError do (windows_fs.Path r"C:\foo").metadata()
-    assert_throws $TypeError do (windows_fs.Path r"C:\foo").open()
+    assert_throws $ValueError do exists (windows_fs.Path r"C:\foo")
+    assert_throws $ValueError do (windows_fs.Path r"C:\foo").exists()
+    assert_throws $ValueError do (windows_fs.Path r"C:\foo").metadata()
+    assert_throws $ValueError do (windows_fs.Path r"C:\foo").open()
 
 #[test]
 def windows_path_fields()
@@ -381,3 +381,71 @@ def windows_path_stream_fields()
 
   # `/` names a different file, so the stream does not follow it.
   assert_eq (str (typed_stream / "child")) r"file.txt\child"
+
+#[test]
+def path_validation_and_concatenation()
+  # NUL bytes are rejected in all paths.
+  assert_throws $ValueError do unix_fs.Path "foo\0bar"
+  assert_throws $ValueError do windows_fs.Path "foo\0bar"
+  assert_throws $ValueError do windows_fs.Path "foo\u{01}bar"
+
+  # Windows-invalid characters in normal components are rejected.
+  for bad = ["a<b", "a>b", "a\"b", "a|b", "a?b", "a*b", r"dir:ads\file.txt"]
+    assert_throws $ValueError do windows_fs.Path $bad
+
+  # Cross-style conversion rejects Unix paths containing `\` or Windows-invalid chars.
+  assert_throws $ValueError do windows_fs.Path (unix_fs.Path r"a\b")
+  assert_throws $ValueError do windows_fs.Path (unix_fs.Path "a:b")
+  assert_throws $ValueError do windows_fs.Path (unix_fs.Path "a?b")
+  assert_throws $ValueError do ((windows_fs.Path r"C:\root") / (unix_fs.Path r"a\b"))
+  assert_throws $ValueError do ((windows_fs.Path r"C:\root") / (unix_fs.Path "a:b"))
+  assert_eq ((windows_fs.Path r"C:\root") / (unix_fs.Path "a/b")) (windows_fs.Path r"C:\root\a\b")
+  assert_eq ((windows_fs.Path r"C:\root") / r"a\b") (windows_fs.Path r"C:\root\a\b")
+
+  # `/` and `rdiv` reject absolute, rooted, and prefixed right operands.
+  assert_throws $ValueError do ((unix_fs.Path "/base") / "/etc")
+  assert_throws $ValueError do ("/base" / (unix_fs.Path "/etc"))
+  assert_throws $ValueError do ((windows_fs.Path r"C:\base") / r"C:\etc")
+  assert_throws $ValueError do ((windows_fs.Path r"C:\base") / r"\etc")
+  assert_throws $ValueError do ((windows_fs.Path r"C:\base") / "C:foo")
+  assert_throws $ValueError do ((windows_fs.Path r"C:\base") / "D:foo")
+  assert_throws $ValueError do ((windows_fs.Path r"C:\base") / r"\\server\share")
+
+  # `Path.join` allows an absolute first component, but rejects absolute/prefixed subsequent ones.
+  assert_eq (unix_fs.Path.join "/usr" "local" "bin") (unix_fs.Path "/usr/local/bin")
+  assert_eq (windows_fs.Path.join r"C:\base" "sub" "file.txt") (windows_fs.Path r"C:\base\sub\file.txt")
+  assert_throws $ValueError do unix_fs.Path.join "base" "/etc"
+  assert_throws $ValueError do windows_fs.Path.join r"C:\base" "C:foo"
+  assert_throws $ValueError do windows_fs.Path.join r"C:\base" r"\etc"
+
+#[test]
+def path_subpath_and_absolute_base()
+  let uroot = unix_fs.Path "/root"
+  assert_eq (uroot.subpath()) $uroot
+  assert_eq (uroot.subpath "a" "b") (unix_fs.Path "/root/a/b")
+  assert_eq (uroot.subpath "a/b/../c") (unix_fs.Path "/root/a/b/../c")
+  assert_eq (uroot.subpath "a" ".." "b") (unix_fs.Path "/root/a/../b")
+  assert_throws $ValueError do uroot.subpath ".."
+  assert_throws $ValueError do uroot.subpath "a/../../b"
+  assert_throws $ValueError do uroot.subpath "a" ".." ".."
+  assert_throws $ValueError do uroot.subpath "/etc"
+  assert_throws $ValueError do uroot.subpath "a" "/etc"
+
+  let wroot = windows_fs.Path r"C:\root"
+  assert_eq (wroot.subpath (unix_fs.Path "a/b")) (windows_fs.Path r"C:\root\a\b")
+  assert_throws $ValueError do wroot.subpath r"..\escape"
+  assert_throws $ValueError do wroot.subpath "C:foo"
+  assert_throws $ValueError do wroot.subpath r"\abs"
+  assert_throws $ValueError do wroot.subpath (unix_fs.Path r"..\escape")
+
+  # `Path.absolute(base)` and `fs.absolute(path, base)`
+  assert_eq ((unix_fs.Path "rel/file").absolute (unix_fs.Path "/base")) (unix_fs.Path "/base/rel/file")
+  assert_eq ((unix_fs.Path "/abs").absolute (unix_fs.Path "/base")) (unix_fs.Path "/abs")
+  assert_eq (absolute (unix_fs.Path "rel/file") (unix_fs.Path "/base")) (unix_fs.Path "/base/rel/file")
+  assert_eq (absolute (unix_fs.Path "/abs") (unix_fs.Path "/base")) (unix_fs.Path "/abs")
+
+  assert_eq ((windows_fs.Path r"rel\file").absolute (windows_fs.Path r"C:\base")) (windows_fs.Path r"C:\base\rel\file")
+  assert_eq ((windows_fs.Path r"\rooted").absolute (windows_fs.Path r"C:\base")) (windows_fs.Path r"C:\rooted")
+  assert_eq ((windows_fs.Path "C:rel").absolute (windows_fs.Path r"C:\base")) (windows_fs.Path r"C:\base\rel")
+  assert_eq ((windows_fs.Path r"D:\abs").absolute (windows_fs.Path r"C:\base")) (windows_fs.Path r"D:\abs")
+  assert_eq ((unix_fs.Path "a/b").absolute (windows_fs.Path r"C:\base")) (windows_fs.Path r"C:\base\a\b")

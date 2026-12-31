@@ -942,8 +942,9 @@ pub(crate) fn configure_vm<'v>(
             };
             unpack!(strand, args =>);
             let dir = path_from_value(strand, &dir, Resolution::Drive)?;
+            let cwd = global.local.get(strand).cwd().clone();
+            let path = cwd.resolve(dir.to_path()).into_sys(strand)?;
             let local = global.local.get(strand);
-            let path = local.cwd().join(dir.as_str());
             let recorded = record_drive_cwd(local, path.to_path());
             if let Some(func) = func {
                 let old = local.replace_cwd(path);

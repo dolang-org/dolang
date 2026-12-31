@@ -78,7 +78,7 @@ mod bench {
     }
 
     fn typed(path: &str) -> dolang_vfs::path::Path<'_> {
-        dolang_vfs::path::Path::unix(path)
+        dolang_vfs::path::Path::unix(path).unwrap()
     }
 
     /// Connects a client to a server over two pipes (one per direction, like

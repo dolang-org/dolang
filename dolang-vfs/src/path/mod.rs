@@ -12,7 +12,9 @@
 //! stream accessors are all no-ops there.
 
 use serde::{Deserialize, Serialize};
-use typed_path::{Utf8TypedPath, Utf8TypedPathBuf, Utf8UnixPath, Utf8WindowsPath};
+use typed_path::{
+    Utf8TypedPath, Utf8TypedPathBuf, Utf8UnixPath, Utf8WindowsComponent, Utf8WindowsPath,
+};
 
 use crate::error::{Error, ErrorKind, Result};
 
@@ -83,9 +85,78 @@ macro_rules! project {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PathBuf(pub(crate) Utf8TypedPathBuf);
 
+fn has_invalid_windows_name_char(s: &str) -> bool {
+    s.bytes()
+        .any(|b| b < 0x20 || matches!(b, b'<' | b'>' | b'"' | b'|' | b'?' | b'*' | b':'))
+}
+
+fn has_invalid_windows_stream_char(s: &str) -> bool {
+    s.bytes().any(|b| {
+        b < 0x20
+            || matches!(
+                b,
+                b'<' | b'>' | b'"' | b'|' | b'?' | b'*' | b':' | b'/' | b'\\'
+            )
+    })
+}
+
+fn validate_typed(path: Utf8TypedPath<'_>) -> Result<()> {
+    if path.as_str().contains('\0') {
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "path cannot contain NUL bytes",
+        ));
+    }
+    if let Utf8TypedPath::Windows(win) = path {
+        if win.as_str().bytes().any(|b| b < 0x20) {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Windows path cannot contain control characters",
+            ));
+        }
+        let mut components = win.components().peekable();
+        while let Some(component) = components.next() {
+            let is_last = components.peek().is_none();
+            if let Utf8WindowsComponent::Normal(name) = component {
+                if is_last {
+                    let (base, spec) = stream::split_suffix(name)?;
+                    if has_invalid_windows_name_char(base) {
+                        return Err(Error::new(
+                            ErrorKind::InvalidInput,
+                            "Windows path component contains invalid characters",
+                        ));
+                    }
+                    if let Some(spec) = spec
+                        && (has_invalid_windows_stream_char(spec.name())
+                            || spec
+                                .stream_type()
+                                .is_some_and(has_invalid_windows_stream_char))
+                    {
+                        return Err(Error::new(
+                            ErrorKind::InvalidInput,
+                            "Windows alternate data stream contains invalid characters",
+                        ));
+                    }
+                } else if has_invalid_windows_name_char(name) {
+                    return Err(Error::new(
+                        ErrorKind::InvalidInput,
+                        "Windows path component contains invalid characters",
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 impl<'a> Path<'a> {
     /// Creates a path with the given syntax.
-    pub fn new(path: &'a (impl AsRef<str> + ?Sized), kind: Kind) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`ErrorKind::InvalidInput`] if `path` contains characters
+    /// invalid for `kind` or a malformed Windows alternate data stream suffix.
+    pub fn new(path: &'a (impl AsRef<str> + ?Sized), kind: Kind) -> Result<Self> {
         match kind {
             Kind::Unix => Self::unix(path),
             Kind::Windows => Self::windows(path),
@@ -93,13 +164,35 @@ impl<'a> Path<'a> {
     }
 
     /// Creates a path with Unix syntax.
-    pub fn unix(path: &'a (impl AsRef<str> + ?Sized)) -> Self {
-        Self(Utf8TypedPath::Unix(Utf8UnixPath::new(path.as_ref())))
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`ErrorKind::InvalidInput`] if `path` contains NUL bytes.
+    pub fn unix(path: &'a (impl AsRef<str> + ?Sized)) -> Result<Self> {
+        let typed = Utf8TypedPath::Unix(Utf8UnixPath::new(path.as_ref()));
+        validate_typed(typed)?;
+        Ok(Self(typed))
     }
 
     /// Creates a path with Windows syntax.
-    pub fn windows(path: &'a (impl AsRef<str> + ?Sized)) -> Self {
-        Self(Utf8TypedPath::Windows(Utf8WindowsPath::new(path.as_ref())))
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`ErrorKind::InvalidInput`] if `path` contains NUL bytes,
+    /// control characters, forbidden Windows filename characters, or a
+    /// malformed alternate data stream suffix.
+    pub fn windows(path: &'a (impl AsRef<str> + ?Sized)) -> Result<Self> {
+        let typed = Utf8TypedPath::Windows(Utf8WindowsPath::new(path.as_ref()));
+        validate_typed(typed)?;
+        Ok(Self(typed))
+    }
+
+    /// Creates an empty path with the given syntax.
+    pub fn empty(kind: Kind) -> Self {
+        match kind {
+            Kind::Unix => Self(Utf8TypedPath::Unix(Utf8UnixPath::new(""))),
+            Kind::Windows => Self(Utf8TypedPath::Windows(Utf8WindowsPath::new(""))),
+        }
     }
 
     /// Returns this path's syntax.
@@ -142,7 +235,8 @@ impl<'a> Path<'a> {
     /// # Errors
     ///
     /// Only relative, unrooted paths carrying no alternate data stream
-    /// specifier can be converted between syntaxes.
+    /// specifier and no characters invalid in `kind` can be converted between
+    /// syntaxes.
     pub fn to_kind(&self, kind: Kind) -> Result<PathBuf> {
         if self.kind() == kind {
             return Ok(self.to_path_buf());
@@ -161,16 +255,33 @@ impl<'a> Path<'a> {
                 "only relative, unrooted paths can be converted between path types",
             ));
         }
+        if let Utf8TypedPath::Unix(path) = self.0
+            && kind == Kind::Windows
+            && path.as_str().contains('\\')
+        {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "Unix path containing `\\` cannot be converted to a Windows path",
+            ));
+        }
         let converted = match kind {
             Kind::Unix => self.0.with_unix_encoding_checked(),
             Kind::Windows => self.0.with_windows_encoding_checked(),
         };
-        converted.map(PathBuf).map_err(|_| {
+        let converted = converted.map_err(|_| {
             Error::new(
                 ErrorKind::InvalidInput,
-                "path cannot be converted between path types",
+                "path contains characters invalid for target path type",
             )
-        })
+        })?;
+        validate_typed(converted.to_path())?;
+        Ok(PathBuf(converted))
+    }
+
+    /// Returns whether the path is strictly relative: not absolute, no root,
+    /// and no Windows prefix.
+    pub fn is_strictly_relative(&self) -> bool {
+        !self.is_absolute() && !self.has_root() && self.windows_prefix().is_none()
     }
 
     /// Returns whether the path is absolute.
@@ -246,7 +357,11 @@ impl<'a> Path<'a> {
     /// stream suffix.
     pub fn file_stem(&self) -> Option<&'a str> {
         match self.split_stream() {
-            (Some(base), Some(_)) => Path::new(base, self.kind()).file_stem_raw(),
+            (Some(base), Some(_)) => Self(match self.kind() {
+                Kind::Unix => Utf8TypedPath::Unix(Utf8UnixPath::new(base)),
+                Kind::Windows => Utf8TypedPath::Windows(Utf8WindowsPath::new(base)),
+            })
+            .file_stem_raw(),
             _ => self.file_stem_raw(),
         }
     }
@@ -255,7 +370,11 @@ impl<'a> Path<'a> {
     /// data stream suffix.
     pub fn extension(&self) -> Option<&'a str> {
         match self.split_stream() {
-            (Some(base), Some(_)) => Path::new(base, self.kind()).extension_raw(),
+            (Some(base), Some(_)) => Self(match self.kind() {
+                Kind::Unix => Utf8TypedPath::Unix(Utf8UnixPath::new(base)),
+                Kind::Windows => Utf8TypedPath::Windows(Utf8WindowsPath::new(base)),
+            })
+            .extension_raw(),
             _ => self.extension_raw(),
         }
     }
@@ -290,37 +409,29 @@ impl<'a> Path<'a> {
     /// Returns the alternate data stream specified by the final component.
     ///
     /// Always `None` for a Unix path.
-    ///
-    /// # Errors
-    ///
-    /// Fails if the final component carries a suffix that does not follow the
-    /// `name:stream[:$TYPE]` grammar.
-    pub fn stream(&self) -> Result<Option<StreamSpec<'a>>> {
-        if self.kind() != Kind::Windows {
-            return Ok(None);
-        }
-        match self.file_name_raw() {
-            Some(name) => Ok(stream::split_suffix(name)?.1),
-            None => Ok(None),
-        }
+    pub fn stream(&self) -> Option<StreamSpec<'a>> {
+        self.split_stream().1
     }
 
     /// Returns this path with its alternate data stream specifier replaced.
     ///
     /// Has no effect on a Unix path.
-    pub fn with_stream(&self, spec: Option<StreamSpec<'_>>) -> PathBuf {
+    pub fn with_stream(&self, spec: Option<StreamSpec<'_>>) -> Result<PathBuf> {
         let (Some(base), _) = self.split_stream() else {
-            return self.to_path_buf();
+            return Ok(self.to_path_buf());
         };
         if self.kind() != Kind::Windows {
-            return self.to_path_buf();
+            return Ok(self.to_path_buf());
         }
         self.with_file_name_raw(stream::join_suffix(base, spec))
     }
 
     /// Returns this path with any alternate data stream specifier removed.
     pub fn without_stream(&self) -> PathBuf {
-        self.with_stream(None)
+        let (Some(base), Some(_)) = self.split_stream() else {
+            return self.to_path_buf();
+        };
+        PathBuf(self.0.with_file_name(base))
     }
 
     /// Returns an iterator over the path's components.
@@ -342,14 +453,75 @@ impl<'a> Path<'a> {
         }
     }
 
-    /// Returns this path with `path` appended.
-    pub fn join(&self, path: impl AsRef<str>) -> PathBuf {
-        PathBuf(self.0.join(path))
+    /// Concatenates a strictly relative `other` path onto `self` (stripping
+    /// any alternate data stream from `self`).
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`ErrorKind::InvalidInput`] if `other` cannot be converted
+    /// to `self`'s syntax, or if `other` is absolute, rooted, or carries a
+    /// Windows prefix.
+    pub fn join(&self, other: Path<'_>) -> Result<PathBuf> {
+        let other = other.to_kind(self.kind())?;
+        if !other.is_strictly_relative() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "cannot concatenate an absolute, rooted, or prefixed path",
+            ));
+        }
+        let joined = self.without_stream().0.join(other.as_str());
+        validate_typed(joined.to_path())?;
+        Ok(PathBuf(joined))
+    }
+
+    /// Concatenates a strictly relative `other` path onto `self`, rejecting
+    /// any `..` traversal that would lexically escape `self`.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`ErrorKind::InvalidInput`] where [`Path::join`] does, or if
+    /// `other` escapes `self` via `..`.
+    pub fn subpath(&self, other: Path<'_>) -> Result<PathBuf> {
+        let other = other.to_kind(self.kind())?;
+        if !other.is_strictly_relative() {
+            return Err(Error::new(
+                ErrorKind::InvalidInput,
+                "cannot concatenate an absolute, rooted, or prefixed path",
+            ));
+        }
+        let mut depth: usize = 0;
+        for component in other.components() {
+            if component.is_normal() {
+                depth += 1;
+            } else if component.is_parent() {
+                depth = depth.checked_sub(1).ok_or_else(|| {
+                    Error::new(ErrorKind::InvalidInput, "path escapes base directory")
+                })?;
+            }
+        }
+        let joined = self.without_stream().0.join(other.as_str());
+        validate_typed(joined.to_path())?;
+        Ok(PathBuf(joined))
+    }
+
+    /// Resolves `other` relative to `self`: if `other` is absolute, rooted, or
+    /// prefixed, it replaces `self` (or its directory) as standard OS path
+    /// resolution does.
+    ///
+    /// # Errors
+    ///
+    /// Fails with [`ErrorKind::InvalidInput`] if `other` cannot be converted
+    /// to `self`'s syntax or the resulting path is invalid.
+    pub fn resolve(&self, other: Path<'_>) -> Result<PathBuf> {
+        let other = other.to_kind(self.kind())?;
+        let resolved = self.without_stream().0.join(other.as_str());
+        validate_typed(resolved.to_path())?;
+        Ok(PathBuf(resolved))
     }
 
     /// Returns this path with its final component replaced, keeping any
     /// alternate data stream suffix.
-    pub fn with_file_name(&self, file_name: impl AsRef<str>) -> PathBuf {
+    pub fn with_file_name(&self, file_name: impl AsRef<str>) -> Result<PathBuf> {
         match self.split_stream() {
             (_, Some(spec)) => {
                 self.with_file_name_raw(stream::join_suffix(file_name.as_ref(), Some(spec)))
@@ -360,17 +532,26 @@ impl<'a> Path<'a> {
 
     /// Returns this path with its final component replaced verbatim, dropping
     /// any alternate data stream suffix along with the name it was attached to.
-    pub fn with_file_name_raw(&self, file_name: impl AsRef<str>) -> PathBuf {
-        PathBuf(self.0.with_file_name(file_name))
+    pub fn with_file_name_raw(&self, file_name: impl AsRef<str>) -> Result<PathBuf> {
+        let next = self.0.with_file_name(file_name);
+        validate_typed(next.to_path())?;
+        Ok(PathBuf(next))
     }
 
     /// Returns this path with the extension of its final component replaced,
     /// keeping any alternate data stream suffix.
-    pub fn with_extension(&self, extension: impl AsRef<str>) -> PathBuf {
+    pub fn with_extension(&self, extension: impl AsRef<str>) -> Result<PathBuf> {
         let (Some(base), Some(spec)) = self.split_stream() else {
-            return PathBuf(self.0.with_extension(extension));
+            let next = self.0.with_extension(extension);
+            validate_typed(next.to_path())?;
+            return Ok(PathBuf(next));
         };
-        let base = Path::new(base, self.kind()).0.with_extension(extension);
+        let base = match self.kind() {
+            Kind::Unix => Utf8TypedPath::Unix(Utf8UnixPath::new(base)).with_extension(extension),
+            Kind::Windows => {
+                Utf8TypedPath::Windows(Utf8WindowsPath::new(base)).with_extension(extension)
+            }
+        };
         self.with_file_name_raw(stream::join_suffix(base.as_str(), Some(spec)))
     }
 
@@ -398,11 +579,14 @@ impl<'a> Path<'a> {
             }
         }
 
-        let mut normalized = PathBuf::empty(self.kind());
+        let mut normalized = match self.kind() {
+            Kind::Unix => Utf8TypedPathBuf::from_unix(""),
+            Kind::Windows => Utf8TypedPathBuf::from_windows(""),
+        };
         for component in components {
             normalized.push(component.as_str());
         }
-        normalized
+        PathBuf(normalized)
     }
 
     /// Returns the verbatim (`\\?\`) form of an absolute Windows path.
@@ -466,13 +650,17 @@ impl<'a> Path<'a> {
             }
             verbatim.push_str(name);
         }
-        Ok(PathBuf::from_windows(verbatim))
+        Ok(PathBuf(Utf8TypedPathBuf::from_windows(verbatim)))
     }
 }
 
 impl PathBuf {
     /// Creates a path with the given syntax.
-    pub fn new(path: impl AsRef<str>, kind: Kind) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// See [`Path::new`].
+    pub fn new(path: impl AsRef<str>, kind: Kind) -> Result<Self> {
         match kind {
             Kind::Unix => Self::from_unix(path),
             Kind::Windows => Self::from_windows(path),
@@ -480,31 +668,40 @@ impl PathBuf {
     }
 
     /// Creates a path with Unix syntax.
-    pub fn from_unix(path: impl AsRef<str>) -> Self {
-        Self(Utf8TypedPathBuf::from_unix(path))
+    ///
+    /// # Errors
+    ///
+    /// See [`Path::unix`].
+    pub fn from_unix(path: impl AsRef<str>) -> Result<Self> {
+        Ok(Path::unix(path.as_ref())?.to_path_buf())
     }
 
     /// Creates a path with Windows syntax.
-    pub fn from_windows(path: impl AsRef<str>) -> Self {
-        Self(Utf8TypedPathBuf::from_windows(path))
+    ///
+    /// # Errors
+    ///
+    /// See [`Path::windows`].
+    pub fn from_windows(path: impl AsRef<str>) -> Result<Self> {
+        Ok(Path::windows(path.as_ref())?.to_path_buf())
     }
 
     /// Creates an empty path with the given syntax.
     pub fn empty(kind: Kind) -> Self {
-        Self::new("", kind)
+        Path::empty(kind).to_path_buf()
     }
 
     /// Creates a path from a native host path.
     ///
     /// # Errors
     ///
-    /// Fails if the path is not valid UTF-8.
+    /// Fails if the path is not valid UTF-8 or fails validation for the host
+    /// path syntax.
     pub fn from_native(path: std::path::PathBuf) -> Result<Self> {
         let path = path
             .into_os_string()
             .into_string()
             .map_err(|_| Error::new(ErrorKind::InvalidData, "path is not valid UTF-8"))?;
-        Ok(Self::new(path, Kind::native()))
+        Self::new(path, Kind::native())
     }
 
     /// Borrows this path.
@@ -512,9 +709,15 @@ impl PathBuf {
         Path(self.0.to_path())
     }
 
-    /// Appends `path`.
-    pub fn push(&mut self, path: impl AsRef<str>) {
-        self.0.push(path);
+    /// Concatenates a strictly relative `other` path onto `self`.
+    ///
+    /// # Errors
+    ///
+    /// See [`Path::join`].
+    pub fn push(&mut self, other: Path<'_>) -> Result<()> {
+        let next = self.to_path().join(other)?;
+        *self = next;
+        Ok(())
     }
 
     /// Removes the final component, returning whether one was removed.
@@ -523,29 +726,31 @@ impl PathBuf {
     }
 
     /// Replaces the final component, keeping any alternate data stream suffix.
-    pub fn set_file_name(&mut self, file_name: impl AsRef<str>) {
-        let next = self.to_path().with_file_name(file_name);
+    pub fn set_file_name(&mut self, file_name: impl AsRef<str>) -> Result<()> {
+        let next = self.to_path().with_file_name(file_name)?;
         *self = next;
+        Ok(())
     }
 
     /// Replaces the extension of the final component, keeping any alternate
     /// data stream suffix, and returns whether the path had a final component
     /// to modify.
-    pub fn set_extension(&mut self, extension: impl AsRef<str>) -> bool {
-        if self.to_path().split_stream().1.is_none() {
-            return self.0.set_extension(extension);
+    pub fn set_extension(&mut self, extension: impl AsRef<str>) -> Result<bool> {
+        if self.to_path().file_name_raw().is_none() {
+            return Ok(false);
         }
-        let next = self.to_path().with_extension(extension);
+        let next = self.to_path().with_extension(extension)?;
         *self = next;
-        true
+        Ok(true)
     }
 
     /// Replaces the alternate data stream specifier of the final component.
     ///
     /// Has no effect on a Unix path.
-    pub fn set_stream(&mut self, spec: Option<StreamSpec<'_>>) {
-        let next = self.to_path().with_stream(spec);
+    pub fn set_stream(&mut self, spec: Option<StreamSpec<'_>>) -> Result<()> {
+        let next = self.to_path().with_stream(spec)?;
         *self = next;
+        Ok(())
     }
 }
 
@@ -577,6 +782,12 @@ impl PathBuf {
     /// See [`Path::to_kind`].
     pub fn to_kind(&self, kind: Kind) -> Result<Self> {
         self.to_path().to_kind(kind)
+    }
+
+    /// Returns whether the path is strictly relative: not absolute, no root,
+    /// and no Windows prefix.
+    pub fn is_strictly_relative(&self) -> bool {
+        self.to_path().is_strictly_relative()
     }
 
     /// Returns whether the path is absolute.
@@ -643,11 +854,7 @@ impl PathBuf {
     }
 
     /// Returns the alternate data stream specified by the final component.
-    ///
-    /// # Errors
-    ///
-    /// See [`Path::stream`].
-    pub fn stream(&self) -> Result<Option<StreamSpec<'_>>> {
+    pub fn stream(&self) -> Option<StreamSpec<'_>> {
         self.to_path().stream()
     }
 
@@ -661,20 +868,43 @@ impl PathBuf {
         Components(self.0.components())
     }
 
-    /// Returns this path with `path` appended.
-    pub fn join(&self, path: impl AsRef<str>) -> Self {
-        self.to_path().join(path)
+    /// Concatenates a strictly relative `other` path onto `self`.
+    ///
+    /// # Errors
+    ///
+    /// See [`Path::join`].
+    pub fn join(&self, other: Path<'_>) -> Result<Self> {
+        self.to_path().join(other)
+    }
+
+    /// Concatenates a strictly relative `other` path onto `self`, rejecting
+    /// any `..` escape past `self`.
+    ///
+    /// # Errors
+    ///
+    /// See [`Path::subpath`].
+    pub fn subpath(&self, other: Path<'_>) -> Result<Self> {
+        self.to_path().subpath(other)
+    }
+
+    /// Resolves `other` relative to `self`.
+    ///
+    /// # Errors
+    ///
+    /// See [`Path::resolve`].
+    pub fn resolve(&self, other: Path<'_>) -> Result<Self> {
+        self.to_path().resolve(other)
     }
 
     /// Returns this path with its final component replaced, keeping any
     /// alternate data stream suffix.
-    pub fn with_file_name(&self, file_name: impl AsRef<str>) -> Self {
+    pub fn with_file_name(&self, file_name: impl AsRef<str>) -> Result<Self> {
         self.to_path().with_file_name(file_name)
     }
 
     /// Returns this path with the extension of its final component replaced,
     /// keeping any alternate data stream suffix.
-    pub fn with_extension(&self, extension: impl AsRef<str>) -> Self {
+    pub fn with_extension(&self, extension: impl AsRef<str>) -> Result<Self> {
         self.to_path().with_extension(extension)
     }
 
@@ -782,7 +1012,7 @@ impl<'de> Deserialize<'de> for PathBuf {
         deserializer: D,
     ) -> std::result::Result<Self, D::Error> {
         let wire = Wire::deserialize(deserializer)?;
-        Ok(Self::new(wire.path, wire.kind))
+        Self::new(wire.path, wire.kind).map_err(serde::de::Error::custom)
     }
 }
 
@@ -792,7 +1022,7 @@ mod tests {
 
     #[test]
     fn round_trip_preserves_unix_kind_and_literal_form() {
-        let path = PathBuf::from_unix(r"foo\bar/baz");
+        let path = PathBuf::from_unix(r"foo\bar/baz").unwrap();
         let bytes = postcard::to_stdvec(&path).unwrap();
         let decoded: PathBuf = postcard::from_bytes(&bytes).unwrap();
         assert_eq!(decoded.kind(), Kind::Unix);
@@ -801,7 +1031,7 @@ mod tests {
 
     #[test]
     fn round_trip_preserves_windows_kind_and_literal_form() {
-        let path = PathBuf::from_windows(r"C:\foo/bar");
+        let path = PathBuf::from_windows(r"C:\foo/bar").unwrap();
         let bytes = postcard::to_stdvec(&path).unwrap();
         let decoded: PathBuf = postcard::from_bytes(&bytes).unwrap();
         assert_eq!(decoded.kind(), Kind::Windows);
@@ -811,40 +1041,92 @@ mod tests {
     #[test]
     fn native_conversion_rejects_the_other_path_kind() {
         let path = if cfg!(windows) {
-            PathBuf::from_unix("foo")
+            PathBuf::from_unix("foo").unwrap()
         } else {
-            PathBuf::from_windows("foo")
+            PathBuf::from_windows("foo").unwrap()
         };
         assert!(path.to_native().is_err());
     }
 
     #[test]
-    fn to_kind_rejects_rooted_and_stream_bearing_paths() {
-        assert!(Path::windows(r"C:\foo").to_kind(Kind::Unix).is_err());
-        assert!(Path::windows(r"\foo").to_kind(Kind::Unix).is_err());
-        assert!(Path::windows("file.txt:zone").to_kind(Kind::Unix).is_err());
-        assert!(Path::unix("/foo").to_kind(Kind::Windows).is_err());
+    fn validation_rejects_invalid_characters() {
+        assert!(Path::unix("foo\0bar").is_err());
+        assert!(Path::windows("foo\0bar").is_err());
+        assert!(Path::windows("foo\x01bar").is_err());
+        for bad in [
+            "a<b",
+            "a>b",
+            "a\"b",
+            "a|b",
+            "a?b",
+            "a*b",
+            r"dir:ads\file.txt",
+            "file.txt:zone:DATA",
+            "file.txt:a:b:c",
+        ] {
+            assert!(Path::windows(bad).is_err(), "{bad}");
+        }
+        for good in [
+            r"C:\work\file.txt",
+            r"\\server\share\file.txt",
+            r"\\?\C:\work\file.txt",
+            r"\\.\COM42",
+            r"file.txt:zone:$DATA",
+        ] {
+            assert!(Path::windows(good).is_ok(), "{good}");
+        }
+    }
 
-        let converted = Path::windows(r"foo\bar").to_kind(Kind::Unix).unwrap();
+    #[test]
+    fn to_kind_rejects_rooted_stream_and_invalid_char_paths() {
+        assert!(
+            Path::windows(r"C:\foo")
+                .unwrap()
+                .to_kind(Kind::Unix)
+                .is_err()
+        );
+        assert!(Path::windows(r"\foo").unwrap().to_kind(Kind::Unix).is_err());
+        assert!(
+            Path::windows("file.txt:zone")
+                .unwrap()
+                .to_kind(Kind::Unix)
+                .is_err()
+        );
+        assert!(Path::unix("/foo").unwrap().to_kind(Kind::Windows).is_err());
+        assert!(Path::unix(r"a\b").unwrap().to_kind(Kind::Windows).is_err());
+        assert!(Path::unix("a:b").unwrap().to_kind(Kind::Windows).is_err());
+        assert!(Path::unix("a?b").unwrap().to_kind(Kind::Windows).is_err());
+
+        let converted = Path::windows(r"foo\bar")
+            .unwrap()
+            .to_kind(Kind::Unix)
+            .unwrap();
         assert_eq!(converted.kind(), Kind::Unix);
         assert_eq!(converted.as_str(), "foo/bar");
     }
 
     #[test]
     fn to_kind_is_identity_for_the_same_kind() {
-        let path = Path::windows(r"C:\foo");
+        let path = Path::windows(r"C:\foo").unwrap();
         assert_eq!(path.to_kind(Kind::Windows).unwrap().as_str(), r"C:\foo");
     }
 
     #[test]
     fn normalize_resolves_dot_and_dotdot() {
-        assert_eq!(Path::unix("a/./b/../c").normalize().as_str(), "a/c");
-        assert_eq!(Path::unix("../a/../b").normalize().as_str(), "../b");
-        assert_eq!(Path::unix("/../a").normalize().as_str(), "/a");
+        assert_eq!(
+            Path::unix("a/./b/../c").unwrap().normalize().as_str(),
+            "a/c"
+        );
+        assert_eq!(
+            Path::unix("../a/../b").unwrap().normalize().as_str(),
+            "../b"
+        );
+        assert_eq!(Path::unix("/../a").unwrap().normalize().as_str(), "/a");
     }
 
     fn verbatim(path: &str) -> String {
         Path::windows(path)
+            .unwrap()
             .to_verbatim()
             .unwrap()
             .as_str()
@@ -894,26 +1176,81 @@ mod tests {
     #[test]
     fn to_verbatim_rejects_relative_device_and_unix_paths() {
         for path in [r"dir\file", "C:file", r"\file", r"\\.\COM1"] {
-            assert!(Path::windows(path).to_verbatim().is_err(), "{path}");
+            assert!(
+                Path::windows(path).unwrap().to_verbatim().is_err(),
+                "{path}"
+            );
         }
-        assert!(Path::unix("/tmp").to_verbatim().is_err());
+        assert!(Path::unix("/tmp").unwrap().to_verbatim().is_err());
     }
 
-    /// Drive-relative resolution in `dolang-ext-shell` relies on a join
+    #[test]
+    fn join_rejects_absolute_rooted_and_prefixed_paths() {
+        let unix = Path::unix("/work").unwrap();
+        assert_eq!(
+            unix.join(Path::unix("a/b").unwrap()).unwrap().as_str(),
+            "/work/a/b"
+        );
+        assert_eq!(
+            unix.join(Path::unix("../a").unwrap()).unwrap().as_str(),
+            "/work/../a"
+        );
+        assert!(unix.join(Path::unix("/etc").unwrap()).is_err());
+
+        let win = Path::windows(r"C:\work").unwrap();
+        assert_eq!(
+            win.join(Path::windows(r"foo\bar").unwrap())
+                .unwrap()
+                .as_str(),
+            r"C:\work\foo\bar"
+        );
+        for bad in ["C:foo", "D:foo", r"\foo", r"C:\foo", r"\\server\share"] {
+            assert!(win.join(Path::windows(bad).unwrap()).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn subpath_rejects_parent_escapes() {
+        let base = Path::unix("/root").unwrap();
+        assert_eq!(
+            base.subpath(Path::unix("a/b/../c").unwrap())
+                .unwrap()
+                .as_str(),
+            "/root/a/b/../c"
+        );
+        assert!(base.subpath(Path::unix("..").unwrap()).is_err());
+        assert!(base.subpath(Path::unix("a/../../b").unwrap()).is_err());
+        assert!(base.subpath(Path::unix("/abs").unwrap()).is_err());
+
+        let win = Path::windows(r"C:\root").unwrap();
+        assert_eq!(
+            win.subpath(Path::unix("a/b").unwrap()).unwrap().as_str(),
+            r"C:\root\a\b"
+        );
+        assert!(win.subpath(Path::windows(r"..\escape").unwrap()).is_err());
+        assert!(win.subpath(Path::windows("C:foo").unwrap()).is_err());
+    }
+
+    /// Drive-relative resolution in `dolang-ext-shell` relies on `resolve`
     /// replacing the base with a drive-relative path, even on the same drive,
     /// and on other relative forms joining as `std` does.
     #[test]
-    fn join_replaces_base_with_drive_relative_path() {
-        let base = Path::windows(r"C:\work");
+    fn resolve_replaces_base_with_drive_relative_path() {
+        let base = Path::windows(r"C:\work").unwrap();
         for (path, joined) in [
             ("C:foo", "C:foo"),
             ("D:foo", "D:foo"),
             (r"\foo", r"C:\foo"),
             (r"foo\bar", r"C:\work\foo\bar"),
         ] {
-            let result = base.join(path);
+            let result = base.resolve(Path::windows(path).unwrap()).unwrap();
             assert_eq!(result.as_str(), joined, "{path}");
         }
-        assert!(!base.join("C:foo").is_absolute());
+        assert!(
+            !base
+                .resolve(Path::windows("C:foo").unwrap())
+                .unwrap()
+                .is_absolute()
+        );
     }
 }

@@ -84,6 +84,7 @@ pub(super) fn at2<'a, E: Into<Error>>(
 
 fn vfs_path(path: &Path) -> path::PathBuf {
     path::PathBuf::new(path.to_string_lossy(), path::Kind::native())
+        .expect("native OS path is valid")
 }
 
 #[cfg(unix)]

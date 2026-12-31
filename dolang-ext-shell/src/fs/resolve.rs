@@ -8,10 +8,10 @@
 //! current directory and environment, so a path means what a child process
 //! started from the strand would take it to mean.
 
-use dolang::runtime::{Error, Result, Strand, strand::LocalKey};
+use dolang::runtime::{Result, Strand, strand::LocalKey};
 use dolang_vfs::path::{self as vfs_path, WindowsPrefix};
 
-use crate::local::Local;
+use crate::{error::ResultExt as _, local::Local};
 
 /// How far a path argument is resolved.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,14 +58,13 @@ fn resolve(
     if mode == Resolution::Lexical {
         return Ok(path.to_path_buf());
     }
-    let path = resolve_drive(path, target, cwd, drive_dir);
+    let path = resolve_drive(path, target, cwd, drive_dir)?;
     if mode == Resolution::Drive {
         return Ok(path);
     }
     // An absolute path replaces the directory, but one of the other kind still
     // fails the conversion, since the VFS couldn't use it.
-    let path = path.to_kind(cwd.kind())?;
-    Ok(cwd.join(path.as_str()))
+    cwd.resolve(path.to_path())
 }
 
 fn resolve_drive(
@@ -73,14 +72,14 @@ fn resolve_drive(
     target: vfs_path::Kind,
     cwd: vfs_path::Path<'_>,
     drive_dir: impl FnOnce(char) -> Option<String>,
-) -> vfs_path::PathBuf {
+) -> dolang_vfs::error::Result<vfs_path::PathBuf> {
     let disk = match path.windows_prefix() {
         Some(WindowsPrefix::Disk(disk))
             if target == vfs_path::Kind::Windows && !path.is_absolute() =>
         {
             disk
         }
-        _ => return path.to_path_buf(),
+        _ => return Ok(path.to_path_buf()),
     };
     let on_disk = |path: vfs_path::Path<'_>| {
         drive_letter(path).is_some_and(|other| other.eq_ignore_ascii_case(&disk))
@@ -89,15 +88,17 @@ fn resolve_drive(
         cwd.to_path_buf()
     } else {
         drive_dir(disk)
-            .map(vfs_path::PathBuf::from_windows)
+            .and_then(|dir| vfs_path::PathBuf::from_windows(dir).ok())
             .filter(|dir| dir.is_absolute() && on_disk(dir.to_path()))
-            .unwrap_or_else(|| vfs_path::PathBuf::from_windows(format!(r"{disk}:\")))
+            .unwrap_or_else(|| {
+                vfs_path::PathBuf::from_windows(format!(r"{disk}:\")).expect("drive root is valid")
+            })
     };
     let rest = &path.as_str()[disk.len_utf8() + 1..];
     if rest.is_empty() {
-        base
+        Ok(base)
     } else {
-        base.join(rest)
+        base.resolve(vfs_path::Path::windows(rest)?)
     }
 }
 
@@ -124,8 +125,7 @@ pub(crate) fn resolve_path<'v, 's>(
     path: vfs_path::Path<'_>,
     mode: Resolution,
 ) -> Result<'v, 's, vfs_path::PathBuf> {
-    resolve_local(local.get(strand), path, mode)
-        .map_err(|error| Error::type_error(strand, error.to_string()))
+    resolve_local(local.get(strand), path, mode).into_sys(strand)
 }
 
 /// Resolves a relative `path` as [`Resolution::Absolute`] does, but keeps an
@@ -142,6 +142,24 @@ pub(crate) fn resolve_relative<'v, 's>(
     }
 }
 
+/// Resolves `path` against an explicit `base` directory, keeping an already
+/// absolute path unchanged.
+pub(crate) fn resolve_against_base<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    local: LocalKey<'v, Local>,
+    path: vfs_path::Path<'_>,
+    base: vfs_path::Path<'_>,
+) -> Result<'v, 's, vfs_path::PathBuf> {
+    if path.is_absolute() {
+        return Ok(path.to_path_buf());
+    }
+    let env = local.get(strand).env();
+    resolve(path, Resolution::Absolute, base.kind(), base, |disk| {
+        env.get(&drive_variable(disk)).map(|dir| dir.into_owned())
+    })
+    .into_sys(strand)
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Resolution, resolve};
@@ -152,10 +170,10 @@ mod tests {
 
     fn windows(path: &str, mode: Resolution, cwd: &str, drive_dir: Option<&str>) -> String {
         let resolved = resolve(
-            Path::windows(path),
+            Path::windows(path).unwrap(),
             mode,
             WINDOWS,
-            Path::windows(cwd),
+            Path::windows(cwd).unwrap(),
             |_| drive_dir.map(ToOwned::to_owned),
         );
         resolved.unwrap().as_str().to_owned()
@@ -236,19 +254,19 @@ mod tests {
     #[test]
     fn unix_paths_and_targets_skip_drive_resolution() {
         let unix_path = resolve(
-            Path::unix("D:foo"),
+            Path::unix("D:foo").unwrap(),
             Resolution::Drive,
             WINDOWS,
-            Path::windows(r"C:\work"),
+            Path::windows(r"C:\work").unwrap(),
             |_| Some(r"D:\x".to_owned()),
         );
         assert_eq!(unix_path.unwrap().as_str(), "D:foo");
 
         let unix_target = resolve(
-            Path::windows("D:foo"),
+            Path::windows("D:foo").unwrap(),
             Resolution::Drive,
             UNIX,
-            Path::unix("/work"),
+            Path::unix("/work").unwrap(),
             |_| Some(r"D:\x".to_owned()),
         );
         assert_eq!(unix_target.unwrap().as_str(), "D:foo");
@@ -257,26 +275,26 @@ mod tests {
     #[test]
     fn absolute_converts_to_the_current_directory_kind() {
         let resolved = resolve(
-            Path::windows(r"foo\bar"),
+            Path::windows(r"foo\bar").unwrap(),
             Resolution::Absolute,
             UNIX,
-            Path::unix("/work"),
+            Path::unix("/work").unwrap(),
             |_| None,
         );
         assert_eq!(resolved.unwrap().as_str(), "/work/foo/bar");
         let rooted = resolve(
-            Path::windows(r"\foo"),
+            Path::windows(r"\foo").unwrap(),
             Resolution::Absolute,
             UNIX,
-            Path::unix("/work"),
+            Path::unix("/work").unwrap(),
             |_| None,
         );
         assert!(rooted.is_err());
         let foreign = resolve(
-            Path::windows(r"C:\foo"),
+            Path::windows(r"C:\foo").unwrap(),
             Resolution::Absolute,
             UNIX,
-            Path::unix("/work"),
+            Path::unix("/work").unwrap(),
             |_| None,
         );
         assert!(foreign.is_err());

@@ -214,7 +214,7 @@ fn typed_windows_path(path: &Path) -> Result<crate::path::Path<'_>> {
     let path = path
         .to_str()
         .ok_or_else(|| Error::new(ErrorKind::InvalidData, "path is not UTF-8"))?;
-    Ok(crate::path::Path::windows(path))
+    crate::path::Path::windows(path)
 }
 
 impl Direct {
@@ -1773,7 +1773,7 @@ impl Direct {
             let target = std::str::from_utf8(target).map_err(|_| {
                 Error::new(ErrorKind::InvalidData, "WSL symlink target is not UTF-8")
             })?;
-            return Ok(crate::path::PathBuf::from_unix(target));
+            return crate::path::PathBuf::from_unix(target);
         }
         let flags = data.get(8..12).ok_or_else(malformed_reparse_data)?;
         let flags = u32::from_le_bytes(flags.try_into().unwrap());

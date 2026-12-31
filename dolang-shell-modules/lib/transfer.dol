@@ -718,10 +718,18 @@ def compression_for format @ ArchiveFormat -> (:NONE: | :GZIP: | :ZSTD: | :XZ:)
   else
     :NONE:
 
+let WINDOWS_DRIVE_PREFIX = Regex r"^[A-Za-z]:"
+
+def is_windows_drive_prefix text@Str -> Bool
+  (WINDOWS_DRIVE_PREFIX.match(text) != nil)
+
 def safe_components path@(Str | Path) label@Str -> Seq[Str]
   let relative = UnixPath $path
   if relative.is_absolute
     throw std.ValueError "$label must be relative: $relative"
+  let raw = (str relative)
+  if (raw.contains("\\") || is_windows_drive_prefix(raw))
+    throw std.ValueError "unsafe $label: $relative"
   let parts = relative.components
   if (parts.len == 0 ||
       parts.any(do |p| p == "" || p == "." || p == ".."))
@@ -967,7 +975,8 @@ def link_path path@(Str | Path) label@Str -> UnixPath
   let link = UnixPath $path
   if link.is_absolute
     throw std.ValueError "$label must be relative: $link"
-  if (link.components.len == 0)
+  let raw = (str link)
+  if (link.components.len == 0 || raw.contains("\\") || is_windows_drive_prefix(raw))
     throw std.ValueError "unsafe $label: $link"
   link
 
@@ -1082,7 +1091,7 @@ do -> (Array[Placed], Dict[Str, Placed])
   (placed, outputs)
 
 def output_path root@Path item@Placed -> Path
-  (root / item.output)
+  root.subpath (UnixPath.join ...item.output_parts)
 
 def create_directories root@Path placed@Array[Placed] -> nil
   for item = placed
@@ -1112,7 +1121,7 @@ do -> nil
   for item = placed
     let target = item.resolved_link
     if (item.kind == :HARDLINK: && target != nil)
-      let source = (root / target)
+      let source = (root.subpath (UnixPath target))
       source.hard_link (output_path root item)
 
   for item = placed

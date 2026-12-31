@@ -191,7 +191,9 @@ async fn copy_tree(
             continue;
         }
         let target = join(to, &relative);
-        let at = |names: &[String]| path::PathBuf::from_unix(opfs::key(names));
+        let at = |names: &[String]| {
+            path::PathBuf::from_unix(opfs::key(names)).expect("OPFS path is valid")
+        };
         if file_type == FileType::Dir {
             // A merge enters a directory, but never replaces a file with one
             if let Ok(Entry::File(_)) = opfs::entry(&target).await {
@@ -383,8 +385,8 @@ impl Direct {
                 session: uuid::Uuid::new_v4(),
                 pid: 0,
                 env: HashMap::new(),
-                cwd: path::PathBuf::from_unix("/"),
-                current_exe: path::PathBuf::from_unix(""),
+                cwd: path::PathBuf::from_unix("/").expect("root path is valid"),
+                current_exe: path::PathBuf::empty(path::Kind::Unix),
                 target: TargetInfo::current(),
                 security: SecurityInfo::current()?,
                 extensions: ExtensionSet::default(),
@@ -866,7 +868,7 @@ impl Direct {
     pub(crate) async fn canonicalize(&self, path: path::Path<'_>) -> Result<path::PathBuf> {
         let names = opfs::names(path);
         opfs::entry(&names).await?;
-        Ok(path::PathBuf::from_unix(opfs::key(&names)))
+        path::PathBuf::from_unix(opfs::key(&names))
     }
 
     pub(crate) async fn clear_cache(&self) -> Result<()> {
@@ -1324,9 +1326,9 @@ impl Direct {
         if base != "/" {
             opfs::dir(&[base[1..].to_owned()], true).await?;
         }
-        let base = path::PathBuf::from_unix(base);
+        let base = path::PathBuf::from_unix(base)?;
         Ok(Some(match app {
-            Some(app) => base.join(app),
+            Some(app) => base.join(path::Path::unix(app)?)?,
             None => base,
         }))
     }

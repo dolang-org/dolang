@@ -106,10 +106,10 @@ def current_directory()
 def incompatible_types()
   let unix = unix_fs.Path "/a"
   let windows = windows_fs.Path r"C:\a"
-  assert_throws $TypeError do relative $unix $windows
-  assert_throws $TypeError do unix.relative $windows
-  assert_throws $TypeError do relative $windows $unix
-  assert_throws $TypeError do windows.relative $unix
+  assert_throws $ValueError do relative $unix $windows
+  assert_throws $ValueError do unix.relative $windows
+  assert_throws $ValueError do relative $windows $unix
+  assert_throws $ValueError do windows.relative $unix
   assert_throws $TypeError do relative (42 !@ std.Unknown)
   assert_throws $TypeError do (Path "a").relative (42 !@ std.Unknown)
 
@@ -170,4 +170,4 @@ def shorten_current_directory()
     assert_eq $path.shorten() $path
   assert_throws $TypeError do shorten (42 !@ std.Unknown)
   assert_throws $TypeError do (Path "a").shorten (42 !@ std.Unknown)
-  assert_throws $TypeError do shorten (unix_fs.Path "/a") (windows_fs.Path r"C:\a")
+  assert_throws $ValueError do shorten (unix_fs.Path "/a") (windows_fs.Path r"C:\a")

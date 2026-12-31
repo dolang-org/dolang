@@ -246,7 +246,10 @@ pub class Path: fs.Path
   pub def with_stem self stem @ Str -> Path
     ...
 
-  pub def absolute self -> Path
+  pub def subpath self *parts @ (Str | fs.Path) -> Path
+    ...
+
+  pub def absolute self base @ (Str | fs.Path) = ... -> Path
     ...
 
   pub def canonical self -> Path

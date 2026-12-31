@@ -703,10 +703,11 @@ def extraction_rejects_existing_destination()
 
 #[test, vfs]
 def extraction_rejects_unsafe_zip_paths()
-  zip.open unsafe.zip w do |archive|
-    archive.open "../escape" do |file| file.write nope
-  assert_throws $ValueError do transfer.unpack unsafe.zip out
-  assert (!(Path("escape").exists()))
+  for bad = ["../escape", r"..\..\escape", r"C:\escape", "C:escape", r"\\server\share\escape"]
+    zip.open unsafe.zip w do |archive|
+      archive.open $bad do |file| file.write nope
+    assert_throws $ValueError do transfer.unpack unsafe.zip out
+    assert (!(Path("escape").exists()))
 
 #[test, vfs]
 def extraction_rejects_escaping_symlink_targets()

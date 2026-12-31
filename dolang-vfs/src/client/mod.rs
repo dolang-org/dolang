@@ -3662,14 +3662,14 @@ mod tests {
 
     #[cfg(unix)]
     fn successful_command(client: &Client) -> super::Command<'_> {
-        let mut command = client.command(crate::path::Path::unix("sh"));
+        let mut command = client.command(crate::path::Path::unix("sh").unwrap());
         command.arg("-c").arg("exit 0");
         command
     }
 
     #[cfg(windows)]
     fn successful_command(client: &Client) -> super::Command<'_> {
-        let mut command = client.command(crate::path::Path::windows("cmd"));
+        let mut command = client.command(crate::path::Path::windows("cmd").unwrap());
         command.arg("/C").arg("exit 0");
         command
     }

@@ -89,7 +89,9 @@ async fn create_unique<T>(
     mut create: impl AsyncFnMut(vfs_path::Path<'_>) -> dolang_vfs::error::Result<T>,
 ) -> dolang_vfs::error::Result<(vfs_path::PathBuf, T)> {
     for _ in 0..ATTEMPTS {
-        let path = parent.join(format!("{prefix}{}{suffix}", random_part()));
+        let name = format!("{prefix}{}{suffix}", random_part());
+        let child = vfs_path::Path::new(&name, parent.kind())?;
+        let path = parent.join(child)?;
         match create(path.to_path()).await {
             Ok(created) => return Ok((path, created)),
             Err(e) if e.kind() == VfsErrorKind::AlreadyExists => continue,
@@ -261,7 +263,7 @@ async fn resolve_final_link<'v, 's>(
         }
         let dest = vfs.read_link(path.to_path()).await.into_sys(strand)?;
         path = match path.to_path().parent() {
-            Some(parent) => parent.join(dest.as_str()),
+            Some(parent) => parent.resolve(dest.to_path()).into_sys(strand)?,
             None => dest,
         };
     }

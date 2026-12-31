@@ -57,7 +57,7 @@ async fn stop_pair(vfs: Vfs, server: tokio::task::JoinHandle<VfsResult<()>>) {
 #[tokio::test]
 async fn windows_admin_reports_unsupported_from_non_windows_backend() {
     let (client, server_task) = connected_pair().await;
-    let cwd = crate::path::Path::windows(r"C:\");
+    let cwd = crate::path::Path::windows(r"C:\").unwrap();
     let error = client
         .windows_admin(cwd, std::collections::HashMap::new(), true)
         .await
@@ -75,7 +75,7 @@ async fn socket_server(path: &std::path::Path) -> tokio::task::JoinHandle<VfsRes
 }
 
 fn typed_str(path: &str) -> crate::path::Path<'_> {
-    crate::path::Path::new(path, crate::path::Kind::native())
+    crate::path::Path::new(path, crate::path::Kind::native()).unwrap()
 }
 
 #[cfg(unix)]
@@ -179,7 +179,7 @@ async fn opaque_session_chains_to_unix_vfs() {
 
     let dir = crate::path::PathBuf::from_native(temp.path().join("through-chain")).unwrap();
     inner.create_dir(dir.to_path(), false).await.unwrap();
-    let file_path = dir.join("file");
+    let file_path = dir.join(typed_str("file")).unwrap();
     let mut options = inner.open_options();
     options.write(true).create_new(true);
     let mut file = options.open(file_path.to_path()).await.unwrap();

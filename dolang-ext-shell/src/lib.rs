@@ -234,12 +234,8 @@ pub fn unix_path<'v, 's>(
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
     let global = strand.force_state::<FsTag>();
-    fs::path::create_path(
-        strand,
-        global,
-        vfs_path::PathBuf::from_unix(path.as_ref()),
-        out,
-    )
+    let path = vfs_path::PathBuf::from_unix(path.as_ref()).into_sys(strand)?;
+    fs::path::create_path(strand, global, path, out)
 }
 
 /// Construct a Do `fs.windows.Path` value.
@@ -249,12 +245,8 @@ pub fn windows_path<'v, 's>(
     out: impl Output<'v>,
 ) -> Result<'v, 's, ()> {
     let global = strand.force_state::<FsTag>();
-    fs::path::create_path(
-        strand,
-        global,
-        vfs_path::PathBuf::from_windows(path.as_ref()),
-        out,
-    )
+    let path = vfs_path::PathBuf::from_windows(path.as_ref()).into_sys(strand)?;
+    fs::path::create_path(strand, global, path, out)
 }
 
 pub fn path<'v, 's>(
