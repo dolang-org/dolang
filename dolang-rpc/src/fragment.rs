@@ -4097,8 +4097,9 @@ mod tests {
     /// `ready`, or the wake-up finds nothing to do and parks again.
     #[tokio::test]
     async fn returned_quota_starts_a_waiting_send() {
-        let limits = quota_limits(4);
+        let limits = quota_limits(8);
         let (mut scheduler, budget) = quota_scheduler(&limits);
+        assert!(budget.try_debit(4));
         admit(&mut scheduler, 2, b"AAAAAAAA");
         assert_eq!(scheduler.waiting[Lane::Client.index()].len(), 1);
 

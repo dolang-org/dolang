@@ -2111,7 +2111,7 @@ impl Connection {
     async fn handle_create_dir(&self, req: CreateDirRequest) -> Result<ResponseKind> {
         self.server
             .vfs
-            .create_dir(Into::into(&req.path), req.all)
+            .create_dir(Into::into(&req.path), req.all, req.mode)
             .await?;
         Ok(ResponseKind::CreateDir)
     }

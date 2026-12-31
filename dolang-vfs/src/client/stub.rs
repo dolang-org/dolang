@@ -179,7 +179,12 @@ impl Client {
         match *self {}
     }
 
-    pub async fn create_dir(&self, _path: path::Path<'_>, _all: bool) -> Result<()> {
+    pub async fn create_dir(
+        &self,
+        _path: path::Path<'_>,
+        _all: bool,
+        _mode: Option<crate::metadata::Mode>,
+    ) -> Result<()> {
         match *self {}
     }
 

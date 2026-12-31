@@ -3362,10 +3362,16 @@ impl Client {
         }
     }
 
-    pub async fn create_dir(&self, path: path::Path<'_>, all: bool) -> Result<()> {
+    pub async fn create_dir(
+        &self,
+        path: path::Path<'_>,
+        all: bool,
+        mode: Option<crate::metadata::Mode>,
+    ) -> Result<()> {
         let request = CreateDirRequest {
             path: path.into(),
             all,
+            mode,
         };
         match self.request(RequestKind::CreateDir(request)).await? {
             ResponseKind::CreateDir => Ok(()),

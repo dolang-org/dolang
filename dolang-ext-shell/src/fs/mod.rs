@@ -957,7 +957,9 @@ async fn create_dir<'v, 's>(
     let path = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
-    vfs.create_dir(path.to_path(), all).await.into_sys(strand)?;
+    vfs.create_dir(path.to_path(), all, None)
+        .await
+        .into_sys(strand)?;
     Ok(())
 }
 

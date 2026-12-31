@@ -12,9 +12,12 @@ use std::{
     time::Duration,
 };
 
-use dolang_winterop::security::{
-    AccessMask, AceBuf, AceBuildOptions, AclBuf, SecDesc, SecDescControl, SecInfo, Sid,
-    WellKnownSid,
+use dolang_winterop::{
+    process::join_arguments,
+    security::{
+        AccessMask, AceBuf, AceBuildOptions, AclBuf, SecDesc, SecDescControl, SecInfo, Sid,
+        WellKnownSid,
+    },
 };
 use rand::{RngExt, distr::Alphanumeric};
 use tokio::{
@@ -258,10 +261,10 @@ fn create_pipe(name: &OsStr) -> io::Result<NamedPipeServer> {
 }
 
 fn launch_elevated(executable: &Path, args: &[OsString], cwd: &Path) -> io::Result<OwnedHandle> {
-    let verb = wide_null(OsStr::new("runas"));
-    let executable = wide_null(executable.as_os_str());
-    let parameters = command_line(args.iter().map(OsString::as_os_str));
-    let cwd = wide_null(cwd.as_os_str());
+    let verb = wide_null(OsStr::new("runas"))?;
+    let executable = wide_null(executable.as_os_str())?;
+    let parameters = command_line(args.iter().map(OsString::as_os_str))?;
+    let cwd = wide_null(cwd.as_os_str())?;
     let mut info: SHELLEXECUTEINFOW = unsafe { mem::zeroed() };
     info.cbSize = size_of::<SHELLEXECUTEINFOW>() as u32;
     info.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_NOASYNC | SEE_MASK_NO_CONSOLE;
@@ -389,50 +392,39 @@ impl Drop for ProcessGuard<'_> {
     }
 }
 
-fn wide_null(value: &OsStr) -> Vec<u16> {
-    value.encode_wide().chain(Some(0)).collect()
+fn wide_null(value: &OsStr) -> io::Result<Vec<u16>> {
+    let mut wide = Vec::new();
+    for unit in value.encode_wide() {
+        if unit == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Windows process string contains an interior NUL character",
+            ));
+        }
+        wide.push(unit);
+    }
+    wide.push(0);
+    Ok(wide)
 }
 
-fn command_line<'a>(args: impl IntoIterator<Item = &'a OsStr>) -> Vec<u16> {
-    let mut result = Vec::new();
+fn command_line<'a>(args: impl IntoIterator<Item = &'a OsStr>) -> io::Result<Vec<u16>> {
+    let mut utf8_args = Vec::new();
     for argument in args {
-        if !result.is_empty() {
-            result.push(b' ' as u16);
-        }
-        quote_argument(argument, &mut result);
+        let Some(text) = argument.to_str() else {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "elevated launch argument is not valid UTF-8",
+            ));
+        };
+        utf8_args.push(text);
     }
-    result.push(0);
-    result
-}
-
-fn quote_argument(argument: &OsStr, output: &mut Vec<u16>) {
-    let argument: Vec<_> = argument.encode_wide().collect();
-    let quote = argument.is_empty()
-        || argument
-            .iter()
-            .any(|c| *c == b' ' as u16 || *c == b'\t' as u16 || *c == b'"' as u16);
-    if !quote {
-        output.extend(argument);
-        return;
-    }
-
-    output.push(b'"' as u16);
-    let mut backslashes = 0;
-    for c in argument {
-        if c == b'\\' as u16 {
-            backslashes += 1;
-        } else if c == b'"' as u16 {
-            output.extend(std::iter::repeat_n(b'\\' as u16, backslashes * 2 + 1));
-            output.push(c);
-            backslashes = 0;
-        } else {
-            output.extend(std::iter::repeat_n(b'\\' as u16, backslashes));
-            output.push(c);
-            backslashes = 0;
-        }
-    }
-    output.extend(std::iter::repeat_n(b'\\' as u16, backslashes * 2));
-    output.push(b'"' as u16);
+    let joined = join_arguments(utf8_args).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "elevated launch argument contains an interior NUL character",
+        )
+    })?;
+    Ok(joined.encode_utf16().chain(Some(0)).collect())
 }
 
 #[cfg(test)]
@@ -441,7 +433,7 @@ mod tests {
 
     fn display_command_line(args: &[&str]) -> String {
         let args: Vec<_> = args.iter().map(OsStr::new).collect();
-        let mut encoded = command_line(args);
+        let mut encoded = command_line(args).unwrap();
         encoded.pop();
         String::from_utf16(&encoded).unwrap()
     }

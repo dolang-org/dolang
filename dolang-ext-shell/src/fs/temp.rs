@@ -127,7 +127,7 @@ pub(crate) async fn resolve_temp_parent<'v, 's>(
     }
 }
 
-/// Creates a temporary directory in `parent`.
+/// Creates a temporary directory in `parent` with mode `0o700` on Unix.
 pub(crate) async fn create_temp_dir<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, FsGlobal<'v>>,
@@ -135,9 +135,10 @@ pub(crate) async fn create_temp_dir<'v, 's>(
     prefix: &str,
     suffix: &str,
 ) -> Result<'v, 's, vfs_path::PathBuf> {
+    let mode = has_modes(strand, global).then_some(VfsMode::from_bits_retain(0o700));
     let vfs = global.local.get(strand).vfs().clone();
     create_unique(parent, prefix, suffix, async |path| {
-        vfs.create_dir(path, false).await
+        vfs.create_dir(path, false, mode).await
     })
     .await
     .map(|(path, ())| path)

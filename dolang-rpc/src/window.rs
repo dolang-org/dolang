@@ -201,6 +201,7 @@ impl SessionWindow {
 /// computes its own refund from how much of its payload actually reached the
 /// wire.
 pub(crate) struct PayloadBudget {
+    capacity: usize,
     state: Mutex<PayloadBudgetState>,
 }
 
@@ -212,6 +213,7 @@ struct PayloadBudgetState {
 impl PayloadBudget {
     pub(crate) fn new(available: usize) -> Self {
         Self {
+            capacity: available,
             state: Mutex::new(PayloadBudgetState {
                 available,
                 wakers: Vec::new(),
@@ -242,19 +244,15 @@ impl PayloadBudget {
         }
     }
 
-    /// Returns `n` bytes to the pool and wakes anything parked on it.
-    ///
-    /// Both the peer's `PayloadCredit` and a cancelled send's own unsent
-    /// remainder land here. There is no clamp and none is needed: every byte
-    /// returned corresponds to a byte this end charged, since the peer can
-    /// only credit what it was actually sent and a cancelled send refunds only
-    /// what it did not send.
+    /// Returns `n` bytes to the pool and wakes anything parked on it,
+    /// clamping to the initial negotiated capacity so a misbehaving peer
+    /// cannot overflow or inflate the budget.
     pub(crate) fn credit(&self, n: usize) {
         if n == 0 {
             return;
         }
         let mut state = lock(&self.state);
-        state.available += n;
+        state.available = state.available.saturating_add(n).min(self.capacity);
         let wakers = std::mem::take(&mut state.wakers);
         drop(state);
         for waker in wakers {

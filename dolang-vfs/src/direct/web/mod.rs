@@ -912,12 +912,17 @@ impl Direct {
             Ok(Entry::File(_)) if merge => {
                 return Err(Error::new(ErrorKind::NotADirectory, "not a directory"));
             }
-            _ => self.create_dir(to, false).await?,
+            _ => self.create_dir(to, false, None).await?,
         }
         copy_tree(&from_names, &to_names, entries).await
     }
 
-    pub(crate) async fn create_dir(&self, path: path::Path<'_>, all: bool) -> Result<()> {
+    pub(crate) async fn create_dir(
+        &self,
+        path: path::Path<'_>,
+        all: bool,
+        _mode: Option<crate::metadata::Mode>,
+    ) -> Result<()> {
         let names = opfs::names(path);
         if !all {
             match opfs::entry(&names).await {

@@ -478,6 +478,18 @@ impl TakeHandle for ClientDecodeHandles<'_> {
                 "generic byte-stream transport does not support handle attachments",
             ));
         }
+        if self.count >= self.max_handles {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "message contains too many handle attachments",
+            ));
+        }
+        if value == 0 || (value as isize) < 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "invalid Windows handle value",
+            ));
+        }
         if !self.consumed.insert(value) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -486,7 +498,8 @@ impl TakeHandle for ClientDecodeHandles<'_> {
         }
         self.count += 1;
         // SAFETY: the trusted server created this value in our process with
-        // DuplicateHandle before transmitting it.
+        // DuplicateHandle before transmitting it, and we rejected null and
+        // negative pseudo-handles above.
         Ok(unsafe { OwnedHandle::from_raw_handle(value as _) })
     }
 

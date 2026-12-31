@@ -5,7 +5,7 @@ use std::{
 };
 
 #[cfg(unix)]
-use std::{os::unix::fs::PermissionsExt, path::Path};
+use std::path::Path;
 use tokio::runtime::Builder;
 use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
 
@@ -487,31 +487,91 @@ fn read_key_from_stdin() -> io::Result<dolang_rpc::auth::AuthKey> {
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
 }
 
-/// Checks the containing directory's permissions and binds `socket_path`.
+/// Opens `parent` without following symlinks and verifies that it is a
+/// `0o700` directory owned by the current effective user or root.
+#[cfg(unix)]
+fn open_verified_socket_dir(parent: &Path) -> io::Result<std::os::fd::OwnedFd> {
+    use nix::{
+        fcntl::{OFlag, open},
+        sys::stat::{Mode, fstat},
+        unistd::geteuid,
+    };
+
+    let dirfd = open(
+        parent,
+        OFlag::O_RDONLY | OFlag::O_DIRECTORY | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(io::Error::from)?;
+    let stat = fstat(&dirfd).map_err(io::Error::from)?;
+    let euid = geteuid().as_raw();
+    if stat.st_uid != euid && stat.st_uid != 0 {
+        return Err(io::Error::other(format!(
+            "refusing to bind socket in directory owned by uid {} (expected {} or 0)",
+            stat.st_uid, euid
+        )));
+    }
+    let mode = stat.st_mode & 0o777;
+    if mode != 0o700 {
+        return Err(io::Error::other(format!(
+            "refusing to bind socket in directory not restricted to owner: {mode:o}"
+        )));
+    }
+    Ok(dirfd)
+}
+
+/// Checks the containing directory's ownership and permissions, binds
+/// `tmp_path`, loosens the socket mode to `0666` via the verified directory
+/// fd, and renames it into `socket_path`.
 ///
 /// The mode is loosened to 0666 because the peer's uid is not knowable in
 /// advance -- a container may map it arbitrarily -- which is precisely why a
 /// key is worth having. The directory check is what keeps the socket from
 /// being reachable by anyone who merely shares the filesystem.
 #[cfg(unix)]
-async fn bind_socket(
-    path: &Path,
-    parent: &Path,
+async fn create_server(
+    socket_path: &Path,
     key: Option<dolang_rpc::auth::AuthKey>,
 ) -> Result<Server, io::Error> {
-    let mode = tokio::fs::metadata(&parent).await?.permissions().mode() & 0o777;
+    use nix::{
+        fcntl::{AtFlags, renameat},
+        sys::stat::{FchmodatFlags, Mode, SFlag, fchmodat, fstatat},
+        unistd::{UnlinkatFlags, unlinkat},
+    };
 
-    if mode != 0o700 {
-        return Err(io::Error::other(format!(
-            "refusing to bind socket in directory not restricted to owner: {mode:o}"
-        )));
+    let parent = socket_parent(socket_path)?;
+    let final_name = socket_path
+        .file_name()
+        .ok_or_else(|| io::Error::other("socket path has no file name"))?;
+    let tmp_path = socket_path.with_added_extension("incomplete");
+    let tmp_name = tmp_path
+        .file_name()
+        .ok_or_else(|| io::Error::other("temporary socket path has no file name"))?;
+
+    let dirfd = open_verified_socket_dir(parent)?;
+
+    let _ = unlinkat(&dirfd, tmp_name, UnlinkatFlags::NoRemoveDir);
+
+    // Bind under a temporary name and rename into place, so that the socket
+    // appearing at `socket_path` is proof it is ready: that is the only signal
+    // `--listen` gives, and clients find it by polling for the path.
+    let server = Server::bind_with_key(&tmp_path, key).await?;
+
+    let stat = fstatat(&dirfd, tmp_name, AtFlags::AT_SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
+    if SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT != SFlag::S_IFSOCK {
+        let _ = unlinkat(&dirfd, tmp_name, UnlinkatFlags::NoRemoveDir);
+        return Err(io::Error::other("bound temporary path is not a socket"));
     }
 
-    let server = Server::bind_with_key(path, key).await?;
+    fchmodat(
+        &dirfd,
+        tmp_name,
+        Mode::from_bits_truncate(0o666),
+        FchmodatFlags::FollowSymlink,
+    )
+    .map_err(io::Error::from)?;
 
-    let mut permissions = tokio::fs::metadata(path).await?.permissions();
-    permissions.set_mode(0o666);
-    tokio::fs::set_permissions(path, permissions).await?;
+    renameat(&dirfd, tmp_name, &dirfd, final_name).map_err(io::Error::from)?;
 
     Ok(server)
 }
@@ -521,27 +581,6 @@ fn socket_parent(socket_path: &Path) -> Result<&Path, io::Error> {
     socket_path
         .parent()
         .ok_or_else(|| io::Error::other("socket path has no parent"))
-}
-
-#[cfg(unix)]
-async fn create_server(
-    socket_path: &Path,
-    key: Option<dolang_rpc::auth::AuthKey>,
-) -> Result<Server, io::Error> {
-    let parent = socket_parent(socket_path)?;
-    let tmp_path = socket_path.with_added_extension("incomplete");
-
-    if tmp_path.exists() {
-        let _ = std::fs::remove_file(&tmp_path);
-    }
-
-    // Bind under a temporary name and rename into place, so that the socket
-    // appearing at `socket_path` is proof it is ready: that is the only signal
-    // `--listen` gives, and clients find it by polling for the path.
-    let server = bind_socket(&tmp_path, parent, key).await?;
-    tokio::fs::rename(&tmp_path, socket_path).await?;
-
-    Ok(server)
 }
 
 #[cfg(unix)]
@@ -619,10 +658,13 @@ fn serve_unix_connect(
 #[cfg(windows)]
 fn serve_named_pipe(pipe_name: &OsStr) -> io::Result<()> {
     use tokio::net::windows::named_pipe::ClientOptions;
+    use windows_sys::Win32::Storage::FileSystem::{SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT};
 
     let runtime = Builder::new_current_thread().enable_all().build()?;
     Ok(runtime.block_on(async move {
-        let pipe = ClientOptions::new().open(pipe_name)?;
+        let pipe = ClientOptions::new()
+            .security_qos_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)
+            .open(pipe_name)?;
         let server = Server::from_named_pipe_client(pipe).await?;
         tokio::select! {
             result = server.serve() => result,

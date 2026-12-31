@@ -178,7 +178,7 @@ async fn opaque_session_chains_to_unix_vfs() {
     assert_eq!(inner.target(), &crate::target::TargetInfo::current());
 
     let dir = crate::path::PathBuf::from_native(temp.path().join("through-chain")).unwrap();
-    inner.create_dir(dir.to_path(), false).await.unwrap();
+    inner.create_dir(dir.to_path(), false, None).await.unwrap();
     let file_path = dir.join(typed_str("file")).unwrap();
     let mut options = inner.open_options();
     options.write(true).create_new(true);
@@ -262,7 +262,10 @@ async fn path_operations_work_over_generic_stream() {
     let first = crate::path::PathBuf::from_native(temp.path().join("first")).unwrap();
     let second = crate::path::PathBuf::from_native(temp.path().join("second")).unwrap();
 
-    client.create_dir(first.to_path(), false).await.unwrap();
+    client
+        .create_dir(first.to_path(), false, None)
+        .await
+        .unwrap();
     assert_eq!(
         client.metadata(first.to_path()).await.unwrap().file_type(),
         FileType::Dir
@@ -2089,7 +2092,7 @@ fn connecting_agent(path: &Path, key: &[u8]) -> tokio::task::JoinHandle<VfsResul
 #[cfg(unix)]
 async fn exercise(vfs: &Vfs, dir: &Path) {
     let dir = crate::path::PathBuf::from_native(dir.to_owned()).unwrap();
-    vfs.create_dir(dir.to_path(), false).await.unwrap();
+    vfs.create_dir(dir.to_path(), false, None).await.unwrap();
     assert_eq!(
         vfs.metadata(dir.to_path()).await.unwrap().file_type(),
         FileType::Dir

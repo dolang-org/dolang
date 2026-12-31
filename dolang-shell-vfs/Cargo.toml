@@ -69,6 +69,7 @@ features = ["fs", "user"]
 workspace = true
 features = [
   "Win32_Foundation",
+  "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_System_Environment",
   "Win32_System_Registry",

@@ -44,10 +44,15 @@ fn run() -> i32 {
     let site_dir = site_dir_for_exe(&exe, default_bin.as_deref(), same_dir);
     let args = build_args(&name, site_dir.as_deref(), std::env::args_os().skip(1));
 
-    match Command::new("dolang").args(args).status() {
+    let Some(dolang) = resolve_dolang_exe(&exe, std::env::var_os("PATH").as_deref()) else {
+        eprintln!("{name}: could not locate dolang.exe beside shim or on PATH");
+        return 1;
+    };
+
+    match Command::new(&dolang).args(args).status() {
         Ok(status) => status.code().unwrap_or(1),
         Err(err) => {
-            eprintln!("{name}: failed to run dolang: {err}");
+            eprintln!("{name}: failed to run {}: {err}", dolang.display());
             1
         }
     }
@@ -57,6 +62,30 @@ fn run() -> i32 {
 fn run() -> i32 {
     eprintln!("dolang-shim is only supported on Windows");
     1
+}
+
+/// Resolves the full path to `dolang.exe`, checking the shim's own directory
+/// first and then absolute entries in `PATH`, without ever searching the
+/// current working directory.
+#[cfg(any(windows, test))]
+fn resolve_dolang_exe(exe: &Path, path_env: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
+    if let Some(dir) = exe.parent() {
+        let sibling = dir.join("dolang.exe");
+        if sibling.is_file() {
+            return Some(sibling);
+        }
+    }
+    let path_env = path_env?;
+    for dir in std::env::split_paths(path_env) {
+        if !dir.is_absolute() {
+            continue;
+        }
+        let candidate = dir.join("dolang.exe");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
 }
 
 /// Extracts the installed package name from the shim executable's file name,
@@ -279,5 +308,39 @@ mod tests {
         assert_eq!(DOZE_SHIM_MARKER.first(), Some(&0));
         assert_eq!(DOZE_SHIM_MARKER.last(), Some(&0));
         assert!(DOZE_SHIM_MARKER.len() == 21);
+    }
+
+    #[test]
+    fn resolve_dolang_exe_prefers_sibling_and_skips_relative_path_entries() {
+        let base = std::env::temp_dir().join(format!("dolang-shim-test-{}", std::process::id()));
+        let sibling_dir = base.join("bin");
+        let path_dir = base.join("path");
+        std::fs::create_dir_all(&sibling_dir).unwrap();
+        std::fs::create_dir_all(&path_dir).unwrap();
+
+        let shim = sibling_dir.join("tool.exe");
+        let sibling_dolang = sibling_dir.join("dolang.exe");
+        let path_dolang = path_dir.join("dolang.exe");
+        std::fs::write(&path_dolang, b"").unwrap();
+
+        // Relative PATH entry is ignored; absolute PATH entry is found.
+        let path_env = std::env::join_paths([Path::new("."), path_dir.as_path()]).unwrap();
+        assert_eq!(
+            resolve_dolang_exe(&shim, Some(path_env.as_os_str())),
+            Some(path_dolang.clone())
+        );
+
+        // Relative-only PATH returns None.
+        let rel_only = std::env::join_paths([Path::new(".")]).unwrap();
+        assert_eq!(resolve_dolang_exe(&shim, Some(rel_only.as_os_str())), None);
+
+        // Sibling dolang.exe takes precedence over PATH.
+        std::fs::write(&sibling_dolang, b"").unwrap();
+        assert_eq!(
+            resolve_dolang_exe(&shim, Some(path_env.as_os_str())),
+            Some(sibling_dolang)
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

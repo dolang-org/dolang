@@ -1,5 +1,5 @@
 use std::{
-    io::{self, IoSlice, IoSliceMut},
+    io::{self, IoSlice},
     os::fd::{AsFd, AsRawFd, BorrowedFd, FromRawFd, OwnedFd, RawFd},
     os::unix::net::UnixStream,
     sync::Arc,
@@ -9,9 +9,7 @@ use std::{
 use bytes::BufMut;
 use nix::{
     errno::Errno,
-    sys::socket::{
-        ControlMessage, ControlMessageOwned, MsgFlags, Shutdown, recvmsg, sendmsg, shutdown,
-    },
+    sys::socket::{ControlMessage, MsgFlags, Shutdown, sendmsg, shutdown},
 };
 use tokio::io::unix::AsyncFd;
 
@@ -303,6 +301,13 @@ impl RecvFrame for UnixRecv<'_> {
             };
             let received_fds = !fds.is_empty();
             if received_fds {
+                if self.incoming.len().saturating_add(fds.len()) > max_fds {
+                    self.incoming.clear();
+                    return Poll::Ready(Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "ancillary data exceeds the negotiated file descriptor limit",
+                    )));
+                }
                 self.incoming.extend(fds);
             }
             if bytes == 0 && received_fds {
@@ -389,17 +394,35 @@ fn recv_once<B: BufMut>(
         ));
     }
     let len = chunk.len().min(64 * 1024);
-    // IoSliceMut requires initialized bytes even though recvmsg only writes them.
-    unsafe { std::ptr::write_bytes(chunk.as_mut_ptr(), 0, len) };
-    let bytes = unsafe { std::slice::from_raw_parts_mut(chunk.as_mut_ptr(), len) };
-    let mut iov = [IoSliceMut::new(bytes)];
+    let mut iov = [libc::iovec {
+        iov_base: chunk.as_mut_ptr().cast(),
+        iov_len: len,
+    }];
     // Include the platform-required trailing alignment. The padding can make
-    // room for an extra descriptor, but the reassembler validates the actual
-    // count against the negotiated per-fragment limit.
+    // room for an extra descriptor, but we validate the actual count against
+    // the negotiated per-fragment limit below.
+    //
+    // On macOS, XNU's soreceive() calls unp_externalize() *before*
+    // copyout_control(), installing every FD from the SCM_RIGHTS mbuf into our
+    // FD table before checking msg_controllen. If msg_controllen is too small,
+    // XNU truncates the copyout and permanently leaks the truncated FDs in our
+    // FD table. Size the buffer for XNU's per-mbuf cap (UIPC_MAX_CMSG_FD = 512)
+    // so all externalized FDs are delivered to userspace and can be closed when
+    // fds.len() > max_fds.
+    #[cfg(target_os = "macos")]
+    let cmsg_fds = max_fds.max(512);
+    #[cfg(not(target_os = "macos"))]
+    let cmsg_fds = max_fds;
     let cmsg_len = unsafe {
-        libc::CMSG_SPACE((max_fds * std::mem::size_of::<RawFd>()) as libc::c_uint) as usize
+        libc::CMSG_SPACE((cmsg_fds * std::mem::size_of::<RawFd>()) as libc::c_uint) as usize
     };
-    let mut cmsg = vec![0; cmsg_len];
+    // Fill with 0xff so any untouched RawFd slot decodes as -1 rather than 0 (stdin).
+    let mut cmsg = vec![usize::MAX; cmsg_len.div_ceil(std::mem::size_of::<usize>())];
+    let mut msg: libc::msghdr = unsafe { std::mem::zeroed() };
+    msg.msg_iov = iov.as_mut_ptr();
+    msg.msg_iovlen = iov.len() as _;
+    msg.msg_control = cmsg.as_mut_ptr().cast();
+    msg.msg_controllen = cmsg_len as _;
     // Held across the recvmsg retry loop and the FIOCLEX fixup loop below:
     // on macOS, recvmsg can't set CLOEXEC atomically, so this serializes
     // fd receipt against every posix_spawn/posix_spawnp/fork in the process
@@ -408,41 +431,69 @@ fn recv_once<B: BufMut>(
     // where MSG_CMSG_CLOEXEC already makes this atomic.
     #[cfg(target_os = "macos")]
     let _read_guard = super::macos::ReadGuard::acquire();
-    let message = loop {
-        match recvmsg::<()>(fd, &mut iov, Some(&mut cmsg), RECV_FLAGS) {
-            Err(Errno::EINTR) => {}
-            Ok(message) => break message,
-            Err(error) => return Err(error.into()),
+    let received = loop {
+        let rc = unsafe { libc::recvmsg(fd, &mut msg, RECV_FLAGS.bits()) };
+        if rc < 0 {
+            let err = io::Error::last_os_error();
+            if err.kind() == io::ErrorKind::Interrupted {
+                continue;
+            }
+            return Err(err);
         }
+        break rc as usize;
     };
-    if message.flags.contains(MsgFlags::MSG_CTRUNC) {
+    // Parse any delivered SCM_RIGHTS descriptors into OwnedFd before checking
+    // MSG_CTRUNC so that partially-received descriptors on Linux are closed
+    // rather than leaked on error return.
+    let mut fds = Vec::new();
+    let control_start = msg.msg_control as usize;
+    let control_end = control_start.saturating_add(msg.msg_controllen as usize);
+    let mut cmsg_ptr = unsafe { libc::CMSG_FIRSTHDR(&msg) };
+    while !cmsg_ptr.is_null() {
+        let hdr = unsafe { std::ptr::read_unaligned(cmsg_ptr) };
+        let hdr_cmsg_len = hdr.cmsg_len as usize;
+        let data_ptr = unsafe { libc::CMSG_DATA(cmsg_ptr) };
+        let data_start = data_ptr as usize;
+        let header_len = data_start.saturating_sub(cmsg_ptr as usize);
+        if hdr.cmsg_level == libc::SOL_SOCKET
+            && hdr.cmsg_type == libc::SCM_RIGHTS
+            && hdr_cmsg_len >= header_len
+        {
+            let data_end = (cmsg_ptr as usize)
+                .saturating_add(hdr_cmsg_len)
+                .min(control_end);
+            let data_len = data_end.saturating_sub(data_start);
+            let fd_count = data_len / std::mem::size_of::<RawFd>();
+            for i in 0..fd_count {
+                let raw_fd = unsafe { std::ptr::read_unaligned(data_ptr.cast::<RawFd>().add(i)) };
+                if raw_fd >= 0 {
+                    fds.push(unsafe { OwnedFd::from_raw_fd(raw_fd) });
+                }
+            }
+        }
+        let next = unsafe { libc::CMSG_NXTHDR(&msg, cmsg_ptr) };
+        if next == cmsg_ptr {
+            break;
+        }
+        cmsg_ptr = next;
+    }
+    if (msg.msg_flags & libc::MSG_CTRUNC) != 0 {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "ancillary data was truncated",
         ));
-    }
-    let received = message.bytes;
-    let mut fds = Vec::new();
-    for control in message.cmsgs()? {
-        if let ControlMessageOwned::ScmRights(new_fds) = control {
-            let new_fds: Vec<_> = new_fds
-                .into_iter()
-                .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) })
-                .collect();
-            #[cfg(target_os = "macos")]
-            for fd in &new_fds {
-                if unsafe { libc::ioctl(fd.as_raw_fd(), libc::FIOCLEX) } == -1 {
-                    return Err(io::Error::last_os_error());
-                }
-            }
-            fds.extend(new_fds);
-        }
     }
     if fds.len() > max_fds {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "ancillary data exceeds the negotiated file descriptor limit",
         ));
+    }
+    #[cfg(target_os = "macos")]
+    for owned in &fds {
+        if unsafe { libc::ioctl(owned.as_raw_fd(), libc::FIOCLEX) } == -1 {
+            return Err(io::Error::last_os_error());
+        }
     }
     unsafe { buffer.advance_mut(received) };
     Ok((received, fds))
@@ -460,6 +511,16 @@ mod tests {
     };
 
     use super::*;
+
+    fn cloexec_pipe() -> (OwnedFd, OwnedFd) {
+        #[cfg(target_os = "macos")]
+        let _guard = super::super::macos::ReadGuard::acquire();
+        let (read, write) = pipe().unwrap();
+        for fd in [&read, &write] {
+            fcntl(fd.as_fd(), FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).unwrap();
+        }
+        (read, write)
+    }
 
     fn pair() -> (UnixSender, UnixReceiver) {
         let (left, right) = UnixStream::pair().unwrap();
@@ -625,13 +686,14 @@ mod tests {
     async fn rejects_ancillary_data_larger_than_the_receive_cap() {
         let (mut sender, mut receiver) = pair();
         receiver.set_max_fds_per_fragment(1);
-        let (read_a, _write_a) = pipe().unwrap();
-        let (read_b, _write_b) = pipe().unwrap();
+        let (read_a, write_a) = cloexec_pipe();
+        let (read_b, write_b) = cloexec_pipe();
         let handles = [read_a, read_b];
         let mut frame = sender.send();
         assert_eq!(frame.attach_fds(&handles).unwrap(), 2);
         let mut sent = Bytes::from_static(b"x");
         frame.finish(&mut sent).await.unwrap();
+        drop(handles);
 
         let mut frame = receiver.recv();
         let mut received = BytesMut::with_capacity(1);
@@ -639,6 +701,35 @@ mod tests {
             frame.recv(&mut received).await.unwrap_err().kind(),
             io::ErrorKind::InvalidData
         );
+        assert_eq!(write(&write_a, b"x"), Err(Errno::EPIPE));
+        assert_eq!(write(&write_b, b"x"), Err(Errno::EPIPE));
+    }
+
+    #[tokio::test]
+    async fn rejects_truncated_ancillary_data_and_closes_partial_fds() {
+        let (mut sender, mut receiver) = pair();
+        receiver.set_max_fds_per_fragment(1);
+        let (read_a, write_a) = cloexec_pipe();
+        let (read_b, write_b) = cloexec_pipe();
+        let (read_c, write_c) = cloexec_pipe();
+        let handles = [read_a, read_b, read_c];
+        let mut frame = sender.send();
+        assert_eq!(frame.attach_fds(&handles).unwrap(), 3);
+        let mut sent = Bytes::from_static(b"x");
+        frame.finish(&mut sent).await.unwrap();
+        drop(handles);
+
+        let mut frame = receiver.recv();
+        let mut received = BytesMut::with_capacity(1);
+        assert_eq!(
+            frame.recv(&mut received).await.unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        // Any partially-received descriptors (Linux installs as many as fit
+        // even when MSG_CTRUNC is set) must have been closed on error return.
+        assert_eq!(write(&write_a, b"x"), Err(Errno::EPIPE));
+        assert_eq!(write(&write_b, b"x"), Err(Errno::EPIPE));
+        assert_eq!(write(&write_c, b"x"), Err(Errno::EPIPE));
     }
 
     #[tokio::test]
@@ -659,7 +750,7 @@ mod tests {
     #[tokio::test]
     async fn dropping_an_unfinished_send_closes_staged_descriptors() {
         let (mut sender, _receiver) = pair();
-        let (read_fd, write_fd) = pipe().unwrap();
+        let (read_fd, write_fd) = cloexec_pipe();
         let mut frame = sender.send();
         frame.attach_fds(std::slice::from_ref(&write_fd)).unwrap();
         drop(frame);
