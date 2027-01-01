@@ -1,0 +1,63 @@
+# title: Cryptography
+import
+  base64 io
+  crypto: {AuthError, constant_time_eq}
+  crypto.aes_gcm: aes_gcm
+  crypto.ed25519: ed25519
+  crypto.hkdf: hkdf
+  crypto.hmac: hmac
+  crypto.p256: p256
+  crypto.pbkdf2: pbkdf2
+
+# 1. Password-based encryption with PBKDF2-HMAC-SHA256 and AES-256-GCM.
+# Real applications should use a random salt and far more iterations.
+let salt = b"dolang-playground-salt"
+let derived = pbkdf2.sha256 "correct horse battery staple" :salt iterations: 1000 len: 32
+let vault_key = aes_gcm.Key $derived
+let aad = "vault:v1"
+let sealed = vault_key.encrypt "launch codes" :aad
+
+echo "Vault:"
+echo "  key length: $(vault_key.bin.len) bytes"
+echo "  sealed:     $(sealed.len) bytes (12 nonce + ciphertext + 16 tag)"
+echo "  opened:     $(vault_key.decrypt(sealed, :aad))"
+
+# Wrong associated data or any flipped byte fails authentication.
+try
+  vault_key.decrypt $sealed aad: "vault:v2"
+catch AuthError: _
+  echo "  tamper check: rejected wrong associated data"
+
+# 2. P-256 ECDH key agreement feeding HKDF to derive separate session keys.
+let alice = p256.PrivateKey.generate()
+let bob = p256.PrivateKey.generate()
+let alice_secret = alice.shared_secret $bob.public_key()
+let bob_secret = bob.shared_secret $alice.public_key()
+
+let prk = hkdf.Sha256.extract $alice_secret salt: "handshake"
+let enc_key = aes_gcm.Key $prk.expand(info: "aes-256-gcm", len: 32)
+let mac_key = prk.expand info: "hmac-sha256" len: 32
+let message = "meet at dawn"
+let packet = enc_key.encrypt $message aad: "alice->bob"
+
+# Authenticate the packet with HMAC-SHA256 (works on any `Io` stream too).
+let mac = hmac.Sha256 $mac_key
+io.copy (io.Cursor packet) $mac
+let tag = mac.finalize()
+
+echo "\nECDH + HKDF + HMAC:"
+echo "  shared secret matches: $(constant_time_eq alice_secret bob_secret)"
+echo "  hmac valid:            $(hmac.verify_sha256 mac_key packet tag)"
+echo "  decrypted:             $(enc_key.decrypt(packet, aad: "alice->bob"))"
+
+# 3. Ed25519 signing and standard key export formats.
+let signer = ed25519.PrivateKey.generate()
+let verifier = signer.public_key()
+let sig = signer.sign $packet
+
+echo "\nEd25519:"
+echo "  signature:   $(base64.encode(sig)[..24])..."
+echo "  verified:    $(verifier.verify packet sig)"
+echo "  tampered:    $(verifier.verify b"forged" sig)"
+echo "  openssh key: $(verifier.export format: :OPENSSH: comment: "demo@do")"
+echo "  pem key:\n$(verifier.export format: :PEM:)"

@@ -1,0 +1,57 @@
+# title: CSV and TSV
+import csv io
+
+def format_latency v @ (Float | nil) -> Str
+  if (v == nil) => ""
+  else "${v:.1f}"
+
+# A schema compiles column rules once and decodes rows into typed structs.
+let services = csv.schema
+  name: {}
+  port: {parse: int}
+  latency: {header: "Latency (ms)", parse: csv.nullable float, format: format_latency}
+  healthy: {parse: csv.bool}
+
+let source = r|
+  # Production health snapshot
+  name, port, Latency (ms), healthy
+  api, 8443, 12.34, true
+  worker, 9000, , false
+  search, 9200, 4.5, true
+
+# Stream typed records with comment lines skipped and whitespace trimmed.
+let rows = [...services.read (io.Cursor source) comment: "#" trim: :ALL:]
+
+echo "Parsed $(rows.len) services:"
+for row = rows
+  let latency = (row.latency == nil && "n/a" || "$(row.latency) ms")
+  let state = (row.healthy && "up" || "down")
+  echo "  $(row.name):$(row.port)  $state  latency=$latency"
+
+# Aggregate using the typed fields directly.
+let up = rows.filter(do |r| r.healthy).count()
+let total = 0.0
+let count = 0
+for row = rows
+  if let latency = row.latency
+    total = (total + latency)
+    count = (count + 1)
+let avg = (total / count)
+echo "\nHealthy: $up/$(rows.len), mean latency: ${avg:.2f} ms"
+
+# Re-encode through the same schema (applies `format:` and custom dialect).
+echo "\nAs TSV:"
+echo $ services.encode $rows dialect: :TSV:
+
+# Untyped helpers work directly with dicts or arrays too.
+let summary = $
+  - {service: "api", port: 8443, status: "ok"}
+  - {service: "worker", port: 9000, status: "degraded"}
+echo "Quoted CSV:"
+echo $ csv.encode $summary quote_style: :NON_NUMERIC:
+
+# Decode errors pinpoint the fault's kind, line, record, and column.
+try
+  services.decode "name,port,Latency (ms),healthy\nbad,not-a-port,1.0,true\n"
+catch csv.DecodeError: err
+  echo "Decode error: $(err.kind) at line $(err.line), record $(err.record), column $(err.column)"
