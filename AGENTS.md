@@ -45,13 +45,22 @@ the `dolang` skill if it is installed via a plugin (`dolang-claude/` or
 covers Do's three parsing levels, common pitfalls, syntax summary, checking
 commands, and reference map.
 
+When editing or inspecting Do code, you **must** use the configured `dolang-lsp`
+MCP/LSP bridge tools (e.g., `get_diagnostics`, `get_hover`, `get_definition`,
+`get_references`, `get_completions`) to verify types, signatures, and
+diagnostics rather than relying on text search or visual inspection alone.
+
 ## Build and Development
 
-Prefer `dodo` for routine build and test tasks. If the `dodo` alias or
-symlink is not available, run `dolang -m dodo` instead. The task definitions
-and routing logic live in [`dodo.dol`](./dodo.dol) at the workspace root.
-**DO NOT** use `cargo` directly unless there is no way to avoid it; running
-`cargo` directly will often not set important environment variables.
+`dodo` is the **only** permissible way to interact with the build system and
+run builds, lints, formatting, and tests (including cross-targets via
+`--target`). If the `dodo` alias or symlink is not available, run
+`dolang -m dodo` instead. The task definitions and routing logic live in
+[`dodo.dol`](./dodo.dol) at the workspace root.
+**DO NOT** run raw `cargo`, `rustfmt`, `dolang`, `wine`, or other build/test
+tool invocations directly unless `dodo` genuinely cannot perform the operation.
+Running tools manually skips required environment setup and flags, and
+invalidates/unmerges artifact caches.
 
 ```bash
 dodo build                 # debug build
@@ -60,15 +69,26 @@ dodo lint                  # check for clippy and formatting warnings
 dodo cargo-test            # (cargo test, use `--` to pass arbitrary additional arguments to cargo)
 dodo shell-test            # (shell integration tests, use `--` to specify alternate arguments to `dolang -m test`)
 dodo lsp-test              # dolang-lsp tests against the bundled typelibs (not in cargo-test)
-dodo test                  # cargo, LSP and shell tests
+dodo typecheck             # type check specified Do sources
+dodo typecheck-test        # type check provisioning script, shell entrypoints, and shell tests (zero diagnostics)
+dodo test                  # cargo, LSP, shell, and typecheck tests
 dodo mkdocs                # build language docs (MkDocs site in site/)
 dodo fmt-docs              # Format Markdown with rumdl
 dodo lint-docs             # check for Markdown errors with rumdl
 ```
 
-After changes: `dodo fmt` → `dodo lint` (address warnings, consider if they
-indicate logic bugs).
+After changes:
 
+- Run `dodo fmt` → `dodo lint` (address warnings, consider if they indicate
+  logic bugs).
+- You **must** run the covering tests for any code you modify (e.g.,
+  `dodo cargo-test`, `dodo shell-test -- <test>`, `dodo lsp-test`) rather than
+  leaving basic errors to be caught by CI.
+- If you change Windows code or Windows-gated test paths, you **must** at least
+  attempt to run the covering tests under Wine using `dodo`'s cross-target
+  support (e.g., `dodo shell-test --target x86_64-windows -- <test>`).
+- When editing `.dol` files or stubs, you **must** run type checking (e.g.,
+  `dodo typecheck-test`, which CI also runs, or `dodo typecheck <path>`).
 - **Rust edition**: 2024, **MSRV**: 1.93+
 - **Extension tests**: Do extension and shell crates (`dolang-ext-*`,
   `dolang-shell*`, `dolang-wasm`, etc.) set `test = false` and `doctest = false`
