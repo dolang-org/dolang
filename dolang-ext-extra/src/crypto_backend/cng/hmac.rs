@@ -103,7 +103,7 @@ impl InnerHmac {
         self,
         strand: &mut Strand<'v, 's>,
     ) -> Result<'v, 's, MacBytes> {
-        let mut buf = [0u8; 64];
+        let mut buf = zeroize::Zeroizing::new([0u8; 64]);
         let out_len = self.hash.output_len();
         let status = unsafe { BCryptFinishHash(self.handle, buf.as_mut_ptr(), out_len as u32, 0) };
         if status < 0 {

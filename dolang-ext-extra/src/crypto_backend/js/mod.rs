@@ -21,15 +21,53 @@ pub(crate) fn random_bytes<'v, 's>(
     out: &mut [u8],
 ) -> dolang::runtime::Result<'v, 's, ()> {
     use wasm_bindgen::{JsCast, JsValue};
+    if out.is_empty() {
+        return Ok(());
+    }
     let crypto = js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("crypto"))
         .map_err(|e| js_err(strand, e, "failed to access global crypto"))?;
     let crypto = crypto.dyn_into::<web_sys::Crypto>().map_err(|_| {
         dolang::runtime::Error::unsupported(strand, "Web Crypto API (crypto.getRandomValues)")
     })?;
-    crypto
-        .get_random_values_with_u8_array(out)
-        .map_err(|e| js_err(strand, e, "failed to generate random bytes"))?;
+    // WebCrypto getRandomValues throws QuotaExceededError for buffers > 65536 bytes.
+    for chunk in out.chunks_mut(65_536) {
+        crypto
+            .get_random_values_with_u8_array(chunk)
+            .map_err(|e| js_err(strand, e, "failed to generate random bytes"))?;
+    }
     Ok(())
+}
+
+/// RAII guard for a JS `Uint8Array` containing secret bytes that zeroes the
+/// buffer on drop (including early returns, errors, and future cancellation).
+#[cfg(feature = "crypto")]
+pub(super) struct ZeroizingJsBytes(js_sys::Uint8Array);
+
+#[cfg(feature = "crypto")]
+impl ZeroizingJsBytes {
+    pub(super) fn from_slice(bytes: &[u8]) -> Self {
+        Self(js_sys::Uint8Array::from(bytes))
+    }
+
+    pub(super) fn from_buffer(buf: &wasm_bindgen::JsValue) -> Self {
+        Self(js_sys::Uint8Array::new(buf))
+    }
+}
+
+#[cfg(feature = "crypto")]
+impl std::ops::Deref for ZeroizingJsBytes {
+    type Target = js_sys::Uint8Array;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+#[cfg(feature = "crypto")]
+impl Drop for ZeroizingJsBytes {
+    fn drop(&mut self) {
+        self.0.fill(0, 0, self.0.length());
+    }
 }
 
 #[cfg(feature = "crypto")]
@@ -45,13 +83,9 @@ pub(super) fn subtle_crypto<'v, 's>(
     // `crypto.subtle` is `undefined` outside a secure context.
     let subtle = js_sys::Reflect::get(&crypto, &JsValue::from_str("subtle"))
         .map_err(|e| js_err(strand, e, "failed to access crypto.subtle"))?;
-    if subtle.is_undefined() || subtle.is_null() {
-        return Err(dolang::runtime::Error::unsupported(
-            strand,
-            "Web Crypto API (SubtleCrypto)",
-        ));
-    }
-    Ok(crypto.subtle())
+    subtle
+        .dyn_into::<web_sys::SubtleCrypto>()
+        .map_err(|_| dolang::runtime::Error::unsupported(strand, "Web Crypto API (SubtleCrypto)"))
 }
 
 #[cfg(feature = "crypto")]

@@ -69,18 +69,18 @@ impl InnerPrivateKey {
         strand: &mut Strand<'v, 's>,
         seed: &mut [u8; 32],
     ) -> Result<'v, 's, Self> {
-        let private_key = Ed25519PrivateKey::from_raw_representation(seed.as_slice())
+        let own_seed = zeroize::Zeroizing::new(*seed);
+        seed.zeroize();
+        let private_key = Ed25519PrivateKey::from_raw_representation(own_seed.as_slice())
             .map_err(|e| Error::data(strand, format!("invalid Ed25519 private key: {e}")))?;
         let public_key = private_key
             .public_key()
             .map_err(|e| cryptokit_err(strand, e, "failed to derive Ed25519 public key"))?;
         let public_bytes = slice_to_32(strand, public_key.raw_representation(), "public key")?;
-        let own_seed = *seed;
-        seed.zeroize();
         Ok(Self {
             private_key,
             public_key,
-            seed: own_seed,
+            seed: *own_seed,
             public_bytes,
         })
     }
@@ -88,7 +88,11 @@ impl InnerPrivateKey {
     pub(crate) async fn generate<'v, 's>(strand: &mut Strand<'v, 's>) -> Result<'v, 's, Self> {
         let private_key = Ed25519PrivateKey::generate()
             .map_err(|e| cryptokit_err(strand, e, "failed to generate key"))?;
-        let seed = slice_to_32(strand, private_key.raw_representation(), "private key")?;
+        let seed = zeroize::Zeroizing::new(slice_to_32(
+            strand,
+            private_key.raw_representation(),
+            "private key",
+        )?);
         let public_key = private_key
             .public_key()
             .map_err(|e| cryptokit_err(strand, e, "failed to derive Ed25519 public key"))?;
@@ -96,7 +100,7 @@ impl InnerPrivateKey {
         Ok(Self {
             private_key,
             public_key,
-            seed,
+            seed: *seed,
             public_bytes,
         })
     }

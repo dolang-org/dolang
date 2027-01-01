@@ -413,7 +413,7 @@ impl<'v> Object<'v> for PrivateKey {
             .method("public_key", async move |this, strand, args, out| {
                 unpack!(strand, args =>);
                 let global = this.annex().global;
-                let pub_key = this.annex().inner.public_key();
+                let pub_key = this.annex().inner.public_key(strand)?;
                 create_public_key(global, strand, pub_key, out);
                 Ok(())
             })

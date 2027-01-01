@@ -17,8 +17,8 @@ use crate::{
             KeyFormat, PEM_LABEL_PRIVATE, PEM_LABEL_PUBLIC, bytes_as_utf8, decode_ed25519_pkcs8,
             decode_ed25519_spki, decode_openssh_ed25519_private, decode_openssh_ed25519_public,
             decode_pem, encode_ed25519_pkcs8, encode_ed25519_spki, encode_openssh_ed25519_private,
-            encode_openssh_ed25519_public, encode_pem, key_input_bytes, parse_export_comment,
-            parse_key_format,
+            encode_openssh_ed25519_public, encode_pem, format_hex, key_input_bytes,
+            parse_export_comment, parse_key_format,
         },
     },
     crypto_backend::{
@@ -83,7 +83,21 @@ const SMALL_ORDER_POINTS: [[u8; 32]; 8] = [
     ],
 ];
 
-fn is_small_order(point: &[u8]) -> bool {
+fn is_non_canonical_or_small_order(point: &[u8]) -> bool {
+    if point.len() != 32 {
+        return true;
+    }
+    // Reject non-canonical y >= p = 2^255 - 19 (little-endian: 0xed, 0xff..0xff, 0x7f).
+    // Bit 7 of byte 31 is the x sign bit, so mask it off when checking y.
+    if (point[31] & 0x7f) == 0x7f && point[1..31] == [0xff; 30] && point[0] >= 0xed {
+        return true;
+    }
+    // Reject non-canonical negative-zero encodings of (0, 1) and (0, -1).
+    let neg_zero_1 = point[0] == 0x01 && point[1..31] == [0x00; 30] && point[31] == 0x80;
+    let neg_zero_neg1 = point[0] == 0xec && point[1..31] == [0xff; 30] && point[31] == 0xff;
+    if neg_zero_1 || neg_zero_neg1 {
+        return true;
+    }
     SMALL_ORDER_POINTS.iter().any(|p| p.as_slice() == point)
 }
 
@@ -134,16 +148,6 @@ fn create_private_key<'v, 'a>(
         PrivateKeyAnnex { inner, global },
         out,
     );
-}
-
-fn format_hex(bytes: &[u8]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut s = String::with_capacity(bytes.len() * 2);
-    for &b in bytes {
-        s.push(HEX[(b >> 4) as usize] as char);
-        s.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    s
 }
 
 impl<'v> Object<'v> for PublicKey {
@@ -244,7 +248,9 @@ impl<'v> Object<'v> for PublicKey {
                 let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| {
                     Error::data(strand, "Ed25519 signature must be exactly 64 bytes")
                 })?;
-                if is_small_order(this.annex().inner.as_bytes()) || is_small_order(&sig_arr[..32]) {
+                if is_non_canonical_or_small_order(this.annex().inner.as_bytes())
+                    || is_non_canonical_or_small_order(&sig_arr[..32])
+                {
                     strand.store(out, false);
                     return Ok(());
                 }
@@ -375,6 +381,10 @@ impl<'v> Object<'v> for PrivateKey {
             })
             .method("sign", async move |this, strand, args, out| {
                 unpack!(strand, args => message);
+                match message.view(strand.vm()) {
+                    View::Str(_) | View::Bin(_) => {}
+                    _ => return Err(Error::type_error(strand, "expected Str or Bin")),
+                }
                 let sig = this.annex().inner.sign(strand, &message).await?;
                 strand.store(out, sig.as_slice());
                 Ok(())

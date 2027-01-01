@@ -1,12 +1,13 @@
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
 use dolang::runtime::{Error, Result, Strand, Value};
 use js_sys::{Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{CryptoKey, CryptoKeyPair};
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
-use super::{js_err, key_usages, message_to_u8_array, subtle_crypto};
-use crate::crypto::key_format::{ED25519_PKCS8_LEN, ED25519_PKCS8_PREFIX, encode_ed25519_pkcs8};
+use super::{ZeroizingJsBytes, js_err, key_usages, message_to_u8_array, subtle_crypto};
+use crate::crypto::key_format::{decode_ed25519_pkcs8, encode_ed25519_pkcs8};
 
 const ALGORITHM: &str = "Ed25519";
 
@@ -30,48 +31,10 @@ impl Drop for InnerPrivateKey {
     }
 }
 
-fn b64url_val(b: u8) -> Option<u8> {
-    match b {
-        b'A'..=b'Z' => Some(b - b'A'),
-        b'a'..=b'z' => Some(b - b'a' + 26),
-        b'0'..=b'9' => Some(b - b'0' + 52),
-        b'-' => Some(62),
-        b'_' => Some(63),
-        _ => None,
-    }
-}
-
-/// Decodes a 43-character unpadded base64url string (RFC 4648) into 32 bytes.
 fn decode_base64url_32(input: &str) -> Option<[u8; 32]> {
-    let src = input.as_bytes();
-    if src.len() != 43 {
-        return None;
-    }
     let mut out = [0u8; 32];
-    for (chunk_in, chunk_out) in src[..40]
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .zip(out[..30].as_chunks_mut::<3>().0.iter_mut())
-    {
-        let a = b64url_val(chunk_in[0])?;
-        let b = b64url_val(chunk_in[1])?;
-        let c = b64url_val(chunk_in[2])?;
-        let d = b64url_val(chunk_in[3])?;
-        chunk_out[0] = (a << 2) | (b >> 4);
-        chunk_out[1] = (b << 4) | (c >> 2);
-        chunk_out[2] = (c << 6) | d;
-    }
-    let a = b64url_val(src[40])?;
-    let b = b64url_val(src[41])?;
-    let c = b64url_val(src[42])?;
-    // Trailing 2 padding bits in the final base64url character must be zero.
-    if (c & 0x03) != 0 {
-        return None;
-    }
-    out[30] = (a << 2) | (b >> 4);
-    out[31] = (b << 4) | (c >> 2);
-    Some(out)
+    let n = B64URL.decode_slice(input, &mut out).ok()?;
+    (n == 32).then_some(out)
 }
 
 impl InnerPublicKey {
@@ -120,23 +83,23 @@ impl InnerPrivateKey {
         strand: &mut Strand<'v, 's>,
         seed: &mut [u8; 32],
     ) -> Result<'v, 's, Self> {
+        let own_seed = Zeroizing::new(*seed);
+        seed.zeroize();
         let subtle = subtle_crypto(strand)?;
 
-        let pkcs8 = encode_ed25519_pkcs8(seed);
-        let pkcs8_js = Uint8Array::from(pkcs8.as_slice());
+        let pkcs8 = encode_ed25519_pkcs8(&own_seed);
+        let pkcs8_js = ZeroizingJsBytes::from_slice(pkcs8.as_slice());
 
         let usages = key_usages(&["sign"]);
         // Extractable so we can derive the public key via JWK export (`x`).
-        let import_promise =
-            subtle.import_key_with_str("pkcs8", &pkcs8_js, ALGORITHM, true, &usages);
-        let import_result = match import_promise {
-            Ok(promise) => JsFuture::from(promise).await,
-            Err(e) => Err(e),
-        };
-        pkcs8_js.fill(0, 0, ED25519_PKCS8_LEN as u32);
-        let private_key = import_result
+        let import_promise = subtle
+            .import_key_with_str("pkcs8", &pkcs8_js, ALGORITHM, true, &usages)
+            .map_err(|e| js_err(strand, e, "invalid Ed25519 private key"))?;
+        let private_key = JsFuture::from(import_promise)
+            .await
             .map_err(|e| js_err(strand, e, "invalid Ed25519 private key"))?
             .unchecked_into::<CryptoKey>();
+        drop(pkcs8_js);
 
         let jwk_promise = subtle
             .export_key("jwk", &private_key)
@@ -144,6 +107,8 @@ impl InnerPrivateKey {
         let jwk = JsFuture::from(jwk_promise)
             .await
             .map_err(|e| js_err(strand, e, "failed to export Ed25519 public key"))?;
+        // Unlink the private scalar field immediately before reading `x`.
+        let _ = Reflect::set(&jwk, &JsValue::from_str("d"), &JsValue::UNDEFINED);
         let x = Reflect::get(&jwk, &JsValue::from_str("x"))
             .map_err(|e| js_err(strand, e, "failed to read JWK x field"))?
             .as_string()
@@ -152,12 +117,10 @@ impl InnerPrivateKey {
             .ok_or_else(|| Error::runtime(strand, "exported Ed25519 JWK has invalid x field"))?;
 
         let public_key = InnerPublicKey::from_bytes(strand, public_bytes).await?.key;
-        let own_seed = *seed;
-        seed.zeroize();
         Ok(Self {
             private_key,
             public_key,
-            seed: own_seed,
+            seed: *own_seed,
             public_bytes,
         })
     }
@@ -197,33 +160,15 @@ impl InnerPrivateKey {
         let priv_buf = JsFuture::from(priv_promise)
             .await
             .map_err(|e| js_err(strand, e, "failed to export Ed25519 private key"))?;
-        let priv_js = Uint8Array::new(&priv_buf);
-        let len = priv_js.length() as usize;
-        if len != ED25519_PKCS8_LEN {
-            priv_js.fill(0, 0, len as u32);
-            return Err(Error::runtime(
-                strand,
-                "exported Ed25519 private key has unexpected PKCS#8 length",
-            ));
-        }
-        let mut pkcs8 = [0u8; ED25519_PKCS8_LEN];
+        let priv_js = ZeroizingJsBytes::from_buffer(&priv_buf);
+        let mut pkcs8 = Zeroizing::new(vec![0u8; priv_js.length() as usize]);
         priv_js.copy_to(&mut pkcs8);
-        priv_js.fill(0, 0, ED25519_PKCS8_LEN as u32);
-        if pkcs8[..ED25519_PKCS8_PREFIX.len()] != ED25519_PKCS8_PREFIX {
-            pkcs8.zeroize();
-            return Err(Error::runtime(
-                strand,
-                "exported Ed25519 private key has unexpected PKCS#8 header",
-            ));
-        }
-        let mut seed = [0u8; 32];
-        seed.copy_from_slice(&pkcs8[ED25519_PKCS8_PREFIX.len()..]);
-        pkcs8.zeroize();
+        let decoded = decode_ed25519_pkcs8(&pkcs8).map_err(|e| e.into_error(strand))?;
 
         Ok(Self {
             private_key,
             public_key,
-            seed,
+            seed: *decoded.seed,
             public_bytes,
         })
     }

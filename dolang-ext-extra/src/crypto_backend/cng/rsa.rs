@@ -23,7 +23,7 @@ use crate::crypto::{
     key_format::{
         DecodedRsaOpenSshPrivate, RsaPrivateComponents, RsaPublicComponents, cmp_unsigned_be,
         compute_rsa_crt_exponent, encode_rsa_pkcs8, encode_rsa_spki, strip_leading_zeros,
-        validate_rsa_public,
+        validate_rsa_private_math, validate_rsa_public,
     },
     rsa::{HashAlgorithm, SignatureScheme},
 };
@@ -174,11 +174,17 @@ fn export_full_private<'v, 's>(
             0,
         )
     };
-    if status < 0 || (needed as usize) < RSA_BLOB_HEADER_LEN {
+    if status < 0 {
         return Err(bcrypt_err(
             strand,
             status,
             "failed to query RSA private key blob size",
+        ));
+    }
+    if (needed as usize) < RSA_BLOB_HEADER_LEN {
+        return Err(Error::runtime(
+            strand,
+            "CNG returned truncated RSA private key blob size",
         ));
     }
     let mut blob = Zeroizing::new(vec![0u8; needed as usize]);
@@ -199,6 +205,12 @@ fn export_full_private<'v, 's>(
             strand,
             status,
             "failed to export RSA private key",
+        ));
+    }
+    if (written as usize) > blob.len() {
+        return Err(Error::runtime(
+            strand,
+            "CNG exported RSA private key exceeding buffer size",
         ));
     }
     let slice = &blob[..written as usize];
@@ -394,27 +406,39 @@ impl InnerPrivateKey {
         comp: RsaPrivateComponents,
     ) -> Result<'v, 's, Self> {
         let bits = validate_rsa_public(&comp.n, &comp.e).map_err(|e| e.into_error(strand))?;
+        validate_rsa_private_math(&comp).map_err(|e| e.into_error(strand))?;
         let e_mag = strip_leading_zeros(&comp.e);
         let n_len = strip_leading_zeros(&comp.n).len();
         let p_len = strip_leading_zeros(&comp.p).len();
         let q_len = strip_leading_zeros(&comp.q).len();
         let total = RSA_BLOB_HEADER_LEN
-            + e_mag.len()
-            + n_len
-            + p_len
-            + q_len
-            + p_len
-            + q_len
-            + p_len
-            + n_len;
+            .checked_add(e_mag.len())
+            .and_then(|v| v.checked_add(n_len))
+            .and_then(|v| v.checked_add(p_len))
+            .and_then(|v| v.checked_add(q_len))
+            .and_then(|v| v.checked_add(p_len))
+            .and_then(|v| v.checked_add(q_len))
+            .and_then(|v| v.checked_add(p_len))
+            .and_then(|v| v.checked_add(n_len))
+            .ok_or_else(|| Error::data(strand, "RSA private key blob size overflow"))?;
+        let cb_public_exp = u32::try_from(e_mag.len())
+            .map_err(|_| Error::data(strand, "RSA public exponent too large"))?;
+        let cb_modulus =
+            u32::try_from(n_len).map_err(|_| Error::data(strand, "RSA modulus too large"))?;
+        let cb_prime1 =
+            u32::try_from(p_len).map_err(|_| Error::data(strand, "RSA prime p too large"))?;
+        let cb_prime2 =
+            u32::try_from(q_len).map_err(|_| Error::data(strand, "RSA prime q too large"))?;
+        let total_u32 = u32::try_from(total)
+            .map_err(|_| Error::data(strand, "RSA private key blob too large"))?;
         let mut blob = Zeroizing::new(vec![0u8; total]);
         let header = BCRYPT_RSAKEY_BLOB {
             Magic: BCRYPT_RSAFULLPRIVATE_MAGIC,
             BitLength: bits,
-            cbPublicExp: e_mag.len() as u32,
-            cbModulus: n_len as u32,
-            cbPrime1: p_len as u32,
-            cbPrime2: q_len as u32,
+            cbPublicExp: cb_public_exp,
+            cbModulus: cb_modulus,
+            cbPrime1: cb_prime1,
+            cbPrime2: cb_prime2,
         };
         write_rsa_header(&mut blob, header);
         let mut off = RSA_BLOB_HEADER_LEN;
@@ -449,7 +473,7 @@ impl InnerPrivateKey {
                 BCRYPT_RSAFULLPRIVATE_BLOB,
                 &mut handle,
                 blob.as_ptr(),
-                blob.len() as u32,
+                total_u32,
                 0,
             )
         };
@@ -506,8 +530,12 @@ impl InnerPrivateKey {
         &self.spki_der
     }
 
-    pub(crate) fn public_key(&self) -> InnerPublicKey {
-        let alg = rsa_provider().expect("RSA provider already opened");
+    pub(crate) fn public_key<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+    ) -> Result<'v, 's, InnerPublicKey> {
+        let alg =
+            rsa_provider().map_err(|s| bcrypt_err(strand, s, "failed to open CNG RSA provider"))?;
         let blob = build_public_blob(&self.n, &self.e, self.bits);
         let mut handle: BCRYPT_KEY_HANDLE = ptr::null_mut();
         let status = unsafe {
@@ -521,16 +549,19 @@ impl InnerPrivateKey {
                 0,
             )
         };
-        assert!(
-            status >= 0,
-            "re-importing validated RSA public key failed: {status:#010x}"
-        );
-        InnerPublicKey {
+        if status < 0 {
+            return Err(bcrypt_err(
+                strand,
+                status,
+                "failed to import RSA public key",
+            ));
+        }
+        Ok(InnerPublicKey {
             key: AsymKeyGuard(handle),
             spki_der: self.spki_der.clone(),
             n: self.n.to_vec(),
             bits: self.bits,
-        }
+        })
     }
 
     pub(crate) async fn sign<'v, 's>(
@@ -583,7 +614,12 @@ impl InnerPrivateKey {
         if status < 0 {
             return Err(bcrypt_err(strand, status, "failed to sign RSA message"));
         }
-        sig.truncate(result_len as usize);
+        if result_len as usize != sig_len {
+            return Err(Error::runtime(
+                strand,
+                "CNG RSA signing returned unexpected signature length",
+            ));
+        }
         Ok(sig)
     }
 }

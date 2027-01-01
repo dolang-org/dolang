@@ -263,6 +263,12 @@ impl<'v> Object<'v> for PrivateKey {
                 }
                 let mut scalar = Zeroizing::new([0u8; P256_SCALAR_LEN]);
                 scalar.copy_from_slice(&bytes);
+                if !crate::crypto::key_format::is_valid_p256_scalar(&scalar) {
+                    return Err(Error::data(
+                        strand,
+                        "P-256 private scalar is out of range (must satisfy 1 <= d < n)",
+                    ));
+                }
                 DecodedP256Private {
                     scalar,
                     public_key: None,
@@ -314,7 +320,7 @@ impl<'v> Object<'v> for PrivateKey {
             .method("public_key", async move |this, strand, args, out| {
                 unpack!(strand, args =>);
                 let global = this.annex().global;
-                let pub_key = this.annex().inner.public_key();
+                let pub_key = this.annex().inner.public_key(strand)?;
                 create_public_key(global, strand, pub_key, out);
                 Ok(())
             })

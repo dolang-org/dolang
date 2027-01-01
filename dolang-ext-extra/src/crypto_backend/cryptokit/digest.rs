@@ -155,7 +155,7 @@ impl Algorithm for CommonCryptoHasher {
 pub(crate) fn make(alg: HashAlgorithm) -> std::result::Result<Box<dyn Algorithm>, String> {
     let hasher = match alg {
         HashAlgorithm::Md5 => {
-            let mut ctx = MaybeUninit::<CcMd5Ctx>::uninit();
+            let mut ctx = MaybeUninit::<CcMd5Ctx>::zeroed();
             check(
                 unsafe { CC_MD5_Init(ctx.as_mut_ptr()) },
                 "failed to initialize MD5 digest",
@@ -163,7 +163,7 @@ pub(crate) fn make(alg: HashAlgorithm) -> std::result::Result<Box<dyn Algorithm>
             CommonCryptoHasher::Md5(unsafe { ctx.assume_init() })
         }
         HashAlgorithm::Sha1 => {
-            let mut ctx = MaybeUninit::<CcSha1Ctx>::uninit();
+            let mut ctx = MaybeUninit::<CcSha1Ctx>::zeroed();
             check(
                 unsafe { CC_SHA1_Init(ctx.as_mut_ptr()) },
                 "failed to initialize SHA-1 digest",
@@ -171,7 +171,7 @@ pub(crate) fn make(alg: HashAlgorithm) -> std::result::Result<Box<dyn Algorithm>
             CommonCryptoHasher::Sha1(unsafe { ctx.assume_init() })
         }
         HashAlgorithm::Sha256 => {
-            let mut ctx = MaybeUninit::<CcSha256Ctx>::uninit();
+            let mut ctx = MaybeUninit::<CcSha256Ctx>::zeroed();
             check(
                 unsafe { CC_SHA256_Init(ctx.as_mut_ptr()) },
                 "failed to initialize SHA-256 digest",
@@ -179,7 +179,7 @@ pub(crate) fn make(alg: HashAlgorithm) -> std::result::Result<Box<dyn Algorithm>
             CommonCryptoHasher::Sha256(unsafe { ctx.assume_init() })
         }
         HashAlgorithm::Sha512 => {
-            let mut ctx = MaybeUninit::<CcSha512Ctx>::uninit();
+            let mut ctx = MaybeUninit::<CcSha512Ctx>::zeroed();
             check(
                 unsafe { CC_SHA512_Init(ctx.as_mut_ptr()) },
                 "failed to initialize SHA-512 digest",

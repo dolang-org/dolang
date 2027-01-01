@@ -155,7 +155,7 @@ pub(crate) async fn encrypt<'v, 's>(
     let mut out = vec![0u8; NONCE_LEN + plaintext.len() + TAG_LEN];
     out[..NONCE_LEN].copy_from_slice(nonce);
     let mut tag = [0u8; TAG_LEN];
-    let mut mac_ctx = [0u8; TAG_LEN];
+    let mut mac_ctx = Zeroizing::new([0u8; TAG_LEN]);
     let mut info = make_auth_info(nonce, aad, &mut tag);
     let mut result_len: u32 = 0;
 
@@ -172,7 +172,7 @@ pub(crate) async fn encrypt<'v, 's>(
                 guard.handle,
                 ptr::null(),
                 0,
-                (&raw const info).cast::<c_void>(),
+                (&raw mut info).cast::<c_void>(),
                 ptr::null_mut(),
                 0,
                 ptr::null_mut(),
@@ -190,18 +190,23 @@ pub(crate) async fn encrypt<'v, 's>(
         }
         info.pbAuthData = ptr::null_mut();
         info.cbAuthData = 0;
-        info.dwFlags = 0;
+        info.dwFlags &= !BCRYPT_AUTH_MODE_CHAIN_CALLS_FLAG;
     }
 
+    let (pt_ptr, ct_out_ptr) = if plaintext.is_empty() {
+        (ptr::null(), ptr::null_mut())
+    } else {
+        (plaintext.as_ptr(), out[NONCE_LEN..].as_mut_ptr())
+    };
     let status = unsafe {
         BCryptEncrypt(
             guard.handle,
-            plaintext.as_ptr(),
+            pt_ptr,
             pt_len,
-            (&raw const info).cast::<c_void>(),
+            (&raw mut info).cast::<c_void>(),
             ptr::null_mut(),
             0,
-            out[NONCE_LEN..].as_mut_ptr(),
+            ct_out_ptr,
             pt_len,
             &mut result_len,
             0,
@@ -215,8 +220,13 @@ pub(crate) async fn encrypt<'v, 's>(
         ));
     }
     let ct_len = result_len as usize;
+    if ct_len != plaintext.len() {
+        return Err(Error::runtime(
+            strand,
+            "CNG AES-GCM encryption returned unexpected output length",
+        ));
+    }
     out[NONCE_LEN + ct_len..NONCE_LEN + ct_len + TAG_LEN].copy_from_slice(&tag);
-    out.truncate(NONCE_LEN + ct_len + TAG_LEN);
     Ok(out)
 }
 
@@ -238,19 +248,24 @@ pub(crate) async fn decrypt<'v, 's>(
     let ct_len = u32::try_from(ciphertext.len())
         .map_err(|_| Error::value(strand, "AES-GCM ciphertext exceeds CNG maximum length"))?;
 
-    let info = make_auth_info(nonce, aad, &mut tag);
+    let mut info = make_auth_info(nonce, aad, &mut tag);
     let mut out = Zeroizing::new(vec![0u8; ciphertext.len()]);
     let mut result_len: u32 = 0;
 
+    let (ct_ptr, out_ptr) = if ciphertext.is_empty() {
+        (ptr::null(), ptr::null_mut())
+    } else {
+        (ciphertext.as_ptr(), out.as_mut_ptr())
+    };
     let status = unsafe {
         BCryptDecrypt(
             guard.handle,
-            ciphertext.as_ptr(),
+            ct_ptr,
             ct_len,
-            (&raw const info).cast::<c_void>(),
+            (&raw mut info).cast::<c_void>(),
             ptr::null_mut(),
             0,
-            out.as_mut_ptr(),
+            out_ptr,
             ct_len,
             &mut result_len,
             0,
@@ -270,6 +285,11 @@ pub(crate) async fn decrypt<'v, 's>(
             "failed to decrypt AES-GCM ciphertext",
         ));
     }
-    out.truncate(result_len as usize);
+    if result_len as usize != ciphertext.len() {
+        return Err(Error::runtime(
+            strand,
+            "CNG AES-GCM decryption returned unexpected output length",
+        ));
+    }
     Ok(out)
 }

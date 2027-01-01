@@ -111,14 +111,15 @@ impl InnerPrivateKey {
         scalar: &mut [u8; P256_SCALAR_LEN],
         expected_pub: Option<[u8; P256_POINT_LEN]>,
     ) -> Result<'v, 's, Self> {
-        if !is_valid_p256_scalar(scalar) {
-            scalar.zeroize();
+        let own_scalar = Zeroizing::new(*scalar);
+        scalar.zeroize();
+        if !is_valid_p256_scalar(&own_scalar) {
             return Err(Error::data(
                 strand,
                 "P-256 private scalar is out of range (must satisfy 1 <= d < n)",
             ));
         }
-        let private_key = P256SigningPrivateKey::from_raw_representation(scalar.as_slice())
+        let private_key = P256SigningPrivateKey::from_raw_representation(own_scalar.as_slice())
             .map_err(|e| Error::data(strand, format!("invalid P-256 private key: {e}")))?;
         let public_key = private_key
             .public_key()
@@ -130,18 +131,15 @@ impl InnerPrivateKey {
         if let Some(expected) = expected_pub
             && !bool::from(public_bytes.ct_eq(&expected))
         {
-            scalar.zeroize();
             return Err(Error::data(
                 strand,
                 "public key in encoded private key does not match private scalar",
             ));
         }
-        let own_scalar = *scalar;
-        scalar.zeroize();
         Ok(Self {
             private_key,
             public_key,
-            scalar: own_scalar,
+            scalar: *own_scalar,
             public_bytes,
         })
     }
@@ -149,7 +147,11 @@ impl InnerPrivateKey {
     pub(crate) async fn generate<'v, 's>(strand: &mut Strand<'v, 's>) -> Result<'v, 's, Self> {
         let private_key = P256SigningPrivateKey::generate()
             .map_err(|e| cryptokit_err(strand, e, "failed to generate P-256 key"))?;
-        let scalar = slice_to_32(strand, private_key.raw_representation(), "private key")?;
+        let scalar = Zeroizing::new(slice_to_32(
+            strand,
+            private_key.raw_representation(),
+            "private key",
+        )?);
         let public_key = private_key
             .public_key()
             .map_err(|e| cryptokit_err(strand, e, "failed to derive P-256 public key"))?;
@@ -160,16 +162,19 @@ impl InnerPrivateKey {
         Ok(Self {
             private_key,
             public_key,
-            scalar,
+            scalar: *scalar,
             public_bytes,
         })
     }
 
-    pub(crate) fn public_key(&self) -> InnerPublicKey {
-        InnerPublicKey {
+    pub(crate) fn public_key<'v, 's>(
+        &self,
+        _strand: &mut Strand<'v, 's>,
+    ) -> Result<'v, 's, InnerPublicKey> {
+        Ok(InnerPublicKey {
             key: self.public_key.clone(),
             bytes: self.public_bytes,
-        }
+        })
     }
 
     pub(crate) fn public_key_bytes(&self) -> [u8; P256_POINT_LEN] {
@@ -208,7 +213,7 @@ impl InnerPrivateKey {
         let shared = priv_ka
             .shared_secret(&peer_ka)
             .map_err(|e| cryptokit_err(strand, e, "failed to derive P-256 shared secret"))?;
-        let raw = shared.hazmat_raw_bytes();
+        let raw = Zeroizing::new(shared.hazmat_raw_bytes());
         let mut out = Zeroizing::new([0u8; P256_SCALAR_LEN]);
         if raw.len() != P256_SCALAR_LEN {
             return Err(Error::runtime(

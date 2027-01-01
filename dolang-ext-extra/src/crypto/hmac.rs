@@ -18,6 +18,7 @@ use dolang::runtime::{
 use futures::io::{AsyncReadExt as _, AsyncWrite};
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use subtle::ConstantTimeEq;
+use zeroize::Zeroize;
 
 use crate::{crypto::module::as_secret_bytes, crypto_backend::hmac::InnerHmac};
 
@@ -30,7 +31,6 @@ pub(crate) enum HmacHash {
 }
 
 impl HmacHash {
-    #[cfg_attr(target_os = "macos", expect(dead_code))]
     pub(crate) const fn output_len(self) -> usize {
         match self {
             Self::Sha1 => 20,
@@ -62,6 +62,12 @@ impl MacBytes {
             buf,
             len: bytes.len() as u8,
         }
+    }
+}
+
+impl Drop for MacBytes {
+    fn drop(&mut self) {
+        self.buf.zeroize();
     }
 }
 
@@ -156,7 +162,10 @@ impl HmacInstance {
         this: Instance<'v, '_, Self>,
         pieces: &[Piece<'v>],
     ) -> Result<'v, 's, usize> {
-        let total = pieces.iter().map(|p| p.bytes().len()).sum();
+        let total = pieces
+            .iter()
+            .try_fold(0usize, |acc, p| acc.checked_add(p.bytes().len()))
+            .ok_or_else(|| Error::value(strand, "HMAC write total length overflows usize"))?;
         let mut shared = {
             let state = this.borrow(strand)?;
             if state.finalized {

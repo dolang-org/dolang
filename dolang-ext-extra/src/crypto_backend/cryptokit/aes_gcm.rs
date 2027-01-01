@@ -3,7 +3,7 @@ use cryptokit::{
     aes_gcm::{AesGcm, AesGcmSealedBox},
     symmetric::SymmetricKey,
 };
-use dolang::runtime::{Result, Strand};
+use dolang::runtime::{Error, Result, Strand};
 use zeroize::Zeroizing;
 
 use super::cryptokit_err;
@@ -30,7 +30,7 @@ pub(crate) async fn decrypt<'v, 's>(
 ) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     let sym_key = SymmetricKey::from_bytes(key.to_vec());
     let sealed_box = AesGcmSealedBox::from_combined(sealed.to_vec())
-        .map_err(|e| cryptokit_err(strand, e, "invalid AES-GCM sealed data"))?;
+        .map_err(|e| Error::data(strand, format!("invalid AES-GCM sealed data: {e}")))?;
     let plaintext = AesGcm::open_with_aad(&sealed_box, &sym_key, aad).map_err(|e| match e {
         CryptoKitError::DecryptionFailed(detail) => {
             let msg = if detail.is_empty() {

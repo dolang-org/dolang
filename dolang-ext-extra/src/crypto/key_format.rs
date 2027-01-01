@@ -84,6 +84,8 @@ pub(crate) fn bytes_as_utf8<'v, 's, 'b>(
         .map_err(|_| Error::data(strand, "encoded key is not valid UTF-8 text"))
 }
 
+const MAX_SSH_COMMENT_LEN: usize = 65_536;
+
 /// Validates an optional `:comment` argument for `export`.
 pub(crate) fn parse_export_comment<'v, 's>(
     strand: &mut Strand<'v, 's>,
@@ -104,6 +106,12 @@ pub(crate) fn parse_export_comment<'v, 's>(
         View::Str(s) => strand.access(|x| s.as_str(x).to_owned()),
         _ => return Err(Error::type_error(strand, "comment: expected Str")),
     };
+    if text.len() > MAX_SSH_COMMENT_LEN {
+        return Err(Error::value(
+            strand,
+            format!("comment: exceeds maximum length of {MAX_SSH_COMMENT_LEN} bytes"),
+        ));
+    }
     if single_line && (text.contains('\r') || text.contains('\n')) {
         return Err(Error::value(
             strand,
@@ -360,6 +368,10 @@ impl DerWriter {
             .position(|&b| b != 0)
             .unwrap_or(bytes.len().saturating_sub(1));
         let mag = &bytes[first..];
+        if mag.is_empty() {
+            self.write_tlv(TAG_INTEGER, &[0]);
+            return;
+        }
         let needs_pad = mag.first().is_some_and(|&b| b & 0x80 != 0);
         self.buf.push(TAG_INTEGER);
         self.write_len(mag.len() + usize::from(needs_pad));
@@ -714,7 +726,8 @@ impl SshWriter {
     }
 
     fn write_bytes(&mut self, data: &[u8]) {
-        self.write_u32(data.len() as u32);
+        let len = u32::try_from(data.len()).expect("OpenSSH field length exceeds u32::MAX");
+        self.write_u32(len);
         self.buf.extend_from_slice(data);
     }
 
@@ -1467,11 +1480,16 @@ pub(crate) fn cmp_unsigned_be(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
     a.len().cmp(&b.len()).then_with(|| a.cmp(b))
 }
 
+const RSA_MAX_E_BYTES: usize = 8;
+
 pub(crate) fn rsa_modulus_bits(n: &[u8]) -> usize {
     let mag = strip_leading_zeros(n);
     let Some(&first) = mag.first() else {
         return 0;
     };
+    if mag.len() > RSA_MAX_BITS / 8 {
+        return usize::MAX;
+    }
     (mag.len() - 1) * 8 + (8 - first.leading_zeros() as usize)
 }
 
@@ -1486,7 +1504,7 @@ pub(crate) fn validate_rsa_public(n: &[u8], e: &[u8]) -> std::result::Result<u32
     }
     if bits > RSA_MAX_BITS {
         return Err(KeyDecodeError::Data(format!(
-            "RSA modulus is {bits} bits; maximum supported size is {RSA_MAX_BITS} bits"
+            "RSA modulus exceeds maximum supported size of {RSA_MAX_BITS} bits"
         )));
     }
     if n.last().is_none_or(|&b| b & 1 == 0) {
@@ -1496,6 +1514,12 @@ pub(crate) fn validate_rsa_public(n: &[u8], e: &[u8]) -> std::result::Result<u32
         return Err(KeyDecodeError::Data(
             "RSA public exponent must be an odd integer >= 3".into(),
         ));
+    }
+    if e.len() > RSA_MAX_E_BYTES {
+        return Err(KeyDecodeError::Data(format!(
+            "RSA public exponent exceeds maximum supported size of {} bits",
+            RSA_MAX_E_BYTES * 8
+        )));
     }
     if cmp_unsigned_be(e, n) != std::cmp::Ordering::Less {
         return Err(KeyDecodeError::Data(
@@ -1526,9 +1550,21 @@ pub(crate) fn validate_rsa_private_shape(
             "RSA private key components must be non-zero".into(),
         ));
     }
+    if p_mag == [1] || q_mag == [1] {
+        return Err(KeyDecodeError::Data(
+            "RSA primes p and q must be > 1".into(),
+        ));
+    }
     if p_mag.last().is_none_or(|&b| b & 1 == 0) || q_mag.last().is_none_or(|&b| b & 1 == 0) {
         return Err(KeyDecodeError::Data(
             "RSA primes p and q must be odd".into(),
+        ));
+    }
+    if cmp_unsigned_be(p_mag, n) != std::cmp::Ordering::Less
+        || cmp_unsigned_be(q_mag, n) != std::cmp::Ordering::Less
+    {
+        return Err(KeyDecodeError::Data(
+            "RSA primes p and q must be smaller than modulus".into(),
         ));
     }
     if p_mag.len() == q_mag.len() && bool::from(p_mag.ct_eq(q_mag)) {
@@ -1705,16 +1741,28 @@ pub(crate) fn decode_rsa_pkcs8(
     }
     check_rsa_alg_id(&mut info)?;
     let pkcs1 = info.read_octet_string()?;
+    let mut embedded_pub = None;
     if version == 1 {
         if info.peek_tag() == Some(TAG_CTX_0_CONSTRUCTED) {
             let _attrs = info.read_tlv(TAG_CTX_0_CONSTRUCTED)?;
         }
         if info.peek_tag() == Some(TAG_CTX_1_PRIMITIVE) {
-            let _pub_bytes = info.read_bit_string_bytes(TAG_CTX_1_PRIMITIVE)?;
+            embedded_pub = Some(info.read_bit_string_bytes(TAG_CTX_1_PRIMITIVE)?);
         }
     }
     info.finish("PKCS#8")?;
-    decode_rsa_pkcs1_private(pkcs1)
+    let comp = decode_rsa_pkcs1_private(pkcs1)?;
+    if let Some(pub_bytes) = embedded_pub {
+        let pub_comp = decode_rsa_pkcs1_public(pub_bytes)?;
+        let n_match = strip_leading_zeros(&pub_comp.n) == strip_leading_zeros(&comp.n);
+        let e_match = strip_leading_zeros(&pub_comp.e) == strip_leading_zeros(&comp.e);
+        if !n_match || !e_match {
+            return Err(KeyDecodeError::Data(
+                "public key in PKCS#8 RSA private key does not match private key".into(),
+            ));
+        }
+    }
+    Ok(comp)
 }
 
 fn encode_ssh_mpint_var(w: &mut SshWriter, bytes: &[u8]) {
@@ -1969,21 +2017,169 @@ pub(crate) fn compute_rsa_crt_exponent(
     prime: &[u8],
     precision_bytes: usize,
 ) -> std::result::Result<Zeroizing<Vec<u8>>, KeyDecodeError> {
-    use crypto_bigint::{BoxedUint, NonZero};
+    use crypto_bigint::{BoxedUint, Limb, NonZero};
     let d_mag = strip_leading_zeros(d);
     let p_mag = strip_leading_zeros(prime);
     let max_bytes = precision_bytes.max(d_mag.len()).max(p_mag.len()).max(1);
-    let bits = (max_bytes * 8) as u32;
-    let d_int = BoxedUint::from_be_slice(d_mag, bits)
-        .map_err(|_| KeyDecodeError::Data("invalid RSA private exponent".into()))?;
-    let p_int = BoxedUint::from_be_slice(p_mag, bits)
-        .map_err(|_| KeyDecodeError::Data("invalid RSA prime".into()))?;
+    let limb_bits = Limb::BITS as usize;
+    let bits = max_bytes
+        .checked_mul(8)
+        .and_then(|b| b.checked_next_multiple_of(limb_bits))
+        .and_then(|b| u32::try_from(b).ok())
+        .ok_or_else(|| KeyDecodeError::Data("RSA private key component is too large".into()))?;
+    let d_int = Zeroizing::new(
+        BoxedUint::from_be_slice(d_mag, bits)
+            .map_err(|_| KeyDecodeError::Data("invalid RSA private exponent".into()))?,
+    );
+    let p_int = Zeroizing::new(
+        BoxedUint::from_be_slice(p_mag, bits)
+            .map_err(|_| KeyDecodeError::Data("invalid RSA prime".into()))?,
+    );
     let one = BoxedUint::one_with_precision(bits);
-    let p_minus_1 = p_int.wrapping_sub(&one);
-    let Some(modulus) = NonZero::new(p_minus_1).into_option() else {
+    let p_minus_1 = Zeroizing::new(p_int.wrapping_sub(&one));
+    let Some(modulus) = NonZero::new((*p_minus_1).clone()).into_option() else {
         return Err(KeyDecodeError::Data("RSA prime must be > 1".into()));
     };
-    let rem = d_int.rem(&modulus);
+    let modulus = Zeroizing::new(modulus);
+    let rem = Zeroizing::new(d_int.rem(&modulus));
     let bytes = Zeroizing::new(rem.to_be_bytes());
-    Ok(Zeroizing::new(strip_leading_zeros(&bytes).to_vec()))
+    let mag = strip_leading_zeros(&bytes);
+    if mag.is_empty() {
+        return Err(KeyDecodeError::Data(
+            "RSA CRT exponent must be non-zero".into(),
+        ));
+    }
+    Ok(Zeroizing::new(mag.to_vec()))
+}
+
+/// Validates RSA private key algebraic and CRT invariants in constant time:
+/// - `p * q == n`
+/// - `dmp1 == d mod (p - 1)` and `dmq1 == d mod (q - 1)`
+/// - `(e * dmp1) mod (p - 1) == 1` and `(e * dmq1) mod (q - 1) == 1`
+/// - `(iqmp * q) mod p == 1`
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    all(target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn validate_rsa_private_math(
+    comp: &RsaPrivateComponents,
+) -> std::result::Result<(), KeyDecodeError> {
+    use crypto_bigint::{BoxedUint, CtEq, Limb, NonZero, Resize};
+
+    let eq = |a: &BoxedUint, b: &BoxedUint| CtEq::ct_eq(a, b).to_bool();
+
+    validate_rsa_private_shape(
+        &comp.n,
+        &comp.e,
+        &comp.d,
+        &comp.p,
+        &comp.q,
+        &comp.iqmp,
+        Some(&comp.dmp1),
+        Some(&comp.dmq1),
+    )?;
+
+    let n_mag = strip_leading_zeros(&comp.n);
+    let e_mag = strip_leading_zeros(&comp.e);
+    let d_mag = strip_leading_zeros(&comp.d);
+    let p_mag = strip_leading_zeros(&comp.p);
+    let q_mag = strip_leading_zeros(&comp.q);
+    let dmp1_mag = strip_leading_zeros(&comp.dmp1);
+    let dmq1_mag = strip_leading_zeros(&comp.dmq1);
+    let iqmp_mag = strip_leading_zeros(&comp.iqmp);
+
+    let limb_bits = Limb::BITS as usize;
+    let bits = n_mag
+        .len()
+        .max(1)
+        .checked_mul(8)
+        .and_then(|b| b.checked_next_multiple_of(limb_bits))
+        .and_then(|b| u32::try_from(b).ok())
+        .ok_or_else(|| KeyDecodeError::Data("RSA modulus is too large".into()))?;
+    let wide_bits = bits
+        .checked_mul(2)
+        .ok_or_else(|| KeyDecodeError::Data("RSA modulus is too large".into()))?;
+
+    let from_be = |bytes: &[u8], prec: u32, label: &str| {
+        BoxedUint::from_be_slice(bytes, prec)
+            .map(Zeroizing::new)
+            .map_err(|_| KeyDecodeError::Data(format!("invalid RSA {label}")))
+    };
+
+    let n_wide = from_be(n_mag, wide_bits, "modulus")?;
+    let e_int = from_be(e_mag, bits, "public exponent")?;
+    let d_int = from_be(d_mag, bits, "private exponent")?;
+    let p_int = from_be(p_mag, bits, "prime p")?;
+    let q_int = from_be(q_mag, bits, "prime q")?;
+    let dmp1_int = from_be(dmp1_mag, bits, "dmp1")?;
+    let dmq1_int = from_be(dmq1_mag, bits, "dmq1")?;
+    let iqmp_int = from_be(iqmp_mag, bits, "iqmp")?;
+
+    // 1. p * q == n
+    let pq = Zeroizing::new(&*p_int * &*q_int);
+    if !eq(&pq, &n_wide) {
+        return Err(KeyDecodeError::Data(
+            "invalid RSA private key: p * q != n".into(),
+        ));
+    }
+
+    let one = BoxedUint::one_with_precision(bits);
+    let one_wide = BoxedUint::one_with_precision(wide_bits);
+    let p_minus_1 = Zeroizing::new(p_int.wrapping_sub(&one));
+    let q_minus_1 = Zeroizing::new(q_int.wrapping_sub(&one));
+
+    let pm1_nz = Zeroizing::new(
+        NonZero::new((*p_minus_1).clone())
+            .into_option()
+            .ok_or_else(|| KeyDecodeError::Data("RSA prime p must be > 1".into()))?,
+    );
+    let qm1_nz = Zeroizing::new(
+        NonZero::new((*q_minus_1).clone())
+            .into_option()
+            .ok_or_else(|| KeyDecodeError::Data("RSA prime q must be > 1".into()))?,
+    );
+
+    // 2. dmp1 == d mod (p - 1) and dmq1 == d mod (q - 1)
+    let exp_dmp1 = Zeroizing::new(d_int.rem(&pm1_nz));
+    let exp_dmq1 = Zeroizing::new(d_int.rem(&qm1_nz));
+    if !eq(&exp_dmp1, &dmp1_int) || !eq(&exp_dmq1, &dmq1_int) {
+        return Err(KeyDecodeError::Data(
+            "invalid RSA private key: CRT exponents do not match private exponent".into(),
+        ));
+    }
+
+    // 3. (e * dmp1) mod (p - 1) == 1 and (e * dmq1) mod (q - 1) == 1
+    let pm1_wide_nz = Zeroizing::new(
+        NonZero::new((*p_minus_1).clone().resize(wide_bits))
+            .into_option()
+            .ok_or_else(|| KeyDecodeError::Data("RSA prime p must be > 1".into()))?,
+    );
+    let qm1_wide_nz = Zeroizing::new(
+        NonZero::new((*q_minus_1).clone().resize(wide_bits))
+            .into_option()
+            .ok_or_else(|| KeyDecodeError::Data("RSA prime q must be > 1".into()))?,
+    );
+    let ed_p = Zeroizing::new((&*e_int * &*dmp1_int).rem(&pm1_wide_nz));
+    let ed_q = Zeroizing::new((&*e_int * &*dmq1_int).rem(&qm1_wide_nz));
+    if !eq(&ed_p, &one_wide) || !eq(&ed_q, &one_wide) {
+        return Err(KeyDecodeError::Data(
+            "invalid RSA private key: e * d != 1 mod lambda(n)".into(),
+        ));
+    }
+
+    // 4. (iqmp * q) mod p == 1
+    let p_wide_nz = Zeroizing::new(
+        NonZero::new((*p_int).clone().resize(wide_bits))
+            .into_option()
+            .ok_or_else(|| KeyDecodeError::Data("RSA prime p must be > 1".into()))?,
+    );
+    let iqmp_q = Zeroizing::new((&*iqmp_int * &*q_int).rem(&p_wide_nz));
+    if !eq(&iqmp_q, &one_wide) {
+        return Err(KeyDecodeError::Data(
+            "invalid RSA private key: iqmp * q != 1 mod p".into(),
+        ));
+    }
+
+    Ok(())
 }

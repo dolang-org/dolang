@@ -110,7 +110,7 @@ impl InnerPrivateKey {
         let raw_priv = private_key
             .raw_private_key()
             .map_err(|e| openssl_err(strand, e, "failed to export Ed25519 private key"))?;
-        let seed = raw_key_32(strand, raw_priv, true, "private key")?;
+        let seed = zeroize::Zeroizing::new(raw_key_32(strand, raw_priv, true, "private key")?);
         let raw_pub = private_key
             .raw_public_key()
             .map_err(|e| openssl_err(strand, e, "failed to export Ed25519 public key"))?;
@@ -120,7 +120,7 @@ impl InnerPrivateKey {
         Ok(Self {
             private_key,
             public_key,
-            seed,
+            seed: *seed,
             public_bytes,
         })
     }

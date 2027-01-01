@@ -5,12 +5,12 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::{CryptoKey, CryptoKeyPair, SubtleCrypto};
 use zeroize::Zeroizing;
 
-use super::{js_err, key_usages, message_to_u8_array, subtle_crypto};
+use super::{ZeroizingJsBytes, js_err, key_usages, message_to_u8_array, subtle_crypto};
 use crate::crypto::{
     key_format::{
-        DecodedRsaOpenSshPrivate, RsaPrivateComponents, RsaPublicComponents,
+        DecodedRsaOpenSshPrivate, RsaPrivateComponents, RsaPublicComponents, cmp_unsigned_be,
         compute_rsa_crt_exponent, decode_rsa_spki, encode_rsa_pkcs8, encode_rsa_spki,
-        validate_rsa_public,
+        validate_rsa_private_math, validate_rsa_public,
     },
     rsa::{HashAlgorithm, SignatureScheme},
 };
@@ -101,26 +101,27 @@ async fn import_private_key<'v, 's>(
     hash: HashAlgorithm,
 ) -> Result<'v, 's, CryptoKey> {
     let alg = rsa_import_alg(strand, scheme, hash)?;
-    let der_js = Uint8Array::from(pkcs8_der);
+    let der_js = ZeroizingJsBytes::from_slice(pkcs8_der);
     let usages = key_usages(&["sign"]);
-    let res = match subtle.import_key_with_object("pkcs8", &der_js, &alg, false, &usages) {
-        Ok(p) => JsFuture::from(p).await,
-        Err(e) => Err(e),
-    };
-    der_js.fill(0, 0, der_js.length());
-    Ok(res
+    let promise = subtle
+        .import_key_with_object("pkcs8", &der_js, &alg, false, &usages)
+        .map_err(|e| js_err(strand, e, "invalid RSA private key"))?;
+    Ok(JsFuture::from(promise)
+        .await
         .map_err(|e| js_err(strand, e, "invalid RSA private key"))?
         .unchecked_into::<CryptoKey>())
 }
 
 pub(crate) struct InnerPublicKey {
     spki_der: Vec<u8>,
+    n: Vec<u8>,
     bits: u32,
 }
 
 pub(crate) struct InnerPrivateKey {
     pkcs8_der: Zeroizing<Vec<u8>>,
     spki_der: Vec<u8>,
+    n: Vec<u8>,
     bits: u32,
 }
 
@@ -141,7 +142,11 @@ impl InnerPublicKey {
             HashAlgorithm::Sha256,
         )
         .await?;
-        Ok(Self { spki_der, bits })
+        Ok(Self {
+            spki_der,
+            n: comp.n,
+            bits,
+        })
     }
 
     pub(crate) fn bits(&self) -> u32 {
@@ -160,6 +165,9 @@ impl InnerPublicKey {
         scheme: SignatureScheme,
         hash: HashAlgorithm,
     ) -> Result<'v, 's, bool> {
+        if cmp_unsigned_be(signature, &self.n) != std::cmp::Ordering::Less {
+            return Ok(false);
+        }
         let subtle = subtle_crypto(strand)?;
         let key = import_public_key(strand, &subtle, &self.spki_der, scheme, hash).await?;
         let params = rsa_sign_params(strand, scheme, hash)?;
@@ -228,10 +236,9 @@ impl InnerPrivateKey {
         let priv_buf = JsFuture::from(priv_promise)
             .await
             .map_err(|e| js_err(strand, e, "failed to export RSA private key"))?;
-        let priv_js = Uint8Array::new(&priv_buf);
+        let priv_js = ZeroizingJsBytes::from_buffer(&priv_buf);
         let mut pkcs8_der = Zeroizing::new(vec![0u8; priv_js.length() as usize]);
-        priv_js.copy_to(&mut *pkcs8_der);
-        priv_js.fill(0, 0, priv_js.length());
+        priv_js.copy_to(&mut pkcs8_der);
 
         let pub_comp = decode_rsa_spki(&spki_der).map_err(|e| e.into_error(strand))?;
         let actual_bits =
@@ -239,6 +246,7 @@ impl InnerPrivateKey {
         Ok(Self {
             pkcs8_der,
             spki_der,
+            n: pub_comp.n,
             bits: actual_bits,
         })
     }
@@ -248,6 +256,7 @@ impl InnerPrivateKey {
         comp: RsaPrivateComponents,
     ) -> Result<'v, 's, Self> {
         let bits = validate_rsa_public(&comp.n, &comp.e).map_err(|e| e.into_error(strand))?;
+        validate_rsa_private_math(&comp).map_err(|e| e.into_error(strand))?;
         let spki_der = encode_rsa_spki(&comp.n, &comp.e);
         let pkcs8_der = encode_rsa_pkcs8(&comp);
         // Validate eagerly through SubtleCrypto so inconsistent CRT parameters fail at import time.
@@ -263,6 +272,7 @@ impl InnerPrivateKey {
         Ok(Self {
             pkcs8_der,
             spki_der,
+            n: comp.n.to_vec(),
             bits,
         })
     }
@@ -301,11 +311,15 @@ impl InnerPrivateKey {
         &self.spki_der
     }
 
-    pub(crate) fn public_key(&self) -> InnerPublicKey {
-        InnerPublicKey {
+    pub(crate) fn public_key<'v, 's>(
+        &self,
+        _strand: &mut Strand<'v, 's>,
+    ) -> Result<'v, 's, InnerPublicKey> {
+        Ok(InnerPublicKey {
             spki_der: self.spki_der.clone(),
+            n: self.n.clone(),
             bits: self.bits,
-        }
+        })
     }
 
     pub(crate) async fn sign<'v, 's>(

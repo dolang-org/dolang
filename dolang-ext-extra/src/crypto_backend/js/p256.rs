@@ -1,4 +1,3 @@
-use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD as B64URL};
 use dolang::runtime::{Error, Result, Strand, Value};
 use js_sys::{Object, Reflect, Uint8Array};
 use subtle::ConstantTimeEq;
@@ -7,11 +6,11 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::{CryptoKey, CryptoKeyPair, SubtleCrypto};
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{js_err, key_usages, message_to_u8_array, subtle_crypto};
+use super::{ZeroizingJsBytes, js_err, key_usages, message_to_u8_array, subtle_crypto};
 use crate::crypto::{
     key_format::{
         P256_COMPRESSED_POINT_LEN, P256_POINT_LEN, P256_SCALAR_LEN, P256_SIG_LEN,
-        is_valid_p256_scalar,
+        decode_p256_pkcs8, encode_p256_pkcs8, is_valid_p256_scalar,
     },
     p256_util,
 };
@@ -83,30 +82,6 @@ fn normalize_public_bytes<'v, 's>(
     }
 }
 
-fn build_jwk_private<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    pub_bytes: &[u8; P256_POINT_LEN],
-    scalar: &[u8; P256_SCALAR_LEN],
-) -> Result<'v, 's, Object> {
-    let jwk = Object::new();
-    let x = B64URL.encode(&pub_bytes[1..33]);
-    let y = B64URL.encode(&pub_bytes[33..65]);
-    let d = Zeroizing::new(B64URL.encode(scalar));
-    Reflect::set(&jwk, &JsValue::from_str("kty"), &JsValue::from_str("EC"))
-        .map_err(|e| js_err(strand, e, "failed to construct P-256 JWK"))?;
-    Reflect::set(&jwk, &JsValue::from_str("crv"), &JsValue::from_str("P-256"))
-        .map_err(|e| js_err(strand, e, "failed to construct P-256 JWK"))?;
-    Reflect::set(&jwk, &JsValue::from_str("x"), &JsValue::from_str(&x))
-        .map_err(|e| js_err(strand, e, "failed to construct P-256 JWK"))?;
-    Reflect::set(&jwk, &JsValue::from_str("y"), &JsValue::from_str(&y))
-        .map_err(|e| js_err(strand, e, "failed to construct P-256 JWK"))?;
-    Reflect::set(&jwk, &JsValue::from_str("d"), &JsValue::from_str(&d))
-        .map_err(|e| js_err(strand, e, "failed to construct P-256 JWK"))?;
-    Reflect::set(&jwk, &JsValue::from_str("ext"), &JsValue::from_bool(true))
-        .map_err(|e| js_err(strand, e, "failed to construct P-256 JWK"))?;
-    Ok(jwk)
-}
-
 async fn import_ecdsa_public<'v, 's>(
     strand: &mut Strand<'v, 's>,
     subtle: &SubtleCrypto,
@@ -124,7 +99,7 @@ async fn import_ecdsa_public<'v, 's>(
         .unchecked_into::<CryptoKey>())
 }
 
-async fn import_jwk_private<'v, 's>(
+async fn import_pkcs8_private<'v, 's>(
     strand: &mut Strand<'v, 's>,
     subtle: &SubtleCrypto,
     alg_name: &str,
@@ -133,14 +108,14 @@ async fn import_jwk_private<'v, 's>(
     usages: &[&str],
 ) -> Result<'v, 's, CryptoKey> {
     let alg = ec_key_alg(strand, alg_name)?;
-    let jwk = build_jwk_private(strand, pub_bytes, scalar)?;
+    let pkcs8 = encode_p256_pkcs8(scalar, pub_bytes);
+    let pkcs8_js = ZeroizingJsBytes::from_slice(&pkcs8);
     let usages_js = key_usages(usages);
-    let res = match subtle.import_key_with_object("jwk", &jwk, &alg, false, &usages_js) {
-        Ok(p) => JsFuture::from(p).await,
-        Err(e) => Err(e),
-    };
-    let _ = Reflect::set(&jwk, &JsValue::from_str("d"), &JsValue::UNDEFINED);
-    Ok(res
+    let promise = subtle
+        .import_key_with_object("pkcs8", &pkcs8_js, &alg, false, &usages_js)
+        .map_err(|e| js_err(strand, e, "invalid P-256 private key"))?;
+    Ok(JsFuture::from(promise)
+        .await
         .map_err(|e| js_err(strand, e, "invalid P-256 private key"))?
         .unchecked_into::<CryptoKey>())
 }
@@ -214,7 +189,7 @@ impl InnerPrivateKey {
         }
         let subtle = subtle_crypto(strand)?;
         let private_key =
-            import_jwk_private(strand, &subtle, "ECDSA", &derived_pub, scalar, &["sign"])
+            import_pkcs8_private(strand, &subtle, "ECDSA", &derived_pub, scalar, &["sign"])
                 .await
                 .inspect_err(|_| scalar.zeroize())?;
         let public_key = import_ecdsa_public(strand, &subtle, &derived_pub)
@@ -261,44 +236,32 @@ impl InnerPrivateKey {
         pub_js.copy_to(&mut public_bytes);
 
         let priv_promise = subtle
-            .export_key("jwk", &private_key)
+            .export_key("pkcs8", &private_key)
             .map_err(|e| js_err(strand, e, "failed to export P-256 private key"))?;
-        let jwk = JsFuture::from(priv_promise)
+        let priv_buf = JsFuture::from(priv_promise)
             .await
             .map_err(|e| js_err(strand, e, "failed to export P-256 private key"))?;
-        let d_str = Zeroizing::new(
-            Reflect::get(&jwk, &JsValue::from_str("d"))
-                .map_err(|e| js_err(strand, e, "failed to read JWK d field"))?
-                .as_string()
-                .ok_or_else(|| Error::runtime(strand, "exported P-256 JWK is missing d field"))?,
-        );
-        let _ = Reflect::set(&jwk, &JsValue::from_str("d"), &JsValue::UNDEFINED);
-        let mut scalar = [0u8; P256_SCALAR_LEN];
-        let mut decoded = Zeroizing::new(Vec::with_capacity(P256_SCALAR_LEN));
-        B64URL
-            .decode_vec(&*d_str, &mut decoded)
-            .map_err(|_| Error::runtime(strand, "exported P-256 JWK has invalid d field"))?;
-        if decoded.len() != P256_SCALAR_LEN {
-            return Err(Error::runtime(
-                strand,
-                "exported P-256 private key has unexpected length",
-            ));
-        }
-        scalar.copy_from_slice(&decoded);
+        let priv_js = ZeroizingJsBytes::from_buffer(&priv_buf);
+        let mut pkcs8 = Zeroizing::new(vec![0u8; priv_js.length() as usize]);
+        priv_js.copy_to(&mut pkcs8);
+        let decoded = decode_p256_pkcs8(&pkcs8).map_err(|e| e.into_error(strand))?;
 
         Ok(Self {
             private_key,
             public_key,
-            scalar,
+            scalar: *decoded.scalar,
             public_bytes,
         })
     }
 
-    pub(crate) fn public_key(&self) -> InnerPublicKey {
-        InnerPublicKey {
+    pub(crate) fn public_key<'v, 's>(
+        &self,
+        _strand: &mut Strand<'v, 's>,
+    ) -> Result<'v, 's, InnerPublicKey> {
+        Ok(InnerPublicKey {
             key: self.public_key.clone(),
             bytes: self.public_bytes,
-        }
+        })
     }
 
     pub(crate) fn public_key_bytes(&self) -> [u8; P256_POINT_LEN] {
@@ -341,7 +304,7 @@ impl InnerPrivateKey {
         peer: &InnerPublicKey,
     ) -> Result<'v, 's, Zeroizing<[u8; P256_SCALAR_LEN]>> {
         let subtle = subtle_crypto(strand)?;
-        let priv_ecdh = import_jwk_private(
+        let priv_ecdh = import_pkcs8_private(
             strand,
             &subtle,
             "ECDH",
@@ -377,9 +340,8 @@ impl InnerPrivateKey {
         let buf = JsFuture::from(promise)
             .await
             .map_err(|e| js_err(strand, e, "failed to derive P-256 shared secret"))?;
-        let out_js = Uint8Array::new(&buf);
+        let out_js = ZeroizingJsBytes::from_buffer(&buf);
         if out_js.length() != P256_SCALAR_LEN as u32 {
-            out_js.fill(0, 0, out_js.length());
             return Err(Error::runtime(
                 strand,
                 "P-256 ECDH shared secret has unexpected length",
@@ -387,7 +349,6 @@ impl InnerPrivateKey {
         }
         let mut out = Zeroizing::new([0u8; P256_SCALAR_LEN]);
         out_js.copy_to(&mut *out);
-        out_js.fill(0, 0, P256_SCALAR_LEN as u32);
         Ok(out)
     }
 }

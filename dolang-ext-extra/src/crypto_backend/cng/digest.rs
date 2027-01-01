@@ -71,7 +71,7 @@ impl CngHasher {
         })
     }
 
-    fn finish_raw(&self) -> std::result::Result<DigestBytes, String> {
+    fn finish_raw(self) -> std::result::Result<DigestBytes, String> {
         let mut buf = [0u8; 64];
         let status =
             unsafe { BCryptFinishHash(self.handle, buf.as_mut_ptr(), self.out_len as u32, 0) };

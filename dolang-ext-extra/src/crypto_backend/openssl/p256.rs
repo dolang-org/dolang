@@ -11,7 +11,7 @@ use openssl::{
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
-use super::openssl_err;
+use super::{SecretBigNum, openssl_err};
 use crate::crypto::key_format::{
     P256_COMPRESSED_POINT_LEN, P256_POINT_LEN, P256_SCALAR_LEN, P256_SIG_LEN, decode_p256_sig_der,
     encode_p256_sig_der, is_valid_p256_scalar,
@@ -128,10 +128,13 @@ impl InnerPrivateKey {
             ));
         }
         let group = p256_group(strand)?;
-        let mut ctx = BigNumContext::new()
+        let mut ctx = BigNumContext::new_secure()
             .map_err(|e| openssl_err(strand, e, "failed to allocate OpenSSL BigNum context"))?;
-        let d = BigNum::from_slice(scalar)
-            .map_err(|e| Error::data(strand, format!("invalid P-256 private key: {e}")))?;
+        let mut d = SecretBigNum::new(
+            BigNum::from_slice(scalar)
+                .map_err(|e| Error::data(strand, format!("invalid P-256 private key: {e}")))?,
+        );
+        d.set_const_time();
         let mut pub_point = EcPoint::new(&group)
             .map_err(|e| openssl_err(strand, e, "failed to allocate P-256 point"))?;
         pub_point
@@ -180,7 +183,7 @@ impl InnerPrivateKey {
                 .to_vec_padded(P256_SCALAR_LEN as i32)
                 .map_err(|e| openssl_err(strand, e, "failed to export P-256 private key"))?,
         );
-        let mut scalar = [0u8; P256_SCALAR_LEN];
+        let mut scalar = Zeroizing::new([0u8; P256_SCALAR_LEN]);
         scalar.copy_from_slice(&scalar_vec);
         let public_bytes = export_uncompressed(strand, &group, ec_priv.public_key(), &mut ctx)?;
         let ec_pub = EcKey::from_public_key(&group, ec_priv.public_key())
@@ -192,16 +195,19 @@ impl InnerPrivateKey {
         Ok(Self {
             private_key,
             public_key,
-            scalar,
+            scalar: *scalar,
             public_bytes,
         })
     }
 
-    pub(crate) fn public_key(&self) -> InnerPublicKey {
-        InnerPublicKey {
+    pub(crate) fn public_key<'v, 's>(
+        &self,
+        _strand: &mut Strand<'v, 's>,
+    ) -> Result<'v, 's, InnerPublicKey> {
+        Ok(InnerPublicKey {
             key: self.public_key.clone(),
             bytes: self.public_bytes,
-        }
+        })
     }
 
     pub(crate) fn public_key_bytes(&self) -> [u8; P256_POINT_LEN] {

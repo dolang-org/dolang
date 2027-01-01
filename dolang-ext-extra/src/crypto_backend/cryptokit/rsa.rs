@@ -21,10 +21,10 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{
     key_format::{
-        DecodedRsaOpenSshPrivate, RsaPrivateComponents, RsaPublicComponents,
+        DecodedRsaOpenSshPrivate, RsaPrivateComponents, RsaPublicComponents, cmp_unsigned_be,
         compute_rsa_crt_exponent, decode_rsa_pkcs1_private, decode_rsa_pkcs1_public,
         encode_rsa_pkcs1_private, encode_rsa_pkcs1_public, encode_rsa_pkcs8, encode_rsa_spki,
-        validate_rsa_public,
+        validate_rsa_private_math, validate_rsa_public,
     },
     rsa::{HashAlgorithm, SignatureScheme},
 };
@@ -102,12 +102,16 @@ fn import_seckey<'v, 's>(
             ),
         ));
     }
+    if !err.is_null() {
+        let _ = unsafe { CFError::wrap_under_create_rule(err) };
+    }
     Ok(unsafe { SecKey::wrap_under_create_rule(key_ref) })
 }
 
 pub(crate) struct InnerPublicKey {
     key: SecKey,
     spki_der: Vec<u8>,
+    n: Vec<u8>,
     bits: u32,
 }
 
@@ -116,6 +120,7 @@ pub(crate) struct InnerPrivateKey {
     public_key: SecKey,
     pkcs8_der: Zeroizing<Vec<u8>>,
     spki_der: Vec<u8>,
+    n: Vec<u8>,
     bits: u32,
 }
 
@@ -131,6 +136,7 @@ impl InnerPublicKey {
         Ok(Self {
             key,
             spki_der,
+            n: comp.n,
             bits,
         })
     }
@@ -151,6 +157,9 @@ impl InnerPublicKey {
         scheme: SignatureScheme,
         hash: HashAlgorithm,
     ) -> Result<'v, 's, bool> {
+        if cmp_unsigned_be(signature, &self.n) != std::cmp::Ordering::Less {
+            return Ok(false);
+        }
         let alg = sec_algorithm(scheme, hash);
         let res = match message.view(strand.vm()) {
             View::Str(s) => strand.access(|x| {
@@ -187,8 +196,7 @@ impl InnerPrivateKey {
         let priv_data = private_key
             .external_representation()
             .ok_or_else(|| Error::runtime(strand, "failed to export RSA private key"))?;
-        let priv_pkcs1 = Zeroizing::new(priv_data.to_vec());
-        let comp = decode_rsa_pkcs1_private(&priv_pkcs1).map_err(|e| e.into_error(strand))?;
+        let comp = decode_rsa_pkcs1_private(priv_data.bytes()).map_err(|e| e.into_error(strand))?;
         let pkcs8_der = encode_rsa_pkcs8(&comp);
 
         let pub_data = public_key
@@ -204,6 +212,7 @@ impl InnerPrivateKey {
             public_key,
             pkcs8_der,
             spki_der,
+            n: pub_comp.n,
             bits: actual_bits,
         })
     }
@@ -213,6 +222,7 @@ impl InnerPrivateKey {
         comp: RsaPrivateComponents,
     ) -> Result<'v, 's, Self> {
         let bits = validate_rsa_public(&comp.n, &comp.e).map_err(|e| e.into_error(strand))?;
+        validate_rsa_private_math(&comp).map_err(|e| e.into_error(strand))?;
         let pkcs1 = encode_rsa_pkcs1_private(&comp);
         let private_key = import_seckey(strand, &pkcs1, true, bits)?;
         let public_key = private_key
@@ -225,6 +235,7 @@ impl InnerPrivateKey {
             public_key,
             pkcs8_der,
             spki_der,
+            n: comp.n.to_vec(),
             bits,
         })
     }
@@ -263,12 +274,16 @@ impl InnerPrivateKey {
         &self.spki_der
     }
 
-    pub(crate) fn public_key(&self) -> InnerPublicKey {
-        InnerPublicKey {
+    pub(crate) fn public_key<'v, 's>(
+        &self,
+        _strand: &mut Strand<'v, 's>,
+    ) -> Result<'v, 's, InnerPublicKey> {
+        Ok(InnerPublicKey {
             key: self.public_key.clone(),
             spki_der: self.spki_der.clone(),
+            n: self.n.clone(),
             bits: self.bits,
-        }
+        })
     }
 
     pub(crate) async fn sign<'v, 's>(

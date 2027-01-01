@@ -81,6 +81,7 @@ impl Drop for HashGuard {
             }
             self.handle = ptr::null_mut();
         }
+        zeroize::Zeroize::zeroize(&mut self._object);
     }
 }
 

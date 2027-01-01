@@ -3,8 +3,9 @@ use js_sys::{Object, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::CryptoKey;
+use zeroize::Zeroizing;
 
-use super::{js_err, key_usages, subtle_crypto};
+use super::{ZeroizingJsBytes, js_err, key_usages, subtle_crypto};
 use crate::crypto::pbkdf2::Pbkdf2Hash;
 
 fn hash_name(hash: Pbkdf2Hash) -> &'static str {
@@ -24,17 +25,16 @@ pub(crate) async fn derive<'v, 's>(
     out_len: usize,
 ) -> Result<'v, 's, Vec<u8>> {
     let subtle = subtle_crypto(strand)?;
-    let pw_js = Uint8Array::from(password);
+    let pw_js = ZeroizingJsBytes::from_slice(password);
     let usages = key_usages(&["deriveBits"]);
-    let import_promise = subtle.import_key_with_str("raw", &pw_js, "PBKDF2", false, &usages);
-    let import_res = match import_promise {
-        Ok(p) => JsFuture::from(p).await,
-        Err(e) => Err(e),
-    };
-    pw_js.fill(0, 0, pw_js.length());
-    let base_key = import_res
+    let import_promise = subtle
+        .import_key_with_str("raw", &pw_js, "PBKDF2", false, &usages)
+        .map_err(|e| js_err(strand, e, "failed to import PBKDF2 password"))?;
+    let base_key = JsFuture::from(import_promise)
+        .await
         .map_err(|e| js_err(strand, e, "failed to import PBKDF2 password"))?
         .unchecked_into::<CryptoKey>();
+    drop(pw_js);
 
     let params = Object::new();
     Reflect::set(
@@ -69,17 +69,15 @@ pub(crate) async fn derive<'v, 's>(
     let buf = JsFuture::from(promise)
         .await
         .map_err(|e| js_err(strand, e, "failed to derive PBKDF2 key"))?;
-    let out_js = Uint8Array::new(&buf);
+    let out_js = ZeroizingJsBytes::from_buffer(&buf);
     let len = out_js.length() as usize;
     if len != out_len {
-        out_js.fill(0, 0, out_js.length());
         return Err(Error::runtime(
             strand,
             "PBKDF2 output has unexpected length",
         ));
     }
-    let mut out = vec![0u8; len];
+    let mut out = Zeroizing::new(vec![0u8; len]);
     out_js.copy_to(&mut out);
-    out_js.fill(0, 0, out_js.length());
-    Ok(out)
+    Ok(std::mem::take(&mut *out))
 }

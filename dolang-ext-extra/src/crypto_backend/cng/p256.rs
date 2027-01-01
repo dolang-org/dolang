@@ -290,8 +290,14 @@ impl InnerPrivateKey {
                 0,
             )
         };
-        if status < 0 || exported_len as usize != ECC_PRIV_BLOB_LEN {
+        if status < 0 {
             return Err(bcrypt_err(strand, status, "failed to export P-256 key"));
+        }
+        if exported_len as usize != ECC_PRIV_BLOB_LEN {
+            return Err(Error::runtime(
+                strand,
+                "CNG exported P-256 key with unexpected length",
+            ));
         }
         let mut public_bytes = [0u8; P256_POINT_LEN];
         public_bytes[0] = 0x04;
@@ -305,9 +311,13 @@ impl InnerPrivateKey {
         })
     }
 
-    pub(crate) fn public_key(&self) -> InnerPublicKey {
+    pub(crate) fn public_key<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+    ) -> Result<'v, 's, InnerPublicKey> {
         // Re-import the validated uncompressed point since CNG handles cannot be cloned directly.
-        let alg = ecdsa_provider().expect("ECDSA_P256 provider already opened");
+        let alg = ecdsa_provider()
+            .map_err(|s| bcrypt_err(strand, s, "failed to open CNG ECDSA_P256 provider"))?;
         let mut blob = [0u8; ECC_PUB_BLOB_LEN];
         write_blob_header(&mut blob, BCRYPT_ECDSA_PUBLIC_P256_MAGIC);
         blob[ECC_BLOB_HEADER_LEN..].copy_from_slice(&self.public_bytes[1..]);
@@ -323,14 +333,17 @@ impl InnerPrivateKey {
                 0,
             )
         };
-        assert!(
-            status >= 0,
-            "re-importing validated P-256 public key failed: {status:#010x}"
-        );
-        InnerPublicKey {
+        if status < 0 {
+            return Err(bcrypt_err(
+                strand,
+                status,
+                "failed to import P-256 public key",
+            ));
+        }
+        Ok(InnerPublicKey {
             key: AsymKeyGuard(handle),
             bytes: self.public_bytes,
-        }
+        })
     }
 
     pub(crate) fn public_key_bytes(&self) -> [u8; P256_POINT_LEN] {
@@ -412,11 +425,17 @@ impl InnerPrivateKey {
                 0,
             )
         };
-        if status < 0 || result_len as usize != P256_SCALAR_LEN {
+        if status < 0 {
             return Err(bcrypt_err(
                 strand,
                 status,
                 "failed to derive P-256 shared secret",
+            ));
+        }
+        if result_len as usize != P256_SCALAR_LEN {
+            return Err(Error::runtime(
+                strand,
+                "CNG P-256 shared secret returned unexpected length",
             ));
         }
         // CNG's BCRYPT_KDF_RAW_SECRET returns the x-coordinate in little-endian order.

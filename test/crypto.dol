@@ -1074,3 +1074,45 @@ def rsa_validation_and_errors()
     (sk.sign !@ std.Unknown) "msg" hash: :SHA1:
   assert_throws $TypeError do
     crypto.rsa.PublicKey ("not bin" !@ std.Unknown)
+
+  # Reject corrupted CRT parameters in an imported RSA private key.
+  let sk_der = sk.export()
+  assert_throws $DataError do
+    crypto.rsa.PrivateKey (flip_byte sk_der (sk_der.len - 1))
+
+  # Reject excessively large RSA public exponent e (> 64 bits).
+  let big_e_buf = BinBuf()
+  big_e_buf.extend b"\x30\x82\x01\x11\x02\x82\x01\x01\x00\x80"
+  big_e_buf.extend (repeat_byte 0x01 255)
+  big_e_buf.extend b"\x02\x0a\x01"
+  big_e_buf.extend (repeat_byte 0x00 8)
+  big_e_buf.extend b"\x01"
+  let big_e_b64 = base64.encode (big_e_buf.freeze())
+  let big_e_pem = "-----BEGIN RSA PUBLIC KEY-----\n${big_e_b64}\n-----END RSA PUBLIC KEY-----\n"
+  assert_throws $DataError do
+    crypto.rsa.PublicKey $big_e_pem format: :PEM:
+
+  # Reject overly long OpenSSH export comment (> 65536 bytes).
+  let huge_comment = base64.encode (repeat_byte 0x61 50000)
+  assert_throws $ValueError do
+    pk.export format: :OPENSSH: comment: $huge_comment
+
+#[test]
+def ed25519_non_canonical_small_order_rejected()
+  let sk = PrivateKey.generate()
+  let pk = sk.public_key()
+  let zero_s = repeat_byte 0x00 32
+  # Non-canonical y = p, y = p + 1 (both sign bits), and negative-zero encodings of (0, +/-1).
+  let bad_rs = [
+    from_hex "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    from_hex "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    from_hex "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    from_hex "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    from_hex "0100000000000000000000000000000000000000000000000000000000000080",
+    from_hex "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  ]
+  for r = bad_rs
+    let sig_buf = BinBuf()
+    sig_buf.extend $r
+    sig_buf.extend $zero_s
+    assert (!(pk.verify "msg" (sig_buf.freeze())))

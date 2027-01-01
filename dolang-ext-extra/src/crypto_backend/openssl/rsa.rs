@@ -8,11 +8,11 @@ use openssl::{
 };
 use zeroize::Zeroizing;
 
-use super::openssl_err;
+use super::{SecretBigNum, openssl_err};
 use crate::crypto::{
     key_format::{
-        DecodedRsaOpenSshPrivate, RsaPrivateComponents, RsaPublicComponents, encode_rsa_pkcs8,
-        encode_rsa_spki, strip_leading_zeros, validate_rsa_public,
+        DecodedRsaOpenSshPrivate, RsaPrivateComponents, RsaPublicComponents, cmp_unsigned_be,
+        encode_rsa_pkcs8, encode_rsa_spki, strip_leading_zeros, validate_rsa_public,
     },
     rsa::{HashAlgorithm, SignatureScheme},
 };
@@ -20,6 +20,7 @@ use crate::crypto::{
 pub(crate) struct InnerPublicKey {
     key: PKey<Public>,
     spki_der: Vec<u8>,
+    n: Vec<u8>,
     bits: u32,
 }
 
@@ -28,6 +29,7 @@ pub(crate) struct InnerPrivateKey {
     public_key: PKey<Public>,
     pkcs8_der: Zeroizing<Vec<u8>>,
     spki_der: Vec<u8>,
+    n: Vec<u8>,
     bits: u32,
 }
 
@@ -47,15 +49,28 @@ fn bn_from_slice<'v, 's>(
     BigNum::from_slice(bytes).map_err(|e| Error::data(strand, format!("invalid RSA {label}: {e}")))
 }
 
+fn secret_bn_from_slice<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    bytes: &[u8],
+    label: &str,
+) -> Result<'v, 's, SecretBigNum> {
+    let mut bn = SecretBigNum::new(
+        BigNum::from_slice(bytes)
+            .map_err(|e| Error::data(strand, format!("invalid RSA {label}: {e}")))?,
+    );
+    bn.set_const_time();
+    Ok(bn)
+}
+
 fn export_public_components<'v, 's>(
     strand: &mut Strand<'v, 's>,
     rsa: &Rsa<Public>,
-) -> Result<'v, 's, (Vec<u8>, u32)> {
+) -> Result<'v, 's, (Vec<u8>, Vec<u8>, u32)> {
     let n = rsa.n().to_vec();
     let e = rsa.e().to_vec();
     let bits = validate_rsa_public(&n, &e).map_err(|err| err.into_error(strand))?;
     let spki = encode_rsa_spki(&n, &e);
-    Ok((spki, bits))
+    Ok((spki, n, bits))
 }
 
 fn export_private_components<'v, 's>(
@@ -120,6 +135,7 @@ fn wrap_private<'v, 's>(
         ));
     }
     let (pkcs8_der, spki_der, bits) = export_private_components(strand, &rsa)?;
+    let n_bytes = rsa.n().to_vec();
     let n_pub = rsa
         .n()
         .to_owned()
@@ -139,6 +155,7 @@ fn wrap_private<'v, 's>(
         public_key,
         pkcs8_der,
         spki_der,
+        n: n_bytes,
         bits,
     })
 }
@@ -148,16 +165,18 @@ impl InnerPublicKey {
         strand: &mut Strand<'v, 's>,
         comp: RsaPublicComponents,
     ) -> Result<'v, 's, Self> {
+        let _ = validate_rsa_public(&comp.n, &comp.e).map_err(|err| err.into_error(strand))?;
         let n = bn_from_slice(strand, &comp.n, "modulus")?;
         let e = bn_from_slice(strand, &comp.e, "public exponent")?;
         let rsa = Rsa::from_public_components(n, e)
             .map_err(|err| Error::data(strand, format!("invalid RSA public key: {err}")))?;
-        let (spki_der, bits) = export_public_components(strand, &rsa)?;
+        let (spki_der, n_bytes, bits) = export_public_components(strand, &rsa)?;
         let key = PKey::from_rsa(rsa)
             .map_err(|err| openssl_err(strand, err, "failed to wrap RSA public key"))?;
         Ok(Self {
             key,
             spki_der,
+            n: n_bytes,
             bits,
         })
     }
@@ -178,6 +197,9 @@ impl InnerPublicKey {
         scheme: SignatureScheme,
         hash: HashAlgorithm,
     ) -> Result<'v, 's, bool> {
+        if cmp_unsigned_be(signature, &self.n) != std::cmp::Ordering::Less {
+            return Ok(false);
+        }
         let md = message_digest(hash);
         let mut verifier = Verifier::new(md, &self.key)
             .map_err(|e| openssl_err(strand, e, "failed to verify RSA signature"))?;
@@ -229,15 +251,19 @@ impl InnerPrivateKey {
     ) -> Result<'v, 's, Self> {
         let n = bn_from_slice(strand, &comp.n, "modulus")?;
         let e = bn_from_slice(strand, &comp.e, "public exponent")?;
-        let d = bn_from_slice(strand, &comp.d, "private exponent")?;
-        let p = bn_from_slice(strand, &comp.p, "prime p")?;
-        let q = bn_from_slice(strand, &comp.q, "prime q")?;
-        let dmp1 = bn_from_slice(strand, &comp.dmp1, "dmp1")?;
-        let dmq1 = bn_from_slice(strand, &comp.dmq1, "dmq1")?;
-        let iqmp = bn_from_slice(strand, &comp.iqmp, "iqmp")?;
-        let rsa = RsaPrivateKeyBuilder::new(n, e, d)
-            .and_then(|b| b.set_factors(p, q))
-            .and_then(|b| b.set_crt_params(dmp1, dmq1, iqmp))
+        let d = secret_bn_from_slice(strand, &comp.d, "private exponent")?;
+        let p = secret_bn_from_slice(strand, &comp.p, "prime p")?;
+        let q = secret_bn_from_slice(strand, &comp.q, "prime q")?;
+        let dmp1 = secret_bn_from_slice(strand, &comp.dmp1, "dmp1")?;
+        let dmq1 = secret_bn_from_slice(strand, &comp.dmq1, "dmq1")?;
+        let iqmp = secret_bn_from_slice(strand, &comp.iqmp, "iqmp")?;
+        let builder = RsaPrivateKeyBuilder::new(n, e, d.into_inner())
+            .map_err(|err| Error::data(strand, format!("invalid RSA private key: {err}")))?;
+        let builder = builder
+            .set_factors(p.into_inner(), q.into_inner())
+            .map_err(|err| Error::data(strand, format!("invalid RSA private key: {err}")))?;
+        let rsa = builder
+            .set_crt_params(dmp1.into_inner(), dmq1.into_inner(), iqmp.into_inner())
             .map_err(|err| Error::data(strand, format!("invalid RSA private key: {err}")))?
             .build();
         wrap_private(strand, rsa)
@@ -249,20 +275,30 @@ impl InnerPrivateKey {
     ) -> Result<'v, 's, Self> {
         let n = bn_from_slice(strand, &decoded.n, "modulus")?;
         let e = bn_from_slice(strand, &decoded.e, "public exponent")?;
-        let d = bn_from_slice(strand, &decoded.d, "private exponent")?;
-        let p = bn_from_slice(strand, &decoded.p, "prime p")?;
-        let q = bn_from_slice(strand, &decoded.q, "prime q")?;
-        let iqmp = bn_from_slice(strand, &decoded.iqmp, "iqmp")?;
+        let d = secret_bn_from_slice(strand, &decoded.d, "private exponent")?;
+        let p = secret_bn_from_slice(strand, &decoded.p, "prime p")?;
+        let q = secret_bn_from_slice(strand, &decoded.q, "prime q")?;
+        let iqmp = secret_bn_from_slice(strand, &decoded.iqmp, "iqmp")?;
         let one =
             BigNum::from_u32(1).map_err(|err| openssl_err(strand, err, "failed to allocate BN"))?;
-        let mut p_minus_1 =
-            BigNum::new().map_err(|err| openssl_err(strand, err, "failed to allocate BN"))?;
-        let mut q_minus_1 =
-            BigNum::new().map_err(|err| openssl_err(strand, err, "failed to allocate BN"))?;
-        let mut dmp1 =
-            BigNum::new().map_err(|err| openssl_err(strand, err, "failed to allocate BN"))?;
-        let mut dmq1 =
-            BigNum::new().map_err(|err| openssl_err(strand, err, "failed to allocate BN"))?;
+        let mut p_minus_1 = SecretBigNum::new(
+            BigNum::new_secure()
+                .map_err(|err| openssl_err(strand, err, "failed to allocate BN"))?,
+        );
+        p_minus_1.set_const_time();
+        let mut q_minus_1 = SecretBigNum::new(
+            BigNum::new_secure()
+                .map_err(|err| openssl_err(strand, err, "failed to allocate BN"))?,
+        );
+        q_minus_1.set_const_time();
+        let mut dmp1 = SecretBigNum::new(
+            BigNum::new_secure()
+                .map_err(|err| openssl_err(strand, err, "failed to allocate BN"))?,
+        );
+        let mut dmq1 = SecretBigNum::new(
+            BigNum::new_secure()
+                .map_err(|err| openssl_err(strand, err, "failed to allocate BN"))?,
+        );
         let mut ctx = BigNumContext::new_secure()
             .map_err(|err| openssl_err(strand, err, "failed to allocate BigNum context"))?;
         p_minus_1
@@ -271,9 +307,13 @@ impl InnerPrivateKey {
             .and_then(|()| dmp1.nnmod(&d, &p_minus_1, &mut ctx))
             .and_then(|()| dmq1.nnmod(&d, &q_minus_1, &mut ctx))
             .map_err(|err| Error::data(strand, format!("invalid RSA private key: {err}")))?;
-        let rsa = RsaPrivateKeyBuilder::new(n, e, d)
-            .and_then(|b| b.set_factors(p, q))
-            .and_then(|b| b.set_crt_params(dmp1, dmq1, iqmp))
+        let builder = RsaPrivateKeyBuilder::new(n, e, d.into_inner())
+            .map_err(|err| Error::data(strand, format!("invalid RSA private key: {err}")))?;
+        let builder = builder
+            .set_factors(p.into_inner(), q.into_inner())
+            .map_err(|err| Error::data(strand, format!("invalid RSA private key: {err}")))?;
+        let rsa = builder
+            .set_crt_params(dmp1.into_inner(), dmq1.into_inner(), iqmp.into_inner())
             .map_err(|err| Error::data(strand, format!("invalid RSA private key: {err}")))?
             .build();
         wrap_private(strand, rsa)
@@ -291,12 +331,16 @@ impl InnerPrivateKey {
         &self.spki_der
     }
 
-    pub(crate) fn public_key(&self) -> InnerPublicKey {
-        InnerPublicKey {
+    pub(crate) fn public_key<'v, 's>(
+        &self,
+        _strand: &mut Strand<'v, 's>,
+    ) -> Result<'v, 's, InnerPublicKey> {
+        Ok(InnerPublicKey {
             key: self.public_key.clone(),
             spki_der: self.spki_der.clone(),
+            n: self.n.clone(),
             bits: self.bits,
-        }
+        })
     }
 
     pub(crate) async fn sign<'v, 's>(
