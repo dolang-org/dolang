@@ -7,5 +7,11 @@ pub(crate) mod hkdf;
 pub(crate) mod hmac;
 pub(crate) mod key_format;
 mod module;
+mod p256;
+#[cfg(any(
+    target_os = "windows",
+    all(target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) mod p256_util;
 
 pub use extension::CryptoExt;

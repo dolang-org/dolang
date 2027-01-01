@@ -9,6 +9,7 @@ use crate::crypto::{
     error::AuthError,
     hkdf::HkdfPrk,
     hmac::{HmacInstance, HmacState},
+    p256,
 };
 
 pub(crate) struct Types<'v> {
@@ -16,6 +17,8 @@ pub(crate) struct Types<'v> {
     pub(crate) aes_gcm_key: Type<'v, AesGcmKey>,
     pub(crate) ed25519_public_key: Type<'v, PublicKey>,
     pub(crate) ed25519_private_key: Type<'v, PrivateKey>,
+    pub(crate) p256_public_key: Type<'v, p256::PublicKey>,
+    pub(crate) p256_private_key: Type<'v, p256::PrivateKey>,
     pub(crate) hmac_state: Type<'v, HmacState>,
     pub(crate) hmac_sha1: Type<'v, HmacInstance>,
     pub(crate) hmac_sha256: Type<'v, HmacInstance>,
@@ -101,6 +104,8 @@ impl<'v> Global<'v> {
                 aes_gcm_key: builder.register_type(),
                 ed25519_public_key: builder.register_type(),
                 ed25519_private_key: builder.register_type(),
+                p256_public_key: builder.register_type(),
+                p256_private_key: builder.register_type(),
                 hmac_state,
                 hmac_sha1,
                 hmac_sha256,

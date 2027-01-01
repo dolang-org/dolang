@@ -123,6 +123,7 @@ const TAG_OCTET_STRING: u8 = 0x04;
 const TAG_OID: u8 = 0x06;
 const TAG_SEQUENCE: u8 = 0x30;
 const TAG_CTX_0_CONSTRUCTED: u8 = 0xa0;
+const TAG_CTX_1_CONSTRUCTED: u8 = 0xa1;
 const TAG_CTX_1_PRIMITIVE: u8 = 0x81;
 
 struct DerReader<'a> {
@@ -232,6 +233,149 @@ impl<'a> DerReader<'a> {
             ));
         }
         Ok(bytes)
+    }
+
+    fn read_unsigned_integer_be_32(
+        &mut self,
+        label: &str,
+    ) -> std::result::Result<[u8; 32], KeyDecodeError> {
+        let val = self.read_tlv(TAG_INTEGER)?;
+        if val.is_empty() {
+            return Err(KeyDecodeError::Data(format!("empty DER integer {label}")));
+        }
+        if val[0] & 0x80 != 0 {
+            return Err(KeyDecodeError::Data(format!(
+                "DER integer {label} must not be negative"
+            )));
+        }
+        if val.len() > 1 && val[0] == 0 && val[1] & 0x80 == 0 {
+            return Err(KeyDecodeError::Data(format!(
+                "non-minimal DER integer encoding for {label}"
+            )));
+        }
+        let mag = if val.len() > 1 && val[0] == 0 {
+            &val[1..]
+        } else {
+            val
+        };
+        if mag.len() > 32 {
+            return Err(KeyDecodeError::Data(format!(
+                "DER integer {label} exceeds 32 bytes"
+            )));
+        }
+        let mut out = [0u8; 32];
+        out[32 - mag.len()..].copy_from_slice(mag);
+        Ok(out)
+    }
+}
+
+struct DerWriter {
+    buf: Zeroizing<Vec<u8>>,
+}
+
+impl DerWriter {
+    fn new() -> Self {
+        Self {
+            buf: Zeroizing::new(Vec::new()),
+        }
+    }
+
+    fn write_len(&mut self, len: usize) {
+        if len < 128 {
+            self.buf.push(len as u8);
+        } else {
+            let bytes = len.to_be_bytes();
+            let first = bytes
+                .iter()
+                .position(|&b| b != 0)
+                .unwrap_or(bytes.len() - 1);
+            let n = bytes.len() - first;
+            self.buf.push(0x80 | n as u8);
+            self.buf.extend_from_slice(&bytes[first..]);
+        }
+    }
+
+    fn write_tlv(&mut self, tag: u8, value: &[u8]) {
+        self.buf.push(tag);
+        self.write_len(value.len());
+        self.buf.extend_from_slice(value);
+    }
+
+    fn write_sequence(&mut self, build: impl FnOnce(&mut DerWriter)) {
+        let mut inner = DerWriter::new();
+        build(&mut inner);
+        self.write_tlv(TAG_SEQUENCE, &inner.buf);
+    }
+
+    fn write_ctx_constructed(&mut self, tag: u8, build: impl FnOnce(&mut DerWriter)) {
+        let mut inner = DerWriter::new();
+        build(&mut inner);
+        self.write_tlv(tag, &inner.buf);
+    }
+
+    fn write_integer_u8(&mut self, v: u8) {
+        self.write_tlv(TAG_INTEGER, &[v]);
+    }
+
+    fn write_unsigned_integer_be(&mut self, bytes: &[u8]) {
+        let first = bytes
+            .iter()
+            .position(|&b| b != 0)
+            .unwrap_or(bytes.len().saturating_sub(1));
+        let mag = &bytes[first..];
+        let needs_pad = mag.first().is_some_and(|&b| b & 0x80 != 0);
+        self.buf.push(TAG_INTEGER);
+        self.write_len(mag.len() + usize::from(needs_pad));
+        if needs_pad {
+            self.buf.push(0);
+        }
+        self.buf.extend_from_slice(mag);
+    }
+
+    fn write_octet_string(&mut self, bytes: &[u8]) {
+        self.write_tlv(TAG_OCTET_STRING, bytes);
+    }
+
+    fn write_bit_string(&mut self, tag: u8, bytes: &[u8]) {
+        self.buf.push(tag);
+        self.write_len(bytes.len() + 1);
+        self.buf.push(0);
+        self.buf.extend_from_slice(bytes);
+    }
+
+    fn write_oid(&mut self, oid: &[u8]) {
+        self.write_tlv(TAG_OID, oid);
+    }
+
+    fn into_inner(self) -> Zeroizing<Vec<u8>> {
+        self.buf
+    }
+}
+
+pub(crate) fn format_hex(bytes: &[u8]) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut s = String::with_capacity(bytes.len() * 2);
+    for &b in bytes {
+        s.push(HEX[(b >> 4) as usize] as char);
+        s.push(HEX[(b & 0x0f) as usize] as char);
+    }
+    s
+}
+
+/// Parses an optional `:format` symbol argument for ECDSA signatures (`:RAW:` or `:DER:`).
+pub(crate) fn parse_signature_format<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    global: State<'v, Global<'v>>,
+    format: Option<&Value<'v>>,
+) -> Result<'v, 's, KeyFormat> {
+    let Some(format) = format else {
+        return Ok(KeyFormat::Raw);
+    };
+    match format.view(strand.vm()) {
+        View::Sym(sym) if sym == global.syms.raw => Ok(KeyFormat::Raw),
+        View::Sym(sym) if sym == global.syms.der => Ok(KeyFormat::Der),
+        View::Sym(_) => Err(Error::value(strand, "format: expected :RAW: or :DER:")),
+        _ => Err(Error::type_error(strand, "format: expected Sym")),
     }
 }
 
@@ -716,4 +860,503 @@ pub(crate) fn decode_openssh_ed25519_private(
         seed,
         public_key: Some(pub1),
     })
+}
+
+// ---------------------------------------------------------------------------
+// NIST P-256 constants, DER (SPKI / PKCS#8 / ECDSA sig), and OpenSSH framing
+// ---------------------------------------------------------------------------
+
+pub(crate) const P256_SCALAR_LEN: usize = 32;
+pub(crate) const P256_POINT_LEN: usize = 65;
+pub(crate) const P256_COMPRESSED_POINT_LEN: usize = 33;
+pub(crate) const P256_SIG_LEN: usize = 64;
+
+/// NIST P-256 group order `n` (big-endian).
+pub(crate) const P256_ORDER: [u8; 32] = [
+    0xff, 0xff, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+    0xbc, 0xe6, 0xfa, 0xad, 0xa7, 0x17, 0x9e, 0x84, 0xf3, 0xb9, 0xca, 0xc2, 0xfc, 0x63, 0x25, 0x51,
+];
+
+/// OID `1.2.840.10045.2.1` (`id-ecPublicKey`, RFC 5480).
+const EC_PUBLIC_KEY_OID: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
+/// OID `1.2.840.10045.3.1.7` (`prime256v1` / `secp256r1`, RFC 5480).
+const P256_CURVE_OID: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+
+const SSH_P256_NAME: &[u8] = b"ecdsa-sha2-nistp256";
+const SSH_P256_CURVE: &[u8] = b"nistp256";
+
+/// Returns `true` iff `1 <= x < P256_ORDER`, computed in constant time.
+pub(crate) fn is_valid_p256_scalar(x: &[u8; 32]) -> bool {
+    let mut nonzero = 0u8;
+    // Compare big-endian `x` against `P256_ORDER` without branching.
+    let mut lt = 0u8;
+    let mut gt = 0u8;
+    for i in 0..32 {
+        let a = x[i];
+        let b = P256_ORDER[i];
+        nonzero |= a;
+        let undecided = (lt | gt) ^ 1;
+        let is_lt = (((a as i16) - (b as i16)) >> 8) as u8 & 1;
+        let is_gt = (((b as i16) - (a as i16)) >> 8) as u8 & 1;
+        lt |= undecided & is_lt;
+        gt |= undecided & is_gt;
+    }
+    nonzero != 0 && lt == 1
+}
+
+/// ASN.1 DER X.509 `SubjectPublicKeyInfo` prefix for a 65-byte uncompressed P-256 point (RFC 5480).
+pub(crate) const P256_SPKI_PREFIX: [u8; 26] = [
+    0x30, 0x59, // SEQUENCE (89 bytes)
+    0x30, 0x13, // SEQUENCE (19 bytes) AlgorithmIdentifier
+    0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, // OID id-ecPublicKey
+    0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, // OID prime256v1
+    0x03, 0x42, 0x00, // BIT STRING (66 bytes, 0 unused bits)
+];
+
+pub(crate) const P256_SPKI_LEN: usize = P256_SPKI_PREFIX.len() + P256_POINT_LEN;
+
+fn check_p256_alg_id(outer: &mut DerReader<'_>) -> std::result::Result<(), KeyDecodeError> {
+    let mut alg = outer.read_sequence()?;
+    let oid = alg.read_oid()?;
+    if oid != EC_PUBLIC_KEY_OID {
+        return Err(KeyDecodeError::Data(
+            "DER AlgorithmIdentifier is not id-ecPublicKey".into(),
+        ));
+    }
+    let curve = alg.read_oid()?;
+    if curve != P256_CURVE_OID {
+        return Err(KeyDecodeError::Data("DER EC curve is not P-256".into()));
+    }
+    alg.finish("AlgorithmIdentifier")
+}
+
+fn check_uncompressed_p256_point(
+    bytes: &[u8],
+    label: &str,
+) -> std::result::Result<[u8; P256_POINT_LEN], KeyDecodeError> {
+    let arr: [u8; P256_POINT_LEN] = bytes.try_into().map_err(|_| {
+        KeyDecodeError::Data(format!("{label} must be a 65-byte uncompressed point"))
+    })?;
+    if arr[0] != 0x04 {
+        return Err(KeyDecodeError::Data(format!(
+            "{label} must be an uncompressed SEC1 point (0x04 prefix)"
+        )));
+    }
+    Ok(arr)
+}
+
+pub(crate) fn encode_p256_spki(pub_key: &[u8; P256_POINT_LEN]) -> [u8; P256_SPKI_LEN] {
+    let mut out = [0u8; P256_SPKI_LEN];
+    out[..P256_SPKI_PREFIX.len()].copy_from_slice(&P256_SPKI_PREFIX);
+    out[P256_SPKI_PREFIX.len()..].copy_from_slice(pub_key);
+    out
+}
+
+pub(crate) fn decode_p256_spki(
+    der: &[u8],
+) -> std::result::Result<[u8; P256_POINT_LEN], KeyDecodeError> {
+    let mut root = DerReader::new(der);
+    let mut spki = root.read_sequence()?;
+    root.finish("SPKI")?;
+    check_p256_alg_id(&mut spki)?;
+    let key_bytes = spki.read_bit_string_bytes(TAG_BIT_STRING)?;
+    spki.finish("SPKI")?;
+    check_uncompressed_p256_point(key_bytes, "P-256 SPKI public key")
+}
+
+/// Decoded P-256 private key scalar and optional embedded uncompressed public key.
+pub(crate) struct DecodedP256Private {
+    pub(crate) scalar: Zeroizing<[u8; P256_SCALAR_LEN]>,
+    pub(crate) public_key: Option<[u8; P256_POINT_LEN]>,
+}
+
+/// Encodes a P-256 private key as RFC 5208 / RFC 5915 PKCS#8 v1 `PrivateKeyInfo`
+/// with `[1] publicKey` embedded (omitting redundant `[0] parameters`), matching
+/// OpenSSL 3 output and ensuring compatibility with CNG and `SubtleCrypto`.
+pub(crate) fn encode_p256_pkcs8(
+    scalar: &[u8; P256_SCALAR_LEN],
+    pub_key: &[u8; P256_POINT_LEN],
+) -> Zeroizing<Vec<u8>> {
+    let mut ec_priv = DerWriter::new();
+    ec_priv.write_sequence(|s| {
+        s.write_integer_u8(1);
+        s.write_octet_string(scalar);
+        s.write_ctx_constructed(TAG_CTX_1_CONSTRUCTED, |c| {
+            c.write_bit_string(TAG_BIT_STRING, pub_key);
+        });
+    });
+    let ec_priv_bytes = ec_priv.into_inner();
+
+    let mut out = DerWriter::new();
+    out.write_sequence(|s| {
+        s.write_integer_u8(0);
+        s.write_sequence(|alg| {
+            alg.write_oid(EC_PUBLIC_KEY_OID);
+            alg.write_oid(P256_CURVE_OID);
+        });
+        s.write_octet_string(&ec_priv_bytes);
+    });
+    out.into_inner()
+}
+
+pub(crate) fn decode_p256_pkcs8(
+    der: &[u8],
+) -> std::result::Result<DecodedP256Private, KeyDecodeError> {
+    let mut root = DerReader::new(der);
+    let mut info = root.read_sequence()?;
+    root.finish("PKCS#8")?;
+    let version = info.read_integer_u8()?;
+    if version != 0 && version != 1 {
+        return Err(KeyDecodeError::Data(format!(
+            "unsupported PKCS#8 version {version}"
+        )));
+    }
+    check_p256_alg_id(&mut info)?;
+
+    let mut ec_reader = DerReader::new(info.read_octet_string()?);
+    let mut ec = ec_reader.read_sequence()?;
+    ec_reader.finish("ECPrivateKey")?;
+    let ec_ver = ec.read_integer_u8()?;
+    if ec_ver != 1 {
+        return Err(KeyDecodeError::Data(format!(
+            "unsupported ECPrivateKey version {ec_ver}"
+        )));
+    }
+    let priv_slice = ec.read_octet_string()?;
+    if priv_slice.len() != P256_SCALAR_LEN {
+        return Err(KeyDecodeError::Data(
+            "P-256 PKCS#8 private key must be exactly 32 bytes".into(),
+        ));
+    }
+    let mut scalar = Zeroizing::new([0u8; P256_SCALAR_LEN]);
+    scalar.copy_from_slice(priv_slice);
+    if !is_valid_p256_scalar(&scalar) {
+        return Err(KeyDecodeError::Data(
+            "P-256 private scalar is out of range".into(),
+        ));
+    }
+
+    if ec.peek_tag() == Some(TAG_CTX_0_CONSTRUCTED) {
+        let mut params = DerReader::new(ec.read_tlv(TAG_CTX_0_CONSTRUCTED)?);
+        let curve = params.read_oid()?;
+        params.finish("ECPrivateKey parameters")?;
+        if curve != P256_CURVE_OID {
+            return Err(KeyDecodeError::Data(
+                "ECPrivateKey curve parameter is not P-256".into(),
+            ));
+        }
+    }
+
+    let mut embedded_pub = if ec.peek_tag() == Some(TAG_CTX_1_CONSTRUCTED) {
+        let mut pub_wrap = DerReader::new(ec.read_tlv(TAG_CTX_1_CONSTRUCTED)?);
+        let pub_bytes = pub_wrap.read_bit_string_bytes(TAG_BIT_STRING)?;
+        pub_wrap.finish("ECPrivateKey publicKey")?;
+        Some(check_uncompressed_p256_point(
+            pub_bytes,
+            "P-256 PKCS#8 embedded public key",
+        )?)
+    } else {
+        None
+    };
+    ec.finish("ECPrivateKey")?;
+
+    if version == 0 {
+        info.finish("PKCS#8")?;
+    } else {
+        if info.peek_tag() == Some(TAG_CTX_0_CONSTRUCTED) {
+            let _attrs = info.read_tlv(TAG_CTX_0_CONSTRUCTED)?;
+        }
+        if info.peek_tag() == Some(TAG_CTX_1_PRIMITIVE) {
+            let pub_bytes = info.read_bit_string_bytes(TAG_CTX_1_PRIMITIVE)?;
+            let outer_pub =
+                check_uncompressed_p256_point(pub_bytes, "P-256 OneAsymmetricKey public key")?;
+            if let Some(inner_pub) = embedded_pub {
+                if !bool::from(inner_pub.ct_eq(&outer_pub)) {
+                    return Err(KeyDecodeError::Data(
+                        "P-256 PKCS#8 embedded public keys do not match".into(),
+                    ));
+                }
+            } else {
+                embedded_pub = Some(outer_pub);
+            }
+        }
+        info.finish("PKCS#8")?;
+    }
+
+    Ok(DecodedP256Private {
+        scalar,
+        public_key: embedded_pub,
+    })
+}
+
+fn encode_ssh_p256_pub_blob(pub_key: &[u8; P256_POINT_LEN]) -> Vec<u8> {
+    let mut w = SshWriter::new();
+    w.write_bytes(SSH_P256_NAME);
+    w.write_bytes(SSH_P256_CURVE);
+    w.write_bytes(pub_key);
+    w.into_inner().to_vec()
+}
+
+fn decode_ssh_p256_pub_blob(
+    blob: &[u8],
+) -> std::result::Result<[u8; P256_POINT_LEN], KeyDecodeError> {
+    let mut r = SshReader::new(blob);
+    let alg = r.read_bytes()?;
+    if alg != SSH_P256_NAME {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH key algorithm is not ecdsa-sha2-nistp256".into(),
+        ));
+    }
+    let curve = r.read_bytes()?;
+    if curve != SSH_P256_CURVE {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH EC key curve is not nistp256".into(),
+        ));
+    }
+    let q = r.read_bytes()?;
+    r.finish("public key")?;
+    check_uncompressed_p256_point(q, "OpenSSH P-256 public key")
+}
+
+pub(crate) fn encode_openssh_p256_public(
+    pub_key: &[u8; P256_POINT_LEN],
+    comment: Option<&str>,
+) -> String {
+    let blob = encode_ssh_p256_pub_blob(pub_key);
+    let b64 = BASE64.encode(blob);
+    match comment {
+        Some(c) if !c.is_empty() => format!("ecdsa-sha2-nistp256 {b64} {c}"),
+        _ => format!("ecdsa-sha2-nistp256 {b64}"),
+    }
+}
+
+pub(crate) fn decode_openssh_p256_public(
+    text: &str,
+) -> std::result::Result<[u8; P256_POINT_LEN], KeyDecodeError> {
+    let trimmed = text.trim_matches(|c: char| c.is_ascii_whitespace());
+    if trimmed.is_empty() {
+        return Err(KeyDecodeError::Data("empty OpenSSH public key".into()));
+    }
+    if trimmed.contains('\n') || trimmed.contains('\r') {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH public key must be a single line".into(),
+        ));
+    }
+    let mut parts = trimmed.split_ascii_whitespace();
+    let alg = parts.next().unwrap_or("");
+    if alg != "ecdsa-sha2-nistp256" {
+        return Err(KeyDecodeError::Data(format!(
+            "expected ecdsa-sha2-nistp256 public key, got {alg:?}"
+        )));
+    }
+    let Some(b64) = parts.next() else {
+        return Err(KeyDecodeError::Data(
+            "missing base64 data in OpenSSH public key".into(),
+        ));
+    };
+    let blob = BASE64
+        .decode(b64)
+        .map_err(|_| KeyDecodeError::Data("invalid base64 in OpenSSH public key".into()))?;
+    decode_ssh_p256_pub_blob(&blob)
+}
+
+fn encode_ssh_mpint_be(bytes: &[u8; P256_SCALAR_LEN]) -> Zeroizing<Vec<u8>> {
+    let first = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len());
+    let mag = &bytes[first..];
+    let mut out = Zeroizing::new(Vec::with_capacity(mag.len() + 1));
+    if mag.first().is_some_and(|&b| b & 0x80 != 0) {
+        out.push(0);
+    }
+    out.extend_from_slice(mag);
+    out
+}
+
+fn decode_ssh_mpint_32(
+    mpint: &[u8],
+) -> std::result::Result<Zeroizing<[u8; P256_SCALAR_LEN]>, KeyDecodeError> {
+    if mpint.is_empty() {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH P-256 private scalar is zero".into(),
+        ));
+    }
+    if mpint[0] & 0x80 != 0 {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH P-256 private scalar must not be negative".into(),
+        ));
+    }
+    if mpint.len() > 1 && mpint[0] == 0 && mpint[1] & 0x80 == 0 {
+        return Err(KeyDecodeError::Data(
+            "non-minimal OpenSSH mpint encoding for P-256 private scalar".into(),
+        ));
+    }
+    let mag = if mpint.len() > 1 && mpint[0] == 0 {
+        &mpint[1..]
+    } else {
+        mpint
+    };
+    if mag.len() > P256_SCALAR_LEN {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH P-256 private scalar exceeds 32 bytes".into(),
+        ));
+    }
+    let mut scalar = Zeroizing::new([0u8; P256_SCALAR_LEN]);
+    scalar[P256_SCALAR_LEN - mag.len()..].copy_from_slice(mag);
+    if !is_valid_p256_scalar(&scalar) {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH P-256 private scalar is out of range".into(),
+        ));
+    }
+    Ok(scalar)
+}
+
+pub(crate) fn encode_openssh_p256_private(
+    scalar: &[u8; P256_SCALAR_LEN],
+    pub_key: &[u8; P256_POINT_LEN],
+    checkint: u32,
+    comment: &str,
+) -> Zeroizing<String> {
+    let pub_blob = encode_ssh_p256_pub_blob(pub_key);
+    let mpint = encode_ssh_mpint_be(scalar);
+
+    let mut priv_writer = SshWriter::new();
+    priv_writer.write_u32(checkint);
+    priv_writer.write_u32(checkint);
+    priv_writer.write_bytes(SSH_P256_NAME);
+    priv_writer.write_bytes(SSH_P256_CURVE);
+    priv_writer.write_bytes(pub_key);
+    priv_writer.write_bytes(&mpint);
+    priv_writer.write_bytes(comment.as_bytes());
+    let mut priv_blob = priv_writer.into_inner();
+    let pad = (8 - (priv_blob.len() % 8)) % 8;
+    for i in 1..=pad {
+        priv_blob.push(i as u8);
+    }
+
+    let mut payload = SshWriter::new();
+    payload.buf.extend_from_slice(OPENSSH_KEY_V1_MAGIC);
+    payload.write_bytes(OPENSSH_NONE);
+    payload.write_bytes(OPENSSH_NONE);
+    payload.write_bytes(&[]);
+    payload.write_u32(1);
+    payload.write_bytes(&pub_blob);
+    payload.write_bytes(&priv_blob);
+    let payload_bytes = payload.into_inner();
+
+    Zeroizing::new(encode_pem(PEM_LABEL_OPENSSH_PRIVATE, &payload_bytes, 70))
+}
+
+pub(crate) fn decode_openssh_p256_private(
+    text: &str,
+) -> std::result::Result<DecodedP256Private, KeyDecodeError> {
+    let payload = decode_pem(text, PEM_LABEL_OPENSSH_PRIVATE)?;
+    let Some(rest) = payload.strip_prefix(OPENSSH_KEY_V1_MAGIC) else {
+        return Err(KeyDecodeError::Data("invalid OpenSSH key magic".into()));
+    };
+    let mut r = SshReader::new(rest);
+    let cipher = r.read_bytes()?;
+    let kdf = r.read_bytes()?;
+    let kdf_opts = r.read_bytes()?;
+    if cipher != OPENSSH_NONE || kdf != OPENSSH_NONE {
+        return Err(KeyDecodeError::Unsupported(
+            "encrypted OpenSSH private keys are not supported".into(),
+        ));
+    }
+    if !kdf_opts.is_empty() {
+        return Err(KeyDecodeError::Data(
+            "unexpected kdf options for unencrypted OpenSSH key".into(),
+        ));
+    }
+    let num_keys = r.read_u32()?;
+    if num_keys != 1 {
+        return Err(KeyDecodeError::Data(format!(
+            "expected 1 key in OpenSSH private key file, got {num_keys}"
+        )));
+    }
+    let pub_blob = r.read_bytes()?;
+    let pub1 = decode_ssh_p256_pub_blob(pub_blob)?;
+    let priv_blob = r.read_bytes()?;
+    r.finish("private key container")?;
+
+    if !priv_blob.len().is_multiple_of(8) {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH private key block is not aligned to cipher block size".into(),
+        ));
+    }
+    let mut pr = SshReader::new(priv_blob);
+    let check1 = pr.read_u32()?;
+    let check2 = pr.read_u32()?;
+    if check1 != check2 {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH private key checkint mismatch".into(),
+        ));
+    }
+    let alg = pr.read_bytes()?;
+    if alg != SSH_P256_NAME {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH private key algorithm is not ecdsa-sha2-nistp256".into(),
+        ));
+    }
+    let curve = pr.read_bytes()?;
+    if curve != SSH_P256_CURVE {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH private key curve is not nistp256".into(),
+        ));
+    }
+    let pub2 = pr.read_bytes()?;
+    if pub2.len() != P256_POINT_LEN || !bool::from(pub2.ct_eq(&pub1)) {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH private key public key mismatch".into(),
+        ));
+    }
+    let mpint = pr.read_bytes()?;
+    let scalar = decode_ssh_mpint_32(mpint)?;
+    let _comment = pr.read_bytes()?;
+    let padding = pr.remaining();
+    if padding.len() >= 8 {
+        return Err(KeyDecodeError::Data(
+            "invalid OpenSSH private key padding length".into(),
+        ));
+    }
+    for (i, &b) in padding.iter().enumerate() {
+        if b != (i + 1) as u8 {
+            return Err(KeyDecodeError::Data(
+                "invalid OpenSSH private key padding".into(),
+            ));
+        }
+    }
+
+    Ok(DecodedP256Private {
+        scalar,
+        public_key: Some(pub1),
+    })
+}
+
+/// Encodes a 64-byte IEEE P1363 P-256 signature (`r || s`) as ASN.1 DER `Ecdsa-Sig-Value`.
+pub(crate) fn encode_p256_sig_der(raw: &[u8; P256_SIG_LEN]) -> Vec<u8> {
+    let mut w = DerWriter::new();
+    w.write_sequence(|s| {
+        s.write_unsigned_integer_be(&raw[..32]);
+        s.write_unsigned_integer_be(&raw[32..]);
+    });
+    w.into_inner().to_vec()
+}
+
+/// Strictly decodes an ASN.1 DER `Ecdsa-Sig-Value` into 64-byte IEEE P1363 `r || s`.
+///
+/// Validates canonical DER framing and integer bounds (`<= 32` bytes, non-negative,
+/// minimal encoding). Callers performing verification should additionally check
+/// `is_valid_p256_scalar` on `r` and `s` so out-of-range values return `false`.
+pub(crate) fn decode_p256_sig_der(
+    der: &[u8],
+) -> std::result::Result<[u8; P256_SIG_LEN], KeyDecodeError> {
+    let mut root = DerReader::new(der);
+    let mut seq = root.read_sequence()?;
+    root.finish("ECDSA signature")?;
+    let r = seq.read_unsigned_integer_be_32("r")?;
+    let s = seq.read_unsigned_integer_be_32("s")?;
+    seq.finish("ECDSA signature")?;
+    let mut out = [0u8; P256_SIG_LEN];
+    out[..32].copy_from_slice(&r);
+    out[32..].copy_from_slice(&s);
+    Ok(out)
 }

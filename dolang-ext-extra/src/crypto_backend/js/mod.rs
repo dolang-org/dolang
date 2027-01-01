@@ -8,6 +8,8 @@ pub(crate) mod ed25519;
 pub(crate) mod hkdf;
 #[cfg(feature = "crypto")]
 pub(crate) mod hmac;
+#[cfg(feature = "crypto")]
+pub(crate) mod p256;
 
 #[cfg(feature = "crypto")]
 pub(crate) fn random_bytes<'v, 's>(

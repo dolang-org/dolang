@@ -24,6 +24,25 @@ pub(crate) mod ed25519;
 pub(crate) mod hkdf;
 #[cfg(feature = "crypto")]
 pub(crate) mod hmac;
+#[cfg(feature = "crypto")]
+pub(crate) mod p256;
+
+#[cfg(feature = "crypto")]
+pub(super) struct SecretGuard(
+    pub(super) windows_sys::Win32::Security::Cryptography::BCRYPT_SECRET_HANDLE,
+);
+
+#[cfg(feature = "crypto")]
+impl Drop for SecretGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                windows_sys::Win32::Security::Cryptography::BCryptDestroySecret(self.0);
+            }
+            self.0 = ptr::null_mut();
+        }
+    }
+}
 
 #[cfg(feature = "crypto")]
 pub(super) struct KeyGuard {
