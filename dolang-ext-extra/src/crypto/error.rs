@@ -26,13 +26,9 @@ struct AuthIoError<'a> {
 impl IntoIoError for AuthIoError<'_> {
     fn io_error(&mut self) -> io::Error {
         match self.system_code {
-            Some(code) => VfsError::from_system_code(
-                ErrorKind::InvalidData,
-                self.message,
-                code.operating_system(),
-                code.raw(),
-            )
-            .into_io_error(),
+            Some(code) => VfsError::new(ErrorKind::InvalidData, self.message)
+                .with_system_code(code)
+                .into_io_error(),
             None => io::Error::new(io::ErrorKind::InvalidData, self.message),
         }
     }
@@ -114,19 +110,14 @@ pub(crate) fn auth_error<'v, 's>(
     )
 }
 
-/// Builds a `crypto.AuthError` on Windows, converting `NTSTATUS` to a tagged
-/// Win32 [`SystemCode`] via `RtlNtStatusToDosError` when a mapping exists.
+/// Builds a `crypto.AuthError` on Windows, retaining the native `NTSTATUS`
+/// as a [`SystemCode::NtStatus`].
 #[cfg(target_os = "windows")]
 pub(crate) fn auth_error_with_ntstatus<'v, 's>(
     strand: &mut Strand<'v, 's>,
     message: impl Into<String>,
     status: i32,
 ) -> Error<'v, 's> {
-    use dolang_vfs::target::OperatingSystem;
-    use windows_sys::Win32::Foundation::{ERROR_MR_MID_NOT_FOUND, RtlNtStatusToDosError};
-    let code = unsafe { RtlNtStatusToDosError(status) };
-    let system_code = (code != ERROR_MR_MID_NOT_FOUND)
-        .then_some(SystemCode::new(OperatingSystem::Windows, code as i32));
     let global = strand.state::<Tag>();
     Error::object_with_annex(
         strand,
@@ -134,7 +125,7 @@ pub(crate) fn auth_error_with_ntstatus<'v, 's>(
         AuthError,
         AuthErrorAnnex {
             message: message.into(),
-            system_code,
+            system_code: Some(SystemCode::NtStatus(status as u32)),
         },
     )
 }

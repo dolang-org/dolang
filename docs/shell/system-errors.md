@@ -30,6 +30,13 @@ available. Otherwise it is one of:
 - [`sys.freebsd.Errno`](sys.freebsd.Errno)
 - [`sys.macos.Errno`](sys.macos.Errno)
 - [`sys.windows.WinError`](sys.windows.WinError)
+- [`sys.windows.NtStatus`](sys.windows.NtStatus)
+
+Windows NT-native and CNG APIs report
+[`sys.windows.NtStatus`](sys.windows.NtStatus) instead of converting through
+`RtlNtStatusToDosError`. Call [`win_error()`](sys.windows.NtStatus.win_error)
+to map an `NTSTATUS` to a [`sys.windows.WinError`](sys.windows.WinError) on any
+host; it returns `nil` when no mapping exists.
 
 Each extends [`sys.ErrorCode`](sys.ErrorCode). The `.value`
 field is the raw integer value; string conversion returns the native symbolic
@@ -62,8 +69,9 @@ throw ServiceError "service failed" $sys.linux.Errno[:EIO:]
 ```
 
 Errors reflect the current [VFS](vfs.md) target, not the shell host. A Linux
-host operating through a Windows VFS receives `sys.windows.WinError` codes; a
-Windows interpreter operating on Linux receives `Errno`.
+host operating through a Windows VFS receives `sys.windows.WinError` or
+`sys.windows.NtStatus` codes; a Windows interpreter operating on Linux receives
+`Errno`.
 
 A failure in the connection to a remote target, rather than in the operation
 itself, still throws `sys.Error`, but its code may be `nil` or may come from

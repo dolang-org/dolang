@@ -8,7 +8,7 @@ use std::{
 use std::fs::File;
 use uuid::Uuid;
 
-use crate::error::{Error, ErrorKind, Result};
+use crate::error::{Error, ErrorKind, Result, SystemCode};
 use crate::security::{
     Acl, AclKind, MacosAce, MacosAceFlags, MacosAceMask, MacosAceType, MacosAcl,
 };
@@ -187,9 +187,9 @@ mod acl {
         if acl.0.is_null() {
             let error = Error::last_os_error();
             // The target has no extended ACL at all.
-            let no_acl = match error.raw_os_error() {
-                Some(libc::EINVAL) => true,
-                Some(libc::ENOENT) => target_exists(path, fd, follow),
+            let no_acl = match error.system_code() {
+                Some(SystemCode::MacosErrno(libc::EINVAL)) => true,
+                Some(SystemCode::MacosErrno(libc::ENOENT)) => target_exists(path, fd, follow),
                 _ => false,
             };
             if no_acl {
@@ -212,7 +212,7 @@ mod acl {
             // call can only mean "no more entries" in our usage).
             if unsafe { acl_get_entry(acl.0, entry_id, &mut entry) } != 0 {
                 let error = Error::last_os_error();
-                if error.raw_os_error() == Some(libc::EINVAL) {
+                if error.system_code() == Some(SystemCode::host(libc::EINVAL)) {
                     break;
                 }
                 return Err(error);
@@ -396,7 +396,7 @@ mod mbr {
         // mbr_*() functions return an error number directly on failure,
         // rather than -1 with errno set.
         if result != 0 {
-            Err(Error::from_raw_os_error(result))
+            Err(Error::from_system_code(SystemCode::host(result)))
         } else {
             Ok(())
         }

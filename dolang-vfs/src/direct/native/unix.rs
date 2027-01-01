@@ -4,7 +4,7 @@ use crate::metadata::{AttrFlags, AttrsPatch, Metadata};
 #[cfg(target_os = "linux")]
 use crate::metadata::{MetadataFamily, UnixMetadata, UnixMetadataPlatform};
 use crate::{
-    error::{Error, ErrorKind, Result},
+    error::{Error, ErrorKind, Result, SystemCode},
     file::FileId,
     file::{ShareMode, StreamEntry},
     file::{XattrEntry, XattrNamespace},
@@ -169,7 +169,7 @@ impl Direct {
         tokio::task::spawn_blocking(move || nix::unistd::access(&path, mode))
             .await
             .map_err(Error::other)?
-            .map_err(|error| Error::from_raw_os_error(error as i32))
+            .map_err(Error::from)
     }
 
     pub(super) async fn impl_rename(from: PathBuf, to: PathBuf, replace: bool) -> Result<()> {
@@ -201,8 +201,11 @@ impl Direct {
         }
         let error = Error::last_os_error();
         if matches!(
-            error.raw_os_error(),
-            Some(libc::ENOSYS | libc::EINVAL | libc::EOPNOTSUPP)
+            error.system_code(),
+            Some(code)
+                if code == SystemCode::host(libc::ENOSYS)
+                    || code == SystemCode::host(libc::EINVAL)
+                    || code == SystemCode::host(libc::EOPNOTSUPP)
         ) {
             return Err(Error::new(
                 ErrorKind::Unsupported,
@@ -218,7 +221,9 @@ impl Direct {
             return Ok(());
         }
         let error = Error::last_os_error();
-        if matches!(error.raw_os_error(), Some(libc::ENOTSUP | libc::EINVAL)) {
+        if error.system_code() == Some(SystemCode::host(libc::ENOTSUP))
+            || error.system_code() == Some(SystemCode::host(libc::EINVAL))
+        {
             return Err(Error::new(
                 ErrorKind::Unsupported,
                 "atomic rename without replacement is not supported",
@@ -344,19 +349,19 @@ impl Direct {
     }
 
     pub(super) fn program_not_found_error() -> Error {
-        Error::from_raw_os_error(libc::ENOENT)
+        Error::from_system_code(SystemCode::host(libc::ENOENT))
     }
 
     pub(super) fn directory_requires_all_error() -> Error {
-        Error::from_raw_os_error(libc::EISDIR)
+        Error::from_system_code(SystemCode::host(libc::EISDIR))
     }
 
     pub(super) fn directory_not_empty_error() -> Error {
-        Error::from_raw_os_error(libc::ENOTEMPTY)
+        Error::from_system_code(SystemCode::host(libc::ENOTEMPTY))
     }
 
     pub(super) fn not_a_directory_error() -> Error {
-        Error::from_raw_os_error(libc::ENOTDIR)
+        Error::from_system_code(SystemCode::host(libc::ENOTDIR))
     }
 
     fn statvfs_from_fd(fd: BorrowedFd<'_>) -> Result<libc::statvfs> {
@@ -570,8 +575,10 @@ impl Direct {
             Ok(flags) => Some(Self::attrs_from_flags(flags)),
             Err(error)
                 if matches!(
-                    error.raw_os_error(),
-                    Some(libc::ENOTTY | libc::EOPNOTSUPP | libc::EINVAL | libc::ENXIO)
+                    error.system_code(),
+                    Some(SystemCode::LinuxErrno(
+                        libc::ENOTTY | libc::EOPNOTSUPP | libc::EINVAL | libc::ENXIO
+                    ))
                 ) =>
             {
                 None
@@ -630,15 +637,15 @@ impl Direct {
             Ok(attrs) => Some(attrs),
             Err(error)
                 if matches!(
-                    error.raw_os_error(),
-                    Some(
+                    error.system_code(),
+                    Some(SystemCode::LinuxErrno(
                         libc::ENOTTY
                             | libc::EOPNOTSUPP
                             | libc::EINVAL
                             | libc::ENXIO
                             | libc::EACCES
                             | libc::EPERM
-                    )
+                    ))
                 ) =>
             {
                 None
@@ -1169,7 +1176,7 @@ impl Direct {
             };
             if read < 0 {
                 let err = Error::last_os_error();
-                if err.raw_os_error() == Some(libc::ERANGE) {
+                if err.system_code() == Some(SystemCode::host(libc::ERANGE)) {
                     #[cfg(not(target_os = "macos"))]
                     {
                         size = unsafe {
@@ -1248,7 +1255,8 @@ impl Direct {
                     Self::freebsd_list_xattrs_in_namespace(target, namespace, native, &mut entries)
                 {
                     if native == libc::EXTATTR_NAMESPACE_SYSTEM
-                        && matches!(error.raw_os_error(), Some(libc::EACCES | libc::EPERM))
+                        && (error.system_code() == Some(SystemCode::host(libc::EACCES))
+                            || error.system_code() == Some(SystemCode::host(libc::EPERM)))
                     {
                         continue;
                     }
@@ -1296,7 +1304,7 @@ impl Direct {
             let read = list(target, native, buf.as_mut_ptr().cast(), buf.len());
             if read < 0 {
                 let error = Error::last_os_error();
-                if error.raw_os_error() == Some(libc::ERANGE) {
+                if error.system_code() == Some(SystemCode::host(libc::ERANGE)) {
                     size = list(target, native, std::ptr::null_mut(), 0);
                     if size < 0 {
                         return Err(Error::last_os_error());
@@ -1414,7 +1422,7 @@ impl Direct {
             };
             if read < 0 {
                 let err = Error::last_os_error();
-                if err.raw_os_error() == Some(libc::ERANGE) {
+                if err.system_code() == Some(SystemCode::host(libc::ERANGE)) {
                     #[cfg(not(target_os = "macos"))]
                     {
                         size = unsafe {
@@ -1509,7 +1517,7 @@ impl Direct {
             let read = get(target, namespace, name, buf.as_mut_ptr().cast(), buf.len());
             if read < 0 {
                 let error = Error::last_os_error();
-                if error.raw_os_error() == Some(libc::ERANGE) {
+                if error.system_code() == Some(SystemCode::host(libc::ERANGE)) {
                     size = get(target, namespace, name, std::ptr::null_mut(), 0);
                     if size < 0 {
                         return Err(Error::last_os_error());
@@ -1749,7 +1757,7 @@ impl Direct {
             } else {
                 lchown_path(&path, user, group)
             };
-            result.map_err(|err| Error::from_raw_os_error(err as i32))
+            result.map_err(Error::from)
         })
         .await
         .unwrap_or_else(|_| Err(Error::other("failed to join ownership update task")))
@@ -1780,7 +1788,7 @@ impl Direct {
             Self::unix_list_xattrs(UnixXattrTarget::Path(&path, follow), namespace)
         })
         .await
-        .unwrap_or_else(|_| Err(Error::from_raw_os_error(libc::EIO)))
+        .unwrap_or_else(|_| Err(Error::from_system_code(SystemCode::host(libc::EIO))))
     }
 
     pub(super) async fn impl_streams(
@@ -1808,7 +1816,7 @@ impl Direct {
             Self::unix_get_xattr(UnixXattrTarget::Path(&path, follow), &name)
         })
         .await
-        .unwrap_or_else(|_| Err(Error::from_raw_os_error(libc::EIO)))
+        .unwrap_or_else(|_| Err(Error::from_system_code(SystemCode::host(libc::EIO))))
     }
 
     pub(super) async fn impl_set_xattr(
@@ -1827,7 +1835,7 @@ impl Direct {
             Self::unix_set_xattr(UnixXattrTarget::Path(&path, follow), &name, &value)
         })
         .await
-        .unwrap_or_else(|_| Err(Error::from_raw_os_error(libc::EIO)))
+        .unwrap_or_else(|_| Err(Error::from_system_code(SystemCode::host(libc::EIO))))
     }
 
     pub(super) async fn impl_remove_xattr(
@@ -1844,7 +1852,7 @@ impl Direct {
             Self::unix_remove_xattr(UnixXattrTarget::Path(&path, follow), &name)
         })
         .await
-        .unwrap_or_else(|_| Err(Error::from_raw_os_error(libc::EIO)))
+        .unwrap_or_else(|_| Err(Error::from_system_code(SystemCode::host(libc::EIO))))
     }
 
     pub(super) async fn impl_file_xattrs(
@@ -1857,7 +1865,7 @@ impl Direct {
             Self::unix_list_xattrs(UnixXattrTarget::Fd(file.as_fd()), namespace)
         })
         .await
-        .unwrap_or_else(|_| Err(Error::from_raw_os_error(libc::EIO)))
+        .unwrap_or_else(|_| Err(Error::from_system_code(SystemCode::host(libc::EIO))))
     }
 
     pub(super) async fn impl_file_xattr(
@@ -1871,7 +1879,7 @@ impl Direct {
             Self::unix_get_xattr(UnixXattrTarget::Fd(file.as_fd()), &name)
         })
         .await
-        .unwrap_or_else(|_| Err(Error::from_raw_os_error(libc::EIO)))
+        .unwrap_or_else(|_| Err(Error::from_system_code(SystemCode::host(libc::EIO))))
     }
 
     pub(super) async fn impl_file_streams(_file: &Arc<std::fs::File>) -> Result<Vec<StreamEntry>> {
@@ -1894,7 +1902,7 @@ impl Direct {
             Self::unix_set_xattr(UnixXattrTarget::Fd(file.as_fd()), &name, &value)
         })
         .await
-        .unwrap_or_else(|_| Err(Error::from_raw_os_error(libc::EIO)))
+        .unwrap_or_else(|_| Err(Error::from_system_code(SystemCode::host(libc::EIO))))
     }
 
     pub(super) async fn impl_file_remove_xattr(
@@ -1908,7 +1916,7 @@ impl Direct {
             Self::unix_remove_xattr(UnixXattrTarget::Fd(file.as_fd()), &name)
         })
         .await
-        .unwrap_or_else(|_| Err(Error::from_raw_os_error(libc::EIO)))
+        .unwrap_or_else(|_| Err(Error::from_system_code(SystemCode::host(libc::EIO))))
     }
 
     pub(super) async fn impl_set_attrs(&self, path: &Path, attrs: AttrsPatch) -> Result<()> {
@@ -2066,7 +2074,7 @@ impl Direct {
             Ok(utimensat(AT_FDCWD, &path, &atime, &mtime, flags)?)
         })
         .await
-        .unwrap_or_else(|_| Err(Error::from_raw_os_error(libc::EIO)))
+        .unwrap_or_else(|_| Err(Error::from_system_code(SystemCode::host(libc::EIO))))
     }
 
     pub(super) async fn impl_chown(
@@ -2110,13 +2118,13 @@ impl Child {
                         }
                         if unsafe { libc::kill(target, 0) } != 0 {
                             let error = Error::last_os_error();
-                            if error.raw_os_error() == Some(libc::ESRCH) {
+                            if error.system_code() == Some(SystemCode::host(libc::ESRCH)) {
                                 break match root_status {
                                     Some(status) => Ok(status),
                                     None => child.wait().await,
                                 };
                             }
-                            if error.raw_os_error() != Some(libc::EPERM) {
+                            if error.system_code() != Some(SystemCode::host(libc::EPERM)) {
                                 return Err(error);
                             }
                         } else if !super::foreign::process_group_alive((-target) as u32).await? {
@@ -2158,7 +2166,7 @@ fn send_signal(target: libc::pid_t, signal: libc::c_int) -> Result<()> {
         return Ok(());
     }
     let error = Error::last_os_error();
-    if error.raw_os_error() == Some(libc::ESRCH) {
+    if error.system_code() == Some(SystemCode::host(libc::ESRCH)) {
         Ok(())
     } else {
         Err(error)

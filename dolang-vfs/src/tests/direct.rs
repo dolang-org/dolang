@@ -2602,8 +2602,15 @@ async fn direct_linux_attrs() {
         Ok(metadata) => metadata.linux_attrs().unwrap(),
         Err(err)
             if matches!(
-                err.raw_os_error(),
-                Some(libc::ENOTTY | libc::EOPNOTSUPP | libc::EINVAL)
+                err.system_code(),
+                Some(
+                    code
+                ) if matches!(
+                    code,
+                    crate::error::SystemCode::LinuxErrno(
+                        libc::ENOTTY | libc::EOPNOTSUPP | libc::EINVAL
+                    )
+                )
             ) =>
         {
             return;
@@ -2619,8 +2626,10 @@ async fn direct_linux_attrs() {
         .await
     {
         if matches!(
-            err.raw_os_error(),
-            Some(libc::ENOTTY | libc::EOPNOTSUPP | libc::EINVAL | libc::EPERM)
+            err.system_code(),
+            Some(crate::error::SystemCode::LinuxErrno(
+                libc::ENOTTY | libc::EOPNOTSUPP | libc::EINVAL | libc::EPERM
+            ))
         ) || err.kind() == io::ErrorKind::PermissionDenied
         {
             return;

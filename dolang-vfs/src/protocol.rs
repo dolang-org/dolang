@@ -93,22 +93,18 @@ pub(crate) struct QueryResponse {
 #[cfg(test)]
 mod tests {
     use crate::{
-        error::{Error, ErrorKind},
+        error::{Error, ErrorKind, SystemCode},
         target::OperatingSystem,
     };
 
     #[test]
     fn wire_error_preserves_foreign_system_error() {
-        let error = Error::from_system_code(
-            ErrorKind::PermissionDenied,
-            "access is denied",
-            OperatingSystem::Windows,
-            5,
-        );
+        let error = Error::new(ErrorKind::PermissionDenied, "access is denied")
+            .with_system_code(SystemCode::WinError(5));
 
         let system = error.system_code().unwrap();
         assert_eq!(system.operating_system(), OperatingSystem::Windows);
-        assert_eq!(system.raw(), 5);
+        assert_eq!(system, SystemCode::WinError(5));
         assert_eq!(error.kind(), ErrorKind::PermissionDenied);
         assert_eq!(error.message(), "access is denied");
     }

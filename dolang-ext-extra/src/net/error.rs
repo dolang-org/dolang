@@ -27,13 +27,9 @@ struct ResolveIoError<'a> {
 impl IntoIoError for ResolveIoError<'_> {
     fn io_error(&mut self) -> io::Error {
         match self.annex.system_code {
-            Some(code) => VfsError::from_system_code(
-                ErrorKind::Other,
-                self.annex.message.clone(),
-                code.operating_system(),
-                code.raw(),
-            )
-            .into_io_error(),
+            Some(code) => VfsError::new(ErrorKind::Other, self.annex.message.clone())
+                .with_system_code(code)
+                .into_io_error(),
             None => io::Error::other(self.annex.message.clone()),
         }
     }

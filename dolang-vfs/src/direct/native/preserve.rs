@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use super::walk::{Bounds, Entry};
-use crate::error::{Error, ErrorKind, Result};
+use crate::error::{Error, ErrorKind, Result, SystemCode};
 
 #[cfg(unix)]
 pub(super) use unix::Snapshot;
@@ -57,9 +57,18 @@ fn unpreservable(err: &Error) -> bool {
             ERROR_NOT_SUPPORTED,
             ERROR_PRIVILEGE_NOT_HELD,
         ]
-        .map(u32::cast_signed)
     };
-    err.raw_os_error().is_some_and(|code| codes.contains(&code))
+    #[cfg(unix)]
+    {
+        err.system_code()
+            .is_some_and(|code| codes.iter().any(|&c| code == SystemCode::host(c)))
+    }
+    #[cfg(windows)]
+    {
+        err.system_code()
+            .and_then(SystemCode::win_error)
+            .is_some_and(|code| codes.contains(&code))
+    }
 }
 
 /// Returns what `result` holds, or `None` if it can't be kept here.

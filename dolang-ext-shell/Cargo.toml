@@ -19,11 +19,6 @@ default = []
 debug = ["dolang/debug"]
 
 
-[dependencies.phf]
-workspace = true
-features = ["macros"]
-
-
 [dependencies.futures]
 workspace = true
 

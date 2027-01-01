@@ -26,7 +26,8 @@ use crate::{
     console::HostConsole,
     error::{ProcError, SysErrorObject},
     error_code::{
-        CodeObject, ERRNO, ERROR_CODE, FREEBSD_ERRNO, LINUX_ERRNO, MACOS_ERRNO, WIN_ERROR,
+        CodeObject, ERRNO, ERROR_CODE, FREEBSD_ERRNO, LINUX_ERRNO, MACOS_ERRNO, NT_STATUS,
+        WIN_ERROR,
     },
     fs::{
         FS_UNIX, FS_WINDOWS,
@@ -451,6 +452,7 @@ pub(crate) struct ErrorTypes<'v> {
     pub(crate) linux_errno: Type<'v, CodeObject>,
     pub(crate) macos_errno: Type<'v, CodeObject>,
     pub(crate) win_error: Type<'v, CodeObject>,
+    pub(crate) nt_status: Type<'v, CodeObject>,
     pub(crate) sys_error: Type<'v, SysErrorObject>,
     pub(crate) invalid_input: Type<'v, SysErrorObject>,
     pub(crate) not_found: Type<'v, SysErrorObject>,
@@ -535,6 +537,10 @@ impl<'v> ErrorGlobal<'v> {
             .build_type::<CodeObject>((), &WIN_ERROR)
             .nominal_supertype(error_code)
             .build();
+        let nt_status = builder
+            .build_type::<CodeObject>((), &NT_STATUS)
+            .nominal_supertype(error_code)
+            .build();
         let mut sub_err = |name: &'v str, kind: ErrorKind, extra: Option<TypeObject>| {
             let mut b = builder
                 .build_type::<SysErrorObject>((), kind)
@@ -552,6 +558,7 @@ impl<'v> ErrorGlobal<'v> {
             linux_errno,
             macos_errno,
             win_error,
+            nt_status,
             sys_error,
             invalid_input: sub_err(
                 "InvalidInputError",

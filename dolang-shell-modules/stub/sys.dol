@@ -62,9 +62,10 @@ pub class Error: std.RuntimeError
   #
   # The value is [`sys.linux.Errno`](sys.linux.Errno),
   # [`sys.freebsd.Errno`](sys.freebsd.Errno),
-  # [`sys.macos.Errno`](sys.macos.Errno), or
-  # [`sys.windows.WinError`](sys.windows.WinError), according to the system
-  # where the error originated.
+  # [`sys.macos.Errno`](sys.macos.Errno),
+  # [`sys.windows.WinError`](sys.windows.WinError), or
+  # [`sys.windows.NtStatus`](sys.windows.NtStatus), according to the system
+  # and API where the error originated.
   #[getter]
   pub def code self -> (ErrorCode | nil)
     ...

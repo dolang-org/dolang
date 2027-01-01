@@ -110,7 +110,11 @@ impl DirIter {
             return Ok(true);
         }
         let err = Error::last_os_error();
-        if err.raw_os_error() == Some(ERROR_NO_MORE_FILES.cast_signed()) {
+        if err
+            .system_code()
+            .and_then(crate::error::SystemCode::win_error)
+            == Some(ERROR_NO_MORE_FILES)
+        {
             Ok(false)
         } else {
             Err(err)

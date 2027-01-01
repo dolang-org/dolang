@@ -6,7 +6,7 @@ use dolang::runtime::value::fmt::Format;
 
 use dolang::runtime::object::fmt;
 use dolang_vfs::{
-    error::{Error as VfsError, ErrorKind},
+    error::{Error as VfsError, ErrorKind, SystemCode},
     path::PathBuf,
     target::OperatingSystem,
 };
@@ -36,7 +36,7 @@ pub(crate) struct SysErrorObject;
 
 pub struct SysErrorAnnex {
     pub(crate) message: String,
-    pub(crate) system_code: Option<(OperatingSystem, i32)>,
+    pub(crate) system_code: Option<SystemCode>,
     /// The paths the error happened at: none, one, or the source and then
     /// the destination.
     pub(crate) paths: Vec<PathBuf>,
@@ -46,9 +46,7 @@ impl SysErrorAnnex {
     fn from_error(error: &VfsError) -> Self {
         Self {
             message: error.message().to_owned(),
-            system_code: error
-                .system_code()
-                .map(|code| (code.operating_system(), code.raw())),
+            system_code: error.system_code(),
             paths: error.paths().to_vec(),
         }
     }
@@ -60,8 +58,8 @@ impl SysErrorAnnex {
             [source, destination, ..] => format!("{source} -> {destination}: "),
         };
         message.push_str(&self.message);
-        if let Some((operating_system, code)) = self.system_code
-            && let Some(name) = error_code::system_code_name(operating_system, code)
+        if let Some(code) = self.system_code
+            && let Some(name) = code.name()
         {
             message.push_str(&format!(" ({name})"));
         }
@@ -78,11 +76,10 @@ struct SysIoError<'a> {
 impl IntoIoError for SysIoError<'_> {
     fn io_error(&mut self) -> io::Error {
         let message = self.annex.message.clone();
+        let error = VfsError::new(self.kind, message);
         let error = match self.annex.system_code {
-            Some((operating_system, code)) => {
-                VfsError::from_system_code(self.kind, message, operating_system, code)
-            }
-            None => VfsError::new(self.kind, message),
+            Some(code) => error.with_system_code(code),
+            None => error,
         };
         match self.annex.paths.as_slice() {
             [] => error,
@@ -139,8 +136,8 @@ impl<'v> Object<'v> for SysErrorObject {
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         builder
             .get("code", |this, strand, out| {
-                if let Some((operating_system, code)) = this.annex().system_code {
-                    error_code::create_system_code(strand, operating_system, code, out);
+                if let Some(code) = this.annex().system_code {
+                    error_code::create_system_code(strand, code, out);
                 }
                 Ok(())
             })
@@ -320,13 +317,13 @@ pub fn sys_error_type<'v>(
 }
 
 /// Stores a tagged native OS error code as a `sys.ErrorCode`
-/// (`Errno` on Unix, `WinError` on Windows).
+/// (`Errno` on Unix, `WinError` or `NtStatus` on Windows).
 pub fn store_system_code<'v, 's>(
     strand: &mut Strand<'v, 's>,
-    code: dolang_vfs::error::SystemCode,
+    code: SystemCode,
     out: impl dolang::runtime::Output<'v>,
 ) {
-    error_code::create_system_code(strand, code.operating_system(), code.raw(), out);
+    error_code::create_system_code(strand, code, out);
 }
 
 pub(crate) struct ProcError;

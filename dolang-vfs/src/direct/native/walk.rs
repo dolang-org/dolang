@@ -1204,8 +1204,8 @@ mod unix {
             libc::S_IFCHR | libc::S_IFBLK => {
                 let kind = SFlag::from_bits_truncate(format);
                 mknod(dst, kind, private, stat.st_rdev).map_err(|errno| {
-                    at(dst)(Error::from_raw_os_error_with_message(
-                        errno as i32,
+                    at(dst)(Error::from_system_code_with_message(
+                        crate::error::SystemCode::host(errno as i32),
                         format!("can't make a device node: {}", errno.desc()),
                     ))
                 })?;

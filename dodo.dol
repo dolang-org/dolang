@@ -733,7 +733,7 @@ dodo.rules $
       collect: true
     do |args|
       dodo.show dolang tools/gen_system_error_codes.dol
-        --output dolang-ext-shell/src/error_code/generated.rs
+        --output dolang-vfs/src/error/generated.rs
         --windows-output dolang-winterop/src/error/generated.rs
         ...args.rest
 

@@ -1,8 +1,7 @@
 use std::{ffi::OsStr, mem, os::windows::ffi::OsStrExt, ptr, slice};
 
-use dolang_vfs::target::OperatingSystem;
 use dolang_vfs::{
-    error::{Error, ErrorKind},
+    error::{Error, ErrorKind, SystemCode},
     extension::ExtContext,
     path,
 };
@@ -48,8 +47,8 @@ use windows_sys::Win32::{
     Security::{
         Authentication::Identity::{
             LSA_HANDLE, LSA_OBJECT_ATTRIBUTES, LSA_UNICODE_STRING, LsaAddAccountRights, LsaClose,
-            LsaEnumerateAccountRights, LsaFreeMemory, LsaNtStatusToWinError, LsaOpenPolicy,
-            LsaRemoveAccountRights, POLICY_CREATE_ACCOUNT, POLICY_LOOKUP_NAMES,
+            LsaEnumerateAccountRights, LsaFreeMemory, LsaOpenPolicy, LsaRemoveAccountRights,
+            POLICY_CREATE_ACCOUNT, POLICY_LOOKUP_NAMES,
         },
         Credentials::{
             CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_DOMAIN_PASSWORD, CREDENTIALW, CredDeleteW,
@@ -143,8 +142,8 @@ fn windows_path<'a>(value: Option<&'a path::PathBuf>, field: &str) -> Result<&'a
     }
 }
 
-fn status(operation: &str, code: u32) -> Error {
-    let kind = if code == NERR_UserNotFound
+fn win32_kind(code: u32) -> ErrorKind {
+    if code == NERR_UserNotFound
         || code == NERR_GroupNotFound
         || code == ERROR_INVALID_HANDLE
         || code == ERROR_NO_SUCH_ALIAS
@@ -190,17 +189,22 @@ fn status(operation: &str, code: u32) -> Error {
         ErrorKind::InvalidInput
     } else {
         ErrorKind::Other
-    };
-    Error::from_system_code(
-        kind,
+    }
+}
+
+fn status(operation: &str, code: u32) -> Error {
+    Error::new(
+        win32_kind(code),
         format!("{operation}: Windows status {code}"),
-        OperatingSystem::Windows,
-        code as i32,
     )
+    .with_system_code(SystemCode::WinError(code))
 }
 
 fn lsa_status(operation: &str, code: i32) -> Error {
-    status(operation, unsafe { LsaNtStatusToWinError(code) })
+    let status_code = SystemCode::NtStatus(code as u32);
+    let kind = status_code.win_error().map_or(ErrorKind::Other, win32_kind);
+    Error::new(kind, format!("{operation}: NTSTATUS 0x{:08X}", code as u32))
+        .with_system_code(status_code)
 }
 
 struct LsaPolicy(LSA_HANDLE);
@@ -1066,12 +1070,11 @@ fn wnet_status(operation: &str, code: u32) -> Error {
         if fetched == NO_ERROR {
             let message = unsafe { string(message.as_ptr()) };
             let provider = unsafe { string(provider.as_ptr()) };
-            return Error::from_system_code(
+            return Error::new(
                 ErrorKind::Other,
                 format!("{operation}: {provider} reported error {provider_code}: {message}"),
-                OperatingSystem::Windows,
-                provider_code as i32,
-            );
+            )
+            .with_system_code(SystemCode::WinError(provider_code));
         }
     }
     status(operation, code)

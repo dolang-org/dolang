@@ -10,7 +10,7 @@ use std::{
     ptr,
 };
 
-use dolang_vfs::error::{Error, ErrorKind};
+use dolang_vfs::error::{Error, ErrorKind, SystemCode};
 use dolang_vfs::extension::{ExtContext, ExtGuard, ExtOsHandle, InvalidHandle};
 use dolang_vfs::path;
 use dolang_winterop::security::{AccessMask, SecDesc as VfsSecDesc, SecDescControl, SecInfo};
@@ -77,8 +77,8 @@ fn checked_wide(value: &str, what: &str) -> Result<Vec<u16>, Error> {
 }
 
 fn from_win32(operation: &str, code: u32) -> Error {
-    Error::from_raw_os_error_with_message(
-        code as i32,
+    Error::from_system_code_with_message(
+        SystemCode::WinError(code),
         format!("{operation}: registry error {code}"),
     )
 }
@@ -234,8 +234,8 @@ unsafe fn native_key_name(handle: HKEY) -> Result<String, Error> {
             continue;
         }
         if status < 0 {
-            return Err(Error::new(
-                ErrorKind::Other,
+            return Err(Error::from_system_code_with_message(
+                SystemCode::NtStatus(status as u32),
                 format!(
                     "query native registry name: NTSTATUS 0x{:08x}",
                     status as u32
@@ -532,8 +532,8 @@ unsafe fn delete_link_if_link(parent: HKEY, subpath: &str, view: View) -> Result
             // SAFETY: `handle` is live and was opened with DELETE access.
             let status = unsafe { NtDeleteKey(handle.cast()) };
             if status < 0 {
-                Err(Error::new(
-                    ErrorKind::Other,
+                Err(Error::from_system_code_with_message(
+                    SystemCode::NtStatus(status as u32),
                     format!("delete registry link: NTSTATUS 0x{:08x}", status as u32),
                 ))
             } else {

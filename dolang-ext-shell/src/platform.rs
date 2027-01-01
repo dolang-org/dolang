@@ -26,5 +26,6 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Err
     builder
         .module("sys.windows")
         .value("WinError", global.types.win_error)
+        .value("NtStatus", global.types.nt_status)
         .commit();
 }

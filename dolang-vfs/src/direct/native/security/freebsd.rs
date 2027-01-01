@@ -7,7 +7,7 @@ use std::{
 
 use std::fs::File;
 
-use crate::error::{Error, ErrorKind, Result};
+use crate::error::{Error, ErrorKind, Result, SystemCode};
 use crate::security::{
     Acl, AclKind, Nfs4Ace, Nfs4AceFlags, Nfs4AceMask, Nfs4AceQualifier, Nfs4AceType, Nfs4Acl,
     Permission, PosixAce, PosixAcl, PosixAclQualifier,
@@ -337,7 +337,9 @@ mod posix {
             }
             let result = unsafe { delete_native(path, fd, default, follow) };
             return match call(result) {
-                Err(error) if error.raw_os_error() == Some(libc::ENOATTR) => Ok(()),
+                Err(error) if error.system_code() == Some(SystemCode::host(libc::ENOATTR)) => {
+                    Ok(())
+                }
                 result => result,
             };
         };
@@ -531,7 +533,7 @@ mod nfs4 {
             let error = Error::last_os_error();
             // The filesystem/object does not carry an NFSv4-branded ACL
             // (e.g. it has a POSIX.1e ACL, or no extended ACL at all).
-            if error.raw_os_error() == Some(libc::EINVAL) {
+            if error.system_code() == Some(SystemCode::host(libc::EINVAL)) {
                 return Ok(None);
             }
             return Err(error);
