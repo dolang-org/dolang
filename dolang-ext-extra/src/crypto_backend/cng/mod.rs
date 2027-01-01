@@ -27,6 +27,8 @@ pub(crate) mod hmac;
 #[cfg(feature = "crypto")]
 pub(crate) mod p256;
 #[cfg(feature = "crypto")]
+pub(crate) mod pbkdf2;
+#[cfg(feature = "crypto")]
 pub(crate) mod rsa;
 
 #[cfg(feature = "crypto")]

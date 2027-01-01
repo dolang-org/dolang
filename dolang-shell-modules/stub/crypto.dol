@@ -3,7 +3,8 @@
 # Algorithm-specific primitives live in submodules such as
 # [`crypto.aes_gcm`](crypto.aes_gcm), [`crypto.ed25519`](crypto.ed25519),
 # [`crypto.hmac`](crypto.hmac), [`crypto.hkdf`](crypto.hkdf),
-# [`crypto.p256`](crypto.p256), and [`crypto.rsa`](crypto.rsa). For unkeyed
+# [`crypto.pbkdf2`](crypto.pbkdf2), [`crypto.p256`](crypto.p256), and
+# [`crypto.rsa`](crypto.rsa). For unkeyed
 # hashing and checksums, use [`digest`](digest).
 
 @check strict

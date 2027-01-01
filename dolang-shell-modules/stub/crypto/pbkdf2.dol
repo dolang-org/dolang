@@ -1,0 +1,71 @@
+# Password-Based Key Derivation Function 2 (RFC 8018 §5.2).
+
+@check strict
+
+# Derives key material using PBKDF2-HMAC-SHA256.
+#
+# ## Errors
+#
+# [`ValueError`](std.ValueError) if `iterations` is not between 1 and
+# 2147483647, if `len` is not between 1 and 536870911, or if `password` or
+# `salt` exceeds 2147483647 bytes.
+#
+# ## Example
+#
+# ```playground
+# #> import crypto.pbkdf2:
+# #>   - sha256
+# #> import test:
+# #>   - assert_eq
+# let key = sha256 "password" salt: b"unique-salt" iterations: 1000 len: 32
+# assert_eq $key.len 32
+# ```
+pub def sha256
+  # Password or passphrase bytes.
+  password @ (Str | Bin)
+  # Salt bytes. May be empty for format interoperability, but should be random and unique for new designs.
+  :salt @ (Str | Bin)
+  # Iteration count (1 to 2147483647).
+  :iterations @ Int
+  # Output length in bytes; 32 by default.
+  :len @ Int = ...
+do -> Bin
+  ...
+
+# Derives key material using PBKDF2-HMAC-SHA384.
+#
+# ## Errors
+#
+# [`ValueError`](std.ValueError) if `iterations` is not between 1 and
+# 2147483647, if `len` is not between 1 and 536870911, or if `password` or
+# `salt` exceeds 2147483647 bytes.
+pub def sha384
+  # Password or passphrase bytes.
+  password @ (Str | Bin)
+  # Salt bytes. May be empty for format interoperability, but should be random and unique for new designs.
+  :salt @ (Str | Bin)
+  # Iteration count (1 to 2147483647).
+  :iterations @ Int
+  # Output length in bytes; 48 by default.
+  :len @ Int = ...
+do -> Bin
+  ...
+
+# Derives key material using PBKDF2-HMAC-SHA512.
+#
+# ## Errors
+#
+# [`ValueError`](std.ValueError) if `iterations` is not between 1 and
+# 2147483647, if `len` is not between 1 and 536870911, or if `password` or
+# `salt` exceeds 2147483647 bytes.
+pub def sha512
+  # Password or passphrase bytes.
+  password @ (Str | Bin)
+  # Salt bytes. May be empty for format interoperability, but should be random and unique for new designs.
+  :salt @ (Str | Bin)
+  # Iteration count (1 to 2147483647).
+  :iterations @ Int
+  # Output length in bytes; 64 by default.
+  :len @ Int = ...
+do -> Bin
+  ...

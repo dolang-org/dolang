@@ -157,6 +157,20 @@ assert_eq $(crypto.hkdf.sha256 b"" len: 16).len 16
 assert_eq (crypto.hkdf.sha256 hkdf_ikm_bin len: 42)
   (from_hex "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8")
 
+import crypto.pbkdf2
+
+# PBKDF2 (RFC 7914 §11, multi-block, empty password/salt, SHA-384/SHA-512)
+assert_eq (crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 4096)
+  (from_hex "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a")
+assert_eq (crypto.pbkdf2.sha256 b"password" salt: b"salt" iterations: 10 len: 64)
+  (from_hex "653cc888d937efe22810a5cbdb25a5bd82e2ebb27a800f85cfa360a6d925198e8badf3162ba1be51a87aac0b1484b0bdfe9187c48a677b228f42645e978d1591")
+assert_eq (crypto.pbkdf2.sha256 b"" salt: b"" iterations: 1 len: 20)
+  (from_hex "f7ce0b653d2d72a4108cf5abe912ffdd777616db")
+assert_eq (crypto.pbkdf2.sha384 "password" salt: "salt" iterations: 10)
+  (from_hex "e03f8ca570b98475a9bcd7f73442f3990c3ec87f8815478954ceb62ac2f3d709891aadcb5f5c9485c13e79e20a46a146")
+assert_eq (crypto.pbkdf2.sha512 "password" salt: "salt" iterations: 10 len: 100)
+  (from_hex "ded5fd36ace28019108070acb5acc9db892eb04230f71ecda77c0dbf97e38a8dd7cd384c0b3a5a903fa8137516563d12c6666db019ef7781ef996b4fcd6b62caa1f61ea7c9b8a54e67973b30014c3a33d9f7a38c63bd268de6432eebc086b969b7051052")
+
 # AES-GCM (NIST SP 800-38D test case 16 + round-trip + AuthError)
 let aes_k = from_hex "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308"
 let aes_n = from_hex "cafebabefacedbaddecaf888"

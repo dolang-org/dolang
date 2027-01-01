@@ -11,7 +11,7 @@ use zeroize::Zeroize;
 use super::{AlgInfo, bcrypt_err, open_provider};
 use crate::crypto::hmac::{HmacHash, MacBytes, ct_eq_mac};
 
-fn provider_for(hash: HmacHash) -> std::result::Result<&'static AlgInfo, i32> {
+pub(super) fn provider_for(hash: HmacHash) -> std::result::Result<&'static AlgInfo, i32> {
     static SHA1: OnceLock<std::result::Result<AlgInfo, i32>> = OnceLock::new();
     static SHA256: OnceLock<std::result::Result<AlgInfo, i32>> = OnceLock::new();
     static SHA384: OnceLock<std::result::Result<AlgInfo, i32>> = OnceLock::new();

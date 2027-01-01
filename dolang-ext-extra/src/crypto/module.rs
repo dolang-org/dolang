@@ -9,6 +9,7 @@ use crate::crypto::{
     global::Global,
     hkdf::{HkdfHash, one_shot_hkdf},
     hmac::{HmacHash, one_shot_hmac, one_shot_verify},
+    pbkdf2::{Pbkdf2Hash, one_shot_pbkdf2},
 };
 
 pub(crate) fn as_bytes_vec<'v, 's>(
@@ -159,6 +160,58 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
             let len_sym = global.syms.len;
             unpack!(strand, args => ikm, ?salt_sym: salt, ?info_sym: info, ?len_sym: len);
             one_shot_hkdf(strand, HkdfHash::Sha512, ikm, salt, info, len, out).await
+        })
+        .commit();
+
+    builder
+        .module("crypto.pbkdf2")
+        .function("sha256", async move |strand, args, out| {
+            let salt_sym = global.syms.salt;
+            let iterations_sym = global.syms.iterations;
+            let len_sym = global.syms.len;
+            unpack!(strand, args => password, salt_sym: salt, iterations_sym: iterations, ?len_sym: len);
+            one_shot_pbkdf2(
+                strand,
+                Pbkdf2Hash::Sha256,
+                password,
+                salt,
+                iterations,
+                len,
+                out,
+            )
+            .await
+        })
+        .function("sha384", async move |strand, args, out| {
+            let salt_sym = global.syms.salt;
+            let iterations_sym = global.syms.iterations;
+            let len_sym = global.syms.len;
+            unpack!(strand, args => password, salt_sym: salt, iterations_sym: iterations, ?len_sym: len);
+            one_shot_pbkdf2(
+                strand,
+                Pbkdf2Hash::Sha384,
+                password,
+                salt,
+                iterations,
+                len,
+                out,
+            )
+            .await
+        })
+        .function("sha512", async move |strand, args, out| {
+            let salt_sym = global.syms.salt;
+            let iterations_sym = global.syms.iterations;
+            let len_sym = global.syms.len;
+            unpack!(strand, args => password, salt_sym: salt, iterations_sym: iterations, ?len_sym: len);
+            one_shot_pbkdf2(
+                strand,
+                Pbkdf2Hash::Sha512,
+                password,
+                salt,
+                iterations,
+                len,
+                out,
+            )
+            .await
         })
         .commit();
 }
