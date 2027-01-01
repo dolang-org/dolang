@@ -680,6 +680,7 @@ dependencies = [
  "hybrid-array",
  "num-traits",
  "rand_core 0.10.0",
+ "serdect",
  "subtle",
  "zeroize",
 ]
@@ -960,6 +961,8 @@ dependencies = [
  "blake3",
  "bstr",
  "bytes",
+ "core-foundation",
+ "crypto-bigint",
  "cryptokit-rs",
  "diffy",
  "digest 0.11.3",
@@ -997,6 +1000,8 @@ dependencies = [
  "reqwest",
  "saphyr",
  "saphyr-parser",
+ "security-framework",
+ "security-framework-sys",
  "serde",
  "serde_json",
  "sha1",
@@ -3367,6 +3372,16 @@ dependencies = [
  "form_urlencoded",
  "itoa",
  "ryu",
+ "serde",
+]
+
+[[package]]
+name = "serdect"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66cf8fedced2fcf12406bcb34223dffb92eaf34908ede12fed414c82b7f00b3e"
+dependencies = [
+ "base16ct",
  "serde",
 ]
 

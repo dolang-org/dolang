@@ -9,7 +9,7 @@ use crate::crypto::{
     error::AuthError,
     hkdf::HkdfPrk,
     hmac::{HmacInstance, HmacState},
-    p256,
+    p256, rsa,
 };
 
 pub(crate) struct Types<'v> {
@@ -19,6 +19,8 @@ pub(crate) struct Types<'v> {
     pub(crate) ed25519_private_key: Type<'v, PrivateKey>,
     pub(crate) p256_public_key: Type<'v, p256::PublicKey>,
     pub(crate) p256_private_key: Type<'v, p256::PrivateKey>,
+    pub(crate) rsa_public_key: Type<'v, rsa::PublicKey>,
+    pub(crate) rsa_private_key: Type<'v, rsa::PrivateKey>,
     pub(crate) hmac_state: Type<'v, HmacState>,
     pub(crate) hmac_sha1: Type<'v, HmacInstance>,
     pub(crate) hmac_sha256: Type<'v, HmacInstance>,
@@ -42,6 +44,13 @@ pub(crate) struct Syms<'v> {
     pub(crate) aad: Sym<'v, 'v>,
     pub(crate) nonce: Sym<'v, 'v>,
     pub(crate) bits: Sym<'v, 'v>,
+    pub(crate) scheme: Sym<'v, 'v>,
+    pub(crate) hash: Sym<'v, 'v>,
+    pub(crate) pkcs1_v1_5: Sym<'v, 'v>,
+    pub(crate) pss: Sym<'v, 'v>,
+    pub(crate) sha256: Sym<'v, 'v>,
+    pub(crate) sha384: Sym<'v, 'v>,
+    pub(crate) sha512: Sym<'v, 'v>,
 }
 
 pub(crate) struct Global<'v> {
@@ -106,6 +115,8 @@ impl<'v> Global<'v> {
                 ed25519_private_key: builder.register_type(),
                 p256_public_key: builder.register_type(),
                 p256_private_key: builder.register_type(),
+                rsa_public_key: builder.register_type(),
+                rsa_private_key: builder.register_type(),
                 hmac_state,
                 hmac_sha1,
                 hmac_sha256,
@@ -128,6 +139,13 @@ impl<'v> Global<'v> {
                 aad: builder.sym("aad"),
                 nonce: builder.sym("nonce"),
                 bits: builder.sym("bits"),
+                scheme: builder.sym("scheme"),
+                hash: builder.sym("hash"),
+                pkcs1_v1_5: builder.sym("PKCS1_V1_5"),
+                pss: builder.sym("PSS"),
+                sha256: builder.sym("SHA256"),
+                sha384: builder.sym("SHA384"),
+                sha512: builder.sym("SHA512"),
             },
         }
     }

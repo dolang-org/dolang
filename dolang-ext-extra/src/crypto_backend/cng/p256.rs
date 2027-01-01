@@ -1,25 +1,25 @@
 use std::{ptr, sync::OnceLock};
 
-use dolang::runtime::{Error, Result, Strand, Value, value::View};
+use dolang::runtime::{Error, Result, Strand, Value};
 use subtle::ConstantTimeEq;
 use windows_sys::Win32::{
     Foundation::STATUS_INVALID_SIGNATURE,
     Security::Cryptography::{
-        BCRYPT_ALG_HANDLE, BCRYPT_ECCKEY_BLOB, BCRYPT_ECCPRIVATE_BLOB, BCRYPT_ECCPUBLIC_BLOB,
+        BCRYPT_ECCKEY_BLOB, BCRYPT_ECCPRIVATE_BLOB, BCRYPT_ECCPUBLIC_BLOB,
         BCRYPT_ECDH_P256_ALGORITHM, BCRYPT_ECDH_PRIVATE_P256_MAGIC, BCRYPT_ECDH_PUBLIC_P256_MAGIC,
         BCRYPT_ECDSA_P256_ALGORITHM, BCRYPT_ECDSA_PRIVATE_P256_MAGIC,
-        BCRYPT_ECDSA_PUBLIC_P256_MAGIC, BCRYPT_HASH_HANDLE, BCRYPT_KDF_RAW_SECRET,
-        BCRYPT_KEY_HANDLE, BCRYPT_SECRET_HANDLE, BCRYPT_SHA256_ALGORITHM, BCryptCreateHash,
-        BCryptDeriveKey, BCryptDestroyHash, BCryptDestroyKey, BCryptExportKey,
-        BCryptFinalizeKeyPair, BCryptFinishHash, BCryptGenerateKeyPair, BCryptHashData,
-        BCryptImportKeyPair, BCryptOpenAlgorithmProvider, BCryptSecretAgreement, BCryptSignHash,
+        BCRYPT_ECDSA_PUBLIC_P256_MAGIC, BCRYPT_KDF_RAW_SECRET, BCRYPT_KEY_HANDLE,
+        BCRYPT_SECRET_HANDLE, BCryptDeriveKey, BCryptExportKey, BCryptFinalizeKeyPair,
+        BCryptGenerateKeyPair, BCryptImportKeyPair, BCryptSecretAgreement, BCryptSignHash,
         BCryptVerifySignature,
     },
 };
-use windows_sys::core::PCWSTR;
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{AlgInfo, SecretGuard, bcrypt_err, open_provider};
+use super::{
+    AsymAlg, AsymKeyGuard, SecretGuard, bcrypt_err, hash_message, open_asym_provider,
+    sha256_provider,
+};
 use crate::crypto::{
     key_format::{
         P256_COMPRESSED_POINT_LEN, P256_POINT_LEN, P256_SCALAR_LEN, P256_SIG_LEN,
@@ -31,51 +31,6 @@ use crate::crypto::{
 const ECC_BLOB_HEADER_LEN: usize = std::mem::size_of::<BCRYPT_ECCKEY_BLOB>();
 const ECC_PUB_BLOB_LEN: usize = ECC_BLOB_HEADER_LEN + 64;
 const ECC_PRIV_BLOB_LEN: usize = ECC_BLOB_HEADER_LEN + 96;
-
-/// Owns a CNG asymmetric `BCRYPT_KEY_HANDLE` (no caller-allocated key object buffer).
-struct AsymKeyGuard(BCRYPT_KEY_HANDLE);
-
-impl Drop for AsymKeyGuard {
-    fn drop(&mut self) {
-        if !self.0.is_null() {
-            unsafe {
-                BCryptDestroyKey(self.0);
-            }
-            self.0 = ptr::null_mut();
-        }
-    }
-}
-
-struct HashGuard {
-    handle: BCRYPT_HASH_HANDLE,
-    _object: Vec<u8>,
-}
-
-impl Drop for HashGuard {
-    fn drop(&mut self) {
-        if !self.handle.is_null() {
-            unsafe {
-                BCryptDestroyHash(self.handle);
-            }
-            self.handle = ptr::null_mut();
-        }
-    }
-}
-
-struct AsymAlg(BCRYPT_ALG_HANDLE);
-
-// CNG algorithm provider handles are safe to share across threads for the process lifetime.
-unsafe impl Send for AsymAlg {}
-unsafe impl Sync for AsymAlg {}
-
-fn open_asym_provider(alg_id: PCWSTR) -> std::result::Result<AsymAlg, i32> {
-    let mut handle: BCRYPT_ALG_HANDLE = ptr::null_mut();
-    let status = unsafe { BCryptOpenAlgorithmProvider(&mut handle, alg_id, ptr::null(), 0) };
-    if status < 0 {
-        return Err(status);
-    }
-    Ok(AsymAlg(handle))
-}
 
 fn ecdsa_provider() -> std::result::Result<&'static AsymAlg, i32> {
     static PROVIDER: OnceLock<std::result::Result<AsymAlg, i32>> = OnceLock::new();
@@ -93,62 +48,13 @@ fn ecdh_provider() -> std::result::Result<&'static AsymAlg, i32> {
         .map_err(|&s| s)
 }
 
-fn sha256_provider() -> std::result::Result<&'static AlgInfo, i32> {
-    static PROVIDER: OnceLock<std::result::Result<AlgInfo, i32>> = OnceLock::new();
-    PROVIDER
-        .get_or_init(|| open_provider(BCRYPT_SHA256_ALGORITHM, 0))
-        .as_ref()
-        .map_err(|&s| s)
-}
-
 fn hash_sha256<'v, 's>(
     strand: &mut Strand<'v, 's>,
     message: &Value<'v>,
 ) -> Result<'v, 's, [u8; 32]> {
     let alg = sha256_provider().map_err(|s| bcrypt_err(strand, s, "failed to open CNG SHA-256"))?;
-    let mut object = vec![0u8; alg.object_len];
-    let mut handle: BCRYPT_HASH_HANDLE = ptr::null_mut();
-    let status = unsafe {
-        BCryptCreateHash(
-            alg.handle,
-            &mut handle,
-            object.as_mut_ptr(),
-            object.len() as u32,
-            ptr::null(),
-            0,
-            0,
-        )
-    };
-    if status < 0 {
-        return Err(bcrypt_err(strand, status, "failed to create SHA-256 hash"));
-    }
-    let guard = HashGuard {
-        handle,
-        _object: object,
-    };
-    let hash_bytes = |data: &[u8]| -> std::result::Result<(), i32> {
-        for chunk in data.chunks(u32::MAX as usize) {
-            let status =
-                unsafe { BCryptHashData(guard.handle, chunk.as_ptr(), chunk.len() as u32, 0) };
-            if status < 0 {
-                return Err(status);
-            }
-        }
-        Ok(())
-    };
-    let res = match message.view(strand.vm()) {
-        View::Str(s) => strand.access(|x| hash_bytes(s.as_str(x).as_bytes())),
-        View::Bin(b) => strand.access(|x| hash_bytes(b.as_slice(x))),
-        _ => return Err(Error::type_error(strand, "expected Str or Bin")),
-    };
-    if let Err(status) = res {
-        return Err(bcrypt_err(strand, status, "failed to hash message"));
-    }
     let mut digest = [0u8; 32];
-    let status = unsafe { BCryptFinishHash(guard.handle, digest.as_mut_ptr(), 32, 0) };
-    if status < 0 {
-        return Err(bcrypt_err(strand, status, "failed to finish SHA-256 hash"));
-    }
+    hash_message(strand, alg, message, &mut digest)?;
     Ok(digest)
 }
 

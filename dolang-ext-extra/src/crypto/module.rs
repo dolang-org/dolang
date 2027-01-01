@@ -88,6 +88,12 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
         .commit();
 
     builder
+        .module("crypto.rsa")
+        .value("PublicKey", global.types.rsa_public_key)
+        .value("PrivateKey", global.types.rsa_private_key)
+        .commit();
+
+    builder
         .module("crypto.hmac")
         .value("State", global.types.hmac_state)
         .value("Sha1", global.types.hmac_sha1)

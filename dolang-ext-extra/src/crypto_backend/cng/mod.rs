@@ -26,6 +26,128 @@ pub(crate) mod hkdf;
 pub(crate) mod hmac;
 #[cfg(feature = "crypto")]
 pub(crate) mod p256;
+#[cfg(feature = "crypto")]
+pub(crate) mod rsa;
+
+#[cfg(feature = "crypto")]
+pub(super) struct AsymAlg(pub(super) BCRYPT_ALG_HANDLE);
+
+#[cfg(feature = "crypto")]
+unsafe impl Send for AsymAlg {}
+#[cfg(feature = "crypto")]
+unsafe impl Sync for AsymAlg {}
+
+#[cfg(feature = "crypto")]
+pub(super) fn open_asym_provider(alg_id: PCWSTR) -> std::result::Result<AsymAlg, i32> {
+    let mut handle: BCRYPT_ALG_HANDLE = ptr::null_mut();
+    let status = unsafe { BCryptOpenAlgorithmProvider(&mut handle, alg_id, ptr::null(), 0) };
+    if status < 0 {
+        return Err(status);
+    }
+    Ok(AsymAlg(handle))
+}
+
+#[cfg(feature = "crypto")]
+pub(super) struct AsymKeyGuard(
+    pub(super) windows_sys::Win32::Security::Cryptography::BCRYPT_KEY_HANDLE,
+);
+
+#[cfg(feature = "crypto")]
+impl Drop for AsymKeyGuard {
+    fn drop(&mut self) {
+        if !self.0.is_null() {
+            unsafe {
+                windows_sys::Win32::Security::Cryptography::BCryptDestroyKey(self.0);
+            }
+            self.0 = ptr::null_mut();
+        }
+    }
+}
+
+#[cfg(feature = "crypto")]
+struct HashGuard {
+    handle: windows_sys::Win32::Security::Cryptography::BCRYPT_HASH_HANDLE,
+    _object: Vec<u8>,
+}
+
+#[cfg(feature = "crypto")]
+impl Drop for HashGuard {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            unsafe {
+                windows_sys::Win32::Security::Cryptography::BCryptDestroyHash(self.handle);
+            }
+            self.handle = ptr::null_mut();
+        }
+    }
+}
+
+#[cfg(feature = "crypto")]
+pub(super) fn hash_message<'v, 's>(
+    strand: &mut dolang::runtime::Strand<'v, 's>,
+    alg: &AlgInfo,
+    message: &dolang::runtime::Value<'v>,
+    out: &mut [u8],
+) -> dolang::runtime::Result<'v, 's, ()> {
+    use dolang::runtime::{Error, value::View};
+    use windows_sys::Win32::Security::Cryptography::{
+        BCRYPT_HASH_HANDLE, BCryptCreateHash, BCryptFinishHash, BCryptHashData,
+    };
+    let mut object = vec![0u8; alg.object_len];
+    let mut handle: BCRYPT_HASH_HANDLE = ptr::null_mut();
+    let status = unsafe {
+        BCryptCreateHash(
+            alg.handle,
+            &mut handle,
+            object.as_mut_ptr(),
+            object.len() as u32,
+            ptr::null(),
+            0,
+            0,
+        )
+    };
+    if status < 0 {
+        return Err(bcrypt_err(strand, status, "failed to create hash"));
+    }
+    let guard = HashGuard {
+        handle,
+        _object: object,
+    };
+    let hash_bytes = |data: &[u8]| -> std::result::Result<(), i32> {
+        for chunk in data.chunks(u32::MAX as usize) {
+            let status =
+                unsafe { BCryptHashData(guard.handle, chunk.as_ptr(), chunk.len() as u32, 0) };
+            if status < 0 {
+                return Err(status);
+            }
+        }
+        Ok(())
+    };
+    let res = match message.view(strand.vm()) {
+        View::Str(s) => strand.access(|x| hash_bytes(s.as_str(x).as_bytes())),
+        View::Bin(b) => strand.access(|x| hash_bytes(b.as_slice(x))),
+        _ => return Err(Error::type_error(strand, "expected Str or Bin")),
+    };
+    if let Err(status) = res {
+        return Err(bcrypt_err(strand, status, "failed to hash message"));
+    }
+    let status = unsafe { BCryptFinishHash(guard.handle, out.as_mut_ptr(), out.len() as u32, 0) };
+    if status < 0 {
+        return Err(bcrypt_err(strand, status, "failed to finish hash"));
+    }
+    Ok(())
+}
+
+#[cfg(feature = "crypto")]
+pub(super) fn sha256_provider() -> std::result::Result<&'static AlgInfo, i32> {
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Security::Cryptography::BCRYPT_SHA256_ALGORITHM;
+    static PROVIDER: OnceLock<std::result::Result<AlgInfo, i32>> = OnceLock::new();
+    PROVIDER
+        .get_or_init(|| open_provider(BCRYPT_SHA256_ALGORITHM, 0))
+        .as_ref()
+        .map_err(|&s| s)
+}
 
 #[cfg(feature = "crypto")]
 pub(super) struct SecretGuard(

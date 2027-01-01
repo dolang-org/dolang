@@ -34,6 +34,8 @@ zstd = ["async-compression?/zstd"]
 xz = ["async-compression?/xz"]
 crypto = [
   "dep:base64",
+  "dep:core-foundation",
+  "dep:crypto-bigint",
   "dep:cryptokit-rs",
   "dep:dolang-ext-shell",
   "dep:dolang-vfs",
@@ -44,6 +46,8 @@ crypto = [
   "dep:js-sys",
   "dep:openssl",
   "dep:p256",
+  "dep:security-framework",
+  "dep:security-framework-sys",
   "dep:subtle",
   "dep:wasm-bindgen",
   "dep:wasm-bindgen-futures",
@@ -444,8 +448,32 @@ features = ["binary"]
 optional = true
 
 
+[target.'cfg(target_os = "macos")'.dependencies.core-foundation]
+version = "0.10"
+optional = true
+
+
 [target.'cfg(target_os = "macos")'.dependencies.cryptokit-rs]
 version = "0.4"
+optional = true
+
+
+[target.'cfg(target_os = "macos")'.dependencies.security-framework]
+version = "3.7"
+default-features = false
+optional = true
+
+
+[target.'cfg(target_os = "macos")'.dependencies.security-framework-sys]
+version = "2.17"
+default-features = false
+optional = true
+
+
+[target.'cfg(any(target_os = "windows", target_os = "macos", all(target_arch = "wasm32", target_os = "unknown")))'.dependencies.crypto-bigint]
+version = "0.7"
+default-features = false
+features = ["alloc", "zeroize"]
 optional = true
 
 

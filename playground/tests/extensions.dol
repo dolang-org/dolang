@@ -199,5 +199,22 @@ let p256_gder = p256_gen.sign "wasm-p256" format: :DER:
 assert (p256_gen.public_key().verify "wasm-p256" p256_gder format: :DER:)
 assert_eq (str p256_gen) "<crypto.p256.PrivateKey>"
 
+import crypto.rsa
+
+# RSA (keygen, PKCS#1-v1_5 & PSS round-trip, DER/PEM/OPENSSH)
+let rsa_sk = crypto.rsa.PrivateKey.generate()
+let rsa_pk = rsa_sk.public_key()
+assert_eq $rsa_sk.bits() 2048
+let rsa_sig_pkcs1 = rsa_sk.sign "wasm-rsa"
+assert (rsa_pk.verify "wasm-rsa" rsa_sig_pkcs1)
+let rsa_sig_pss = rsa_sk.sign "wasm-rsa" scheme: :PSS: hash: :SHA256:
+assert (rsa_pk.verify "wasm-rsa" rsa_sig_pss scheme: :PSS: hash: :SHA256:)
+assert (!(rsa_pk.verify "wasm-rsa" rsa_sig_pss))
+assert_eq (crypto.rsa.PrivateKey (rsa_sk.export()) format: :DER:) $rsa_sk
+assert_eq (crypto.rsa.PrivateKey (rsa_sk.export format: :PEM:) format: :PEM:) $rsa_sk
+assert_eq (crypto.rsa.PrivateKey (rsa_sk.export format: :OPENSSH: comment: "wasm") format: :OPENSSH:) $rsa_sk
+assert_eq (crypto.rsa.PublicKey (rsa_pk.export format: :OPENSSH:) format: :OPENSSH:) $rsa_pk
+assert_eq (str rsa_sk) "<crypto.rsa.PrivateKey 2048-bit>"
+
 echo "extensions passed"
 "extensions passed"

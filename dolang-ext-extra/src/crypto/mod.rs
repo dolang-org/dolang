@@ -13,5 +13,6 @@ mod p256;
     all(target_arch = "wasm32", target_os = "unknown")
 ))]
 pub(crate) mod p256_util;
+pub(crate) mod rsa;
 
 pub use extension::CryptoExt;

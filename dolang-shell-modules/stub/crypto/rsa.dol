@@ -1,0 +1,265 @@
+# RSA digital signatures (`RSASSA-PKCS1-v1_5` and `RSA-PSS`).
+
+@check strict
+
+# Binary key encoding formats.
+pub @let BinaryKeyFormat = :DER:
+
+# Text key encoding formats.
+pub @let TextKeyFormat = $
+  # RFC 7468 PEM armor wrapping DER (`PUBLIC KEY`/`PRIVATE KEY`, or legacy PKCS#1 `RSA PUBLIC KEY`/`RSA PRIVATE KEY` on import)
+  | :PEM:
+  # OpenSSH `ssh-rsa` key format
+  | :OPENSSH:
+
+# Key encoding format for [`PublicKey`](crypto.rsa.PublicKey) and [`PrivateKey`](crypto.rsa.PrivateKey).
+pub @let KeyFormat = (BinaryKeyFormat | TextKeyFormat)
+
+# Signature padding scheme for RSA signing and verification.
+pub @let SignatureScheme = $
+  # RSASSA-PKCS1-v1_5 (`RS256` / `RS384` / `RS512`)
+  | :PKCS1_V1_5:
+  # RSASSA-PSS with MGF1 using the same hash and salt length equal to the digest length (`PS256` / `PS384` / `PS512`)
+  | :PSS:
+
+# Digest algorithm for RSA signing and verification.
+pub @let HashAlgorithm = $
+  | :SHA256:
+  | :SHA384:
+  | :SHA512:
+
+# An RSA public key for signature verification.
+pub class PublicKey
+  # Parses a DER-encoded RSA public key (`SubjectPublicKeyInfo`).
+  #
+  # Moduli smaller than 2048 bits or larger than 8192 bits are rejected.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `data` is malformed, has the wrong OID,
+  # or fails modulus/exponent validation.
+  @def (init)
+    self
+    # DER-encoded SPKI bytes.
+    data @ Bin
+    # Binary key encoding format; `:DER:` by default.
+    :format @ BinaryKeyFormat = ...
+  do -> nil
+
+  # Parses a text-encoded RSA public key.
+  #
+  # For `:PEM:`, accepts both RFC 7468 `PUBLIC KEY` (SPKI) and legacy PKCS#1
+  # `RSA PUBLIC KEY` blocks. For `:OPENSSH:`, `data` must be a single
+  # `ssh-rsa <base64>[ <comment>]` line.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `data` is not valid UTF-8, is malformed,
+  # has the wrong label or algorithm, or fails modulus/exponent validation.
+  @def (init)
+    self
+    # Encoded public key text or UTF-8 bytes.
+    data @ (Str | Bin)
+    # Text key encoding format.
+    :format @ TextKeyFormat
+  do -> nil
+
+  pub def (init) self data :format = ...
+    ...
+
+  # Returns the RSA modulus size in bits (for example `2048`, `3072`, or `4096`).
+  pub def bits self -> Int
+    ...
+
+  # Exports the public key as SPKI DER bytes.
+  @def export
+    self
+    # Binary key encoding format; `:DER:` by default.
+    :format @ BinaryKeyFormat = ...
+  do -> Bin
+
+  # Exports the public key as an RFC 7468 `PUBLIC KEY` PEM block.
+  @def export
+    self
+    # PEM format.
+    :format @ :PEM:
+  do -> Str
+
+  # Exports the public key in OpenSSH `authorized_keys` format without a
+  # trailing newline.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `comment` contains a newline character.
+  @def export
+    self
+    # OpenSSH format.
+    :format @ :OPENSSH:
+    # Optional trailing comment appended after a space when non-empty.
+    :comment @ Str = ...
+  do -> Str
+
+  pub def export self :format = ... :comment = ...
+    ...
+
+  # Verifies an RSA `signature` over `message`.
+  #
+  # Defaults to `scheme: :PKCS1_V1_5:` and `hash: :SHA256:` (`RS256`).
+  # Wrong-length or invalid signatures return `false`.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import crypto.rsa:
+  # #>   - PrivateKey
+  # #> import test:
+  # #>   - assert
+  # let sk = PrivateKey.generate()
+  # let pk = sk.public_key()
+  # let sig = sk.sign "hello"
+  # assert (pk.verify "hello" sig)
+  # assert (!(pk.verify "world" sig))
+  # ```
+  pub def verify
+    self
+    # Message that was signed.
+    message @ (Str | Bin)
+    # RSA signature bytes.
+    signature @ Bin
+    # Signature padding scheme; `:PKCS1_V1_5:` by default.
+    :scheme @ SignatureScheme = ...
+    # Digest algorithm; `:SHA256:` by default.
+    :hash @ HashAlgorithm = ...
+  do -> Bool
+    ...
+
+  # Compares two RSA public keys in constant time.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+# An RSA private key for digital signing.
+#
+# Key material is zeroized when dropped and redacted from string formatting.
+pub class PrivateKey
+  # Parses a DER-encoded RSA private key (PKCS#8 `PrivateKeyInfo` or
+  # `OneAsymmetricKey` wrapping a two-prime PKCS#1 `RSAPrivateKey`).
+  #
+  # Moduli smaller than 2048 bits or larger than 8192 bits are rejected.
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`DataError`](std.DataError) | Malformed DER, wrong OID, invalid modulus/exponent, or inconsistent CRT parameters |
+  # | [`UnsupportedError`](std.UnsupportedError) | Multi-prime RSA private key |
+  @def (init)
+    self
+    # DER-encoded PKCS#8 bytes.
+    data @ Bin
+    # Binary key encoding format; `:DER:` by default.
+    :format @ BinaryKeyFormat = ...
+  do -> nil
+
+  # Parses a text-encoded RSA private key.
+  #
+  # For `:PEM:`, accepts both RFC 7468 `PRIVATE KEY` (PKCS#8) and legacy
+  # PKCS#1 `RSA PRIVATE KEY` blocks. For `:OPENSSH:`, `data` must contain an
+  # unencrypted `openssh-key-v1` block with a single `ssh-rsa` key.
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, wrong label or algorithm, bad checkint or padding, invalid modulus/exponent, or inconsistent CRT parameters |
+  # | [`UnsupportedError`](std.UnsupportedError) | Encrypted `ENCRYPTED PRIVATE KEY` PEM, encrypted OpenSSH private key, or multi-prime RSA key |
+  @def (init)
+    self
+    # Encoded private key text or UTF-8 bytes.
+    data @ (Str | Bin)
+    # Text key encoding format.
+    :format @ TextKeyFormat
+  do -> nil
+
+  pub def (init) self data :format = ...
+    ...
+
+  # Generates a new random RSA private key from the platform CSPRNG with public
+  # exponent 65537.
+  #
+  # Supported key sizes are `2048` (default), `3072`, and `4096`.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `bits` is not `2048`, `3072`, or `4096`.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import crypto.rsa:
+  # #>   - PrivateKey
+  # #> import test:
+  # #>   - assert
+  # let sk = PrivateKey.generate()
+  # let sig = sk.sign b"payload" scheme: :PSS: hash: :SHA256:
+  # assert (sk.public_key().verify b"payload" sig scheme: :PSS: hash: :SHA256:)
+  # ```
+  #[class]
+  pub def generate
+    self
+    # Modulus size in bits (`2048`, `3072`, or `4096`); `2048` by default.
+    :bits @ Int = ...
+  do -> PrivateKey
+    ...
+
+  # Returns the RSA modulus size in bits (for example `2048`, `3072`, or `4096`).
+  pub def bits self -> Int
+    ...
+
+  # Returns the corresponding [`PublicKey`](crypto.rsa.PublicKey).
+  pub def public_key self -> PublicKey
+    ...
+
+  # Signs `message` with this RSA private key.
+  #
+  # Defaults to `scheme: :PKCS1_V1_5:` and `hash: :SHA256:` (`RS256`). For
+  # `:PSS:`, MGF1 uses the same hash and salt length equals the digest length.
+  pub def sign
+    self
+    # Message to sign.
+    message @ (Str | Bin)
+    # Signature padding scheme; `:PKCS1_V1_5:` by default.
+    :scheme @ SignatureScheme = ...
+    # Digest algorithm; `:SHA256:` by default.
+    :hash @ HashAlgorithm = ...
+  do -> Bin
+    ...
+
+  # Exports the private key as PKCS#8 DER bytes.
+  @def export
+    self
+    # Binary key encoding format; `:DER:` by default.
+    :format @ BinaryKeyFormat = ...
+  do -> Bin
+
+  # Exports the private key as an RFC 7468 `PRIVATE KEY` PEM block.
+  @def export
+    self
+    # PEM format.
+    :format @ :PEM:
+  do -> Str
+
+  # Exports the private key as an unencrypted `openssh-key-v1` PEM block.
+  @def export
+    self
+    # OpenSSH format.
+    :format @ :OPENSSH:
+    # Optional key comment stored in the OpenSSH private key block.
+    :comment @ Str = ...
+  do -> Str
+
+  pub def export self :format = ... :comment = ...
+    ...
+
+  # Compares two RSA private keys in constant time.
+  pub def (eq) self other @ Value -> Bool
+    ...

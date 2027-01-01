@@ -120,6 +120,7 @@ pub(crate) fn parse_export_comment<'v, 's>(
 const TAG_INTEGER: u8 = 0x02;
 const TAG_BIT_STRING: u8 = 0x03;
 const TAG_OCTET_STRING: u8 = 0x04;
+const TAG_NULL: u8 = 0x05;
 const TAG_OID: u8 = 0x06;
 const TAG_SEQUENCE: u8 = 0x30;
 const TAG_CTX_0_CONSTRUCTED: u8 = 0xa0;
@@ -210,6 +211,16 @@ impl<'a> DerReader<'a> {
         self.read_tlv(TAG_OID)
     }
 
+    fn read_null(&mut self) -> std::result::Result<(), KeyDecodeError> {
+        let val = self.read_tlv(TAG_NULL)?;
+        if !val.is_empty() {
+            return Err(KeyDecodeError::Data(
+                "DER NULL must have zero length".into(),
+            ));
+        }
+        Ok(())
+    }
+
     fn read_integer_u8(&mut self) -> std::result::Result<u8, KeyDecodeError> {
         let val = self.read_tlv(TAG_INTEGER)?;
         if val.len() != 1 || val[0] & 0x80 != 0 {
@@ -233,6 +244,32 @@ impl<'a> DerReader<'a> {
             ));
         }
         Ok(bytes)
+    }
+
+    fn read_unsigned_integer_be(
+        &mut self,
+        label: &str,
+    ) -> std::result::Result<Zeroizing<Vec<u8>>, KeyDecodeError> {
+        let val = self.read_tlv(TAG_INTEGER)?;
+        if val.is_empty() {
+            return Err(KeyDecodeError::Data(format!("empty DER integer {label}")));
+        }
+        if val[0] & 0x80 != 0 {
+            return Err(KeyDecodeError::Data(format!(
+                "DER integer {label} must not be negative"
+            )));
+        }
+        if val.len() > 1 && val[0] == 0 && val[1] & 0x80 == 0 {
+            return Err(KeyDecodeError::Data(format!(
+                "non-minimal DER integer encoding for {label}"
+            )));
+        }
+        let mag = if val.len() > 1 && val[0] == 0 {
+            &val[1..]
+        } else {
+            val
+        };
+        Ok(Zeroizing::new(mag.to_vec()))
     }
 
     fn read_unsigned_integer_be_32(
@@ -345,6 +382,10 @@ impl DerWriter {
 
     fn write_oid(&mut self, oid: &[u8]) {
         self.write_tlv(TAG_OID, oid);
+    }
+
+    fn write_null(&mut self) {
+        self.write_tlv(TAG_NULL, &[]);
     }
 
     fn into_inner(self) -> Zeroizing<Vec<u8>> {
@@ -535,10 +576,11 @@ pub(crate) fn encode_pem(label: &str, der: &[u8], line_len: usize) -> String {
     out
 }
 
-pub(crate) fn decode_pem(
+pub(crate) fn decode_pem_any(
     text: &str,
-    expected_label: &str,
-) -> std::result::Result<Zeroizing<Vec<u8>>, KeyDecodeError> {
+    expected_labels: &[&'static str],
+    reject_encrypted_private: bool,
+) -> std::result::Result<(&'static str, Zeroizing<Vec<u8>>), KeyDecodeError> {
     let trimmed = text.trim_matches(|c: char| c.is_ascii_whitespace());
     let Some(after_begin) = trimmed.strip_prefix("-----BEGIN ") else {
         return Err(KeyDecodeError::Data("missing PEM BEGIN marker".into()));
@@ -572,16 +614,17 @@ pub(crate) fn decode_pem(
             "mismatched PEM markers: BEGIN {begin_label}, END {end_label}"
         )));
     }
-    if expected_label == PEM_LABEL_PRIVATE && begin_label == PEM_LABEL_ENCRYPTED_PRIVATE {
+    if reject_encrypted_private && begin_label == PEM_LABEL_ENCRYPTED_PRIVATE {
         return Err(KeyDecodeError::Unsupported(
             "encrypted PKCS#8 private keys are not supported".into(),
         ));
     }
-    if begin_label != expected_label {
+    let Some(&matched_label) = expected_labels.iter().find(|&&l| l == begin_label) else {
         return Err(KeyDecodeError::Data(format!(
-            "unexpected PEM label {begin_label:?}, expected {expected_label:?}"
+            "unexpected PEM label {begin_label:?}, expected {}",
+            expected_labels.join(" or ")
         )));
-    }
+    };
 
     let mut clean = Zeroizing::new(Vec::with_capacity(body.len()));
     for &b in body.as_bytes() {
@@ -593,7 +636,15 @@ pub(crate) fn decode_pem(
     BASE64
         .decode_vec(&*clean, &mut decoded)
         .map_err(|_| KeyDecodeError::Data("invalid base64 in PEM body".into()))?;
-    Ok(decoded)
+    Ok((matched_label, decoded))
+}
+
+pub(crate) fn decode_pem(
+    text: &str,
+    expected_label: &'static str,
+) -> std::result::Result<Zeroizing<Vec<u8>>, KeyDecodeError> {
+    let (_, der) = decode_pem_any(text, &[expected_label], expected_label == PEM_LABEL_PRIVATE)?;
+    Ok(der)
 }
 
 // ---------------------------------------------------------------------------
@@ -1359,4 +1410,580 @@ pub(crate) fn decode_p256_sig_der(
     out[..32].copy_from_slice(&r);
     out[32..].copy_from_slice(&s);
     Ok(out)
+}
+
+// ---------------------------------------------------------------------------
+// RSA constants, validation, DER (PKCS#1 / SPKI / PKCS#8), and OpenSSH framing
+// ---------------------------------------------------------------------------
+
+pub(crate) const RSA_MIN_BITS: usize = 2048;
+pub(crate) const RSA_MAX_BITS: usize = 8192;
+
+/// OID `1.2.840.113549.1.1.1` (`rsaEncryption`, RFC 8017).
+const RSA_OID: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+
+pub(crate) const PEM_LABEL_RSA_PUBLIC: &str = "RSA PUBLIC KEY";
+pub(crate) const PEM_LABEL_RSA_PRIVATE: &str = "RSA PRIVATE KEY";
+
+const SSH_RSA_NAME: &[u8] = b"ssh-rsa";
+
+pub(crate) struct RsaPublicComponents {
+    pub(crate) n: Vec<u8>,
+    pub(crate) e: Vec<u8>,
+}
+
+pub(crate) struct RsaPrivateComponents {
+    pub(crate) n: Zeroizing<Vec<u8>>,
+    pub(crate) e: Vec<u8>,
+    pub(crate) d: Zeroizing<Vec<u8>>,
+    pub(crate) p: Zeroizing<Vec<u8>>,
+    pub(crate) q: Zeroizing<Vec<u8>>,
+    pub(crate) dmp1: Zeroizing<Vec<u8>>,
+    pub(crate) dmq1: Zeroizing<Vec<u8>>,
+    pub(crate) iqmp: Zeroizing<Vec<u8>>,
+}
+
+pub(crate) struct DecodedRsaOpenSshPrivate {
+    pub(crate) n: Zeroizing<Vec<u8>>,
+    pub(crate) e: Vec<u8>,
+    pub(crate) d: Zeroizing<Vec<u8>>,
+    pub(crate) iqmp: Zeroizing<Vec<u8>>,
+    pub(crate) p: Zeroizing<Vec<u8>>,
+    pub(crate) q: Zeroizing<Vec<u8>>,
+}
+
+pub(crate) fn strip_leading_zeros(bytes: &[u8]) -> &[u8] {
+    let first = bytes.iter().position(|&b| b != 0).unwrap_or(bytes.len());
+    &bytes[first..]
+}
+
+fn is_zero_be(bytes: &[u8]) -> bool {
+    strip_leading_zeros(bytes).is_empty()
+}
+
+pub(crate) fn cmp_unsigned_be(a: &[u8], b: &[u8]) -> std::cmp::Ordering {
+    let a = strip_leading_zeros(a);
+    let b = strip_leading_zeros(b);
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+
+pub(crate) fn rsa_modulus_bits(n: &[u8]) -> usize {
+    let mag = strip_leading_zeros(n);
+    let Some(&first) = mag.first() else {
+        return 0;
+    };
+    (mag.len() - 1) * 8 + (8 - first.leading_zeros() as usize)
+}
+
+pub(crate) fn validate_rsa_public(n: &[u8], e: &[u8]) -> std::result::Result<u32, KeyDecodeError> {
+    let n = strip_leading_zeros(n);
+    let e = strip_leading_zeros(e);
+    let bits = rsa_modulus_bits(n);
+    if bits < RSA_MIN_BITS {
+        return Err(KeyDecodeError::Data(format!(
+            "RSA modulus is {bits} bits; minimum supported size is {RSA_MIN_BITS} bits"
+        )));
+    }
+    if bits > RSA_MAX_BITS {
+        return Err(KeyDecodeError::Data(format!(
+            "RSA modulus is {bits} bits; maximum supported size is {RSA_MAX_BITS} bits"
+        )));
+    }
+    if n.last().is_none_or(|&b| b & 1 == 0) {
+        return Err(KeyDecodeError::Data("RSA modulus must be odd".into()));
+    }
+    if e.is_empty() || e.last().is_none_or(|&b| b & 1 == 0) || (e.len() == 1 && e[0] < 3) {
+        return Err(KeyDecodeError::Data(
+            "RSA public exponent must be an odd integer >= 3".into(),
+        ));
+    }
+    if cmp_unsigned_be(e, n) != std::cmp::Ordering::Less {
+        return Err(KeyDecodeError::Data(
+            "RSA public exponent must be smaller than modulus".into(),
+        ));
+    }
+    Ok(bits as u32)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn validate_rsa_private_shape(
+    n: &[u8],
+    e: &[u8],
+    d: &[u8],
+    p: &[u8],
+    q: &[u8],
+    iqmp: &[u8],
+    dmp1: Option<&[u8]>,
+    dmq1: Option<&[u8]>,
+) -> std::result::Result<u32, KeyDecodeError> {
+    let bits = validate_rsa_public(n, e)?;
+    let d_mag = strip_leading_zeros(d);
+    let p_mag = strip_leading_zeros(p);
+    let q_mag = strip_leading_zeros(q);
+    let iqmp_mag = strip_leading_zeros(iqmp);
+    if d_mag.is_empty() || p_mag.is_empty() || q_mag.is_empty() || iqmp_mag.is_empty() {
+        return Err(KeyDecodeError::Data(
+            "RSA private key components must be non-zero".into(),
+        ));
+    }
+    if p_mag.last().is_none_or(|&b| b & 1 == 0) || q_mag.last().is_none_or(|&b| b & 1 == 0) {
+        return Err(KeyDecodeError::Data(
+            "RSA primes p and q must be odd".into(),
+        ));
+    }
+    if p_mag.len() == q_mag.len() && bool::from(p_mag.ct_eq(q_mag)) {
+        return Err(KeyDecodeError::Data(
+            "RSA primes p and q must differ".into(),
+        ));
+    }
+    if cmp_unsigned_be(d_mag, n) != std::cmp::Ordering::Less {
+        return Err(KeyDecodeError::Data(
+            "RSA private exponent d must be smaller than modulus".into(),
+        ));
+    }
+    if cmp_unsigned_be(iqmp_mag, p_mag) != std::cmp::Ordering::Less {
+        return Err(KeyDecodeError::Data(
+            "RSA CRT coefficient iqmp must be smaller than p".into(),
+        ));
+    }
+    if let Some(dmp1) = dmp1 {
+        let dmp1_mag = strip_leading_zeros(dmp1);
+        if dmp1_mag.is_empty() || cmp_unsigned_be(dmp1_mag, p_mag) != std::cmp::Ordering::Less {
+            return Err(KeyDecodeError::Data(
+                "RSA CRT exponent dmp1 must satisfy 0 < dmp1 < p".into(),
+            ));
+        }
+    }
+    if let Some(dmq1) = dmq1 {
+        let dmq1_mag = strip_leading_zeros(dmq1);
+        if dmq1_mag.is_empty() || cmp_unsigned_be(dmq1_mag, q_mag) != std::cmp::Ordering::Less {
+            return Err(KeyDecodeError::Data(
+                "RSA CRT exponent dmq1 must satisfy 0 < dmq1 < q".into(),
+            ));
+        }
+    }
+    Ok(bits)
+}
+
+fn check_rsa_alg_id(outer: &mut DerReader<'_>) -> std::result::Result<(), KeyDecodeError> {
+    let mut alg = outer.read_sequence()?;
+    let oid = alg.read_oid()?;
+    if oid != RSA_OID {
+        return Err(KeyDecodeError::Data(
+            "DER AlgorithmIdentifier is not rsaEncryption".into(),
+        ));
+    }
+    alg.read_null()?;
+    alg.finish("AlgorithmIdentifier")
+}
+
+pub(crate) fn encode_rsa_pkcs1_public(n: &[u8], e: &[u8]) -> Vec<u8> {
+    let mut w = DerWriter::new();
+    w.write_sequence(|s| {
+        s.write_unsigned_integer_be(n);
+        s.write_unsigned_integer_be(e);
+    });
+    w.into_inner().to_vec()
+}
+
+pub(crate) fn decode_rsa_pkcs1_public(
+    der: &[u8],
+) -> std::result::Result<RsaPublicComponents, KeyDecodeError> {
+    let mut root = DerReader::new(der);
+    let mut seq = root.read_sequence()?;
+    root.finish("RSAPublicKey")?;
+    let n = seq.read_unsigned_integer_be("modulus")?;
+    let e = seq.read_unsigned_integer_be("publicExponent")?;
+    seq.finish("RSAPublicKey")?;
+    validate_rsa_public(&n, &e)?;
+    Ok(RsaPublicComponents {
+        n: strip_leading_zeros(&n).to_vec(),
+        e: strip_leading_zeros(&e).to_vec(),
+    })
+}
+
+pub(crate) fn encode_rsa_spki(n: &[u8], e: &[u8]) -> Vec<u8> {
+    let pkcs1 = encode_rsa_pkcs1_public(n, e);
+    let mut w = DerWriter::new();
+    w.write_sequence(|s| {
+        s.write_sequence(|alg| {
+            alg.write_oid(RSA_OID);
+            alg.write_null();
+        });
+        s.write_bit_string(TAG_BIT_STRING, &pkcs1);
+    });
+    w.into_inner().to_vec()
+}
+
+pub(crate) fn decode_rsa_spki(
+    der: &[u8],
+) -> std::result::Result<RsaPublicComponents, KeyDecodeError> {
+    let mut root = DerReader::new(der);
+    let mut spki = root.read_sequence()?;
+    root.finish("SPKI")?;
+    check_rsa_alg_id(&mut spki)?;
+    let pkcs1 = spki.read_bit_string_bytes(TAG_BIT_STRING)?;
+    spki.finish("SPKI")?;
+    decode_rsa_pkcs1_public(pkcs1)
+}
+
+pub(crate) fn encode_rsa_pkcs1_private(c: &RsaPrivateComponents) -> Zeroizing<Vec<u8>> {
+    let mut w = DerWriter::new();
+    w.write_sequence(|s| {
+        s.write_integer_u8(0);
+        s.write_unsigned_integer_be(&c.n);
+        s.write_unsigned_integer_be(&c.e);
+        s.write_unsigned_integer_be(&c.d);
+        s.write_unsigned_integer_be(&c.p);
+        s.write_unsigned_integer_be(&c.q);
+        s.write_unsigned_integer_be(&c.dmp1);
+        s.write_unsigned_integer_be(&c.dmq1);
+        s.write_unsigned_integer_be(&c.iqmp);
+    });
+    w.into_inner()
+}
+
+pub(crate) fn decode_rsa_pkcs1_private(
+    der: &[u8],
+) -> std::result::Result<RsaPrivateComponents, KeyDecodeError> {
+    let mut root = DerReader::new(der);
+    let mut seq = root.read_sequence()?;
+    root.finish("RSAPrivateKey")?;
+    let version = seq.read_integer_u8()?;
+    if version != 0 {
+        return Err(KeyDecodeError::Unsupported(
+            "multi-prime RSA private keys are not supported".into(),
+        ));
+    }
+    let n = seq.read_unsigned_integer_be("modulus")?;
+    let e = seq.read_unsigned_integer_be("publicExponent")?;
+    let d = seq.read_unsigned_integer_be("privateExponent")?;
+    let p = seq.read_unsigned_integer_be("prime1")?;
+    let q = seq.read_unsigned_integer_be("prime2")?;
+    let dmp1 = seq.read_unsigned_integer_be("exponent1")?;
+    let dmq1 = seq.read_unsigned_integer_be("exponent2")?;
+    let iqmp = seq.read_unsigned_integer_be("coefficient")?;
+    seq.finish("RSAPrivateKey")?;
+    validate_rsa_private_shape(&n, &e, &d, &p, &q, &iqmp, Some(&dmp1), Some(&dmq1))?;
+    Ok(RsaPrivateComponents {
+        n: Zeroizing::new(strip_leading_zeros(&n).to_vec()),
+        e: strip_leading_zeros(&e).to_vec(),
+        d: Zeroizing::new(strip_leading_zeros(&d).to_vec()),
+        p: Zeroizing::new(strip_leading_zeros(&p).to_vec()),
+        q: Zeroizing::new(strip_leading_zeros(&q).to_vec()),
+        dmp1: Zeroizing::new(strip_leading_zeros(&dmp1).to_vec()),
+        dmq1: Zeroizing::new(strip_leading_zeros(&dmq1).to_vec()),
+        iqmp: Zeroizing::new(strip_leading_zeros(&iqmp).to_vec()),
+    })
+}
+
+pub(crate) fn encode_rsa_pkcs8(c: &RsaPrivateComponents) -> Zeroizing<Vec<u8>> {
+    let pkcs1 = encode_rsa_pkcs1_private(c);
+    let mut w = DerWriter::new();
+    w.write_sequence(|s| {
+        s.write_integer_u8(0);
+        s.write_sequence(|alg| {
+            alg.write_oid(RSA_OID);
+            alg.write_null();
+        });
+        s.write_octet_string(&pkcs1);
+    });
+    w.into_inner()
+}
+
+pub(crate) fn decode_rsa_pkcs8(
+    der: &[u8],
+) -> std::result::Result<RsaPrivateComponents, KeyDecodeError> {
+    let mut root = DerReader::new(der);
+    let mut info = root.read_sequence()?;
+    root.finish("PKCS#8")?;
+    let version = info.read_integer_u8()?;
+    if version != 0 && version != 1 {
+        return Err(KeyDecodeError::Data(format!(
+            "unsupported PKCS#8 version {version}"
+        )));
+    }
+    check_rsa_alg_id(&mut info)?;
+    let pkcs1 = info.read_octet_string()?;
+    if version == 1 {
+        if info.peek_tag() == Some(TAG_CTX_0_CONSTRUCTED) {
+            let _attrs = info.read_tlv(TAG_CTX_0_CONSTRUCTED)?;
+        }
+        if info.peek_tag() == Some(TAG_CTX_1_PRIMITIVE) {
+            let _pub_bytes = info.read_bit_string_bytes(TAG_CTX_1_PRIMITIVE)?;
+        }
+    }
+    info.finish("PKCS#8")?;
+    decode_rsa_pkcs1_private(pkcs1)
+}
+
+fn encode_ssh_mpint_var(w: &mut SshWriter, bytes: &[u8]) {
+    let mag = strip_leading_zeros(bytes);
+    if mag.is_empty() {
+        w.write_bytes(&[]);
+    } else if mag[0] & 0x80 != 0 {
+        let mut buf = Zeroizing::new(Vec::with_capacity(mag.len() + 1));
+        buf.push(0);
+        buf.extend_from_slice(mag);
+        w.write_bytes(&buf);
+    } else {
+        w.write_bytes(mag);
+    }
+}
+
+fn decode_ssh_mpint_var(
+    mpint: &[u8],
+    label: &str,
+) -> std::result::Result<Zeroizing<Vec<u8>>, KeyDecodeError> {
+    if mpint.is_empty() {
+        return Err(KeyDecodeError::Data(format!(
+            "OpenSSH RSA {label} must not be zero"
+        )));
+    }
+    if mpint[0] & 0x80 != 0 {
+        return Err(KeyDecodeError::Data(format!(
+            "OpenSSH RSA {label} must not be negative"
+        )));
+    }
+    if mpint.len() > 1 && mpint[0] == 0 && mpint[1] & 0x80 == 0 {
+        return Err(KeyDecodeError::Data(format!(
+            "non-minimal OpenSSH mpint encoding for RSA {label}"
+        )));
+    }
+    let mag = if mpint.len() > 1 && mpint[0] == 0 {
+        &mpint[1..]
+    } else {
+        mpint
+    };
+    if is_zero_be(mag) {
+        return Err(KeyDecodeError::Data(format!(
+            "OpenSSH RSA {label} must not be zero"
+        )));
+    }
+    Ok(Zeroizing::new(mag.to_vec()))
+}
+
+fn encode_ssh_rsa_pub_blob(n: &[u8], e: &[u8]) -> Vec<u8> {
+    let mut w = SshWriter::new();
+    w.write_bytes(SSH_RSA_NAME);
+    encode_ssh_mpint_var(&mut w, e);
+    encode_ssh_mpint_var(&mut w, n);
+    w.into_inner().to_vec()
+}
+
+fn decode_ssh_rsa_pub_blob(
+    blob: &[u8],
+) -> std::result::Result<RsaPublicComponents, KeyDecodeError> {
+    let mut r = SshReader::new(blob);
+    let alg = r.read_bytes()?;
+    if alg != SSH_RSA_NAME {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH key algorithm is not ssh-rsa".into(),
+        ));
+    }
+    let e = decode_ssh_mpint_var(r.read_bytes()?, "public exponent")?;
+    let n = decode_ssh_mpint_var(r.read_bytes()?, "modulus")?;
+    r.finish("public key")?;
+    validate_rsa_public(&n, &e)?;
+    Ok(RsaPublicComponents {
+        n: n.to_vec(),
+        e: e.to_vec(),
+    })
+}
+
+pub(crate) fn encode_openssh_rsa_public(n: &[u8], e: &[u8], comment: Option<&str>) -> String {
+    let blob = encode_ssh_rsa_pub_blob(n, e);
+    let b64 = BASE64.encode(blob);
+    match comment {
+        Some(c) if !c.is_empty() => format!("ssh-rsa {b64} {c}"),
+        _ => format!("ssh-rsa {b64}"),
+    }
+}
+
+pub(crate) fn decode_openssh_rsa_public(
+    text: &str,
+) -> std::result::Result<RsaPublicComponents, KeyDecodeError> {
+    let trimmed = text.trim_matches(|c: char| c.is_ascii_whitespace());
+    if trimmed.is_empty() {
+        return Err(KeyDecodeError::Data("empty OpenSSH public key".into()));
+    }
+    if trimmed.contains('\n') || trimmed.contains('\r') {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH public key must be a single line".into(),
+        ));
+    }
+    let mut parts = trimmed.split_ascii_whitespace();
+    let alg = parts.next().unwrap_or("");
+    if alg != "ssh-rsa" {
+        return Err(KeyDecodeError::Data(format!(
+            "expected ssh-rsa public key, got {alg:?}"
+        )));
+    }
+    let Some(b64) = parts.next() else {
+        return Err(KeyDecodeError::Data(
+            "missing base64 data in OpenSSH public key".into(),
+        ));
+    };
+    let blob = BASE64
+        .decode(b64)
+        .map_err(|_| KeyDecodeError::Data("invalid base64 in OpenSSH public key".into()))?;
+    decode_ssh_rsa_pub_blob(&blob)
+}
+
+pub(crate) fn encode_openssh_rsa_private(
+    c: &RsaPrivateComponents,
+    checkint: u32,
+    comment: &str,
+) -> Zeroizing<String> {
+    let pub_blob = encode_ssh_rsa_pub_blob(&c.n, &c.e);
+
+    let mut priv_writer = SshWriter::new();
+    priv_writer.write_u32(checkint);
+    priv_writer.write_u32(checkint);
+    priv_writer.write_bytes(SSH_RSA_NAME);
+    encode_ssh_mpint_var(&mut priv_writer, &c.n);
+    encode_ssh_mpint_var(&mut priv_writer, &c.e);
+    encode_ssh_mpint_var(&mut priv_writer, &c.d);
+    encode_ssh_mpint_var(&mut priv_writer, &c.iqmp);
+    encode_ssh_mpint_var(&mut priv_writer, &c.p);
+    encode_ssh_mpint_var(&mut priv_writer, &c.q);
+    priv_writer.write_bytes(comment.as_bytes());
+    let mut priv_blob = priv_writer.into_inner();
+    let pad = (8 - (priv_blob.len() % 8)) % 8;
+    for i in 1..=pad {
+        priv_blob.push(i as u8);
+    }
+
+    let mut payload = SshWriter::new();
+    payload.buf.extend_from_slice(OPENSSH_KEY_V1_MAGIC);
+    payload.write_bytes(OPENSSH_NONE);
+    payload.write_bytes(OPENSSH_NONE);
+    payload.write_bytes(&[]);
+    payload.write_u32(1);
+    payload.write_bytes(&pub_blob);
+    payload.write_bytes(&priv_blob);
+    let payload_bytes = payload.into_inner();
+
+    Zeroizing::new(encode_pem(PEM_LABEL_OPENSSH_PRIVATE, &payload_bytes, 70))
+}
+
+pub(crate) fn decode_openssh_rsa_private(
+    text: &str,
+) -> std::result::Result<DecodedRsaOpenSshPrivate, KeyDecodeError> {
+    let payload = decode_pem(text, PEM_LABEL_OPENSSH_PRIVATE)?;
+    let Some(rest) = payload.strip_prefix(OPENSSH_KEY_V1_MAGIC) else {
+        return Err(KeyDecodeError::Data("invalid OpenSSH key magic".into()));
+    };
+    let mut r = SshReader::new(rest);
+    let cipher = r.read_bytes()?;
+    let kdf = r.read_bytes()?;
+    let kdf_opts = r.read_bytes()?;
+    if cipher != OPENSSH_NONE || kdf != OPENSSH_NONE {
+        return Err(KeyDecodeError::Unsupported(
+            "encrypted OpenSSH private keys are not supported".into(),
+        ));
+    }
+    if !kdf_opts.is_empty() {
+        return Err(KeyDecodeError::Data(
+            "unexpected kdf options for unencrypted OpenSSH key".into(),
+        ));
+    }
+    let num_keys = r.read_u32()?;
+    if num_keys != 1 {
+        return Err(KeyDecodeError::Data(format!(
+            "expected 1 key in OpenSSH private key file, got {num_keys}"
+        )));
+    }
+    let pub_blob = r.read_bytes()?;
+    let pub1 = decode_ssh_rsa_pub_blob(pub_blob)?;
+    let priv_blob = r.read_bytes()?;
+    r.finish("private key container")?;
+
+    if !priv_blob.len().is_multiple_of(8) {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH private key block is not aligned to cipher block size".into(),
+        ));
+    }
+    let mut pr = SshReader::new(priv_blob);
+    let check1 = pr.read_u32()?;
+    let check2 = pr.read_u32()?;
+    if check1 != check2 {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH private key checkint mismatch".into(),
+        ));
+    }
+    let alg = pr.read_bytes()?;
+    if alg != SSH_RSA_NAME {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH private key algorithm is not ssh-rsa".into(),
+        ));
+    }
+    let n = decode_ssh_mpint_var(pr.read_bytes()?, "modulus")?;
+    let e = decode_ssh_mpint_var(pr.read_bytes()?, "public exponent")?;
+    if n.len() != pub1.n.len()
+        || !bool::from(n.ct_eq(&pub1.n))
+        || e.len() != pub1.e.len()
+        || !bool::from(e.ct_eq(&pub1.e))
+    {
+        return Err(KeyDecodeError::Data(
+            "OpenSSH private key public key mismatch".into(),
+        ));
+    }
+    let d = decode_ssh_mpint_var(pr.read_bytes()?, "private exponent")?;
+    let iqmp = decode_ssh_mpint_var(pr.read_bytes()?, "iqmp")?;
+    let p = decode_ssh_mpint_var(pr.read_bytes()?, "prime p")?;
+    let q = decode_ssh_mpint_var(pr.read_bytes()?, "prime q")?;
+    let _comment = pr.read_bytes()?;
+    let padding = pr.remaining();
+    if padding.len() >= 8 {
+        return Err(KeyDecodeError::Data(
+            "invalid OpenSSH private key padding length".into(),
+        ));
+    }
+    for (i, &b) in padding.iter().enumerate() {
+        if b != (i + 1) as u8 {
+            return Err(KeyDecodeError::Data(
+                "invalid OpenSSH private key padding".into(),
+            ));
+        }
+    }
+    validate_rsa_private_shape(&n, &e, &d, &p, &q, &iqmp, None, None)?;
+    Ok(DecodedRsaOpenSshPrivate {
+        n,
+        e: e.to_vec(),
+        d,
+        iqmp,
+        p,
+        q,
+    })
+}
+
+/// Computes `d mod (prime - 1)` in constant time using `crypto-bigint`.
+#[cfg(any(
+    target_os = "windows",
+    target_os = "macos",
+    all(target_arch = "wasm32", target_os = "unknown")
+))]
+pub(crate) fn compute_rsa_crt_exponent(
+    d: &[u8],
+    prime: &[u8],
+    precision_bytes: usize,
+) -> std::result::Result<Zeroizing<Vec<u8>>, KeyDecodeError> {
+    use crypto_bigint::{BoxedUint, NonZero};
+    let d_mag = strip_leading_zeros(d);
+    let p_mag = strip_leading_zeros(prime);
+    let max_bytes = precision_bytes.max(d_mag.len()).max(p_mag.len()).max(1);
+    let bits = (max_bytes * 8) as u32;
+    let d_int = BoxedUint::from_be_slice(d_mag, bits)
+        .map_err(|_| KeyDecodeError::Data("invalid RSA private exponent".into()))?;
+    let p_int = BoxedUint::from_be_slice(p_mag, bits)
+        .map_err(|_| KeyDecodeError::Data("invalid RSA prime".into()))?;
+    let one = BoxedUint::one_with_precision(bits);
+    let p_minus_1 = p_int.wrapping_sub(&one);
+    let Some(modulus) = NonZero::new(p_minus_1).into_option() else {
+        return Err(KeyDecodeError::Data("RSA prime must be > 1".into()));
+    };
+    let rem = d_int.rem(&modulus);
+    let bytes = Zeroizing::new(rem.to_be_bytes());
+    Ok(Zeroizing::new(strip_leading_zeros(&bytes).to_vec()))
 }

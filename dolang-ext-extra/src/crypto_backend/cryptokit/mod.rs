@@ -10,6 +10,8 @@ pub(crate) mod hkdf;
 pub(crate) mod hmac;
 #[cfg(feature = "crypto")]
 pub(crate) mod p256;
+#[cfg(feature = "crypto")]
+pub(crate) mod rsa;
 
 #[cfg(feature = "crypto")]
 pub(crate) fn random_bytes<'v, 's>(
