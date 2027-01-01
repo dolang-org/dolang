@@ -1,3 +1,9 @@
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use std::{
+    future::{Future, poll_fn},
+    mem,
+    task::ready,
+};
 use std::{
     io as std_io,
     pin::Pin,
@@ -20,6 +26,8 @@ use futures::io::{AsyncReadExt as _, AsyncWrite};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+use crate::crypto_backend::offload::{offload, should_offload_bytes};
 use crate::{crypto::module::as_secret_bytes, crypto_backend::hmac::InnerHmac};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +117,192 @@ impl<'v> Piece<'v> {
     }
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+mod writer {
+    use super::*;
+
+    /// Up to [`BYTE_STREAM_CHUNK_SIZE`] bytes. Storage grows as needed and is
+    /// reused across chunks, matching `digest::module::Buffer`.
+    #[derive(Default)]
+    pub(super) struct Buffer {
+        data: Vec<u8>,
+        pub(super) len: usize,
+    }
+
+    impl Buffer {
+        fn bytes(&self) -> &[u8] {
+            &self.data[..self.len]
+        }
+
+        fn is_full(&self) -> bool {
+            self.len == BYTE_STREAM_CHUNK_SIZE
+        }
+
+        pub(super) fn space(&mut self, want: usize) -> &mut [u8] {
+            let end = self.len.saturating_add(want).min(BYTE_STREAM_CHUNK_SIZE);
+            if end > self.data.len() {
+                let grown = end.max(self.data.len() * 2).min(BYTE_STREAM_CHUNK_SIZE);
+                self.data.resize(grown, 0);
+            }
+            &mut self.data[self.len..end]
+        }
+
+        pub(super) fn extend(&mut self, bytes: &[u8]) -> usize {
+            let space = self.space(bytes.len());
+            let n = space.len();
+            space.copy_from_slice(&bytes[..n]);
+            self.len += n;
+            n
+        }
+    }
+
+    type Task =
+        Pin<Box<dyn Future<Output = (InnerHmac, Buffer, std::result::Result<(), String>)> + Send>>;
+
+    enum Stage {
+        Idle(InnerHmac),
+        Busy(Task),
+        Empty,
+    }
+
+    fn offload_chunk(
+        mut inner: InnerHmac,
+        buf: Buffer,
+    ) -> std::result::Result<Task, (InnerHmac, Buffer)> {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return Err((inner, buf));
+        };
+        let task = runtime.spawn_blocking(move || {
+            let res = inner.update_raw(buf.bytes());
+            (inner, buf, res)
+        });
+        Ok(Box::pin(async move {
+            task.await
+                .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()))
+        }))
+    }
+
+    /// Double-buffered HMAC writer that offloads full 64 KiB chunks to the
+    /// blocking pool while the next chunk fills.
+    pub(super) struct HmacWriter {
+        stage: Stage,
+        pub(super) buf: Buffer,
+        spare: Buffer,
+    }
+
+    impl HmacWriter {
+        pub(super) fn new(inner: InnerHmac) -> Self {
+            Self {
+                stage: Stage::Idle(inner),
+                buf: Buffer::default(),
+                spare: Buffer::default(),
+            }
+        }
+
+        fn poll_idle(&mut self, cx: &mut Context<'_>) -> Poll<std::result::Result<(), String>> {
+            if let Stage::Busy(task) = &mut self.stage {
+                let (inner, mut buf, res) = ready!(task.as_mut().poll(cx));
+                buf.len = 0;
+                self.spare = buf;
+                self.stage = Stage::Idle(inner);
+                return Poll::Ready(res);
+            }
+            Poll::Ready(Ok(()))
+        }
+
+        pub(super) fn poll_room(
+            &mut self,
+            cx: &mut Context<'_>,
+        ) -> Poll<std::result::Result<(), String>> {
+            if !self.buf.is_full() {
+                return Poll::Ready(Ok(()));
+            }
+            if let Err(err) = ready!(self.poll_idle(cx)) {
+                return Poll::Ready(Err(err));
+            }
+            let Stage::Idle(inner) = mem::replace(&mut self.stage, Stage::Empty) else {
+                unreachable!("HMAC state is idle");
+            };
+            let full = mem::replace(&mut self.buf, mem::take(&mut self.spare));
+            match offload_chunk(inner, full) {
+                Ok(task) => {
+                    self.stage = Stage::Busy(task);
+                    Poll::Ready(Ok(()))
+                }
+                Err((mut inner, mut full)) => {
+                    let res = inner.update_raw(full.bytes());
+                    full.len = 0;
+                    self.spare = full;
+                    self.stage = Stage::Idle(inner);
+                    Poll::Ready(res)
+                }
+            }
+        }
+
+        fn poll_push(
+            &mut self,
+            cx: &mut Context<'_>,
+            bytes: &[u8],
+        ) -> Poll<std::result::Result<usize, String>> {
+            if bytes.is_empty() {
+                return Poll::Ready(Ok(0));
+            }
+            if let Err(err) = ready!(self.poll_room(cx)) {
+                return Poll::Ready(Err(err));
+            }
+            let n = self.buf.extend(bytes);
+            if self.buf.is_full()
+                && matches!(self.stage, Stage::Idle(_))
+                && let Err(err) = ready!(self.poll_room(cx))
+            {
+                return Poll::Ready(Err(err));
+            }
+            Poll::Ready(Ok(n))
+        }
+
+        pub(super) async fn push(&mut self, mut bytes: &[u8]) -> std::result::Result<(), String> {
+            while !bytes.is_empty() {
+                let n = poll_fn(|cx| self.poll_push(cx, bytes)).await?;
+                bytes = &bytes[n..];
+            }
+            Ok(())
+        }
+
+        pub(super) async fn into_inner(mut self) -> std::result::Result<InnerHmac, String> {
+            poll_fn(|cx| self.poll_idle(cx)).await?;
+            let Stage::Idle(mut inner) = mem::replace(&mut self.stage, Stage::Empty) else {
+                unreachable!("HMAC state is idle");
+            };
+            if self.buf.len > 0 {
+                inner.update_raw(self.buf.bytes())?;
+                self.buf.len = 0;
+            }
+            Ok(inner)
+        }
+    }
+
+    impl AsyncWrite for HmacWriter {
+        fn poll_write(
+            self: Pin<&mut Self>,
+            cx: &mut Context<'_>,
+            buf: &[u8],
+        ) -> Poll<std_io::Result<usize>> {
+            self.get_mut()
+                .poll_push(cx, buf)
+                .map(|res| res.map_err(std_io::Error::other))
+        }
+
+        fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std_io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn poll_close(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std_io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+}
+
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 impl AsyncWrite for InnerHmac {
     fn poll_write(
         self: Pin<&mut Self>,
@@ -131,6 +325,11 @@ impl AsyncWrite for InnerHmac {
     }
 }
 
+#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+type SharedInner = Shared<writer::HmacWriter>;
+#[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+type SharedInner = Shared<InnerHmac>;
+
 /// Abstract `crypto.hmac.State`.
 pub(crate) struct HmacState;
 
@@ -148,7 +347,7 @@ impl<'v> Object<'v> for HmacState {
 
 /// Concrete HMAC state instance.
 pub(crate) struct HmacInstance {
-    inner: Shared<InnerHmac>,
+    inner: SharedInner,
     finalized: bool,
 }
 
@@ -166,31 +365,62 @@ impl HmacInstance {
             .iter()
             .try_fold(0usize, |acc, p| acc.checked_add(p.bytes().len()))
             .ok_or_else(|| Error::value(strand, "HMAC write total length overflows usize"))?;
-        let mut shared = {
-            let state = this.borrow(strand)?;
-            if state.finalized {
-                return Err(Self::already_finalized(strand));
-            }
-            if let Some(mut inner) = state.inner.try_lock() {
-                for piece in pieces {
-                    inner
-                        .update_raw(piece.bytes())
-                        .map_err(|msg| Error::runtime(strand, msg))?;
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            let mut shared = {
+                let state = this.borrow(strand)?;
+                if state.finalized {
+                    return Err(Self::already_finalized(strand));
                 }
-                return Ok(total);
+                if let Some(mut w) = state.inner.try_lock()
+                    && total < BYTE_STREAM_CHUNK_SIZE - w.buf.len
+                {
+                    for piece in pieces {
+                        w.buf.extend(piece.bytes());
+                    }
+                    return Ok(total);
+                }
+                state.inner.clone()
+            };
+            let mut w = shared
+                .lock()
+                .await
+                .map_err(|_| Self::already_finalized(strand))?;
+            for piece in pieces {
+                w.push(piece.bytes())
+                    .await
+                    .map_err(|msg| Error::runtime(strand, msg))?;
             }
-            state.inner.clone()
-        };
-        let mut inner = shared
-            .lock()
-            .await
-            .map_err(|_| Self::already_finalized(strand))?;
-        for piece in pieces {
-            inner
-                .update_raw(piece.bytes())
-                .map_err(|msg| Error::runtime(strand, msg))?;
+            Ok(total)
         }
-        Ok(total)
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            let mut shared = {
+                let state = this.borrow(strand)?;
+                if state.finalized {
+                    return Err(Self::already_finalized(strand));
+                }
+                if let Some(mut inner) = state.inner.try_lock() {
+                    for piece in pieces {
+                        inner
+                            .update_raw(piece.bytes())
+                            .map_err(|msg| Error::runtime(strand, msg))?;
+                    }
+                    return Ok(total);
+                }
+                state.inner.clone()
+            };
+            let mut inner = shared
+                .lock()
+                .await
+                .map_err(|_| Self::already_finalized(strand))?;
+            for piece in pieces {
+                inner
+                    .update_raw(piece.bytes())
+                    .map_err(|msg| Error::runtime(strand, msg))?;
+            }
+            Ok(total)
+        }
     }
 
     async fn take_inner<'v, 's>(
@@ -205,14 +435,25 @@ impl HmacInstance {
             state.finalized = true;
             state.inner.clone()
         };
-        shared
+        let closed = shared
             .close()
             .await
-            .ok_or_else(|| Self::already_finalized(strand))
+            .ok_or_else(|| Self::already_finalized(strand))?;
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        {
+            closed
+                .into_inner()
+                .await
+                .map_err(|msg| Error::runtime(strand, msg))
+        }
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        {
+            Ok(closed)
+        }
     }
 }
 
-struct Lend<'a>(&'a Shared<InnerHmac>);
+struct Lend<'a>(&'a SharedInner);
 
 impl<'v> IntoByteIo<'v> for Lend<'_> {
     fn caps<'s>(&mut self, _strand: &mut Strand<'v, 's>) -> Result<'v, 's, IoCaps> {
@@ -247,10 +488,14 @@ impl<'v> Object<'v> for HmacInstance {
             &key_bytes
         };
         let inner = InnerHmac::new(strand, hash, effective_key).await?;
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        let inner = Shared::new(writer::HmacWriter::new(inner));
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+        let inner = Shared::new(inner);
         this.create(
             strand,
             Self {
-                inner: Shared::new(inner),
+                inner,
                 finalized: false,
             },
             out,
@@ -357,8 +602,20 @@ async fn compute_one_shot<'v, 's>(
     };
     let mut inner = InnerHmac::new(strand, hash, effective_key).await?;
     if let Some(piece) = Piece::new(strand, &data) {
+        let bytes = piece.bytes();
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        if should_offload_bytes(bytes.len()) {
+            let owned = bytes.to_vec();
+            let (inner, res) = offload(move || {
+                let res = inner.update_raw(&owned);
+                (inner, res)
+            })
+            .await;
+            res.map_err(|msg| Error::runtime(strand, msg))?;
+            return Ok(inner);
+        }
         inner
-            .update_raw(piece.bytes())
+            .update_raw(bytes)
             .map_err(|msg| Error::runtime(strand, msg))?;
         return Ok(inner);
     }
@@ -376,17 +633,38 @@ async fn compute_one_shot<'v, 's>(
         }
     })?;
     let mut reader = handle.into_read().expect("data is readable");
-    let mut buf = vec![0u8; BYTE_STREAM_CHUNK_SIZE];
-    loop {
-        let read = reader.read(&mut buf).await.into_do_io(strand)?;
-        if read == 0 {
-            break;
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        let mut w = writer::HmacWriter::new(inner);
+        loop {
+            poll_fn(|cx| w.poll_room(cx))
+                .await
+                .map_err(|msg| Error::runtime(strand, msg))?;
+            let space = w.buf.space(BYTE_STREAM_CHUNK_SIZE);
+            let read = reader.read(space).await.into_do_io(strand)?;
+            if read == 0 {
+                break;
+            }
+            w.buf.len += read;
         }
-        inner
-            .update_raw(&buf[..read])
-            .map_err(|msg| Error::runtime(strand, msg))?;
+        w.into_inner()
+            .await
+            .map_err(|msg| Error::runtime(strand, msg))
     }
-    Ok(inner)
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        let mut buf = vec![0u8; BYTE_STREAM_CHUNK_SIZE];
+        loop {
+            let read = reader.read(&mut buf).await.into_do_io(strand)?;
+            if read == 0 {
+                break;
+            }
+            inner
+                .update_raw(&buf[..read])
+                .map_err(|msg| Error::runtime(strand, msg))?;
+        }
+        Ok(inner)
+    }
 }
 
 pub(crate) async fn one_shot_hmac<'v, 's>(

@@ -1,4 +1,6 @@
 #[cfg(feature = "crypto")]
+pub(crate) mod aes_cbc;
+#[cfg(feature = "crypto")]
 pub(crate) mod aes_gcm;
 #[cfg(feature = "digest")]
 pub(crate) mod digest;
@@ -14,6 +16,8 @@ pub(crate) mod p256;
 pub(crate) mod pbkdf2;
 #[cfg(feature = "crypto")]
 pub(crate) mod rsa;
+#[cfg(feature = "crypto")]
+pub(crate) mod x25519;
 
 #[cfg(feature = "crypto")]
 pub(crate) fn random_bytes<'v, 's>(

@@ -15,6 +15,8 @@ use windows_sys::{
 };
 
 #[cfg(feature = "crypto")]
+pub(crate) mod aes_cbc;
+#[cfg(feature = "crypto")]
 pub(crate) mod aes_gcm;
 #[cfg(feature = "digest")]
 pub(crate) mod digest;
@@ -30,6 +32,8 @@ pub(crate) mod p256;
 pub(crate) mod pbkdf2;
 #[cfg(feature = "crypto")]
 pub(crate) mod rsa;
+#[cfg(feature = "crypto")]
+pub(crate) mod x25519;
 
 #[cfg(feature = "crypto")]
 pub(super) struct AsymAlg(pub(super) BCRYPT_ALG_HANDLE);
@@ -53,6 +57,12 @@ pub(super) fn open_asym_provider(alg_id: PCWSTR) -> std::result::Result<AsymAlg,
 pub(super) struct AsymKeyGuard(
     pub(super) windows_sys::Win32::Security::Cryptography::BCRYPT_KEY_HANDLE,
 );
+
+// SAFETY: A `BCRYPT_KEY_HANDLE` has no thread affinity and may be moved across
+// threads when exclusively owned. `AsymKeyGuard` is deliberately `!Sync`;
+// exclusive access is enforced by `KeySlot<T>`.
+#[cfg(feature = "crypto")]
+unsafe impl Send for AsymKeyGuard {}
 
 #[cfg(feature = "crypto")]
 impl Drop for AsymKeyGuard {
@@ -83,6 +93,58 @@ impl Drop for HashGuard {
         }
         zeroize::Zeroize::zeroize(&mut self._object);
     }
+}
+
+#[cfg(feature = "crypto")]
+pub(super) fn hash_bytes_sync(
+    alg: &AlgInfo,
+    data: &[u8],
+    out: &mut [u8],
+) -> crate::crypto_backend::offload::BackendResult<()> {
+    use crate::crypto_backend::offload::BackendError;
+    use windows_sys::Win32::Security::Cryptography::{
+        BCRYPT_HASH_HANDLE, BCryptCreateHash, BCryptFinishHash, BCryptHashData,
+    };
+    let mut object = vec![0u8; alg.object_len];
+    let mut handle: BCRYPT_HASH_HANDLE = ptr::null_mut();
+    let status = unsafe {
+        BCryptCreateHash(
+            alg.handle,
+            &mut handle,
+            object.as_mut_ptr(),
+            object.len() as u32,
+            ptr::null(),
+            0,
+            0,
+        )
+    };
+    if status < 0 {
+        return Err(BackendError::runtime(format_bcrypt_err(
+            status,
+            "failed to create hash",
+        )));
+    }
+    let guard = HashGuard {
+        handle,
+        _object: object,
+    };
+    for chunk in data.chunks(u32::MAX as usize) {
+        let status = unsafe { BCryptHashData(guard.handle, chunk.as_ptr(), chunk.len() as u32, 0) };
+        if status < 0 {
+            return Err(BackendError::runtime(format_bcrypt_err(
+                status,
+                "failed to hash message",
+            )));
+        }
+    }
+    let status = unsafe { BCryptFinishHash(guard.handle, out.as_mut_ptr(), out.len() as u32, 0) };
+    if status < 0 {
+        return Err(BackendError::runtime(format_bcrypt_err(
+            status,
+            "failed to finish hash",
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(feature = "crypto")]

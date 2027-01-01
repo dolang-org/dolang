@@ -50,6 +50,7 @@ impl Extension for CryptoExt {
                 "crypto.pbkdf2",
                 "crypto.p256",
                 "crypto.rsa",
+                "crypto.x25519",
             ],
             |reg| {
                 let global = Global::new(reg);

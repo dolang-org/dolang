@@ -16,16 +16,19 @@ use windows_sys::core::PCWSTR;
 use zeroize::Zeroizing;
 
 use super::{
-    AlgInfo, AsymAlg, AsymKeyGuard, bcrypt_err, hash_message, open_asym_provider, open_provider,
-    sha256_provider,
+    AlgInfo, AsymAlg, AsymKeyGuard, bcrypt_err, format_bcrypt_err, hash_bytes_sync, hash_message,
+    open_asym_provider, open_provider, sha256_provider,
 };
-use crate::crypto::{
-    key_format::{
-        DecodedRsaOpenSshPrivate, RsaPrivateComponents, RsaPublicComponents, cmp_unsigned_be,
-        compute_rsa_crt_exponent, encode_rsa_pkcs8, encode_rsa_spki, strip_leading_zeros,
-        validate_rsa_private_math, validate_rsa_public,
+use crate::{
+    crypto::{
+        key_format::{
+            DecodedRsaOpenSshPrivate, RsaPrivateComponents, RsaPublicComponents, cmp_unsigned_be,
+            compute_rsa_crt_exponent, encode_rsa_pkcs8, encode_rsa_spki, strip_leading_zeros,
+            validate_rsa_private_math, validate_rsa_public,
+        },
+        rsa::{HashAlgorithm, SignatureScheme},
     },
-    rsa::{HashAlgorithm, SignatureScheme},
+    crypto_backend::offload::{BackendError, BackendResult, offload},
 };
 
 const RSA_BLOB_HEADER_LEN: usize = std::mem::size_of::<BCRYPT_RSAKEY_BLOB>();
@@ -62,6 +65,23 @@ fn hash_alg_id(hash: HashAlgorithm) -> PCWSTR {
     }
 }
 
+fn compute_digest_sync(message: &[u8], hash: HashAlgorithm) -> BackendResult<Vec<u8>> {
+    let alg = match hash {
+        HashAlgorithm::Sha256 => sha256_provider().map_err(|s| {
+            BackendError::runtime(format_bcrypt_err(s, "failed to open CNG SHA-256"))
+        })?,
+        HashAlgorithm::Sha384 => sha384_provider().map_err(|s| {
+            BackendError::runtime(format_bcrypt_err(s, "failed to open CNG SHA-384"))
+        })?,
+        HashAlgorithm::Sha512 => sha512_provider().map_err(|s| {
+            BackendError::runtime(format_bcrypt_err(s, "failed to open CNG SHA-512"))
+        })?,
+    };
+    let mut digest = vec![0u8; hash.digest_len()];
+    hash_bytes_sync(alg, message, &mut digest)?;
+    Ok(digest)
+}
+
 fn compute_digest<'v, 's>(
     strand: &mut Strand<'v, 's>,
     message: &Value<'v>,
@@ -93,18 +113,12 @@ fn read_rsa_header(buf: &[u8]) -> Option<BCRYPT_RSAKEY_BLOB> {
     Some(unsafe { std::mem::transmute::<[u8; RSA_BLOB_HEADER_LEN], BCRYPT_RSAKEY_BLOB>(bytes) })
 }
 
-fn push_padded_be<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    out: &mut [u8],
-    src: &[u8],
-    label: &str,
-) -> Result<'v, 's, ()> {
+fn push_padded_be_sync(out: &mut [u8], src: &[u8], label: &str) -> BackendResult<()> {
     let mag = strip_leading_zeros(src);
     if mag.len() > out.len() {
-        return Err(Error::data(
-            strand,
-            format!("RSA {label} exceeds expected component length"),
-        ));
+        return Err(BackendError::data(format!(
+            "RSA {label} exceeds expected component length"
+        )));
     }
     let start = out.len() - mag.len();
     out[..start].fill(0);
@@ -158,10 +172,7 @@ fn import_public_blob<'v, 's>(
     Ok(AsymKeyGuard(handle))
 }
 
-fn export_full_private<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    key: &AsymKeyGuard,
-) -> Result<'v, 's, RsaPrivateComponents> {
+fn export_full_private_sync(key: &AsymKeyGuard) -> BackendResult<RsaPrivateComponents> {
     let mut needed: u32 = 0;
     let status = unsafe {
         BCryptExportKey(
@@ -175,15 +186,13 @@ fn export_full_private<'v, 's>(
         )
     };
     if status < 0 {
-        return Err(bcrypt_err(
-            strand,
+        return Err(BackendError::runtime(format_bcrypt_err(
             status,
             "failed to query RSA private key blob size",
-        ));
+        )));
     }
     if (needed as usize) < RSA_BLOB_HEADER_LEN {
-        return Err(Error::runtime(
-            strand,
+        return Err(BackendError::runtime(
             "CNG returned truncated RSA private key blob size",
         ));
     }
@@ -201,24 +210,21 @@ fn export_full_private<'v, 's>(
         )
     };
     if status < 0 {
-        return Err(bcrypt_err(
-            strand,
+        return Err(BackendError::runtime(format_bcrypt_err(
             status,
             "failed to export RSA private key",
-        ));
+        )));
     }
     if (written as usize) > blob.len() {
-        return Err(Error::runtime(
-            strand,
+        return Err(BackendError::runtime(
             "CNG exported RSA private key exceeding buffer size",
         ));
     }
     let slice = &blob[..written as usize];
     let header = read_rsa_header(slice)
-        .ok_or_else(|| Error::runtime(strand, "truncated CNG RSA private key blob"))?;
+        .ok_or_else(|| BackendError::runtime("truncated CNG RSA private key blob"))?;
     if header.Magic != BCRYPT_RSAFULLPRIVATE_MAGIC {
-        return Err(Error::runtime(
-            strand,
+        return Err(BackendError::runtime(
             "unexpected CNG RSA private key blob magic",
         ));
     }
@@ -235,10 +241,9 @@ fn export_full_private<'v, 's>(
         .and_then(|v| v.checked_add(cb_q))
         .and_then(|v| v.checked_add(cb_p))
         .and_then(|v| v.checked_add(cb_n))
-        .ok_or_else(|| Error::runtime(strand, "invalid CNG RSA blob lengths"))?;
+        .ok_or_else(|| BackendError::runtime("invalid CNG RSA blob lengths"))?;
     if slice.len() != expected {
-        return Err(Error::runtime(
-            strand,
+        return Err(BackendError::runtime(
             "CNG RSA private key blob has unexpected length",
         ));
     }
@@ -311,7 +316,7 @@ impl InnerPublicKey {
         &self.spki_der
     }
 
-    pub(crate) async fn verify<'v, 's>(
+    pub(crate) fn verify_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -368,45 +373,69 @@ impl InnerPublicKey {
         }
         Ok(true)
     }
+
+    pub(crate) fn verify_bytes(
+        &self,
+        message: &[u8],
+        signature: &[u8],
+        scheme: SignatureScheme,
+        hash: HashAlgorithm,
+    ) -> BackendResult<bool> {
+        if cmp_unsigned_be(signature, &self.n) != std::cmp::Ordering::Less {
+            return Ok(false);
+        }
+        let digest = compute_digest_sync(message, hash)?;
+        let alg_id = hash_alg_id(hash);
+        let status = match scheme {
+            SignatureScheme::Pkcs1V15 => {
+                let padding = BCRYPT_PKCS1_PADDING_INFO { pszAlgId: alg_id };
+                unsafe {
+                    BCryptVerifySignature(
+                        self.key.0,
+                        (&raw const padding).cast(),
+                        digest.as_ptr(),
+                        digest.len() as u32,
+                        signature.as_ptr(),
+                        signature.len() as u32,
+                        BCRYPT_PAD_PKCS1,
+                    )
+                }
+            }
+            SignatureScheme::Pss => {
+                let padding = BCRYPT_PSS_PADDING_INFO {
+                    pszAlgId: alg_id,
+                    cbSalt: hash.digest_len() as u32,
+                };
+                unsafe {
+                    BCryptVerifySignature(
+                        self.key.0,
+                        (&raw const padding).cast(),
+                        digest.as_ptr(),
+                        digest.len() as u32,
+                        signature.as_ptr(),
+                        signature.len() as u32,
+                        BCRYPT_PAD_PSS,
+                    )
+                }
+            }
+        };
+        if status == STATUS_INVALID_SIGNATURE {
+            return Ok(false);
+        }
+        if status < 0 {
+            return Err(BackendError::runtime(format_bcrypt_err(
+                status,
+                "failed to verify RSA signature",
+            )));
+        }
+        Ok(true)
+    }
 }
 
 impl InnerPrivateKey {
-    pub(crate) async fn generate<'v, 's>(
-        strand: &mut Strand<'v, 's>,
-        bits: u32,
-    ) -> Result<'v, 's, Self> {
-        let alg =
-            rsa_provider().map_err(|s| bcrypt_err(strand, s, "failed to open CNG RSA provider"))?;
-        let mut handle: BCRYPT_KEY_HANDLE = ptr::null_mut();
-        let status = unsafe { BCryptGenerateKeyPair(alg.0, &mut handle, bits, 0) };
-        if status < 0 {
-            return Err(bcrypt_err(strand, status, "failed to generate RSA key"));
-        }
-        let key = AsymKeyGuard(handle);
-        let status = unsafe { BCryptFinalizeKeyPair(key.0, 0) };
-        if status < 0 {
-            return Err(bcrypt_err(strand, status, "failed to finalize RSA key"));
-        }
-        let comp = export_full_private(strand, &key)?;
-        let bits = validate_rsa_public(&comp.n, &comp.e).map_err(|e| e.into_error(strand))?;
-        let spki_der = encode_rsa_spki(&comp.n, &comp.e);
-        let pkcs8_der = encode_rsa_pkcs8(&comp);
-        Ok(Self {
-            key,
-            pkcs8_der,
-            spki_der,
-            n: comp.n,
-            e: comp.e,
-            bits,
-        })
-    }
-
-    pub(crate) async fn from_components<'v, 's>(
-        strand: &mut Strand<'v, 's>,
-        comp: RsaPrivateComponents,
-    ) -> Result<'v, 's, Self> {
-        let bits = validate_rsa_public(&comp.n, &comp.e).map_err(|e| e.into_error(strand))?;
-        validate_rsa_private_math(&comp).map_err(|e| e.into_error(strand))?;
+    fn from_components_sync(comp: RsaPrivateComponents) -> BackendResult<Self> {
+        let bits = validate_rsa_public(&comp.n, &comp.e)?;
+        validate_rsa_private_math(&comp)?;
         let e_mag = strip_leading_zeros(&comp.e);
         let n_len = strip_leading_zeros(&comp.n).len();
         let p_len = strip_leading_zeros(&comp.p).len();
@@ -420,17 +449,17 @@ impl InnerPrivateKey {
             .and_then(|v| v.checked_add(q_len))
             .and_then(|v| v.checked_add(p_len))
             .and_then(|v| v.checked_add(n_len))
-            .ok_or_else(|| Error::data(strand, "RSA private key blob size overflow"))?;
+            .ok_or_else(|| BackendError::data("RSA private key blob size overflow"))?;
         let cb_public_exp = u32::try_from(e_mag.len())
-            .map_err(|_| Error::data(strand, "RSA public exponent too large"))?;
+            .map_err(|_| BackendError::data("RSA public exponent too large"))?;
         let cb_modulus =
-            u32::try_from(n_len).map_err(|_| Error::data(strand, "RSA modulus too large"))?;
+            u32::try_from(n_len).map_err(|_| BackendError::data("RSA modulus too large"))?;
         let cb_prime1 =
-            u32::try_from(p_len).map_err(|_| Error::data(strand, "RSA prime p too large"))?;
+            u32::try_from(p_len).map_err(|_| BackendError::data("RSA prime p too large"))?;
         let cb_prime2 =
-            u32::try_from(q_len).map_err(|_| Error::data(strand, "RSA prime q too large"))?;
+            u32::try_from(q_len).map_err(|_| BackendError::data("RSA prime q too large"))?;
         let total_u32 = u32::try_from(total)
-            .map_err(|_| Error::data(strand, "RSA private key blob too large"))?;
+            .map_err(|_| BackendError::data("RSA private key blob too large"))?;
         let mut blob = Zeroizing::new(vec![0u8; total]);
         let header = BCRYPT_RSAKEY_BLOB {
             Magic: BCRYPT_RSAFULLPRIVATE_MAGIC,
@@ -444,27 +473,23 @@ impl InnerPrivateKey {
         let mut off = RSA_BLOB_HEADER_LEN;
         blob[off..off + e_mag.len()].copy_from_slice(e_mag);
         off += e_mag.len();
-        push_padded_be(strand, &mut blob[off..off + n_len], &comp.n, "modulus")?;
+        push_padded_be_sync(&mut blob[off..off + n_len], &comp.n, "modulus")?;
         off += n_len;
-        push_padded_be(strand, &mut blob[off..off + p_len], &comp.p, "prime p")?;
+        push_padded_be_sync(&mut blob[off..off + p_len], &comp.p, "prime p")?;
         off += p_len;
-        push_padded_be(strand, &mut blob[off..off + q_len], &comp.q, "prime q")?;
+        push_padded_be_sync(&mut blob[off..off + q_len], &comp.q, "prime q")?;
         off += q_len;
-        push_padded_be(strand, &mut blob[off..off + p_len], &comp.dmp1, "dmp1")?;
+        push_padded_be_sync(&mut blob[off..off + p_len], &comp.dmp1, "dmp1")?;
         off += p_len;
-        push_padded_be(strand, &mut blob[off..off + q_len], &comp.dmq1, "dmq1")?;
+        push_padded_be_sync(&mut blob[off..off + q_len], &comp.dmq1, "dmq1")?;
         off += q_len;
-        push_padded_be(strand, &mut blob[off..off + p_len], &comp.iqmp, "iqmp")?;
+        push_padded_be_sync(&mut blob[off..off + p_len], &comp.iqmp, "iqmp")?;
         off += p_len;
-        push_padded_be(
-            strand,
-            &mut blob[off..off + n_len],
-            &comp.d,
-            "private exponent",
-        )?;
+        push_padded_be_sync(&mut blob[off..off + n_len], &comp.d, "private exponent")?;
 
-        let alg =
-            rsa_provider().map_err(|s| bcrypt_err(strand, s, "failed to open CNG RSA provider"))?;
+        let alg = rsa_provider().map_err(|s| {
+            BackendError::runtime(format_bcrypt_err(s, "failed to open CNG RSA provider"))
+        })?;
         let mut handle: BCRYPT_KEY_HANDLE = ptr::null_mut();
         let status = unsafe {
             BCryptImportKeyPair(
@@ -478,10 +503,9 @@ impl InnerPrivateKey {
             )
         };
         if status < 0 {
-            return Err(Error::data(
-                strand,
-                format!("invalid RSA private key: NTSTATUS {status:#010x}"),
-            ));
+            return Err(BackendError::data(format!(
+                "invalid RSA private key: NTSTATUS {status:#010x}"
+            )));
         }
         let key = AsymKeyGuard(handle);
         let spki_der = encode_rsa_spki(&comp.n, &comp.e);
@@ -496,26 +520,78 @@ impl InnerPrivateKey {
         })
     }
 
+    pub(crate) async fn generate<'v, 's>(
+        strand: &mut Strand<'v, 's>,
+        bits: u32,
+    ) -> Result<'v, 's, Self> {
+        offload(move || {
+            let alg = rsa_provider().map_err(|s| {
+                BackendError::runtime(format_bcrypt_err(s, "failed to open CNG RSA provider"))
+            })?;
+            let mut handle: BCRYPT_KEY_HANDLE = ptr::null_mut();
+            let status = unsafe { BCryptGenerateKeyPair(alg.0, &mut handle, bits, 0) };
+            if status < 0 {
+                return Err(BackendError::runtime(format_bcrypt_err(
+                    status,
+                    "failed to generate RSA key",
+                )));
+            }
+            let key = AsymKeyGuard(handle);
+            let status = unsafe { BCryptFinalizeKeyPair(key.0, 0) };
+            if status < 0 {
+                return Err(BackendError::runtime(format_bcrypt_err(
+                    status,
+                    "failed to finalize RSA key",
+                )));
+            }
+            let comp = export_full_private_sync(&key)?;
+            let bits = validate_rsa_public(&comp.n, &comp.e)?;
+            let spki_der = encode_rsa_spki(&comp.n, &comp.e);
+            let pkcs8_der = encode_rsa_pkcs8(&comp);
+            Ok(Self {
+                key,
+                pkcs8_der,
+                spki_der,
+                n: comp.n,
+                e: comp.e,
+                bits,
+            })
+        })
+        .await
+        .map_err(|e| e.into_error(strand))
+    }
+
+    pub(crate) async fn from_components<'v, 's>(
+        strand: &mut Strand<'v, 's>,
+        comp: RsaPrivateComponents,
+    ) -> Result<'v, 's, Self> {
+        offload(move || Self::from_components_sync(comp))
+            .await
+            .map_err(|e| e.into_error(strand))
+    }
+
     pub(crate) async fn from_openssh<'v, 's>(
         strand: &mut Strand<'v, 's>,
         decoded: DecodedRsaOpenSshPrivate,
     ) -> Result<'v, 's, Self> {
-        let precision_bytes = decoded.n.len();
-        let dmp1 = compute_rsa_crt_exponent(&decoded.d, &decoded.p, precision_bytes)
-            .map_err(|e| e.into_error(strand))?;
-        let dmq1 = compute_rsa_crt_exponent(&decoded.d, &decoded.q, precision_bytes)
-            .map_err(|e| e.into_error(strand))?;
-        let comp = RsaPrivateComponents {
-            n: decoded.n,
-            e: decoded.e,
-            d: decoded.d,
-            p: decoded.p,
-            q: decoded.q,
-            dmp1,
-            dmq1,
-            iqmp: decoded.iqmp,
-        };
-        Self::from_components(strand, comp).await
+        offload(move || {
+            let precision_bytes = decoded.n.len();
+            let dmp1 = compute_rsa_crt_exponent(&decoded.d, &decoded.p, precision_bytes)?;
+            let dmq1 = compute_rsa_crt_exponent(&decoded.d, &decoded.q, precision_bytes)?;
+            let comp = RsaPrivateComponents {
+                n: decoded.n,
+                e: decoded.e,
+                d: decoded.d,
+                p: decoded.p,
+                q: decoded.q,
+                dmp1,
+                dmq1,
+                iqmp: decoded.iqmp,
+            };
+            Self::from_components_sync(comp)
+        })
+        .await
+        .map_err(|e| e.into_error(strand))
     }
 
     pub(crate) fn bits(&self) -> u32 {
@@ -564,14 +640,13 @@ impl InnerPrivateKey {
         })
     }
 
-    pub(crate) async fn sign<'v, 's>(
+    pub(crate) fn sign_bytes(
         &self,
-        strand: &mut Strand<'v, 's>,
-        message: &Value<'v>,
+        message: &[u8],
         scheme: SignatureScheme,
         hash: HashAlgorithm,
-    ) -> Result<'v, 's, Vec<u8>> {
-        let digest = compute_digest(strand, message, hash)?;
+    ) -> BackendResult<Vec<u8>> {
+        let digest = compute_digest_sync(message, hash)?;
         let alg_id = hash_alg_id(hash);
         let sig_len = self.bits.div_ceil(8) as usize;
         let mut sig = vec![0u8; sig_len];
@@ -612,11 +687,13 @@ impl InnerPrivateKey {
             }
         };
         if status < 0 {
-            return Err(bcrypt_err(strand, status, "failed to sign RSA message"));
+            return Err(BackendError::runtime(format_bcrypt_err(
+                status,
+                "failed to sign RSA message",
+            )));
         }
         if result_len as usize != sig_len {
-            return Err(Error::runtime(
-                strand,
+            return Err(BackendError::runtime(
                 "CNG RSA signing returned unexpected signature length",
             ));
         }

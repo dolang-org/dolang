@@ -19,14 +19,17 @@ use security_framework_sys::{
 };
 use zeroize::Zeroizing;
 
-use crate::crypto::{
-    key_format::{
-        DecodedRsaOpenSshPrivate, RsaPrivateComponents, RsaPublicComponents, cmp_unsigned_be,
-        compute_rsa_crt_exponent, decode_rsa_pkcs1_private, decode_rsa_pkcs1_public,
-        encode_rsa_pkcs1_private, encode_rsa_pkcs1_public, encode_rsa_pkcs8, encode_rsa_spki,
-        validate_rsa_private_math, validate_rsa_public,
+use crate::{
+    crypto::{
+        key_format::{
+            DecodedRsaOpenSshPrivate, RsaPrivateComponents, RsaPublicComponents, cmp_unsigned_be,
+            compute_rsa_crt_exponent, decode_rsa_pkcs1_private, decode_rsa_pkcs1_public,
+            encode_rsa_pkcs1_private, encode_rsa_pkcs1_public, encode_rsa_pkcs8, encode_rsa_spki,
+            validate_rsa_private_math, validate_rsa_public,
+        },
+        rsa::{HashAlgorithm, SignatureScheme},
     },
-    rsa::{HashAlgorithm, SignatureScheme},
+    crypto_backend::offload::{BackendError, BackendResult, offload},
 };
 
 /// macOS Security.framework `errSecVerifyFailed` (`OSStatus`).
@@ -53,12 +56,7 @@ fn sec_err<'v, 's>(strand: &mut Strand<'v, 's>, err: &CFError, context: &str) ->
     Error::runtime(strand, format!("{context}: {err}"))
 }
 
-fn import_seckey<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    pkcs1_der: &[u8],
-    is_private: bool,
-    bits: u32,
-) -> Result<'v, 's, SecKey> {
+fn import_seckey_sync(pkcs1_der: &[u8], is_private: bool, bits: u32) -> BackendResult<SecKey> {
     let key_type = unsafe { CFString::wrap_under_get_rule(kSecAttrKeyType) };
     let key_type_val = unsafe { CFString::wrap_under_get_rule(kSecAttrKeyTypeRSA) }.as_CFType();
     let key_class = unsafe { CFString::wrap_under_get_rule(kSecAttrKeyClass) };
@@ -94,13 +92,10 @@ fn import_seckey<'v, 's>(
         } else {
             "SecKeyCreateWithData returned null".into()
         };
-        return Err(Error::data(
-            strand,
-            format!(
-                "invalid RSA {} key: {msg}",
-                if is_private { "private" } else { "public" }
-            ),
-        ));
+        return Err(BackendError::data(format!(
+            "invalid RSA {} key: {msg}",
+            if is_private { "private" } else { "public" }
+        )));
     }
     if !err.is_null() {
         let _ = unsafe { CFError::wrap_under_create_rule(err) };
@@ -115,6 +110,10 @@ pub(crate) struct InnerPublicKey {
     bits: u32,
 }
 
+// SAFETY: Apple `SecKeyRef` is an immutable CoreFoundation object with no
+// thread affinity; exclusive access is enforced by `KeySlot<T>`.
+unsafe impl Send for InnerPublicKey {}
+
 pub(crate) struct InnerPrivateKey {
     private_key: SecKey,
     public_key: SecKey,
@@ -124,6 +123,10 @@ pub(crate) struct InnerPrivateKey {
     bits: u32,
 }
 
+// SAFETY: Apple `SecKeyRef` is an immutable CoreFoundation object with no
+// thread affinity; exclusive access is enforced by `KeySlot<T>`.
+unsafe impl Send for InnerPrivateKey {}
+
 impl InnerPublicKey {
     pub(crate) async fn from_components<'v, 's>(
         strand: &mut Strand<'v, 's>,
@@ -131,7 +134,7 @@ impl InnerPublicKey {
     ) -> Result<'v, 's, Self> {
         let bits = validate_rsa_public(&comp.n, &comp.e).map_err(|e| e.into_error(strand))?;
         let pkcs1 = encode_rsa_pkcs1_public(&comp.n, &comp.e);
-        let key = import_seckey(strand, &pkcs1, false, bits)?;
+        let key = import_seckey_sync(&pkcs1, false, bits).map_err(|e| e.into_error(strand))?;
         let spki_der = encode_rsa_spki(&comp.n, &comp.e);
         Ok(Self {
             key,
@@ -149,7 +152,7 @@ impl InnerPublicKey {
         &self.spki_der
     }
 
-    pub(crate) async fn verify<'v, 's>(
+    pub(crate) fn verify_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -177,57 +180,37 @@ impl InnerPublicKey {
             Err(err) => Err(sec_err(strand, &err, "failed to verify RSA signature")),
         }
     }
+
+    pub(crate) fn verify_bytes(
+        &self,
+        message: &[u8],
+        signature: &[u8],
+        scheme: SignatureScheme,
+        hash: HashAlgorithm,
+    ) -> BackendResult<bool> {
+        if cmp_unsigned_be(signature, &self.n) != std::cmp::Ordering::Less {
+            return Ok(false);
+        }
+        let alg = sec_algorithm(scheme, hash);
+        match self.key.verify_signature(alg, message, signature) {
+            Ok(valid) => Ok(valid),
+            Err(err) if err.code() == ERR_SEC_VERIFY_FAILED => Ok(false),
+            Err(err) => Err(BackendError::runtime(format!(
+                "failed to verify RSA signature: {err}"
+            ))),
+        }
+    }
 }
 
 impl InnerPrivateKey {
-    pub(crate) async fn generate<'v, 's>(
-        strand: &mut Strand<'v, 's>,
-        bits: u32,
-    ) -> Result<'v, 's, Self> {
-        let mut opts = GenerateKeyOptions::default();
-        opts.set_key_type(KeyType::rsa())
-            .set_size_in_bits(bits)
-            .set_token(Token::Software);
-        let private_key =
-            SecKey::new(&opts).map_err(|e| sec_err(strand, &e, "failed to generate RSA key"))?;
-        let public_key = private_key
-            .public_key()
-            .ok_or_else(|| Error::runtime(strand, "failed to derive RSA public key"))?;
-        let priv_data = private_key
-            .external_representation()
-            .ok_or_else(|| Error::runtime(strand, "failed to export RSA private key"))?;
-        let comp = decode_rsa_pkcs1_private(priv_data.bytes()).map_err(|e| e.into_error(strand))?;
-        let pkcs8_der = encode_rsa_pkcs8(&comp);
-
-        let pub_data = public_key
-            .external_representation()
-            .ok_or_else(|| Error::runtime(strand, "failed to export RSA public key"))?;
-        let pub_comp =
-            decode_rsa_pkcs1_public(pub_data.bytes()).map_err(|e| e.into_error(strand))?;
-        let actual_bits =
-            validate_rsa_public(&pub_comp.n, &pub_comp.e).map_err(|e| e.into_error(strand))?;
-        let spki_der = encode_rsa_spki(&pub_comp.n, &pub_comp.e);
-        Ok(Self {
-            private_key,
-            public_key,
-            pkcs8_der,
-            spki_der,
-            n: pub_comp.n,
-            bits: actual_bits,
-        })
-    }
-
-    pub(crate) async fn from_components<'v, 's>(
-        strand: &mut Strand<'v, 's>,
-        comp: RsaPrivateComponents,
-    ) -> Result<'v, 's, Self> {
-        let bits = validate_rsa_public(&comp.n, &comp.e).map_err(|e| e.into_error(strand))?;
-        validate_rsa_private_math(&comp).map_err(|e| e.into_error(strand))?;
+    fn from_components_sync(comp: RsaPrivateComponents) -> BackendResult<Self> {
+        let bits = validate_rsa_public(&comp.n, &comp.e)?;
+        validate_rsa_private_math(&comp)?;
         let pkcs1 = encode_rsa_pkcs1_private(&comp);
-        let private_key = import_seckey(strand, &pkcs1, true, bits)?;
+        let private_key = import_seckey_sync(&pkcs1, true, bits)?;
         let public_key = private_key
             .public_key()
-            .ok_or_else(|| Error::data(strand, "invalid RSA private key"))?;
+            .ok_or_else(|| BackendError::data("invalid RSA private key"))?;
         let spki_der = encode_rsa_spki(&comp.n, &comp.e);
         let pkcs8_der = encode_rsa_pkcs8(&comp);
         Ok(Self {
@@ -240,26 +223,76 @@ impl InnerPrivateKey {
         })
     }
 
+    pub(crate) async fn generate<'v, 's>(
+        strand: &mut Strand<'v, 's>,
+        bits: u32,
+    ) -> Result<'v, 's, Self> {
+        offload(move || -> BackendResult<Self> {
+            let mut opts = GenerateKeyOptions::default();
+            opts.set_key_type(KeyType::rsa())
+                .set_size_in_bits(bits)
+                .set_token(Token::Software);
+            let private_key = SecKey::new(&opts)
+                .map_err(|e| BackendError::runtime(format!("failed to generate RSA key: {e}")))?;
+            let public_key = private_key
+                .public_key()
+                .ok_or_else(|| BackendError::runtime("failed to derive RSA public key"))?;
+            let priv_data = private_key
+                .external_representation()
+                .ok_or_else(|| BackendError::runtime("failed to export RSA private key"))?;
+            let comp = decode_rsa_pkcs1_private(priv_data.bytes())?;
+            let pkcs8_der = encode_rsa_pkcs8(&comp);
+
+            let pub_data = public_key
+                .external_representation()
+                .ok_or_else(|| BackendError::runtime("failed to export RSA public key"))?;
+            let pub_comp = decode_rsa_pkcs1_public(pub_data.bytes())?;
+            let actual_bits = validate_rsa_public(&pub_comp.n, &pub_comp.e)?;
+            let spki_der = encode_rsa_spki(&pub_comp.n, &pub_comp.e);
+            Ok(Self {
+                private_key,
+                public_key,
+                pkcs8_der,
+                spki_der,
+                n: pub_comp.n,
+                bits: actual_bits,
+            })
+        })
+        .await
+        .map_err(|e| e.into_error(strand))
+    }
+
+    pub(crate) async fn from_components<'v, 's>(
+        strand: &mut Strand<'v, 's>,
+        comp: RsaPrivateComponents,
+    ) -> Result<'v, 's, Self> {
+        offload(move || Self::from_components_sync(comp))
+            .await
+            .map_err(|e| e.into_error(strand))
+    }
+
     pub(crate) async fn from_openssh<'v, 's>(
         strand: &mut Strand<'v, 's>,
         decoded: DecodedRsaOpenSshPrivate,
     ) -> Result<'v, 's, Self> {
-        let precision_bytes = decoded.n.len();
-        let dmp1 = compute_rsa_crt_exponent(&decoded.d, &decoded.p, precision_bytes)
-            .map_err(|e| e.into_error(strand))?;
-        let dmq1 = compute_rsa_crt_exponent(&decoded.d, &decoded.q, precision_bytes)
-            .map_err(|e| e.into_error(strand))?;
-        let comp = RsaPrivateComponents {
-            n: decoded.n,
-            e: decoded.e,
-            d: decoded.d,
-            p: decoded.p,
-            q: decoded.q,
-            dmp1,
-            dmq1,
-            iqmp: decoded.iqmp,
-        };
-        Self::from_components(strand, comp).await
+        offload(move || {
+            let precision_bytes = decoded.n.len();
+            let dmp1 = compute_rsa_crt_exponent(&decoded.d, &decoded.p, precision_bytes)?;
+            let dmq1 = compute_rsa_crt_exponent(&decoded.d, &decoded.q, precision_bytes)?;
+            let comp = RsaPrivateComponents {
+                n: decoded.n,
+                e: decoded.e,
+                d: decoded.d,
+                p: decoded.p,
+                q: decoded.q,
+                dmp1,
+                dmq1,
+                iqmp: decoded.iqmp,
+            };
+            Self::from_components_sync(comp)
+        })
+        .await
+        .map_err(|e| e.into_error(strand))
     }
 
     pub(crate) fn bits(&self) -> u32 {
@@ -286,24 +319,15 @@ impl InnerPrivateKey {
         })
     }
 
-    pub(crate) async fn sign<'v, 's>(
+    pub(crate) fn sign_bytes(
         &self,
-        strand: &mut Strand<'v, 's>,
-        message: &Value<'v>,
+        message: &[u8],
         scheme: SignatureScheme,
         hash: HashAlgorithm,
-    ) -> Result<'v, 's, Vec<u8>> {
+    ) -> BackendResult<Vec<u8>> {
         let alg = sec_algorithm(scheme, hash);
-        let res = match message.view(strand.vm()) {
-            View::Str(s) => strand.access(|x| {
-                self.private_key
-                    .create_signature(alg, s.as_str(x).as_bytes())
-            }),
-            View::Bin(b) => {
-                strand.access(|x| self.private_key.create_signature(alg, b.as_slice(x)))
-            }
-            _ => return Err(Error::type_error(strand, "expected Str or Bin")),
-        };
-        res.map_err(|e| sec_err(strand, &e, "failed to sign RSA message"))
+        self.private_key
+            .create_signature(alg, message)
+            .map_err(|e| BackendError::runtime(format!("failed to sign RSA message: {e}")))
     }
 }

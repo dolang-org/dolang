@@ -7,8 +7,12 @@ use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::cryptokit_err;
-use crate::crypto::key_format::{
-    P256_COMPRESSED_POINT_LEN, P256_POINT_LEN, P256_SCALAR_LEN, P256_SIG_LEN, is_valid_p256_scalar,
+use crate::{
+    crypto::key_format::{
+        P256_COMPRESSED_POINT_LEN, P256_POINT_LEN, P256_SCALAR_LEN, P256_SIG_LEN,
+        is_valid_p256_scalar,
+    },
+    crypto_backend::offload::{BackendError, BackendResult},
 };
 
 pub(crate) struct InnerPublicKey {
@@ -16,12 +20,20 @@ pub(crate) struct InnerPublicKey {
     bytes: [u8; P256_POINT_LEN],
 }
 
+// SAFETY: Apple CryptoKit `P256.Signing.PublicKey` is an immutable `Sendable`
+// value with no thread affinity; exclusive access is enforced by `KeySlot<T>`.
+unsafe impl Send for InnerPublicKey {}
+
 pub(crate) struct InnerPrivateKey {
     private_key: P256SigningPrivateKey,
     public_key: P256SigningPublicKey,
     scalar: [u8; P256_SCALAR_LEN],
     public_bytes: [u8; P256_POINT_LEN],
 }
+
+// SAFETY: Apple CryptoKit `P256.Signing.PrivateKey` is an immutable `Sendable`
+// value with no thread affinity; exclusive access is enforced by `KeySlot<T>`.
+unsafe impl Send for InnerPrivateKey {}
 
 impl Drop for InnerPrivateKey {
     fn drop(&mut self) {
@@ -90,7 +102,7 @@ impl InnerPublicKey {
         &self.bytes
     }
 
-    pub(crate) async fn verify<'v, 's>(
+    pub(crate) fn verify_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -102,6 +114,16 @@ impl InnerPublicKey {
             _ => return Err(Error::type_error(strand, "expected Str or Bin")),
         };
         res.map_err(|e| cryptokit_err(strand, e, "failed to verify P-256 signature"))
+    }
+
+    pub(crate) fn verify_bytes(
+        &self,
+        message: &[u8],
+        signature: [u8; P256_SIG_LEN],
+    ) -> BackendResult<bool> {
+        self.key
+            .verify(message, &signature)
+            .map_err(|e| BackendError::runtime(format!("failed to verify P-256 signature: {e}")))
     }
 }
 
@@ -185,7 +207,7 @@ impl InnerPrivateKey {
         &self.scalar
     }
 
-    pub(crate) async fn sign<'v, 's>(
+    pub(crate) fn sign_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -200,7 +222,16 @@ impl InnerPrivateKey {
             .map_err(|_| Error::runtime(strand, "P-256 signature has unexpected length"))
     }
 
-    pub(crate) async fn shared_secret<'v, 's>(
+    pub(crate) fn sign_bytes(&self, message: &[u8]) -> BackendResult<[u8; P256_SIG_LEN]> {
+        let sig = self
+            .private_key
+            .sign(message)
+            .map_err(|e| BackendError::runtime(format!("failed to sign message: {e}")))?;
+        sig.try_into()
+            .map_err(|_| BackendError::runtime("P-256 signature has unexpected length"))
+    }
+
+    pub(crate) fn shared_secret_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         peer: &InnerPublicKey,

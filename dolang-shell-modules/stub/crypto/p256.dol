@@ -156,14 +156,37 @@ pub class PrivateKey
   #
   # ## Errors
   #
-  # [`DataError`](std.DataError) if `data` is malformed, has the wrong length
-  # or OID, has an out-of-range scalar, or embeds a mismatched public key.
+  # [`DataError`](std.DataError) if `data` is malformed, encrypted without a
+  # `password`, has the wrong length or OID, has an out-of-range scalar, or
+  # embeds a mismatched public key.
   @def (init)
     self
     # Encoded private key bytes.
     data @ Bin
     # Binary key encoding format; `:RAW:` by default.
     :format @ BinaryKeyFormat = ...
+  do -> nil
+
+  # Parses a password-encrypted DER-encoded P-256 private key (RFC 8018 PBES2
+  # `EncryptedPrivateKeyInfo`).
+  #
+  # Supports PBKDF2 with HMAC-SHA1, HMAC-SHA256, HMAC-SHA384, or HMAC-SHA512
+  # and AES-128-CBC or AES-256-CBC.
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`DataError`](std.DataError) | Malformed DER, unencrypted key, wrong password, corrupted ciphertext, wrong OID, out-of-range scalar, or mismatched embedded public key |
+  # | [`UnsupportedError`](std.UnsupportedError) | Unsupported encryption scheme, KDF, PRF, cipher, or excessive iteration count |
+  @def (init)
+    self
+    # Encrypted PKCS#8 DER bytes.
+    data @ Bin
+    # DER format.
+    :format @ :DER:
+    # Decryption password.
+    :password @ (Str | Bin)
   do -> nil
 
   # Parses a text-encoded P-256 private key.
@@ -176,8 +199,8 @@ pub class PrivateKey
   #
   # | Exception | Condition |
   # | --- | --- |
-  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, wrong label or algorithm, out-of-range scalar, bad checkint or padding, or mismatched embedded public key |
-  # | [`UnsupportedError`](std.UnsupportedError) | Encrypted `ENCRYPTED PRIVATE KEY` PEM or encrypted OpenSSH private key |
+  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, encrypted PKCS#8 PEM without a password, wrong label or algorithm, out-of-range scalar, bad checkint or padding, or mismatched embedded public key |
+  # | [`UnsupportedError`](std.UnsupportedError) | Legacy `Proc-Type: 4,ENCRYPTED` PEM or encrypted OpenSSH private key |
   @def (init)
     self
     # Encoded private key text or UTF-8 bytes.
@@ -186,7 +209,29 @@ pub class PrivateKey
     :format @ TextKeyFormat
   do -> nil
 
-  pub def (init) self data :format = ...
+  # Parses a password-encrypted PEM-encoded P-256 private key (RFC 7468
+  # `ENCRYPTED PRIVATE KEY` block wrapping PBES2 PKCS#8 DER).
+  #
+  # Supports PBKDF2 with HMAC-SHA1, HMAC-SHA256, HMAC-SHA384, or HMAC-SHA512
+  # and AES-128-CBC or AES-256-CBC.
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, unencrypted PEM, wrong password, corrupted ciphertext, wrong OID, out-of-range scalar, or mismatched embedded public key |
+  # | [`UnsupportedError`](std.UnsupportedError) | Legacy `Proc-Type: 4,ENCRYPTED` PEM, or unsupported encryption scheme, KDF, PRF, cipher, or excessive iteration count |
+  @def (init)
+    self
+    # Encrypted PEM text or UTF-8 bytes.
+    data @ (Str | Bin)
+    # PEM format.
+    :format @ :PEM:
+    # Decryption password.
+    :password @ (Str | Bin)
+  do -> nil
+
+  pub def (init) self data :format = ... :password = ...
     ...
 
   # Generates a new random P-256 private key from the platform CSPRNG.
@@ -255,11 +300,25 @@ pub class PrivateKey
     :format @ BinaryKeyFormat = ...
   do -> Bin
 
-  # Exports the private key as an RFC 7468 `PRIVATE KEY` PEM block.
+  # Exports the private key as password-encrypted PKCS#8 DER (PBES2 with
+  # PBKDF2-HMAC-SHA256, 600,000 iterations, and AES-256-CBC).
+  @def export
+    self
+    # DER format.
+    :format @ :DER:
+    # Encryption password.
+    :password @ (Str | Bin)
+  do -> Bin
+
+  # Exports the private key as an RFC 7468 `PRIVATE KEY` PEM block, or an
+  # `ENCRYPTED PRIVATE KEY` PEM block (PBES2 with PBKDF2-HMAC-SHA256, 600,000
+  # iterations, and AES-256-CBC) when `password` is provided.
   @def export
     self
     # PEM format.
     :format @ :PEM:
+    # Optional encryption password.
+    :password @ (Str | Bin) = ...
   do -> Str
 
   # Exports the private key as an unencrypted `openssh-key-v1` PEM block.
@@ -271,7 +330,7 @@ pub class PrivateKey
     :comment @ Str = ...
   do -> Str
 
-  pub def export self :format = ... :comment = ...
+  pub def export self :format = ... :comment = ... :password = ...
     ...
 
   # Compares two P-256 private keys in constant time.
