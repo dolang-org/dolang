@@ -1,9 +1,14 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
-use der::{Decode, Encode};
+use der::{
+    AnyRef, Decode, Encode, EncodeValue, FixedTag, Length, Reader, SliceReader, Tag, TagMode,
+    TagNumber, Writer,
+    asn1::{BitStringRef, ContextSpecific, Null, ObjectIdentifier, OctetStringRef, UintRef},
+};
 use dolang::runtime::{Error, Result, State, Strand, Value, value::View};
 use pkcs8::{
-    EncryptedPrivateKeyInfo,
+    EncryptedPrivateKeyInfo, PrivateKeyInfo,
     pkcs5::{self, pbes2},
+    spki::{AlgorithmIdentifierRef, SubjectPublicKeyInfoRef},
 };
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
@@ -199,23 +204,15 @@ pub(crate) async fn encrypt_pkcs8_der<'v, 's>(
 /// envelope (`SEQUENCE { AlgorithmIdentifier, OCTET STRING }`) with a valid
 /// outer algorithm OID (used to distinguish unsupported OIDs from malformed DER).
 fn is_valid_encrypted_pkcs8_envelope(der: &[u8]) -> bool {
-    let mut root = DerReader::new(der);
-    let Ok(mut seq) = root.read_sequence() else {
+    let Ok(mut reader) = SliceReader::new(der) else {
         return false;
     };
-    if root.finish("EncryptedPrivateKeyInfo").is_err() {
-        return false;
-    }
-    let Ok(mut alg) = seq.read_sequence() else {
-        return false;
-    };
-    let Ok(oid_bytes) = alg.read_oid() else {
-        return false;
-    };
-    if der::asn1::ObjectIdentifier::from_bytes(oid_bytes).is_err() {
-        return false;
-    }
-    seq.read_octet_string().is_ok() && seq.finish("EncryptedPrivateKeyInfo").is_ok()
+    let ok = reader.sequence(|seq| {
+        let _alg = AlgorithmIdentifierRef::decode(seq)?;
+        let _data = OctetStringRef::decode(seq)?;
+        Ok(())
+    });
+    ok.is_ok() && reader.is_finished()
 }
 
 /// Decrypts an RFC 8018 PBES2 `EncryptedPrivateKeyInfo` DER into plaintext
@@ -356,11 +353,19 @@ pub(crate) async fn resolve_pkcs8_der<'v, 's>(
     der: &[u8],
     password: Option<&[u8]>,
 ) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
-    let mut root = DerReader::new(der);
-    let inner = root.read_sequence().map_err(|e| e.into_error(strand))?;
-    root.finish("PKCS#8").map_err(|e| e.into_error(strand))?;
-    match inner.peek_tag() {
-        Some(TAG_SEQUENCE) => {
+    let first_tag = (|| -> der::Result<Option<Tag>> {
+        let mut root = SliceReader::new(der)?;
+        let tag = root.sequence(|seq| {
+            let tag = seq.peek_tag().ok();
+            seq.read_slice(seq.remaining_len())?;
+            Ok(tag)
+        })?;
+        root.finish(tag)
+    })()
+    .map_err(|e| Error::data(strand, format!("invalid PKCS#8 DER: {e}")))?;
+
+    match first_tag {
+        Some(Tag::Sequence) => {
             let Some(pw) = password else {
                 return Err(Error::data(
                     strand,
@@ -369,7 +374,7 @@ pub(crate) async fn resolve_pkcs8_der<'v, 's>(
             };
             decrypt_pkcs8_der(strand, der, pw).await
         }
-        Some(TAG_INTEGER) => {
+        Some(Tag::Integer) => {
             if password.is_some() {
                 return Err(Error::data(
                     strand,
@@ -383,287 +388,32 @@ pub(crate) async fn resolve_pkcs8_der<'v, 's>(
 }
 
 // ---------------------------------------------------------------------------
-// Strict ASN.1 DER primitives
+// ASN.1 DER helpers
 // ---------------------------------------------------------------------------
 
-const TAG_INTEGER: u8 = 0x02;
-const TAG_BIT_STRING: u8 = 0x03;
-const TAG_OCTET_STRING: u8 = 0x04;
-const TAG_NULL: u8 = 0x05;
-const TAG_OID: u8 = 0x06;
-const TAG_SEQUENCE: u8 = 0x30;
-const TAG_CTX_0_CONSTRUCTED: u8 = 0xa0;
-const TAG_CTX_1_CONSTRUCTED: u8 = 0xa1;
-const TAG_CTX_1_PRIMITIVE: u8 = 0x81;
-
-struct DerReader<'a> {
-    buf: &'a [u8],
+fn der_data_err(label: &str, err: der::Error) -> KeyDecodeError {
+    KeyDecodeError::Data(format!("invalid DER {label}: {err}"))
 }
 
-impl<'a> DerReader<'a> {
-    fn new(buf: &'a [u8]) -> Self {
-        Self { buf }
-    }
-
-    fn is_empty(&self) -> bool {
-        self.buf.is_empty()
-    }
-
-    fn peek_tag(&self) -> Option<u8> {
-        self.buf.first().copied()
-    }
-
-    fn finish(self, label: &str) -> std::result::Result<(), KeyDecodeError> {
-        if self.buf.is_empty() {
-            Ok(())
-        } else {
-            Err(KeyDecodeError::Data(format!(
-                "trailing bytes in DER {label}"
-            )))
-        }
-    }
-
-    fn read_tlv(&mut self, expected_tag: u8) -> std::result::Result<&'a [u8], KeyDecodeError> {
-        let Some((&tag, rest)) = self.buf.split_first() else {
-            return Err(KeyDecodeError::Data("unexpected end of DER input".into()));
-        };
-        if tag != expected_tag {
-            return Err(KeyDecodeError::Data(format!(
-                "unexpected DER tag 0x{tag:02x}, expected 0x{expected_tag:02x}"
-            )));
-        }
-        let Some((&len_byte, rest)) = rest.split_first() else {
-            return Err(KeyDecodeError::Data("truncated DER length".into()));
-        };
-        let (len, rest) = if len_byte & 0x80 == 0 {
-            (usize::from(len_byte), rest)
-        } else {
-            let n = usize::from(len_byte & 0x7f);
-            if n == 0 {
-                return Err(KeyDecodeError::Data(
-                    "indefinite DER length is not allowed".into(),
-                ));
-            }
-            if n > std::mem::size_of::<usize>() || rest.len() < n {
-                return Err(KeyDecodeError::Data("invalid DER length".into()));
-            }
-            let (len_bytes, rest) = rest.split_at(n);
-            if len_bytes[0] == 0 {
-                return Err(KeyDecodeError::Data(
-                    "non-minimal DER length encoding".into(),
-                ));
-            }
-            let mut len = 0usize;
-            for &b in len_bytes {
-                len = (len << 8) | usize::from(b);
-            }
-            if len < 128 {
-                return Err(KeyDecodeError::Data(
-                    "non-minimal DER length encoding".into(),
-                ));
-            }
-            (len, rest)
-        };
-        if rest.len() < len {
-            return Err(KeyDecodeError::Data("truncated DER value".into()));
-        }
-        let (val, rest) = rest.split_at(len);
-        self.buf = rest;
-        Ok(val)
-    }
-
-    fn read_sequence(&mut self) -> std::result::Result<DerReader<'a>, KeyDecodeError> {
-        Ok(DerReader::new(self.read_tlv(TAG_SEQUENCE)?))
-    }
-
-    fn read_oid(&mut self) -> std::result::Result<&'a [u8], KeyDecodeError> {
-        self.read_tlv(TAG_OID)
-    }
-
-    fn read_null(&mut self) -> std::result::Result<(), KeyDecodeError> {
-        let val = self.read_tlv(TAG_NULL)?;
-        if !val.is_empty() {
-            return Err(KeyDecodeError::Data(
-                "DER NULL must have zero length".into(),
-            ));
-        }
-        Ok(())
-    }
-
-    fn read_integer_u8(&mut self) -> std::result::Result<u8, KeyDecodeError> {
-        let val = self.read_tlv(TAG_INTEGER)?;
-        if val.len() != 1 || val[0] & 0x80 != 0 {
-            return Err(KeyDecodeError::Data("unsupported DER integer value".into()));
-        }
-        Ok(val[0])
-    }
-
-    fn read_octet_string(&mut self) -> std::result::Result<&'a [u8], KeyDecodeError> {
-        self.read_tlv(TAG_OCTET_STRING)
-    }
-
-    fn read_bit_string_bytes(&mut self, tag: u8) -> std::result::Result<&'a [u8], KeyDecodeError> {
-        let val = self.read_tlv(tag)?;
-        let Some((&unused_bits, bytes)) = val.split_first() else {
-            return Err(KeyDecodeError::Data("empty DER BIT STRING".into()));
-        };
-        if unused_bits != 0 {
-            return Err(KeyDecodeError::Data(
-                "DER BIT STRING must have 0 unused bits".into(),
-            ));
-        }
-        Ok(bytes)
-    }
-
-    fn read_unsigned_integer_be(
-        &mut self,
-        label: &str,
-    ) -> std::result::Result<Zeroizing<Vec<u8>>, KeyDecodeError> {
-        let val = self.read_tlv(TAG_INTEGER)?;
-        if val.is_empty() {
-            return Err(KeyDecodeError::Data(format!("empty DER integer {label}")));
-        }
-        if val[0] & 0x80 != 0 {
-            return Err(KeyDecodeError::Data(format!(
-                "DER integer {label} must not be negative"
-            )));
-        }
-        if val.len() > 1 && val[0] == 0 && val[1] & 0x80 == 0 {
-            return Err(KeyDecodeError::Data(format!(
-                "non-minimal DER integer encoding for {label}"
-            )));
-        }
-        let mag = if val.len() > 1 && val[0] == 0 {
-            &val[1..]
-        } else {
-            val
-        };
-        Ok(Zeroizing::new(mag.to_vec()))
-    }
-
-    fn read_unsigned_integer_be_32(
-        &mut self,
-        label: &str,
-    ) -> std::result::Result<[u8; 32], KeyDecodeError> {
-        let val = self.read_tlv(TAG_INTEGER)?;
-        if val.is_empty() {
-            return Err(KeyDecodeError::Data(format!("empty DER integer {label}")));
-        }
-        if val[0] & 0x80 != 0 {
-            return Err(KeyDecodeError::Data(format!(
-                "DER integer {label} must not be negative"
-            )));
-        }
-        if val.len() > 1 && val[0] == 0 && val[1] & 0x80 == 0 {
-            return Err(KeyDecodeError::Data(format!(
-                "non-minimal DER integer encoding for {label}"
-            )));
-        }
-        let mag = if val.len() > 1 && val[0] == 0 {
-            &val[1..]
-        } else {
-            val
-        };
-        if mag.len() > 32 {
-            return Err(KeyDecodeError::Data(format!(
-                "DER integer {label} exceeds 32 bytes"
-            )));
-        }
-        let mut out = [0u8; 32];
-        out[32 - mag.len()..].copy_from_slice(mag);
-        Ok(out)
-    }
+fn uint_ref(bytes: &[u8]) -> UintRef<'_> {
+    let mag = strip_leading_zeros(bytes);
+    UintRef::new(if mag.is_empty() { &[0] } else { mag }).expect("valid DER unsigned integer")
 }
 
-struct DerWriter {
-    buf: Zeroizing<Vec<u8>>,
-}
-
-impl DerWriter {
-    fn new() -> Self {
-        Self {
-            buf: Zeroizing::new(Vec::new()),
-        }
+fn decode_uint_be_32<'a>(
+    reader: &mut impl Reader<'a>,
+    label: &str,
+) -> std::result::Result<[u8; 32], KeyDecodeError> {
+    let uint = UintRef::decode(reader).map_err(|e| der_data_err(label, e))?;
+    let mag = uint.as_bytes();
+    if mag.len() > 32 {
+        return Err(KeyDecodeError::Data(format!(
+            "DER integer {label} exceeds 32 bytes"
+        )));
     }
-
-    fn write_len(&mut self, len: usize) {
-        if len < 128 {
-            self.buf.push(len as u8);
-        } else {
-            let bytes = len.to_be_bytes();
-            let first = bytes
-                .iter()
-                .position(|&b| b != 0)
-                .unwrap_or(bytes.len() - 1);
-            let n = bytes.len() - first;
-            self.buf.push(0x80 | n as u8);
-            self.buf.extend_from_slice(&bytes[first..]);
-        }
-    }
-
-    fn write_tlv(&mut self, tag: u8, value: &[u8]) {
-        self.buf.push(tag);
-        self.write_len(value.len());
-        self.buf.extend_from_slice(value);
-    }
-
-    fn write_sequence(&mut self, build: impl FnOnce(&mut DerWriter)) {
-        let mut inner = DerWriter::new();
-        build(&mut inner);
-        self.write_tlv(TAG_SEQUENCE, &inner.buf);
-    }
-
-    fn write_ctx_constructed(&mut self, tag: u8, build: impl FnOnce(&mut DerWriter)) {
-        let mut inner = DerWriter::new();
-        build(&mut inner);
-        self.write_tlv(tag, &inner.buf);
-    }
-
-    fn write_integer_u8(&mut self, v: u8) {
-        self.write_tlv(TAG_INTEGER, &[v]);
-    }
-
-    fn write_unsigned_integer_be(&mut self, bytes: &[u8]) {
-        let first = bytes
-            .iter()
-            .position(|&b| b != 0)
-            .unwrap_or(bytes.len().saturating_sub(1));
-        let mag = &bytes[first..];
-        if mag.is_empty() {
-            self.write_tlv(TAG_INTEGER, &[0]);
-            return;
-        }
-        let needs_pad = mag.first().is_some_and(|&b| b & 0x80 != 0);
-        self.buf.push(TAG_INTEGER);
-        self.write_len(mag.len() + usize::from(needs_pad));
-        if needs_pad {
-            self.buf.push(0);
-        }
-        self.buf.extend_from_slice(mag);
-    }
-
-    fn write_octet_string(&mut self, bytes: &[u8]) {
-        self.write_tlv(TAG_OCTET_STRING, bytes);
-    }
-
-    fn write_bit_string(&mut self, tag: u8, bytes: &[u8]) {
-        self.buf.push(tag);
-        self.write_len(bytes.len() + 1);
-        self.buf.push(0);
-        self.buf.extend_from_slice(bytes);
-    }
-
-    fn write_oid(&mut self, oid: &[u8]) {
-        self.write_tlv(TAG_OID, oid);
-    }
-
-    fn write_null(&mut self) {
-        self.write_tlv(TAG_NULL, &[]);
-    }
-
-    fn into_inner(self) -> Zeroizing<Vec<u8>> {
-        self.buf
-    }
+    let mut out = [0u8; 32];
+    out[32 - mag.len()..].copy_from_slice(mag);
+    Ok(out)
 }
 
 pub(crate) fn format_hex(bytes: &[u8]) -> String {
@@ -698,38 +448,24 @@ pub(crate) fn parse_signature_format<'v, 's>(
 // ---------------------------------------------------------------------------
 
 /// OID `1.3.101.112` (`id-Ed25519`, RFC 8410).
-pub(crate) const ED25519_OID: &[u8] = &[0x2b, 0x65, 0x70];
+const OID_ED25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.112");
 
-/// ASN.1 DER X.509 `SubjectPublicKeyInfo` prefix for a 32-byte Ed25519 public key (RFC 8410).
-pub(crate) const ED25519_SPKI_PREFIX: [u8; 12] = [
-    0x30, 0x2a, // SEQUENCE (42 bytes)
-    0x30, 0x05, // SEQUENCE (5 bytes) AlgorithmIdentifier
-    0x06, 0x03, 0x2b, 0x65, 0x70, // OID 1.3.101.112 (id-Ed25519)
-    0x03, 0x21, 0x00, // BIT STRING (33 bytes, 0 unused bits)
-];
+fn ed25519_alg_id() -> AlgorithmIdentifierRef<'static> {
+    AlgorithmIdentifierRef {
+        oid: OID_ED25519,
+        parameters: None,
+    }
+}
 
-/// ASN.1 DER PKCS#8 v1 `PrivateKeyInfo` prefix for a 32-byte Ed25519 seed (RFC 8410).
-pub(crate) const ED25519_PKCS8_PREFIX: [u8; 16] = [
-    0x30, 0x2e, // SEQUENCE (46 bytes)
-    0x02, 0x01, 0x00, // INTEGER 0 (version v1)
-    0x30, 0x05, // SEQUENCE (5 bytes) AlgorithmIdentifier
-    0x06, 0x03, 0x2b, 0x65, 0x70, // OID 1.3.101.112 (id-Ed25519)
-    0x04, 0x22, // OCTET STRING (34 bytes)
-    0x04, 0x20, // OCTET STRING (32 bytes)
-];
-
-pub(crate) const ED25519_SPKI_LEN: usize = ED25519_SPKI_PREFIX.len() + 32;
-pub(crate) const ED25519_PKCS8_LEN: usize = ED25519_PKCS8_PREFIX.len() + 32;
-
-fn check_ed25519_alg_id(outer: &mut DerReader<'_>) -> std::result::Result<(), KeyDecodeError> {
-    let mut alg = outer.read_sequence()?;
-    let oid = alg.read_oid()?;
-    if oid != ED25519_OID {
+fn check_ed25519_alg_id(
+    alg: AlgorithmIdentifierRef<'_>,
+) -> std::result::Result<(), KeyDecodeError> {
+    if alg.oid != OID_ED25519 {
         return Err(KeyDecodeError::Data(
             "DER AlgorithmIdentifier is not Ed25519".into(),
         ));
     }
-    if !alg.is_empty() {
+    if alg.parameters.is_some() {
         return Err(KeyDecodeError::Data(
             "Ed25519 DER AlgorithmIdentifier must omit parameters".into(),
         ));
@@ -737,30 +473,35 @@ fn check_ed25519_alg_id(outer: &mut DerReader<'_>) -> std::result::Result<(), Ke
     Ok(())
 }
 
-pub(crate) fn encode_ed25519_spki(pub_key: &[u8; 32]) -> [u8; ED25519_SPKI_LEN] {
-    let mut out = [0u8; ED25519_SPKI_LEN];
-    out[..ED25519_SPKI_PREFIX.len()].copy_from_slice(&ED25519_SPKI_PREFIX);
-    out[ED25519_SPKI_PREFIX.len()..].copy_from_slice(pub_key);
-    out
+pub(crate) fn encode_ed25519_spki(pub_key: &[u8; 32]) -> Vec<u8> {
+    let spki = SubjectPublicKeyInfoRef {
+        algorithm: ed25519_alg_id(),
+        subject_public_key: BitStringRef::from_bytes(pub_key).expect("valid bit string"),
+    };
+    spki.to_der().expect("valid Ed25519 SPKI")
 }
 
 pub(crate) fn decode_ed25519_spki(der: &[u8]) -> std::result::Result<[u8; 32], KeyDecodeError> {
-    let mut root = DerReader::new(der);
-    let mut spki = root.read_sequence()?;
-    root.finish("SPKI")?;
-    check_ed25519_alg_id(&mut spki)?;
-    let key_bytes = spki.read_bit_string_bytes(TAG_BIT_STRING)?;
-    spki.finish("SPKI")?;
+    let spki = SubjectPublicKeyInfoRef::from_der(der).map_err(|e| der_data_err("SPKI", e))?;
+    check_ed25519_alg_id(spki.algorithm)?;
+    let key_bytes = spki
+        .subject_public_key
+        .as_bytes()
+        .ok_or_else(|| KeyDecodeError::Data("DER BIT STRING must have 0 unused bits".into()))?;
     key_bytes.try_into().map_err(|_| {
         KeyDecodeError::Data("Ed25519 SPKI public key must be exactly 32 bytes".into())
     })
 }
 
-pub(crate) fn encode_ed25519_pkcs8(seed: &[u8; 32]) -> Zeroizing<[u8; ED25519_PKCS8_LEN]> {
-    let mut out = Zeroizing::new([0u8; ED25519_PKCS8_LEN]);
-    out[..ED25519_PKCS8_PREFIX.len()].copy_from_slice(&ED25519_PKCS8_PREFIX);
-    out[ED25519_PKCS8_PREFIX.len()..].copy_from_slice(seed);
-    out
+pub(crate) fn encode_ed25519_pkcs8(seed: &[u8; 32]) -> Zeroizing<Vec<u8>> {
+    let inner = Zeroizing::new(
+        OctetStringRef::new(seed)
+            .expect("valid octet string")
+            .to_der()
+            .expect("valid CurvePrivateKey"),
+    );
+    let info = PrivateKeyInfo::new(ed25519_alg_id(), &inner);
+    Zeroizing::new(info.to_der().expect("valid Ed25519 PKCS#8"))
 }
 
 /// Decoded Ed25519 private key material and optional embedded public key.
@@ -772,20 +513,12 @@ pub(crate) struct DecodedEd25519Private {
 pub(crate) fn decode_ed25519_pkcs8(
     der: &[u8],
 ) -> std::result::Result<DecodedEd25519Private, KeyDecodeError> {
-    let mut root = DerReader::new(der);
-    let mut info = root.read_sequence()?;
-    root.finish("PKCS#8")?;
-    let version = info.read_integer_u8()?;
-    if version != 0 && version != 1 {
-        return Err(KeyDecodeError::Data(format!(
-            "unsupported PKCS#8 version {version}"
-        )));
-    }
-    check_ed25519_alg_id(&mut info)?;
+    let info = PrivateKeyInfo::from_der(der).map_err(|e| der_data_err("PKCS#8", e))?;
+    check_ed25519_alg_id(info.algorithm)?;
 
-    let mut priv_wrap = DerReader::new(info.read_octet_string()?);
-    let seed_slice = priv_wrap.read_octet_string()?;
-    priv_wrap.finish("CurvePrivateKey")?;
+    let seed_octets = OctetStringRef::from_der(info.private_key)
+        .map_err(|e| der_data_err("CurvePrivateKey", e))?;
+    let seed_slice = seed_octets.as_bytes();
     let mut seed = Zeroizing::new([0u8; 32]);
     if seed_slice.len() != 32 {
         return Err(KeyDecodeError::Data(
@@ -794,27 +527,16 @@ pub(crate) fn decode_ed25519_pkcs8(
     }
     seed.copy_from_slice(seed_slice);
 
-    let embedded_pub = if version == 0 {
-        info.finish("PKCS#8")?;
-        None
-    } else {
-        if info.peek_tag() == Some(TAG_CTX_0_CONSTRUCTED) {
-            // Optional [0] IMPLICIT Attributes; validate TLV framing.
-            let _attrs = info.read_tlv(TAG_CTX_0_CONSTRUCTED)?;
-        }
-        let pub_key = if info.peek_tag() == Some(TAG_CTX_1_PRIMITIVE) {
-            let pub_bytes = info.read_bit_string_bytes(TAG_CTX_1_PRIMITIVE)?;
+    let embedded_pub = match info.public_key {
+        Some(pub_bytes) => {
             let arr: [u8; 32] = pub_bytes.try_into().map_err(|_| {
                 KeyDecodeError::Data(
                     "Ed25519 PKCS#8 embedded public key must be exactly 32 bytes".into(),
                 )
             })?;
             Some(arr)
-        } else {
-            None
-        };
-        info.finish("PKCS#8")?;
-        pub_key
+        }
+        None => None,
     };
 
     Ok(DecodedEd25519Private {
@@ -1217,9 +939,9 @@ pub(crate) const P256_ORDER: [u8; 32] = [
 ];
 
 /// OID `1.2.840.10045.2.1` (`id-ecPublicKey`, RFC 5480).
-const EC_PUBLIC_KEY_OID: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01];
+const OID_EC_PUBLIC_KEY: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.2.1");
 /// OID `1.2.840.10045.3.1.7` (`prime256v1` / `secp256r1`, RFC 5480).
-const P256_CURVE_OID: &[u8] = &[0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07];
+const OID_P256: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.10045.3.1.7");
 
 const SSH_P256_NAME: &[u8] = b"ecdsa-sha2-nistp256";
 const SSH_P256_CURVE: &[u8] = b"nistp256";
@@ -1243,30 +965,28 @@ pub(crate) fn is_valid_p256_scalar(x: &[u8; 32]) -> bool {
     nonzero != 0 && lt == 1
 }
 
-/// ASN.1 DER X.509 `SubjectPublicKeyInfo` prefix for a 65-byte uncompressed P-256 point (RFC 5480).
-pub(crate) const P256_SPKI_PREFIX: [u8; 26] = [
-    0x30, 0x59, // SEQUENCE (89 bytes)
-    0x30, 0x13, // SEQUENCE (19 bytes) AlgorithmIdentifier
-    0x06, 0x07, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01, // OID id-ecPublicKey
-    0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07, // OID prime256v1
-    0x03, 0x42, 0x00, // BIT STRING (66 bytes, 0 unused bits)
-];
+fn p256_alg_id() -> AlgorithmIdentifierRef<'static> {
+    AlgorithmIdentifierRef {
+        oid: OID_EC_PUBLIC_KEY,
+        parameters: Some(
+            AnyRef::new(Tag::ObjectIdentifier, OID_P256.as_bytes()).expect("valid P-256 OID"),
+        ),
+    }
+}
 
-pub(crate) const P256_SPKI_LEN: usize = P256_SPKI_PREFIX.len() + P256_POINT_LEN;
-
-fn check_p256_alg_id(outer: &mut DerReader<'_>) -> std::result::Result<(), KeyDecodeError> {
-    let mut alg = outer.read_sequence()?;
-    let oid = alg.read_oid()?;
-    if oid != EC_PUBLIC_KEY_OID {
+fn check_p256_alg_id(alg: AlgorithmIdentifierRef<'_>) -> std::result::Result<(), KeyDecodeError> {
+    if alg.oid != OID_EC_PUBLIC_KEY {
         return Err(KeyDecodeError::Data(
             "DER AlgorithmIdentifier is not id-ecPublicKey".into(),
         ));
     }
-    let curve = alg.read_oid()?;
-    if curve != P256_CURVE_OID {
+    let curve = alg
+        .parameters_oid()
+        .map_err(|_| KeyDecodeError::Data("DER EC curve is not P-256".into()))?;
+    if curve != OID_P256 {
         return Err(KeyDecodeError::Data("DER EC curve is not P-256".into()));
     }
-    alg.finish("AlgorithmIdentifier")
+    Ok(())
 }
 
 fn check_uncompressed_p256_point(
@@ -1284,22 +1004,23 @@ fn check_uncompressed_p256_point(
     Ok(arr)
 }
 
-pub(crate) fn encode_p256_spki(pub_key: &[u8; P256_POINT_LEN]) -> [u8; P256_SPKI_LEN] {
-    let mut out = [0u8; P256_SPKI_LEN];
-    out[..P256_SPKI_PREFIX.len()].copy_from_slice(&P256_SPKI_PREFIX);
-    out[P256_SPKI_PREFIX.len()..].copy_from_slice(pub_key);
-    out
+pub(crate) fn encode_p256_spki(pub_key: &[u8; P256_POINT_LEN]) -> Vec<u8> {
+    let spki = SubjectPublicKeyInfoRef {
+        algorithm: p256_alg_id(),
+        subject_public_key: BitStringRef::from_bytes(pub_key).expect("valid bit string"),
+    };
+    spki.to_der().expect("valid P-256 SPKI")
 }
 
 pub(crate) fn decode_p256_spki(
     der: &[u8],
 ) -> std::result::Result<[u8; P256_POINT_LEN], KeyDecodeError> {
-    let mut root = DerReader::new(der);
-    let mut spki = root.read_sequence()?;
-    root.finish("SPKI")?;
-    check_p256_alg_id(&mut spki)?;
-    let key_bytes = spki.read_bit_string_bytes(TAG_BIT_STRING)?;
-    spki.finish("SPKI")?;
+    let spki = SubjectPublicKeyInfoRef::from_der(der).map_err(|e| der_data_err("SPKI", e))?;
+    check_p256_alg_id(spki.algorithm)?;
+    let key_bytes = spki
+        .subject_public_key
+        .as_bytes()
+        .ok_or_else(|| KeyDecodeError::Data("DER BIT STRING must have 0 unused bits".into()))?;
     check_uncompressed_p256_point(key_bytes, "P-256 SPKI public key")
 }
 
@@ -1309,6 +1030,27 @@ pub(crate) struct DecodedP256Private {
     pub(crate) public_key: Option<[u8; P256_POINT_LEN]>,
 }
 
+struct EcPrivateKeyRef<'a> {
+    private_key: OctetStringRef<'a>,
+    public_key: ContextSpecific<BitStringRef<'a>>,
+}
+
+impl FixedTag for EcPrivateKeyRef<'_> {
+    const TAG: Tag = Tag::Sequence;
+}
+
+impl EncodeValue for EcPrivateKeyRef<'_> {
+    fn value_len(&self) -> der::Result<Length> {
+        1u8.encoded_len()? + self.private_key.encoded_len()? + self.public_key.encoded_len()?
+    }
+
+    fn encode_value(&self, encoder: &mut impl Writer) -> der::Result<()> {
+        1u8.encode(encoder)?;
+        self.private_key.encode(encoder)?;
+        self.public_key.encode(encoder)
+    }
+}
+
 /// Encodes a P-256 private key as RFC 5208 / RFC 5915 PKCS#8 v1 `PrivateKeyInfo`
 /// with `[1] publicKey` embedded (omitting redundant `[0] parameters`), matching
 /// OpenSSL 3 output and ensuring compatibility with CNG and `SubtleCrypto`.
@@ -1316,52 +1058,50 @@ pub(crate) fn encode_p256_pkcs8(
     scalar: &[u8; P256_SCALAR_LEN],
     pub_key: &[u8; P256_POINT_LEN],
 ) -> Zeroizing<Vec<u8>> {
-    let mut ec_priv = DerWriter::new();
-    ec_priv.write_sequence(|s| {
-        s.write_integer_u8(1);
-        s.write_octet_string(scalar);
-        s.write_ctx_constructed(TAG_CTX_1_CONSTRUCTED, |c| {
-            c.write_bit_string(TAG_BIT_STRING, pub_key);
-        });
-    });
-    let ec_priv_bytes = ec_priv.into_inner();
-
-    let mut out = DerWriter::new();
-    out.write_sequence(|s| {
-        s.write_integer_u8(0);
-        s.write_sequence(|alg| {
-            alg.write_oid(EC_PUBLIC_KEY_OID);
-            alg.write_oid(P256_CURVE_OID);
-        });
-        s.write_octet_string(&ec_priv_bytes);
-    });
-    out.into_inner()
+    let ec_priv = EcPrivateKeyRef {
+        private_key: OctetStringRef::new(scalar).expect("valid octet string"),
+        public_key: ContextSpecific {
+            tag_number: TagNumber::N1,
+            tag_mode: TagMode::Explicit,
+            value: BitStringRef::from_bytes(pub_key).expect("valid bit string"),
+        },
+    };
+    let ec_priv_bytes = Zeroizing::new(ec_priv.to_der().expect("valid ECPrivateKey"));
+    let info = PrivateKeyInfo::new(p256_alg_id(), &ec_priv_bytes);
+    Zeroizing::new(info.to_der().expect("valid P-256 PKCS#8"))
 }
 
 pub(crate) fn decode_p256_pkcs8(
     der: &[u8],
 ) -> std::result::Result<DecodedP256Private, KeyDecodeError> {
-    let mut root = DerReader::new(der);
-    let mut info = root.read_sequence()?;
-    root.finish("PKCS#8")?;
-    let version = info.read_integer_u8()?;
-    if version != 0 && version != 1 {
-        return Err(KeyDecodeError::Data(format!(
-            "unsupported PKCS#8 version {version}"
-        )));
-    }
-    check_p256_alg_id(&mut info)?;
+    let info = PrivateKeyInfo::from_der(der).map_err(|e| der_data_err("PKCS#8", e))?;
+    check_p256_alg_id(info.algorithm)?;
 
-    let mut ec_reader = DerReader::new(info.read_octet_string()?);
-    let mut ec = ec_reader.read_sequence()?;
-    ec_reader.finish("ECPrivateKey")?;
-    let ec_ver = ec.read_integer_u8()?;
+    let mut ec_reader =
+        SliceReader::new(info.private_key).map_err(|e| der_data_err("ECPrivateKey", e))?;
+    let (ec_ver, priv_slice, ec_curve, inner_pub_bits) = ec_reader
+        .sequence(|ec| {
+            let ver = u8::decode(ec)?;
+            let priv_octets = OctetStringRef::decode(ec)?;
+            let params: Option<ContextSpecific<ObjectIdentifier>> =
+                ContextSpecific::decode_explicit(ec, TagNumber::N0)?;
+            let pub_ctx: Option<ContextSpecific<BitStringRef<'_>>> =
+                ContextSpecific::decode_explicit(ec, TagNumber::N1)?;
+            Ok((
+                ver,
+                priv_octets.as_bytes(),
+                params.map(|c| c.value),
+                pub_ctx.map(|c| c.value),
+            ))
+        })
+        .and_then(|v| ec_reader.finish(v))
+        .map_err(|e| der_data_err("ECPrivateKey", e))?;
+
     if ec_ver != 1 {
         return Err(KeyDecodeError::Data(format!(
             "unsupported ECPrivateKey version {ec_ver}"
         )));
     }
-    let priv_slice = ec.read_octet_string()?;
     if priv_slice.len() != P256_SCALAR_LEN {
         return Err(KeyDecodeError::Data(
             "P-256 PKCS#8 private key must be exactly 32 bytes".into(),
@@ -1374,52 +1114,39 @@ pub(crate) fn decode_p256_pkcs8(
             "P-256 private scalar is out of range".into(),
         ));
     }
-
-    if ec.peek_tag() == Some(TAG_CTX_0_CONSTRUCTED) {
-        let mut params = DerReader::new(ec.read_tlv(TAG_CTX_0_CONSTRUCTED)?);
-        let curve = params.read_oid()?;
-        params.finish("ECPrivateKey parameters")?;
-        if curve != P256_CURVE_OID {
-            return Err(KeyDecodeError::Data(
-                "ECPrivateKey curve parameter is not P-256".into(),
-            ));
-        }
+    if let Some(curve) = ec_curve
+        && curve != OID_P256
+    {
+        return Err(KeyDecodeError::Data(
+            "ECPrivateKey curve parameter is not P-256".into(),
+        ));
     }
 
-    let mut embedded_pub = if ec.peek_tag() == Some(TAG_CTX_1_CONSTRUCTED) {
-        let mut pub_wrap = DerReader::new(ec.read_tlv(TAG_CTX_1_CONSTRUCTED)?);
-        let pub_bytes = pub_wrap.read_bit_string_bytes(TAG_BIT_STRING)?;
-        pub_wrap.finish("ECPrivateKey publicKey")?;
-        Some(check_uncompressed_p256_point(
-            pub_bytes,
-            "P-256 PKCS#8 embedded public key",
-        )?)
-    } else {
-        None
+    let mut embedded_pub = match inner_pub_bits {
+        Some(bits) => {
+            let pub_bytes = bits.as_bytes().ok_or_else(|| {
+                KeyDecodeError::Data("DER BIT STRING must have 0 unused bits".into())
+            })?;
+            Some(check_uncompressed_p256_point(
+                pub_bytes,
+                "P-256 PKCS#8 embedded public key",
+            )?)
+        }
+        None => None,
     };
-    ec.finish("ECPrivateKey")?;
 
-    if version == 0 {
-        info.finish("PKCS#8")?;
-    } else {
-        if info.peek_tag() == Some(TAG_CTX_0_CONSTRUCTED) {
-            let _attrs = info.read_tlv(TAG_CTX_0_CONSTRUCTED)?;
-        }
-        if info.peek_tag() == Some(TAG_CTX_1_PRIMITIVE) {
-            let pub_bytes = info.read_bit_string_bytes(TAG_CTX_1_PRIMITIVE)?;
-            let outer_pub =
-                check_uncompressed_p256_point(pub_bytes, "P-256 OneAsymmetricKey public key")?;
-            if let Some(inner_pub) = embedded_pub {
-                if !bool::from(inner_pub.ct_eq(&outer_pub)) {
-                    return Err(KeyDecodeError::Data(
-                        "P-256 PKCS#8 embedded public keys do not match".into(),
-                    ));
-                }
-            } else {
-                embedded_pub = Some(outer_pub);
+    if let Some(outer_bytes) = info.public_key {
+        let outer_pub =
+            check_uncompressed_p256_point(outer_bytes, "P-256 OneAsymmetricKey public key")?;
+        if let Some(inner_pub) = embedded_pub {
+            if !bool::from(inner_pub.ct_eq(&outer_pub)) {
+                return Err(KeyDecodeError::Data(
+                    "P-256 PKCS#8 embedded public keys do not match".into(),
+                ));
             }
+        } else {
+            embedded_pub = Some(outer_pub);
         }
-        info.finish("PKCS#8")?;
     }
 
     Ok(DecodedP256Private {
@@ -1670,14 +1397,33 @@ pub(crate) fn decode_openssh_p256_private(
     })
 }
 
+struct EcdsaSigRef<'a> {
+    r: UintRef<'a>,
+    s: UintRef<'a>,
+}
+
+impl FixedTag for EcdsaSigRef<'_> {
+    const TAG: Tag = Tag::Sequence;
+}
+
+impl EncodeValue for EcdsaSigRef<'_> {
+    fn value_len(&self) -> der::Result<Length> {
+        self.r.encoded_len()? + self.s.encoded_len()?
+    }
+
+    fn encode_value(&self, encoder: &mut impl Writer) -> der::Result<()> {
+        self.r.encode(encoder)?;
+        self.s.encode(encoder)
+    }
+}
+
 /// Encodes a 64-byte IEEE P1363 P-256 signature (`r || s`) as ASN.1 DER `Ecdsa-Sig-Value`.
 pub(crate) fn encode_p256_sig_der(raw: &[u8; P256_SIG_LEN]) -> Vec<u8> {
-    let mut w = DerWriter::new();
-    w.write_sequence(|s| {
-        s.write_unsigned_integer_be(&raw[..32]);
-        s.write_unsigned_integer_be(&raw[32..]);
-    });
-    w.into_inner().to_vec()
+    let sig = EcdsaSigRef {
+        r: uint_ref(&raw[..32]),
+        s: uint_ref(&raw[32..]),
+    };
+    sig.to_der().expect("valid ECDSA DER signature")
 }
 
 /// Strictly decodes an ASN.1 DER `Ecdsa-Sig-Value` into 64-byte IEEE P1363 `r || s`.
@@ -1688,15 +1434,32 @@ pub(crate) fn encode_p256_sig_der(raw: &[u8; P256_SIG_LEN]) -> Vec<u8> {
 pub(crate) fn decode_p256_sig_der(
     der: &[u8],
 ) -> std::result::Result<[u8; P256_SIG_LEN], KeyDecodeError> {
-    let mut root = DerReader::new(der);
-    let mut seq = root.read_sequence()?;
-    root.finish("ECDSA signature")?;
-    let r = seq.read_unsigned_integer_be_32("r")?;
-    let s = seq.read_unsigned_integer_be_32("s")?;
-    seq.finish("ECDSA signature")?;
+    let mut root = SliceReader::new(der).map_err(|e| der_data_err("ECDSA signature", e))?;
     let mut out = [0u8; P256_SIG_LEN];
-    out[..32].copy_from_slice(&r);
-    out[32..].copy_from_slice(&s);
+    let mut inner_err: Option<KeyDecodeError> = None;
+    let res = root
+        .sequence(|seq| {
+            match decode_uint_be_32(seq, "r") {
+                Ok(r) => out[..32].copy_from_slice(&r),
+                Err(e) => {
+                    inner_err = Some(e);
+                    return Err(Tag::Integer.value_error());
+                }
+            }
+            match decode_uint_be_32(seq, "s") {
+                Ok(s) => out[32..].copy_from_slice(&s),
+                Err(e) => {
+                    inner_err = Some(e);
+                    return Err(Tag::Integer.value_error());
+                }
+            }
+            Ok(())
+        })
+        .and_then(|()| root.finish(()));
+    if let Some(e) = inner_err {
+        return Err(e);
+    }
+    res.map_err(|e| der_data_err("ECDSA signature", e))?;
     Ok(out)
 }
 
@@ -1708,7 +1471,7 @@ pub(crate) const RSA_MIN_BITS: usize = 2048;
 pub(crate) const RSA_MAX_BITS: usize = 8192;
 
 /// OID `1.2.840.113549.1.1.1` (`rsaEncryption`, RFC 8017).
-const RSA_OID: &[u8] = &[0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01];
+const OID_RSA_ENCRYPTION: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.2.840.113549.1.1.1");
 
 pub(crate) const PEM_LABEL_RSA_PUBLIC: &str = "RSA PUBLIC KEY";
 pub(crate) const PEM_LABEL_RSA_PRIVATE: &str = "RSA PRIVATE KEY";
@@ -1876,158 +1639,205 @@ pub(crate) fn validate_rsa_private_shape(
     Ok(bits)
 }
 
-fn check_rsa_alg_id(outer: &mut DerReader<'_>) -> std::result::Result<(), KeyDecodeError> {
-    let mut alg = outer.read_sequence()?;
-    let oid = alg.read_oid()?;
-    if oid != RSA_OID {
+fn rsa_alg_id() -> AlgorithmIdentifierRef<'static> {
+    AlgorithmIdentifierRef {
+        oid: OID_RSA_ENCRYPTION,
+        parameters: Some(AnyRef::from(Null)),
+    }
+}
+
+fn check_rsa_alg_id(alg: AlgorithmIdentifierRef<'_>) -> std::result::Result<(), KeyDecodeError> {
+    if alg.oid != OID_RSA_ENCRYPTION {
         return Err(KeyDecodeError::Data(
             "DER AlgorithmIdentifier is not rsaEncryption".into(),
         ));
     }
-    alg.read_null()?;
-    alg.finish("AlgorithmIdentifier")
+    if alg.parameters != Some(AnyRef::from(Null)) {
+        return Err(KeyDecodeError::Data(
+            "RSA DER AlgorithmIdentifier must have NULL parameters".into(),
+        ));
+    }
+    Ok(())
+}
+
+struct RsaPublicKeyRef<'a> {
+    n: UintRef<'a>,
+    e: UintRef<'a>,
+}
+
+impl FixedTag for RsaPublicKeyRef<'_> {
+    const TAG: Tag = Tag::Sequence;
+}
+
+impl EncodeValue for RsaPublicKeyRef<'_> {
+    fn value_len(&self) -> der::Result<Length> {
+        self.n.encoded_len()? + self.e.encoded_len()?
+    }
+
+    fn encode_value(&self, encoder: &mut impl Writer) -> der::Result<()> {
+        self.n.encode(encoder)?;
+        self.e.encode(encoder)
+    }
 }
 
 pub(crate) fn encode_rsa_pkcs1_public(n: &[u8], e: &[u8]) -> Vec<u8> {
-    let mut w = DerWriter::new();
-    w.write_sequence(|s| {
-        s.write_unsigned_integer_be(n);
-        s.write_unsigned_integer_be(e);
-    });
-    w.into_inner().to_vec()
+    let key = RsaPublicKeyRef {
+        n: uint_ref(n),
+        e: uint_ref(e),
+    };
+    key.to_der().expect("valid RSAPublicKey")
 }
 
 pub(crate) fn decode_rsa_pkcs1_public(
     der: &[u8],
 ) -> std::result::Result<RsaPublicComponents, KeyDecodeError> {
-    let mut root = DerReader::new(der);
-    let mut seq = root.read_sequence()?;
-    root.finish("RSAPublicKey")?;
-    let n = seq.read_unsigned_integer_be("modulus")?;
-    let e = seq.read_unsigned_integer_be("publicExponent")?;
-    seq.finish("RSAPublicKey")?;
-    validate_rsa_public(&n, &e)?;
+    let mut root = SliceReader::new(der).map_err(|e| der_data_err("RSAPublicKey", e))?;
+    let (n, e) = root
+        .sequence(|seq| {
+            let n = UintRef::decode(seq)?;
+            let e = UintRef::decode(seq)?;
+            Ok((n.as_bytes(), e.as_bytes()))
+        })
+        .and_then(|v| root.finish(v))
+        .map_err(|e| der_data_err("RSAPublicKey", e))?;
+    validate_rsa_public(n, e)?;
     Ok(RsaPublicComponents {
-        n: strip_leading_zeros(&n).to_vec(),
-        e: strip_leading_zeros(&e).to_vec(),
+        n: strip_leading_zeros(n).to_vec(),
+        e: strip_leading_zeros(e).to_vec(),
     })
 }
 
 pub(crate) fn encode_rsa_spki(n: &[u8], e: &[u8]) -> Vec<u8> {
     let pkcs1 = encode_rsa_pkcs1_public(n, e);
-    let mut w = DerWriter::new();
-    w.write_sequence(|s| {
-        s.write_sequence(|alg| {
-            alg.write_oid(RSA_OID);
-            alg.write_null();
-        });
-        s.write_bit_string(TAG_BIT_STRING, &pkcs1);
-    });
-    w.into_inner().to_vec()
+    let spki = SubjectPublicKeyInfoRef {
+        algorithm: rsa_alg_id(),
+        subject_public_key: BitStringRef::from_bytes(&pkcs1).expect("valid bit string"),
+    };
+    spki.to_der().expect("valid RSA SPKI")
 }
 
 pub(crate) fn decode_rsa_spki(
     der: &[u8],
 ) -> std::result::Result<RsaPublicComponents, KeyDecodeError> {
-    let mut root = DerReader::new(der);
-    let mut spki = root.read_sequence()?;
-    root.finish("SPKI")?;
-    check_rsa_alg_id(&mut spki)?;
-    let pkcs1 = spki.read_bit_string_bytes(TAG_BIT_STRING)?;
-    spki.finish("SPKI")?;
+    let spki = SubjectPublicKeyInfoRef::from_der(der).map_err(|e| der_data_err("SPKI", e))?;
+    check_rsa_alg_id(spki.algorithm)?;
+    let pkcs1 = spki
+        .subject_public_key
+        .as_bytes()
+        .ok_or_else(|| KeyDecodeError::Data("DER BIT STRING must have 0 unused bits".into()))?;
     decode_rsa_pkcs1_public(pkcs1)
 }
 
+struct RsaPrivateKeyRef<'a> {
+    n: UintRef<'a>,
+    e: UintRef<'a>,
+    d: UintRef<'a>,
+    p: UintRef<'a>,
+    q: UintRef<'a>,
+    dmp1: UintRef<'a>,
+    dmq1: UintRef<'a>,
+    iqmp: UintRef<'a>,
+}
+
+impl FixedTag for RsaPrivateKeyRef<'_> {
+    const TAG: Tag = Tag::Sequence;
+}
+
+impl EncodeValue for RsaPrivateKeyRef<'_> {
+    fn value_len(&self) -> der::Result<Length> {
+        0u8.encoded_len()?
+            + self.n.encoded_len()?
+            + self.e.encoded_len()?
+            + self.d.encoded_len()?
+            + self.p.encoded_len()?
+            + self.q.encoded_len()?
+            + self.dmp1.encoded_len()?
+            + self.dmq1.encoded_len()?
+            + self.iqmp.encoded_len()?
+    }
+
+    fn encode_value(&self, encoder: &mut impl Writer) -> der::Result<()> {
+        0u8.encode(encoder)?;
+        self.n.encode(encoder)?;
+        self.e.encode(encoder)?;
+        self.d.encode(encoder)?;
+        self.p.encode(encoder)?;
+        self.q.encode(encoder)?;
+        self.dmp1.encode(encoder)?;
+        self.dmq1.encode(encoder)?;
+        self.iqmp.encode(encoder)
+    }
+}
+
 pub(crate) fn encode_rsa_pkcs1_private(c: &RsaPrivateComponents) -> Zeroizing<Vec<u8>> {
-    let mut w = DerWriter::new();
-    w.write_sequence(|s| {
-        s.write_integer_u8(0);
-        s.write_unsigned_integer_be(&c.n);
-        s.write_unsigned_integer_be(&c.e);
-        s.write_unsigned_integer_be(&c.d);
-        s.write_unsigned_integer_be(&c.p);
-        s.write_unsigned_integer_be(&c.q);
-        s.write_unsigned_integer_be(&c.dmp1);
-        s.write_unsigned_integer_be(&c.dmq1);
-        s.write_unsigned_integer_be(&c.iqmp);
-    });
-    w.into_inner()
+    let key = RsaPrivateKeyRef {
+        n: uint_ref(&c.n),
+        e: uint_ref(&c.e),
+        d: uint_ref(&c.d),
+        p: uint_ref(&c.p),
+        q: uint_ref(&c.q),
+        dmp1: uint_ref(&c.dmp1),
+        dmq1: uint_ref(&c.dmq1),
+        iqmp: uint_ref(&c.iqmp),
+    };
+    Zeroizing::new(key.to_der().expect("valid RSAPrivateKey"))
 }
 
 pub(crate) fn decode_rsa_pkcs1_private(
     der: &[u8],
 ) -> std::result::Result<RsaPrivateComponents, KeyDecodeError> {
-    let mut root = DerReader::new(der);
-    let mut seq = root.read_sequence()?;
-    root.finish("RSAPrivateKey")?;
-    let version = seq.read_integer_u8()?;
-    if version != 0 {
+    let mut root = SliceReader::new(der).map_err(|e| der_data_err("RSAPrivateKey", e))?;
+    let mut multi_prime = false;
+    let parsed = root
+        .sequence(|seq| {
+            let version = u8::decode(seq)?;
+            if version != 0 {
+                multi_prime = true;
+                return Err(Tag::Integer.value_error());
+            }
+            let n = UintRef::decode(seq)?.as_bytes();
+            let e = UintRef::decode(seq)?.as_bytes();
+            let d = UintRef::decode(seq)?.as_bytes();
+            let p = UintRef::decode(seq)?.as_bytes();
+            let q = UintRef::decode(seq)?.as_bytes();
+            let dmp1 = UintRef::decode(seq)?.as_bytes();
+            let dmq1 = UintRef::decode(seq)?.as_bytes();
+            let iqmp = UintRef::decode(seq)?.as_bytes();
+            Ok((n, e, d, p, q, dmp1, dmq1, iqmp))
+        })
+        .and_then(|v| root.finish(v));
+    if multi_prime {
         return Err(KeyDecodeError::Unsupported(
             "multi-prime RSA private keys are not supported".into(),
         ));
     }
-    let n = seq.read_unsigned_integer_be("modulus")?;
-    let e = seq.read_unsigned_integer_be("publicExponent")?;
-    let d = seq.read_unsigned_integer_be("privateExponent")?;
-    let p = seq.read_unsigned_integer_be("prime1")?;
-    let q = seq.read_unsigned_integer_be("prime2")?;
-    let dmp1 = seq.read_unsigned_integer_be("exponent1")?;
-    let dmq1 = seq.read_unsigned_integer_be("exponent2")?;
-    let iqmp = seq.read_unsigned_integer_be("coefficient")?;
-    seq.finish("RSAPrivateKey")?;
-    validate_rsa_private_shape(&n, &e, &d, &p, &q, &iqmp, Some(&dmp1), Some(&dmq1))?;
+    let (n, e, d, p, q, dmp1, dmq1, iqmp) = parsed.map_err(|e| der_data_err("RSAPrivateKey", e))?;
+    validate_rsa_private_shape(n, e, d, p, q, iqmp, Some(dmp1), Some(dmq1))?;
     Ok(RsaPrivateComponents {
-        n: Zeroizing::new(strip_leading_zeros(&n).to_vec()),
-        e: strip_leading_zeros(&e).to_vec(),
-        d: Zeroizing::new(strip_leading_zeros(&d).to_vec()),
-        p: Zeroizing::new(strip_leading_zeros(&p).to_vec()),
-        q: Zeroizing::new(strip_leading_zeros(&q).to_vec()),
-        dmp1: Zeroizing::new(strip_leading_zeros(&dmp1).to_vec()),
-        dmq1: Zeroizing::new(strip_leading_zeros(&dmq1).to_vec()),
-        iqmp: Zeroizing::new(strip_leading_zeros(&iqmp).to_vec()),
+        n: Zeroizing::new(strip_leading_zeros(n).to_vec()),
+        e: strip_leading_zeros(e).to_vec(),
+        d: Zeroizing::new(strip_leading_zeros(d).to_vec()),
+        p: Zeroizing::new(strip_leading_zeros(p).to_vec()),
+        q: Zeroizing::new(strip_leading_zeros(q).to_vec()),
+        dmp1: Zeroizing::new(strip_leading_zeros(dmp1).to_vec()),
+        dmq1: Zeroizing::new(strip_leading_zeros(dmq1).to_vec()),
+        iqmp: Zeroizing::new(strip_leading_zeros(iqmp).to_vec()),
     })
 }
 
 pub(crate) fn encode_rsa_pkcs8(c: &RsaPrivateComponents) -> Zeroizing<Vec<u8>> {
     let pkcs1 = encode_rsa_pkcs1_private(c);
-    let mut w = DerWriter::new();
-    w.write_sequence(|s| {
-        s.write_integer_u8(0);
-        s.write_sequence(|alg| {
-            alg.write_oid(RSA_OID);
-            alg.write_null();
-        });
-        s.write_octet_string(&pkcs1);
-    });
-    w.into_inner()
+    let info = PrivateKeyInfo::new(rsa_alg_id(), &pkcs1);
+    Zeroizing::new(info.to_der().expect("valid RSA PKCS#8"))
 }
 
 pub(crate) fn decode_rsa_pkcs8(
     der: &[u8],
 ) -> std::result::Result<RsaPrivateComponents, KeyDecodeError> {
-    let mut root = DerReader::new(der);
-    let mut info = root.read_sequence()?;
-    root.finish("PKCS#8")?;
-    let version = info.read_integer_u8()?;
-    if version != 0 && version != 1 {
-        return Err(KeyDecodeError::Data(format!(
-            "unsupported PKCS#8 version {version}"
-        )));
-    }
-    check_rsa_alg_id(&mut info)?;
-    let pkcs1 = info.read_octet_string()?;
-    let mut embedded_pub = None;
-    if version == 1 {
-        if info.peek_tag() == Some(TAG_CTX_0_CONSTRUCTED) {
-            let _attrs = info.read_tlv(TAG_CTX_0_CONSTRUCTED)?;
-        }
-        if info.peek_tag() == Some(TAG_CTX_1_PRIMITIVE) {
-            embedded_pub = Some(info.read_bit_string_bytes(TAG_CTX_1_PRIMITIVE)?);
-        }
-    }
-    info.finish("PKCS#8")?;
-    let comp = decode_rsa_pkcs1_private(pkcs1)?;
-    if let Some(pub_bytes) = embedded_pub {
+    let info = PrivateKeyInfo::from_der(der).map_err(|e| der_data_err("PKCS#8", e))?;
+    check_rsa_alg_id(info.algorithm)?;
+    let comp = decode_rsa_pkcs1_private(info.private_key)?;
+    if let Some(pub_bytes) = info.public_key {
         let pub_comp = decode_rsa_pkcs1_public(pub_bytes)?;
         let n_match = strip_leading_zeros(&pub_comp.n) == strip_leading_zeros(&comp.n);
         let e_match = strip_leading_zeros(&pub_comp.e) == strip_leading_zeros(&comp.e);
