@@ -12,9 +12,12 @@ import
     - PublicKey
   crypto.hkdf
   crypto.hmac
+  crypto.p256
+  crypto.pbkdf2
   io
   std:
     - DataError
+    - MissingKeyError
     - StateError
     - TypeError
     - UnsupportedError
@@ -570,6 +573,68 @@ def hkdf_errors()
   assert_throws $TypeError do
     crypto.hkdf.sha256 b"ikm" len: ("32" !@ std.Unknown)
 
+#[test]
+def pbkdf2_vectors_and_defaults()
+  # RFC 7914 §11 / OpenSSL / Python hashlib.pbkdf2_hmac vectors for SHA-256.
+  assert_eq (crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 1)
+    (from_hex "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
+  assert_eq (crypto.pbkdf2.sha256 b"password" salt: b"salt" iterations: 2)
+    (from_hex "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43")
+  assert_eq (crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 4096)
+    (from_hex "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a")
+  assert_eq (crypto.pbkdf2.sha256 "passwordPASSWORDpassword" salt: "saltSALTsaltSALTsaltSALTsaltSALTsalt" iterations: 4096 len: 40)
+    (from_hex "348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1c635518c7dac47e9")
+  assert_eq (crypto.pbkdf2.sha256 b"pass\x00word" salt: b"sa\x00lt" iterations: 4096 len: 16)
+    (from_hex "89b69d0516f829893c696226650a8687")
+
+  # Empty password and/or empty salt.
+  assert_eq (crypto.pbkdf2.sha256 b"" salt: b"salt" iterations: 2)
+    (from_hex "62384466264daadc4144018c6bd864648272b34da8980d31521ffcce92ae003b")
+  assert_eq (crypto.pbkdf2.sha256 b"password" salt: b"" iterations: 2)
+    (from_hex "8bc2f9167a81cdcfad1235cd9047f1136271c1f978fcfcb35e22dbeafa4634f6")
+  assert_eq (crypto.pbkdf2.sha256 b"" salt: b"" iterations: 1 len: 20)
+    (from_hex "f7ce0b653d2d72a4108cf5abe912ffdd777616db")
+
+  # Multi-block output lengths and SHA-384 / SHA-512 defaults.
+  assert_eq (crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 10 len: 64)
+    (from_hex "653cc888d937efe22810a5cbdb25a5bd82e2ebb27a800f85cfa360a6d925198e8badf3162ba1be51a87aac0b1484b0bdfe9187c48a677b228f42645e978d1591")
+  assert_eq $(crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 1).len 32
+  assert_eq (crypto.pbkdf2.sha384 "password" salt: "salt" iterations: 10)
+    (from_hex "e03f8ca570b98475a9bcd7f73442f3990c3ec87f8815478954ceb62ac2f3d709891aadcb5f5c9485c13e79e20a46a146")
+  assert_eq (crypto.pbkdf2.sha384 "password" salt: "salt" iterations: 10 len: 70)
+    (from_hex "e03f8ca570b98475a9bcd7f73442f3990c3ec87f8815478954ceb62ac2f3d709891aadcb5f5c9485c13e79e20a46a146715b0231c7053a060af9a52a85dee7b54cba7254a44c")
+  assert_eq (crypto.pbkdf2.sha512 "password" salt: "salt" iterations: 10)
+    (from_hex "ded5fd36ace28019108070acb5acc9db892eb04230f71ecda77c0dbf97e38a8dd7cd384c0b3a5a903fa8137516563d12c6666db019ef7781ef996b4fcd6b62ca")
+  assert_eq (crypto.pbkdf2.sha512 "password" salt: "salt" iterations: 10 len: 100)
+    (from_hex "ded5fd36ace28019108070acb5acc9db892eb04230f71ecda77c0dbf97e38a8dd7cd384c0b3a5a903fa8137516563d12c6666db019ef7781ef996b4fcd6b62caa1f61ea7c9b8a54e67973b30014c3a33d9f7a38c63bd268de6432eebc086b969b7051052")
+
+#[test]
+def pbkdf2_errors()
+  assert_throws $MissingKeyError do
+    (crypto.pbkdf2.sha256 !@ std.Unknown) "password" iterations: 1
+  assert_throws $MissingKeyError do
+    (crypto.pbkdf2.sha256 !@ std.Unknown) "password" salt: "salt"
+  assert_throws $ValueError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 0
+  assert_throws $ValueError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: -1
+  assert_throws $ValueError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 2147483648
+  assert_throws $ValueError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 1 len: 0
+  assert_throws $ValueError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 1 len: -1
+  assert_throws $ValueError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 1 len: 536870912
+  assert_throws $TypeError do
+    crypto.pbkdf2.sha256 (123 !@ std.Unknown) salt: "salt" iterations: 1
+  assert_throws $TypeError do
+    crypto.pbkdf2.sha256 "password" salt: (123 !@ std.Unknown) iterations: 1
+  assert_throws $TypeError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: ("1" !@ std.Unknown)
+  assert_throws $TypeError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 1 len: ("32" !@ std.Unknown)
+
 def flip_byte data@Bin index@Int -> Bin
   let buf = BinBuf()
   let i = 0
@@ -721,3 +786,333 @@ def aes_gcm_auth_and_validation_errors()
     key.encrypt "x" nonce: ("0123456789ab" !@ std.Unknown)
   assert_throws $TypeError do
     key.decrypt ("not bin" !@ std.Unknown)
+
+#[test]
+def p256_openssl_fixtures_and_ecdh()
+  let priv_pem = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg9FF/R36LSlfdBYHE\nAjdArsjuhtSuRh+QxeiRQ2aYmv2hRANCAARMTZanlbXg3CBF9QjIBubnAm09ayL6\n5s/HG6frwHQL5H7wOCXtwgBMLVDJOEYPR6VI9bPfROnBF1fljLwqTrvD\n-----END PRIVATE KEY-----\n"
+  let pub_pem = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAETE2Wp5W14NwgRfUIyAbm5wJtPWsi\n+ubPxxun68B0C+R+8Dgl7cIATC1QyThGD0elSPWz30TpwRdX5Yy8Kk67ww==\n-----END PUBLIC KEY-----\n"
+  let priv_der = from_hex "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420f4517f477e8b4a57dd0581c4023740aec8ee86d4ae461f90c5e8914366989afda144034200044c4d96a795b5e0dc2045f508c806e6e7026d3d6b22fae6cfc71ba7ebc0740be47ef03825edc2004c2d50c938460f47a548f5b3df44e9c11757e58cbc2a4ebbc3"
+  let pub_der = from_hex "3059301306072a8648ce3d020106082a8648ce3d030107034200044c4d96a795b5e0dc2045f508c806e6e7026d3d6b22fae6cfc71ba7ebc0740be47ef03825edc2004c2d50c938460f47a548f5b3df44e9c11757e58cbc2a4ebbc3"
+  let scalar = from_hex "f4517f477e8b4a57dd0581c4023740aec8ee86d4ae461f90c5e8914366989afd"
+  let pub_uncomp = from_hex "044c4d96a795b5e0dc2045f508c806e6e7026d3d6b22fae6cfc71ba7ebc0740be47ef03825edc2004c2d50c938460f47a548f5b3df44e9c11757e58cbc2a4ebbc3"
+  let pub_comp = from_hex "034c4d96a795b5e0dc2045f508c806e6e7026d3d6b22fae6cfc71ba7ebc0740be4"
+  let sig_der = from_hex "30450220320932e4b3c3b7ad79f7805605171ee761a20176937baaa572a8591cdb9a565a022100c7a9a07469d7b7669f5684018a38c69faa94b8ca0ed286d5004acb026ba6d131"
+  let sig_raw = from_hex "320932e4b3c3b7ad79f7805605171ee761a20176937baaa572a8591cdb9a565ac7a9a07469d7b7669f5684018a38c69faa94b8ca0ed286d5004acb026ba6d131"
+
+  # Load from RAW scalar, DER, PEM, CRLF PEM, and Bin PEM.
+  let sk = crypto.p256.PrivateKey $scalar
+  let pk = sk.public_key()
+  assert_eq $pk.export() $pub_uncomp
+  assert_eq $sk.export() $scalar
+  assert_eq $pk.export(format: :DER:) $pub_der
+  assert_eq $sk.export(format: :DER:) $priv_der
+  assert_eq $pk.export(format: :PEM:) $pub_pem
+  assert_eq $sk.export(format: :PEM:) $priv_pem
+  assert_eq (crypto.p256.PrivateKey priv_der format: :DER:) $sk
+  assert_eq (crypto.p256.PublicKey pub_der format: :DER:) $pk
+  assert_eq (crypto.p256.PrivateKey priv_pem format: :PEM:) $sk
+  assert_eq (crypto.p256.PublicKey pub_pem format: :PEM:) $pk
+  assert_eq (crypto.p256.PrivateKey (Bin priv_pem) format: :PEM:) $sk
+  assert_eq (crypto.p256.PublicKey (Bin pub_pem) format: :PEM:) $pk
+  assert_eq (crypto.p256.PublicKey pub_comp) $pk
+
+  # PKCS#8 without [1] publicKey (bare ECPrivateKey with scalar only).
+  let priv_der_no_pub = from_hex "3041020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420f4517f477e8b4a57dd0581c4023740aec8ee86d4ae461f90c5e8914366989afd"
+  assert_eq (crypto.p256.PrivateKey priv_der_no_pub format: :DER:) $sk
+
+  # Verify cross-tool OpenSSL signature in both DER and IEEE P1363 RAW formats.
+  assert (pk.verify "dolang-p256-fixture" sig_der format: :DER:)
+  assert (pk.verify b"dolang-p256-fixture" sig_raw)
+  assert (!(pk.verify "tampered" sig_der format: :DER:))
+  assert (!(pk.verify "tampered" sig_raw))
+
+  # ECDH known-answer vector against OpenSSL `pkeyutl -derive`.
+  let bob_scalar = from_hex "a88b38a99a3c865f9fe9224db9aa2b73244a8451fe814fc8a6f94bccfbfe9d9e"
+  let bob_pub_der = from_hex "3059301306072a8648ce3d020106082a8648ce3d03010703420004f1c304da455af9369c74816fe28d887005fef3d97aa6e20c8c2251c6ee4ddb09d281af231816838b9ba61e9829d2983ff8174b1c6d1004ac6e0a687cdca77974"
+  let expected_secret = from_hex "bbe14f33bb5c16e017eb7f223210e3b5876195832abb44497c778941d7c9071d"
+  let bob_sk = crypto.p256.PrivateKey $bob_scalar
+  let bob_pk = crypto.p256.PublicKey $bob_pub_der format: :DER:
+  assert_eq (sk.shared_secret bob_pk) $expected_secret
+  assert_eq (bob_sk.shared_secret pk) $expected_secret
+  assert_eq $(crypto.hkdf.sha256 (sk.shared_secret bob_pk) info: "dolang-ecdh").len 32
+
+#[test]
+def p256_generate_round_trip_and_redaction()
+  let alice = crypto.p256.PrivateKey.generate()
+  let bob = crypto.p256.PrivateKey.generate()
+  assert (alice != bob)
+  assert (alice.public_key() != bob.public_key())
+
+  let apk = alice.public_key()
+  let msg = "es256-payload"
+  let raw_sig = alice.sign $msg
+  assert_eq $raw_sig.len 64
+  assert (apk.verify msg raw_sig)
+  assert (!(bob.public_key().verify msg raw_sig))
+  assert (!(apk.verify msg (flip_byte raw_sig 0)))
+
+  let der_sig = alice.sign $msg format: :DER:
+  assert (apk.verify msg der_sig format: :DER:)
+  assert (!(apk.verify "other" der_sig format: :DER:))
+
+  # ECDH symmetry.
+  let s1 = alice.shared_secret (bob.public_key())
+  let s2 = bob.shared_secret $apk
+  assert_eq $s1.len 32
+  assert_eq $s1 $s2
+
+  # Hashing & redaction.
+  let alice2 = crypto.p256.PrivateKey (alice.export())
+  assert_eq $({(alice): "signer"}[alice2]) "signer"
+  assert_eq $({(apk): "trusted"}[alice2.public_key()]) "trusted"
+  assert_eq (str alice) "<crypto.p256.PrivateKey>"
+  assert_eq "${alice:?}" "<crypto.p256.PrivateKey>"
+  assert ((str apk).starts_with "<crypto.p256.PublicKey 04")
+
+#[test]
+def p256_openssh_format()
+  let ssh_pub = "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHHhSqKXubvzCq2AYg93x2nklKk2ylHlfytjetBelWKl5eJP/4vwpB5b1m2kaE4A6eoYjw0ib8TjF42mI0HdPXY= test@dolang\n"
+  let ssh_priv = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAaAAAABNlY2RzYS\n1zaGEyLW5pc3RwMjU2AAAACG5pc3RwMjU2AAAAQQRx4Uqil7m78wqtgGIPd8dp5JSpNspR\n5X8rY3rQXpVipeXiT/+L8KQeW9ZtpGhOAOnqGI8NIm/E4xeNpiNB3T12AAAAqHkNaER5DW\nhEAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHHhSqKXubvzCq2A\nYg93x2nklKk2ylHlfytjetBelWKl5eJP/4vwpB5b1m2kaE4A6eoYjw0ib8TjF42mI0HdPX\nYAAAAgC9nd8k3Z4VLYLUCFjsOTb0H2lluGdxJBMjgUoBLV1oAAAAALdGVzdEBkb2xhbmcB\nAgMEBQ==\n-----END OPENSSH PRIVATE KEY-----\n"
+
+  let pk = crypto.p256.PublicKey $ssh_pub format: :OPENSSH:
+  let sk = crypto.p256.PrivateKey $ssh_priv format: :OPENSSH:
+  assert_eq $sk.public_key() $pk
+
+  let exported_pub = pk.export format: :OPENSSH:
+  assert (!(exported_pub.ends_with "\n"))
+  assert_eq (pk.export format: :OPENSSH: comment: "test@dolang") $ssh_pub.trim()
+  assert_eq (crypto.p256.PublicKey (Bin ssh_pub) format: :OPENSSH:) $pk
+  assert_eq (crypto.p256.PrivateKey (Bin ssh_priv) format: :OPENSSH:) $sk
+
+  # Round-trip high-bit scalar (exercises mpint leading 0x00 byte).
+  let high_bit_sk = crypto.p256.PrivateKey (from_hex "f4517f477e8b4a57dd0581c4023740aec8ee86d4ae461f90c5e8914366989afd")
+  let exported_priv = high_bit_sk.export format: :OPENSSH: comment: "highbit@dolang"
+  let sk2 = crypto.p256.PrivateKey $exported_priv format: :OPENSSH:
+  assert_eq $sk2 $high_bit_sk
+  let sig = sk2.sign "ssh-p256"
+  assert (high_bit_sk.public_key().verify "ssh-p256" sig)
+
+#[test]
+def p256_validation_and_errors()
+  let sk = crypto.p256.PrivateKey.generate()
+  let pk = sk.public_key()
+
+  # Invalid public key lengths and prefixes.
+  assert_throws $DataError do
+    crypto.p256.PublicKey b""
+  assert_throws $DataError do
+    crypto.p256.PublicKey (repeat_byte 0x05 65)
+  assert_throws $DataError do
+    crypto.p256.PublicKey (repeat_byte 0x04 65) # off curve
+  assert_throws $DataError do
+    crypto.p256.PublicKey (from_hex "020000000000000000000000000000000000000000000000000000000000000001") # non-residue x
+  assert_throws $DataError do
+    crypto.p256.PublicKey (from_hex "02ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff")
+
+  # Invalid private scalars (wrong length, 0, n, n + 1).
+  assert_throws $DataError do
+    crypto.p256.PrivateKey b"short"
+  assert_throws $DataError do
+    crypto.p256.PrivateKey (repeat_byte 0x00 32)
+  assert_throws $DataError do
+    crypto.p256.PrivateKey (from_hex "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")
+  assert_throws $DataError do
+    crypto.p256.PrivateKey (from_hex "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632552")
+
+  # Out-of-range r/s return false for both :RAW: and :DER:.
+  let n_bytes = from_hex "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551"
+  let zero_sig = repeat_byte 0x00 64
+  assert (!(pk.verify "msg" zero_sig))
+  assert (!(pk.verify "msg" (from_hex "3006020100020101") format: :DER:))
+  let bad_r = BinBuf $n_bytes
+  bad_r.write (repeat_byte 0x01 32)
+  assert (!(pk.verify "msg" (bad_r.freeze())))
+
+  # Malformed signatures raise DataError.
+  assert_throws $DataError do
+    pk.verify "msg" b"short"
+  assert_throws $DataError do
+    pk.verify "msg" (from_hex "300602010102010100") format: :DER: # trailing byte
+  assert_throws $DataError do
+    pk.verify "msg" (from_hex "30060201ff020101") format: :DER:   # negative r
+  assert_throws $DataError do
+    pk.verify "msg" (from_hex "300702020001020101") format: :DER: # non-minimal r
+
+  # Mismatched embedded public key in PKCS#8 is rejected.
+  let bad_pkcs8 = from_hex "308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420f4517f477e8b4a57dd0581c4023740aec8ee86d4ae461f90c5e8914366989afda14403420004f1c304da455af9369c74816fe28d887005fef3d97aa6e20c8c2251c6ee4ddb09d281af231816838b9ba61e9829d2983ff8174b1c6d1004ac6e0a687cdca77974"
+  assert_throws $DataError do
+    crypto.p256.PrivateKey $bad_pkcs8 format: :DER:
+
+  # Encrypted keys raise UnsupportedError.
+  let enc_pem = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIGjMF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBC8ZPnUi8J/M55btRLH\nUzE+AgIIADAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQZ0GNOsUW2PoQtVDC\njvXB+ARAjP6keZ5MBzBjxNOlb0BaxchtuRPDmVbK/ix7EVRLR19sPEcZ++RPzEcg\nfRqGbmRZ0eQ9Kfyyg0go98Uzp1cXpQ==\n-----END ENCRYPTED PRIVATE KEY-----\n"
+  assert_throws $UnsupportedError do
+    crypto.p256.PrivateKey $enc_pem format: :PEM:
+
+  # Invalid format symbols and type errors.
+  assert_throws $ValueError do
+    (pk.export !@ std.Unknown) format: :JWK:
+  assert_throws $ValueError do
+    (sk.sign !@ std.Unknown) "msg" format: :PEM:
+  assert_throws $TypeError do
+    sk.shared_secret (pk.export() !@ std.Unknown)
+  assert_throws $TypeError do
+    crypto.p256.PublicKey ("not bin" !@ std.Unknown)
+
+import base64
+import crypto.rsa
+
+#[test]
+def rsa_openssl_and_pkcs1_fixtures()
+  let priv_pkcs8_pem = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDLtdrmbcVi/zq8\nCS24CBbcIIOO6T+tg0PD4Ivj+5VbQTVXWZTBy9XKN+eKHrlkzvfy+cXaBvDvMrqu\nwcE0DtLnjHJxMlwgJXZXCTp17DwH6V4JB6uxpaeYGt+9Bz9wXn6khw9gL6EIgxMs\nQqcxw5l+XuHGa6xrAe8gRcn3HTeuHDXskwi1nw7COYUvJ2EhC6L3fcHz6uNbDZZq\nQTJPM+Eso5eppLULCyunZ2VBohV8UE2x2sfkLpR/KFFiMlVlqEXLxQ1nw1a87NsD\nQJkSmhqbHjAohqBsP/kH+4Kt6c0OTIPD8q4V4mK90u6IMakomC9FItPC37+5pfng\n2+27P9dtAgMBAAECggEAKF4qOb2I/vwq7HY5LB3WQdrjlx9bsguwExHdRtllGIdM\nhbnHw7ub6w23AWTjQjnNYsXiUjlL52q7GcRlf+ZsHtxzFUFwhiJGWCsI/bNJlhvF\nua5edL6p/ndc3P2hsafYGsx03I+zrpci5oNy1Ga5dRRiU0qlCTOB6nhJ9IFCtmqg\nAAknpdoZ3DReXxfn90vFUZIh4ilx6u+Gtmve1ueGq8W3l4vgES/Oytkxr0JxXY2f\n61hwjNxw3BCfGvvVA8J7ih5xOIEZnrmVJGnndeAE0X9jnW2ROnRU0bpxepuD0Kdg\nrX+hKMviObl9QJeD5Ki1hiaz5Q4pn0jM9831HquJIQKBgQD0pQczSu4NaUxtknXY\ntTJDnv+t8FYOk+2t6tbXFjHj20aujsXN+NauFfKZTUo6VdhnkJu94Kzr4Z54pn7Q\nsNfwwSyZES2BcmpxKOLS+TLb1sitetZYYOApWiAWYEuADY1W/aAU4y8OvJ6m/dhb\nJbrLSrY09GqJ/6JlbEaf34YJeQKBgQDVKm2zQXV1/0BsXVpxq2zxuGwIYMsEl3jQ\n+3iujMHGsJ+b3joyVJPvvzpSAcjGHhxTydYJBazLR2MwH9br0/Lwyz3P16xIX47Q\noaxybRJF0EuNvZKpOWkXGDfPKHENqjUL1p5RrKhtTY3zK9+sCLokT6eT/UXUGpg0\nHF+XIp30lQKBgH68i3lgBOi/tw9Ag3prjAmJ8gyK6BoPOl8RvJCad+gBraE6Z3Cn\ny5dN2WrfpmeIF163hGceYJamQDFil2nHY2bevBrj0j4wJsJOmwsOe/F1WGq+qxIH\nxbjGbr8IzbQd0S3SoD6R3sv0nQAHmzDE3/r2zmOqhxLMcrW2HPQvmMGJAoGABKa2\nWhD1lSuKplKrJIvPBr81bEFgbKs5caXrDjP4DnPQJ8CDmJGL4NFVXnC3hsslZxai\nWvQKvyzBl006jU7EoEhvAtf75GBhZ1//uUdz/J386AzY5GRiTKS0owqI3Pl3ythW\nAAY6bpggnsu4R7KxDRXH3EzMd0JVS93KoCubMrkCgYEAwZkTnA3v4HKkVQ1GN8LA\nSQUr82jqpzIvVEqL473JwBIGP1ibG9E6lnBuBGpJVV+KYRjtibt5LPimtUbEEpIY\nN96EVF6Rc6RAvvO51XNIaXDmshOpkQjacviX4eUGTPoXCQc6WhbyT7hupREOu6+H\n+p/hjSe5rw8HxZK/0nGVhKg=\n-----END PRIVATE KEY-----\n"
+  let pub_spki_pem = "-----BEGIN PUBLIC KEY-----\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAy7Xa5m3FYv86vAktuAgW\n3CCDjuk/rYNDw+CL4/uVW0E1V1mUwcvVyjfnih65ZM738vnF2gbw7zK6rsHBNA7S\n54xycTJcICV2Vwk6dew8B+leCQersaWnmBrfvQc/cF5+pIcPYC+hCIMTLEKnMcOZ\nfl7hxmusawHvIEXJ9x03rhw17JMItZ8OwjmFLydhIQui933B8+rjWw2WakEyTzPh\nLKOXqaS1Cwsrp2dlQaIVfFBNsdrH5C6UfyhRYjJVZahFy8UNZ8NWvOzbA0CZEpoa\nmx4wKIagbD/5B/uCrenNDkyDw/KuFeJivdLuiDGpKJgvRSLTwt+/uaX54Nvtuz/X\nbQIDAQAB\n-----END PUBLIC KEY-----\n"
+  let priv_pkcs1_pem = "-----BEGIN RSA PRIVATE KEY-----\nMIIEowIBAAKCAQEAy7Xa5m3FYv86vAktuAgW3CCDjuk/rYNDw+CL4/uVW0E1V1mU\nwcvVyjfnih65ZM738vnF2gbw7zK6rsHBNA7S54xycTJcICV2Vwk6dew8B+leCQer\nsaWnmBrfvQc/cF5+pIcPYC+hCIMTLEKnMcOZfl7hxmusawHvIEXJ9x03rhw17JMI\ntZ8OwjmFLydhIQui933B8+rjWw2WakEyTzPhLKOXqaS1Cwsrp2dlQaIVfFBNsdrH\n5C6UfyhRYjJVZahFy8UNZ8NWvOzbA0CZEpoamx4wKIagbD/5B/uCrenNDkyDw/Ku\nFeJivdLuiDGpKJgvRSLTwt+/uaX54Nvtuz/XbQIDAQABAoIBACheKjm9iP78Kux2\nOSwd1kHa45cfW7ILsBMR3UbZZRiHTIW5x8O7m+sNtwFk40I5zWLF4lI5S+dquxnE\nZX/mbB7ccxVBcIYiRlgrCP2zSZYbxbmuXnS+qf53XNz9obGn2BrMdNyPs66XIuaD\nctRmuXUUYlNKpQkzgep4SfSBQrZqoAAJJ6XaGdw0Xl8X5/dLxVGSIeIpcervhrZr\n3tbnhqvFt5eL4BEvzsrZMa9CcV2Nn+tYcIzccNwQnxr71QPCe4oecTiBGZ65lSRp\n53XgBNF/Y51tkTp0VNG6cXqbg9CnYK1/oSjL4jm5fUCXg+SotYYms+UOKZ9IzPfN\n9R6riSECgYEA9KUHM0ruDWlMbZJ12LUyQ57/rfBWDpPtrerW1xYx49tGro7FzfjW\nrhXymU1KOlXYZ5CbveCs6+GeeKZ+0LDX8MEsmREtgXJqcSji0vky29bIrXrWWGDg\nKVogFmBLgA2NVv2gFOMvDryepv3YWyW6y0q2NPRqif+iZWxGn9+GCXkCgYEA1Spt\ns0F1df9AbF1acats8bhsCGDLBJd40Pt4rozBxrCfm946MlST7786UgHIxh4cU8nW\nCQWsy0djMB/W69Py8Ms9z9esSF+O0KGscm0SRdBLjb2SqTlpFxg3zyhxDao1C9ae\nUayobU2N8yvfrAi6JE+nk/1F1BqYNBxflyKd9JUCgYB+vIt5YATov7cPQIN6a4wJ\nifIMiugaDzpfEbyQmnfoAa2hOmdwp8uXTdlq36ZniBdet4RnHmCWpkAxYpdpx2Nm\n3rwa49I+MCbCTpsLDnvxdVhqvqsSB8W4xm6/CM20HdEt0qA+kd7L9J0AB5swxN/6\n9s5jqocSzHK1thz0L5jBiQKBgASmtloQ9ZUriqZSqySLzwa/NWxBYGyrOXGl6w4z\n+A5z0CfAg5iRi+DRVV5wt4bLJWcWolr0Cr8swZdNOo1OxKBIbwLX++RgYWdf/7lH\nc/yd/OgM2ORkYkyktKMKiNz5d8rYVgAGOm6YIJ7LuEeysQ0Vx9xMzHdCVUvdyqAr\nmzK5AoGBAMGZE5wN7+BypFUNRjfCwEkFK/No6qcyL1RKi+O9ycASBj9YmxvROpZw\nbgRqSVVfimEY7Ym7eSz4prVGxBKSGDfehFRekXOkQL7zudVzSGlw5rITqZEI2nL4\nl+HlBkz6FwkHOloW8k+4bqURDruvh/qf4Y0nua8PB8WSv9JxlYSo\n-----END RSA PRIVATE KEY-----\n"
+  let pub_pkcs1_pem = "-----BEGIN RSA PUBLIC KEY-----\nMIIBCgKCAQEAy7Xa5m3FYv86vAktuAgW3CCDjuk/rYNDw+CL4/uVW0E1V1mUwcvV\nyjfnih65ZM738vnF2gbw7zK6rsHBNA7S54xycTJcICV2Vwk6dew8B+leCQersaWn\nmBrfvQc/cF5+pIcPYC+hCIMTLEKnMcOZfl7hxmusawHvIEXJ9x03rhw17JMItZ8O\nwjmFLydhIQui933B8+rjWw2WakEyTzPhLKOXqaS1Cwsrp2dlQaIVfFBNsdrH5C6U\nfyhRYjJVZahFy8UNZ8NWvOzbA0CZEpoamx4wKIagbD/5B/uCrenNDkyDw/KuFeJi\nvdLuiDGpKJgvRSLTwt+/uaX54Nvtuz/XbQIDAQAB\n-----END RSA PUBLIC KEY-----\n"
+  let sig_pkcs1_256 = base64.decode "IjOxYnEdW7KA+epA/yYtRQS9tL8XRC7wrff2TB2cNr2M0ezmBLHqP7Z/EV3zHoJfyc0N0E6Ut1DquhMEsbg8+/dfwSVxNXhq/68JzbRK1s8HbFRIbJCjeQnIt6MD4SiWG0ZQ2XciG/hbKQ1PdacaAHgOchci2w4XbIPlFXMGRJyA/KEUiVjqQ8Tk4qPk2A4VvofJxaZ8/vCpuH7CaOkHQoqfKM5SThcZ+3fh7dcD1Qpg5tPqEJLDqcdF8ZvcSJZBo+KcKwxnirpOjQOAqBc52rU1PURdWMejwYwCz941U6VoL0NuKE81VKi9Y7gLlcxxPJsEpKUOAZwcL+TpEslQaA=="
+  let sig_pss_256 = base64.decode "pmqTpVir0LHOsMtKNCBGAFzSEtcWhRlAKCH2RRwEa9BIqBaYu5/K4O/7bu8iiuXjzGP/qE688eevO9FAuXfFLI2kpaaGdSYstMqDDg6dxP7GsBGNEZqSYf/fpWUbM0NKvvyvxdmcR+KTEKn6D39ihOwQzvaEsD+N1Ha8P5W2HWndWtlcSy1j1GrE2YeXMSfzoOgCkBYZeDBB6zCNmDTq30SSyZIISHPWZiRqCzuEaFKfTajrnnYkpPS1v73WhBKdwdMgUp3Js/afny1MMUKOP8isKhFR0QMpeZ/fo/yI4DZlQKs/L5uU+8X2PF66ASc4SYlmEf28v1lsuWM4jRTOWw=="
+  let sig_pss_512 = base64.decode "ax4exidzO9DpXJsdrWjbILLlDieUH/4qXz+JLHPKWUxJWJhbBnW1iqF4dHEMndGRAeBl9x04TDVvD/k1l2A4E/8G56aAZ8LN3Lz0BzrUtD2fckP89lfXugKgif8eE8KyLIDbFWSUpfRKX86ZQH0bNAOmiB+Oskmy4CAZNXSUyZRCqTri9R9j07Kp3ndfs6zkjUKZ+rBjRxkNGwzHO/wUhgaiyXsWKbgKA20Wju2d2UNrklfm+a1x0KXk3WL2VquQD5V+CH/wto6UO+xIZMtFcHBTnAhjcIo6HAwZWP5XBkayPeqh2ZkZ3Xr2h/O5PPXG8t//oSImMTKdjabWy/BCzw=="
+
+  let sk = crypto.rsa.PrivateKey $priv_pkcs8_pem format: :PEM:
+  let pk = sk.public_key()
+  assert_eq $sk.bits() 2048
+  assert_eq $pk.bits() 2048
+  assert_eq (crypto.rsa.PublicKey pub_spki_pem format: :PEM:) $pk
+  assert_eq (crypto.rsa.PrivateKey priv_pkcs1_pem format: :PEM:) $sk
+  assert_eq (crypto.rsa.PublicKey pub_pkcs1_pem format: :PEM:) $pk
+  assert_eq (crypto.rsa.PrivateKey (sk.export()) format: :DER:) $sk
+  assert_eq (crypto.rsa.PublicKey (pk.export()) format: :DER:) $pk
+  assert_eq (sk.export format: :PEM:) $priv_pkcs8_pem
+  assert_eq (pk.export format: :PEM:) $pub_spki_pem
+
+  # Verify cross-tool OpenSSL signatures (RS256, PS256, PS512).
+  assert (pk.verify "dolang-rsa-fixture" sig_pkcs1_256)
+  assert (pk.verify b"dolang-rsa-fixture" sig_pkcs1_256 scheme: :PKCS1_V1_5: hash: :SHA256:)
+  assert (pk.verify "dolang-rsa-fixture" sig_pss_256 scheme: :PSS: hash: :SHA256:)
+  assert (pk.verify "dolang-rsa-fixture" sig_pss_512 scheme: :PSS: hash: :SHA512:)
+  assert (!(pk.verify "tampered" sig_pkcs1_256))
+  assert (!(pk.verify "dolang-rsa-fixture" sig_pss_256)) # wrong scheme
+  assert (!(pk.verify "dolang-rsa-fixture" sig_pss_256 scheme: :PSS: hash: :SHA512:)) # wrong hash
+  assert (!(pk.verify "dolang-rsa-fixture" (flip_byte sig_pss_256 0) scheme: :PSS:))
+
+#[test]
+def rsa_generate_round_trip_and_openssh()
+  let ssh_pub = "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCQllYQPHFIKnd8on2+U9w08r5OP6x2iRSCQ91Yj3oBWuLaydZhoSA9PGTccQ4IMWiexebrNfBHZv5rkNeb5K/aNMh4vyuqpLm3ThM9iTttfki50KDbnT/67BMRrIB8Qy1UtH8M8PvIrSSv51JefreMmFjItr8uqNTAy42Af1ZEhqORwZqFG0EhS/Wkix7cwXIxcJ4wFwUm8UW86lhyrVV08mXJ0UcXNvjmSb/39SX3BCGwQex8j3EKJggkbmYr4rKqKPXiNMKeXy625jXg6HePk7zaV6wVSqMVASzgxMoLIgMazbPBPCEcjcfTDtmjlnSIX+nD95u0d6A8NO8eETjJ test@dolang\n"
+  let ssh_priv = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAABFwAAAAdzc2gtcn\nNhAAAAAwEAAQAAAQEAkJZWEDxxSCp3fKJ9vlPcNPK+Tj+sdokUgkPdWI96AVri2snWYaEg\nPTxk3HEOCDFonsXm6zXwR2b+a5DXm+Sv2jTIeL8rqqS5t04TPYk7bX5IudCg250/+uwTEa\nyAfEMtVLR/DPD7yK0kr+dSXn63jJhYyLa/LqjUwMuNgH9WRIajkcGahRtBIUv1pIse3MFy\nMXCeMBcFJvFFvOpYcq1VdPJlydFHFzb45km/9/Ul9wQhsEHsfI9xCiYIJG5mK+Kyqij14j\nTCnl8utuY14Oh3j5O82lesFUqjFQEs4MTKCyIDGs2zwTwhHI3H0w7Zo5Z0iF/pw/ebtHeg\nPDTvHhE4yQAAA8C48RXMuPEVzAAAAAdzc2gtcnNhAAABAQCQllYQPHFIKnd8on2+U9w08r\n5OP6x2iRSCQ91Yj3oBWuLaydZhoSA9PGTccQ4IMWiexebrNfBHZv5rkNeb5K/aNMh4vyuq\npLm3ThM9iTttfki50KDbnT/67BMRrIB8Qy1UtH8M8PvIrSSv51JefreMmFjItr8uqNTAy4\n2Af1ZEhqORwZqFG0EhS/Wkix7cwXIxcJ4wFwUm8UW86lhyrVV08mXJ0UcXNvjmSb/39SX3\nBCGwQex8j3EKJggkbmYr4rKqKPXiNMKeXy625jXg6HePk7zaV6wVSqMVASzgxMoLIgMazb\nPBPCEcjcfTDtmjlnSIX+nD95u0d6A8NO8eETjJAAAAAwEAAQAAAQAMZauC8F/JL4T3vYn5\nDgExVAfvtyNvNXE5+x4pOAIeyB9v4YL9c36LaZh/Uz1ABBaDmJXkYIdV4/WYHP7zqa/PTp\nvKyJ9ynfWjizD4o4HiMUQElKgaNHk2J1Q6PXd10B+8pc5H+oioK/pbj8K/Ae/0gOKJ8Sti\n0YyObFWZaTGpJd4vY9DIxbS4l58hTnxOrEMsRQ4XxINqyvQfIBQ3N5a/YPjB9qMpS7jT6h\nQ1t1mSpWy2FiypWFSROQjSrk6pMa338BI94ak528RAFIecZ6exTEs8cj4hAsaItpaonehM\nX+WuG/oOsKxVLjx2um0aepn4OxOztXPW2Z36ZxBRJaOBAAAAgGQ+TeSmcsqOvSCGW2THpH\nT3qbkf3Eb9cWqzGElE8nqrnkvybksTsgwFwZ8eBKsQMOJnPkpfEcy6brT1uwMGQ46mTN1P\n7Bbh9W1ICDsyO3j+j8bHFkKNe44QseB40Zehd4dhWhVNAy5IhpsjyPOXlJWBWNAjhn6LoO\nsXFczVuBF/AAAAgQDIIo2MEOI4Zziv+3AI5v81wuX8mWianXTzucg1ys28bS405KXOcxZo\n03SpW9s6y3vqt5CTGj4Y+Y7XxC0Nl2iwEQqR8zZGxf0vnDOV4AiyTWcplRIs1y6ATut8OB\n5+8BNQ4j1/7Lhy9cFQJYJHThEWIm2JgXEN41G4/DrfwnxowQAAAIEAuPJl5megZLSjaA9U\n/AH3C2BIcTEPYJSEN5XO/Qu41G15rNll3tpSyNUMjJRO45ikkcpJPRGuV7WVoGR8dt1I+K\nZZ9dKji7W2t6pZ5IlaUPaYNChyIPX5QmcXZJdELWl53j2ixWEbND7w7gnUycg26Mx441yi\nbt6Z2BQLv8gaCgkAAAALdGVzdEBkb2xhbmc=\n-----END OPENSSH PRIVATE KEY-----\n"
+
+  let ssh_pk = crypto.rsa.PublicKey $ssh_pub format: :OPENSSH:
+  let ssh_sk = crypto.rsa.PrivateKey $ssh_priv format: :OPENSSH:
+  assert_eq $ssh_sk.public_key() $ssh_pk
+  assert_eq (ssh_pk.export format: :OPENSSH: comment: "test@dolang") $ssh_pub.trim()
+  assert (!((ssh_pk.export format: :OPENSSH:).ends_with "\n"))
+  let ssh_sk2 = crypto.rsa.PrivateKey (ssh_sk.export format: :OPENSSH: comment: "rt") format: :OPENSSH:
+  assert_eq $ssh_sk2 $ssh_sk
+
+  let sk = crypto.rsa.PrivateKey.generate()
+  let pk = sk.public_key()
+  assert_eq $sk.bits() 2048
+  assert_eq $pk.bits() 2048
+  for scheme = [:PKCS1_V1_5:, :PSS:]
+    for hash = [:SHA256:, :SHA384:, :SHA512:]
+      let sig = sk.sign "rsa-round-trip" scheme: $scheme hash: $hash
+      assert_eq $sig.len 256
+      assert (pk.verify "rsa-round-trip" sig scheme: scheme hash: hash)
+      assert (!(pk.verify "other" sig scheme: scheme hash: hash))
+      assert (!(ssh_pk.verify "rsa-round-trip" sig scheme: scheme hash: hash))
+
+  let sk_rt = crypto.rsa.PrivateKey (sk.export())
+  assert_eq $({(sk): "signer"}[sk_rt]) "signer"
+  assert_eq $({(pk): "trusted"}[sk_rt.public_key()]) "trusted"
+  assert_eq (str sk) "<crypto.rsa.PrivateKey 2048-bit>"
+  assert_eq "${sk:?}" "<crypto.rsa.PrivateKey 2048-bit>"
+  assert_eq (str pk) "<crypto.rsa.PublicKey 2048-bit>"
+
+  let sk3072 = crypto.rsa.PrivateKey.generate bits: 3072
+  assert_eq $sk3072.bits() 3072
+  let s3072 = sk3072.sign "hi" scheme: :PSS: hash: :SHA384:
+  assert_eq $s3072.len 384
+  assert (sk3072.public_key().verify "hi" s3072 scheme: :PSS: hash: :SHA384:)
+
+#[test]
+def rsa_validation_and_errors()
+  let sk = crypto.rsa.PrivateKey.generate()
+  let pk = sk.public_key()
+
+  # Wrong-length or out-of-range (>= n) signatures return false.
+  assert (!(pk.verify "msg" b"short"))
+  assert (!(pk.verify "msg" (repeat_byte 0x00 255)))
+  assert (!(pk.verify "msg" (repeat_byte 0xff 256)))
+  assert (!(pk.verify "msg" (repeat_byte 0xff 256) scheme: :PSS:))
+
+  # Invalid generate key sizes.
+  assert_throws $ValueError do
+    crypto.rsa.PrivateKey.generate bits: 1024
+  assert_throws $ValueError do
+    crypto.rsa.PrivateKey.generate bits: 2049
+  assert_throws $ValueError do
+    crypto.rsa.PrivateKey.generate bits: 8192
+
+  # Reject < 2048-bit modulus on import.
+  let pub_1024 = base64.decode "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDdtVhmktsQk8PKhDE8xJvibT/Puerc0Z2ji27Pyyo+eGki3onjT9hFsA6VIW6UVmK96DIBuGWQFMpxVd8sZo0285OmCMrUCi5K4ZtSrj8/Cyafudg9BmwMueYsynBf0GJcm/JIwShXWDFvSGoaVF19TFE2sfifmiQEOOpR5eJGAwIDAQAB"
+  assert_throws $DataError do
+    crypto.rsa.PublicKey $pub_1024
+
+  # Reject wrong OID (P-256 SPKI DER).
+  let p256_pub_der = from_hex "3059301306072a8648ce3d020106082a8648ce3d030107034200044c4d96a795b5e0dc2045f508c806e6e7026d3d6b22fae6cfc71ba7ebc0740be47ef03825edc2004c2d50c938460f47a548f5b3df44e9c11757e58cbc2a4ebbc3"
+  assert_throws $DataError do
+    crypto.rsa.PublicKey $p256_pub_der
+
+  # Reject malformed DER / encrypted PEM / invalid format symbols / type errors.
+  assert_throws $DataError do
+    crypto.rsa.PublicKey b"not-der"
+  let enc_pem = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIGjMF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBC8ZPnUi8J/M55btRLH\nUzE+AgIIADAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQZ0GNOsUW2PoQtVDC\njvXB+ARAjP6keZ5MBzBjxNOlb0BaxchtuRPDmVbK/ix7EVRLR19sPEcZ++RPzEcg\nfRqGbmRZ0eQ9Kfyyg0go98Uzp1cXpQ==\n-----END ENCRYPTED PRIVATE KEY-----\n"
+  assert_throws $UnsupportedError do
+    crypto.rsa.PrivateKey $enc_pem format: :PEM:
+  assert_throws $ValueError do
+    (pk.export !@ std.Unknown) format: :RAW:
+  assert_throws $ValueError do
+    (sk.sign !@ std.Unknown) "msg" scheme: :RAW:
+  assert_throws $ValueError do
+    (sk.sign !@ std.Unknown) "msg" hash: :SHA1:
+  assert_throws $TypeError do
+    crypto.rsa.PublicKey ("not bin" !@ std.Unknown)
+
+  # Reject corrupted CRT parameters in an imported RSA private key.
+  let sk_der = sk.export()
+  assert_throws $DataError do
+    crypto.rsa.PrivateKey (flip_byte sk_der (sk_der.len - 1))
+
+  # Reject excessively large RSA public exponent e (> 64 bits).
+  let big_e_buf = BinBuf()
+  big_e_buf.extend b"\x30\x82\x01\x11\x02\x82\x01\x01\x00\x80"
+  big_e_buf.extend (repeat_byte 0x01 255)
+  big_e_buf.extend b"\x02\x0a\x01"
+  big_e_buf.extend (repeat_byte 0x00 8)
+  big_e_buf.extend b"\x01"
+  let big_e_b64 = base64.encode (big_e_buf.freeze())
+  let big_e_pem = "-----BEGIN RSA PUBLIC KEY-----\n${big_e_b64}\n-----END RSA PUBLIC KEY-----\n"
+  assert_throws $DataError do
+    crypto.rsa.PublicKey $big_e_pem format: :PEM:
+
+  # Reject overly long OpenSSH export comment (> 65536 bytes).
+  let huge_comment = base64.encode (repeat_byte 0x61 50000)
+  assert_throws $ValueError do
+    pk.export format: :OPENSSH: comment: $huge_comment
+
+#[test]
+def ed25519_non_canonical_small_order_rejected()
+  let sk = PrivateKey.generate()
+  let pk = sk.public_key()
+  let zero_s = repeat_byte 0x00 32
+  # Non-canonical y = p, y = p + 1 (both sign bits), and negative-zero encodings of (0, +/-1).
+  let bad_rs = [
+    from_hex "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    from_hex "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    from_hex "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    from_hex "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    from_hex "0100000000000000000000000000000000000000000000000000000000000080",
+    from_hex "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  ]
+  for r = bad_rs
+    let sig_buf = BinBuf()
+    sig_buf.extend $r
+    sig_buf.extend $zero_s
+    assert (!(pk.verify "msg" (sig_buf.freeze())))

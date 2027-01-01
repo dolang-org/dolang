@@ -3,8 +3,9 @@ use js_sys::{Object, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{CryptoKey, SubtleCrypto};
+use zeroize::Zeroizing;
 
-use super::{js_err, key_usages, subtle_crypto};
+use super::{ZeroizingJsBytes, js_err, key_usages, subtle_crypto};
 use crate::crypto::hmac::{HmacHash, MacBytes};
 
 pub(super) fn hash_name(hash: HmacHash) -> &'static str {
@@ -60,15 +61,13 @@ pub(super) async fn import_hmac_key<'v, 's>(
     } else {
         key
     };
-    let key_js = Uint8Array::from(key_bytes);
+    let key_js = ZeroizingJsBytes::from_slice(key_bytes);
     let usages_js = key_usages(usages);
-    let promise = subtle.import_key_with_object("raw", &key_js, &params, false, &usages_js);
-    let res = match promise {
-        Ok(p) => JsFuture::from(p).await,
-        Err(e) => Err(e),
-    };
-    key_js.fill(0, 0, key_js.length());
-    let key = res
+    let promise = subtle
+        .import_key_with_object("raw", &key_js, &params, false, &usages_js)
+        .map_err(|e| js_err(strand, e, "failed to import HMAC key"))?;
+    let key = JsFuture::from(promise)
+        .await
         .map_err(|e| js_err(strand, e, "failed to import HMAC key"))?
         .unchecked_into::<CryptoKey>();
     Ok(key)
@@ -82,19 +81,20 @@ pub(super) async fn sign_raw<'v, 's>(
     expected_len: usize,
 ) -> Result<'v, 's, MacBytes> {
     let alg = hmac_alg(strand)?;
-    let data_js = Uint8Array::from(data);
+    let data_js = ZeroizingJsBytes::from_slice(data);
     let promise = subtle
         .sign_with_object_and_js_u8_array(&alg, key, &data_js)
         .map_err(|e| js_err(strand, e, "failed to compute HMAC"))?;
     let buf = JsFuture::from(promise)
         .await
         .map_err(|e| js_err(strand, e, "failed to compute HMAC"))?;
-    let bytes_js = Uint8Array::new(&buf);
+    drop(data_js);
+    let bytes_js = ZeroizingJsBytes::from_buffer(&buf);
     let len = bytes_js.length() as usize;
     if len != expected_len {
         return Err(Error::runtime(strand, "HMAC output has unexpected length"));
     }
-    let mut out = [0u8; 64];
+    let mut out = Zeroizing::new([0u8; 64]);
     bytes_js.copy_to(&mut out[..len]);
     Ok(MacBytes::new(&out[..len]))
 }
@@ -102,7 +102,7 @@ pub(super) async fn sign_raw<'v, 's>(
 pub(crate) struct InnerHmac {
     key: CryptoKey,
     hash: HmacHash,
-    buf: Vec<u8>,
+    buf: Zeroizing<Vec<u8>>,
 }
 
 impl InnerHmac {
@@ -124,7 +124,7 @@ impl InnerHmac {
         Ok(Self {
             key,
             hash,
-            buf: Vec::new(),
+            buf: Zeroizing::new(Vec::new()),
         })
     }
 
@@ -156,7 +156,7 @@ impl InnerHmac {
         let subtle = subtle_crypto(strand)?;
         let alg = hmac_alg(strand)?;
         let sig_js = Uint8Array::from(expected);
-        let data_js = Uint8Array::from(self.buf.as_slice());
+        let data_js = ZeroizingJsBytes::from_slice(self.buf.as_slice());
         let promise = subtle
             .verify_with_object_and_js_u8_array_and_js_u8_array(&alg, &self.key, &sig_js, &data_js)
             .map_err(|e| js_err(strand, e, "failed to verify HMAC"))?;

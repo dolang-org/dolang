@@ -157,6 +157,20 @@ assert_eq $(crypto.hkdf.sha256 b"" len: 16).len 16
 assert_eq (crypto.hkdf.sha256 hkdf_ikm_bin len: 42)
   (from_hex "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8")
 
+import crypto.pbkdf2
+
+# PBKDF2 (RFC 7914 §11, multi-block, empty password/salt, SHA-384/SHA-512)
+assert_eq (crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 4096)
+  (from_hex "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a")
+assert_eq (crypto.pbkdf2.sha256 b"password" salt: b"salt" iterations: 10 len: 64)
+  (from_hex "653cc888d937efe22810a5cbdb25a5bd82e2ebb27a800f85cfa360a6d925198e8badf3162ba1be51a87aac0b1484b0bdfe9187c48a677b228f42645e978d1591")
+assert_eq (crypto.pbkdf2.sha256 b"" salt: b"" iterations: 1 len: 20)
+  (from_hex "f7ce0b653d2d72a4108cf5abe912ffdd777616db")
+assert_eq (crypto.pbkdf2.sha384 "password" salt: "salt" iterations: 10)
+  (from_hex "e03f8ca570b98475a9bcd7f73442f3990c3ec87f8815478954ceb62ac2f3d709891aadcb5f5c9485c13e79e20a46a146")
+assert_eq (crypto.pbkdf2.sha512 "password" salt: "salt" iterations: 10 len: 100)
+  (from_hex "ded5fd36ace28019108070acb5acc9db892eb04230f71ecda77c0dbf97e38a8dd7cd384c0b3a5a903fa8137516563d12c6666db019ef7781ef996b4fcd6b62caa1f61ea7c9b8a54e67973b30014c3a33d9f7a38c63bd268de6432eebc086b969b7051052")
+
 # AES-GCM (NIST SP 800-38D test case 16 + round-trip + AuthError)
 let aes_k = from_hex "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308"
 let aes_n = from_hex "cafebabefacedbaddecaf888"
@@ -170,6 +184,51 @@ let aes_sealed = aes_key.encrypt "secret" aad: "hdr"
 assert_eq (aes_key.decrypt aes_sealed aad: "hdr") b"secret"
 assert_throws $AuthError do
   aes_key.decrypt $aes_sealed aad: "bad"
+
+import crypto.p256
+
+# P-256 (OpenSSL cross-tool fixtures, compressed point, ECDH, DER/PEM/OPENSSH, keygen)
+let p256_scalar = from_hex "f4517f477e8b4a57dd0581c4023740aec8ee86d4ae461f90c5e8914366989afd"
+let p256_comp = from_hex "034c4d96a795b5e0dc2045f508c806e6e7026d3d6b22fae6cfc71ba7ebc0740be4"
+let p256_sig_der = from_hex "30450220320932e4b3c3b7ad79f7805605171ee761a20176937baaa572a8591cdb9a565a022100c7a9a07469d7b7669f5684018a38c69faa94b8ca0ed286d5004acb026ba6d131"
+let p256_sig_raw = from_hex "320932e4b3c3b7ad79f7805605171ee761a20176937baaa572a8591cdb9a565ac7a9a07469d7b7669f5684018a38c69faa94b8ca0ed286d5004acb026ba6d131"
+let p256_sk = crypto.p256.PrivateKey $p256_scalar
+let p256_pk = p256_sk.public_key()
+assert_eq (crypto.p256.PublicKey p256_comp) $p256_pk
+assert (p256_pk.verify "dolang-p256-fixture" p256_sig_raw)
+assert (p256_pk.verify "dolang-p256-fixture" p256_sig_der format: :DER:)
+let p256_der_no_pub = from_hex "3041020100301306072a8648ce3d020106082a8648ce3d030107042730250201010420f4517f477e8b4a57dd0581c4023740aec8ee86d4ae461f90c5e8914366989afd"
+assert_eq (crypto.p256.PrivateKey p256_der_no_pub format: :DER:) $p256_sk
+assert_eq (crypto.p256.PrivateKey (p256_sk.export format: :DER:) format: :DER:) $p256_sk
+assert_eq (crypto.p256.PrivateKey (p256_sk.export format: :PEM:) format: :PEM:) $p256_sk
+assert_eq (crypto.p256.PrivateKey (p256_sk.export format: :OPENSSH: comment: "wasm") format: :OPENSSH:) $p256_sk
+let p256_bob = crypto.p256.PrivateKey (from_hex "a88b38a99a3c865f9fe9224db9aa2b73244a8451fe814fc8a6f94bccfbfe9d9e")
+let p256_secret = from_hex "bbe14f33bb5c16e017eb7f223210e3b5876195832abb44497c778941d7c9071d"
+assert_eq (p256_sk.shared_secret (p256_bob.public_key())) $p256_secret
+assert_eq (p256_bob.shared_secret p256_pk) $p256_secret
+let p256_gen = crypto.p256.PrivateKey.generate()
+let p256_gsig = p256_gen.sign "wasm-p256"
+assert (p256_gen.public_key().verify "wasm-p256" p256_gsig)
+let p256_gder = p256_gen.sign "wasm-p256" format: :DER:
+assert (p256_gen.public_key().verify "wasm-p256" p256_gder format: :DER:)
+assert_eq (str p256_gen) "<crypto.p256.PrivateKey>"
+
+import crypto.rsa
+
+# RSA (keygen, PKCS#1-v1_5 & PSS round-trip, DER/PEM/OPENSSH)
+let rsa_sk = crypto.rsa.PrivateKey.generate()
+let rsa_pk = rsa_sk.public_key()
+assert_eq $rsa_sk.bits() 2048
+let rsa_sig_pkcs1 = rsa_sk.sign "wasm-rsa"
+assert (rsa_pk.verify "wasm-rsa" rsa_sig_pkcs1)
+let rsa_sig_pss = rsa_sk.sign "wasm-rsa" scheme: :PSS: hash: :SHA256:
+assert (rsa_pk.verify "wasm-rsa" rsa_sig_pss scheme: :PSS: hash: :SHA256:)
+assert (!(rsa_pk.verify "wasm-rsa" rsa_sig_pss))
+assert_eq (crypto.rsa.PrivateKey (rsa_sk.export()) format: :DER:) $rsa_sk
+assert_eq (crypto.rsa.PrivateKey (rsa_sk.export format: :PEM:) format: :PEM:) $rsa_sk
+assert_eq (crypto.rsa.PrivateKey (rsa_sk.export format: :OPENSSH: comment: "wasm") format: :OPENSSH:) $rsa_sk
+assert_eq (crypto.rsa.PublicKey (rsa_pk.export format: :OPENSSH:) format: :OPENSSH:) $rsa_pk
+assert_eq (str rsa_sk) "<crypto.rsa.PrivateKey 2048-bit>"
 
 echo "extensions passed"
 "extensions passed"

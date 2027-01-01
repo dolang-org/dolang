@@ -1,115 +1,89 @@
-use cryptokit::{
-    hmac::{Hmac, HmacSha256, HmacSha384, HmacSha512},
-    insecure,
-    sha::{Sha256, Sha384, Sha512},
-    symmetric::SymmetricKey,
-};
+use std::{ffi::c_void, ptr};
+
 use dolang::runtime::{Result, Strand};
 use zeroize::{Zeroize, Zeroizing};
 
-use super::cryptokit_err;
 use crate::crypto::hmac::{HmacHash, MacBytes, ct_eq_mac};
 
-const SHA1_BLOCK_SIZE: usize = 64;
+/// `<CommonCrypto/CommonHMAC.h>` algorithm constants.
+const K_CC_HMAC_ALG_SHA1: u32 = 0;
+const K_CC_HMAC_ALG_SHA256: u32 = 2;
+const K_CC_HMAC_ALG_SHA384: u32 = 3;
+const K_CC_HMAC_ALG_SHA512: u32 = 4;
 
-pub(crate) struct Sha1Hmac {
-    inner: insecure::Sha1,
-    opad: Zeroizing<[u8; SHA1_BLOCK_SIZE]>,
+/// `CC_HMAC_CONTEXT_SIZE` from `<CommonCrypto/CommonHMAC.h>`.
+const CC_HMAC_CONTEXT_SIZE: usize = 96;
+
+#[repr(C)]
+struct CcHmacContext {
+    ctx: [u32; CC_HMAC_CONTEXT_SIZE],
 }
 
-impl Sha1Hmac {
-    fn new(key: &[u8]) -> std::result::Result<Self, cryptokit::CryptoKitError> {
-        let mut key_block = Zeroizing::new([0u8; SHA1_BLOCK_SIZE]);
-        if key.len() > SHA1_BLOCK_SIZE {
-            let hashed = insecure::sha1_digest(key)?;
-            key_block[..hashed.as_bytes().len()].copy_from_slice(hashed.as_bytes());
-        } else {
-            key_block[..key.len()].copy_from_slice(key);
-        }
-        let mut ipad = Zeroizing::new([0x36u8; SHA1_BLOCK_SIZE]);
-        let mut opad = Zeroizing::new([0x5cu8; SHA1_BLOCK_SIZE]);
-        for i in 0..SHA1_BLOCK_SIZE {
-            ipad[i] ^= key_block[i];
-            opad[i] ^= key_block[i];
-        }
-        let mut inner = insecure::Sha1::new()?;
-        inner.update(ipad.as_slice())?;
-        Ok(Self { inner, opad })
-    }
+unsafe extern "C" {
+    fn CCHmacInit(ctx: *mut CcHmacContext, algorithm: u32, key: *const c_void, key_length: usize);
+    fn CCHmacUpdate(ctx: *mut CcHmacContext, data: *const c_void, data_length: usize);
+    fn CCHmacFinal(ctx: *mut CcHmacContext, mac_out: *mut c_void);
+}
 
-    fn update(&mut self, data: &[u8]) -> std::result::Result<(), cryptokit::CryptoKitError> {
-        self.inner.update(data)
-    }
-
-    fn finalize(mut self) -> std::result::Result<MacBytes, cryptokit::CryptoKitError> {
-        let inner_digest = self.inner.finalize()?;
-        let mut outer = insecure::Sha1::new()?;
-        outer.update(self.opad.as_slice())?;
-        self.opad.zeroize();
-        outer.update(inner_digest.as_bytes())?;
-        let mac = outer.finalize()?;
-        Ok(MacBytes::new(mac.as_bytes()))
+fn cc_alg(hash: HmacHash) -> u32 {
+    match hash {
+        HmacHash::Sha1 => K_CC_HMAC_ALG_SHA1,
+        HmacHash::Sha256 => K_CC_HMAC_ALG_SHA256,
+        HmacHash::Sha384 => K_CC_HMAC_ALG_SHA384,
+        HmacHash::Sha512 => K_CC_HMAC_ALG_SHA512,
     }
 }
 
-pub(crate) enum InnerHmac {
-    Sha1(Sha1Hmac),
-    Sha256(HmacSha256),
-    Sha384(HmacSha384),
-    Sha512(HmacSha512),
+pub(crate) struct InnerHmac {
+    ctx: CcHmacContext,
+    hash: HmacHash,
 }
 
-// `cryptokit::hmac::Hmac` and `cryptokit::insecure::Sha1` wrap exclusively owned
-// Swift bridge class instances (`CKHmacStateHolder` / `CKHashStateHolder`) with
-// no thread-local or shared global state; `InnerHmac` is only accessed through
-// `&mut self` or by value.
-unsafe impl Send for InnerHmac {}
+impl Drop for InnerHmac {
+    fn drop(&mut self) {
+        self.ctx.ctx.zeroize();
+    }
+}
 
 impl InnerHmac {
     pub(crate) async fn new<'v, 's>(
-        strand: &mut Strand<'v, 's>,
+        _strand: &mut Strand<'v, 's>,
         hash: HmacHash,
         key: &[u8],
     ) -> Result<'v, 's, Self> {
-        let res = match hash {
-            HmacHash::Sha1 => Sha1Hmac::new(key).map(Self::Sha1),
-            HmacHash::Sha256 => {
-                let sym = SymmetricKey::from_bytes(key.to_vec());
-                Hmac::<Sha256>::new(&sym).map(Self::Sha256)
-            }
-            HmacHash::Sha384 => {
-                let sym = SymmetricKey::from_bytes(key.to_vec());
-                Hmac::<Sha384>::new(&sym).map(Self::Sha384)
-            }
-            HmacHash::Sha512 => {
-                let sym = SymmetricKey::from_bytes(key.to_vec());
-                Hmac::<Sha512>::new(&sym).map(Self::Sha512)
-            }
+        let mut ctx = CcHmacContext {
+            ctx: [0u32; CC_HMAC_CONTEXT_SIZE],
         };
-        res.map_err(|e| cryptokit_err(strand, e, "failed to initialize HMAC"))
+        let key_ptr = if key.is_empty() {
+            ptr::null()
+        } else {
+            key.as_ptr().cast::<c_void>()
+        };
+        unsafe {
+            CCHmacInit(&mut ctx, cc_alg(hash), key_ptr, key.len());
+        }
+        Ok(Self { ctx, hash })
     }
 
     pub(crate) fn update_raw(&mut self, data: &[u8]) -> std::result::Result<(), String> {
-        let res = match self {
-            Self::Sha1(h) => h.update(data),
-            Self::Sha256(h) => h.update(data),
-            Self::Sha384(h) => h.update(data),
-            Self::Sha512(h) => h.update(data),
-        };
-        res.map_err(|e| format!("failed to update HMAC: {e}"))
+        if !data.is_empty() {
+            unsafe {
+                CCHmacUpdate(&mut self.ctx, data.as_ptr().cast::<c_void>(), data.len());
+            }
+        }
+        Ok(())
     }
 
     pub(crate) async fn finalize<'v, 's>(
-        self,
-        strand: &mut Strand<'v, 's>,
+        mut self,
+        _strand: &mut Strand<'v, 's>,
     ) -> Result<'v, 's, MacBytes> {
-        let res = match self {
-            Self::Sha1(h) => h.finalize(),
-            Self::Sha256(h) => h.finalize().map(|m| MacBytes::new(m.as_bytes())),
-            Self::Sha384(h) => h.finalize().map(|m| MacBytes::new(m.as_bytes())),
-            Self::Sha512(h) => h.finalize().map(|m| MacBytes::new(m.as_bytes())),
-        };
-        res.map_err(|e| cryptokit_err(strand, e, "failed to finalize HMAC"))
+        let mut buf = Zeroizing::new([0u8; 64]);
+        let out_len = self.hash.output_len();
+        unsafe {
+            CCHmacFinal(&mut self.ctx, buf.as_mut_ptr().cast::<c_void>());
+        }
+        Ok(MacBytes::new(&buf[..out_len]))
     }
 
     pub(crate) async fn verify<'v, 's>(

@@ -47,6 +47,9 @@ impl Extension for CryptoExt {
                 "crypto.ed25519",
                 "crypto.hmac",
                 "crypto.hkdf",
+                "crypto.pbkdf2",
+                "crypto.p256",
+                "crypto.rsa",
             ],
             |reg| {
                 let global = Global::new(reg);

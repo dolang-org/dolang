@@ -8,6 +8,8 @@ use crate::crypto::{
     error::auth_error,
 };
 
+const CHUNK_SIZE: usize = 1 << 30;
+
 fn cipher_for(key: &[u8]) -> Cipher {
     match key.len() {
         16 => Cipher::aes_128_gcm(),
@@ -26,16 +28,20 @@ pub(crate) async fn encrypt<'v, 's>(
     let cipher = cipher_for(key);
     let mut c = Crypter::new(cipher, Mode::Encrypt, key, Some(nonce))
         .map_err(|e| openssl_err(strand, e, "failed to initialize AES-GCM"))?;
-    if !aad.is_empty() {
-        c.aad_update(aad)
+    for chunk in aad.chunks(CHUNK_SIZE) {
+        c.aad_update(chunk)
             .map_err(|e| openssl_err(strand, e, "failed to authenticate AAD"))?;
     }
-    let mut out = Vec::with_capacity(NONCE_LEN + plaintext.len() + cipher.block_size());
+    let extra = cipher.block_size().max(TAG_LEN);
+    let mut out = Vec::with_capacity(NONCE_LEN + plaintext.len() + extra);
     out.extend_from_slice(nonce);
     out.resize(NONCE_LEN + plaintext.len() + cipher.block_size(), 0);
-    let count = c
-        .update(plaintext, &mut out[NONCE_LEN..])
-        .map_err(|e| openssl_err(strand, e, "failed to encrypt AES-GCM plaintext"))?;
+    let mut count = 0;
+    for chunk in plaintext.chunks(CHUNK_SIZE) {
+        count += c
+            .update(chunk, &mut out[NONCE_LEN + count..])
+            .map_err(|e| openssl_err(strand, e, "failed to encrypt AES-GCM plaintext"))?;
+    }
     let rest = c
         .finalize(&mut out[NONCE_LEN + count..])
         .map_err(|e| openssl_err(strand, e, "failed to finalize AES-GCM encryption"))?;
@@ -61,16 +67,19 @@ pub(crate) async fn decrypt<'v, 's>(
     let cipher = cipher_for(key);
     let mut c = Crypter::new(cipher, Mode::Decrypt, key, Some(nonce))
         .map_err(|e| openssl_err(strand, e, "failed to initialize AES-GCM"))?;
-    if !aad.is_empty() {
-        c.aad_update(aad)
+    for chunk in aad.chunks(CHUNK_SIZE) {
+        c.aad_update(chunk)
             .map_err(|e| openssl_err(strand, e, "failed to authenticate AAD"))?;
     }
     // Use Crypter directly (not symm::decrypt_aead) so unauthenticated output
     // bytes are always zeroized if tag verification fails.
     let mut out = Zeroizing::new(vec![0u8; ciphertext.len() + cipher.block_size()]);
-    let count = c
-        .update(ciphertext, &mut out)
-        .map_err(|e| openssl_err(strand, e, "failed to decrypt AES-GCM ciphertext"))?;
+    let mut count = 0;
+    for chunk in ciphertext.chunks(CHUNK_SIZE) {
+        count += c
+            .update(chunk, &mut out[count..])
+            .map_err(|e| openssl_err(strand, e, "failed to decrypt AES-GCM ciphertext"))?;
+    }
     c.set_tag(tag)
         .map_err(|e| openssl_err(strand, e, "failed to set AES-GCM tag"))?;
     let rest = c.finalize(&mut out[count..]).map_err(|e| {

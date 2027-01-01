@@ -1,12 +1,23 @@
-use dolang::runtime::{Result, Strand};
+use dolang::runtime::{Error, Result, Strand};
 use openssl::{
     md::{Md, MdRef},
     pkey::Id,
     pkey_ctx::{HkdfMode, PkeyCtx},
 };
+use zeroize::Zeroizing;
 
 use super::openssl_err;
 use crate::crypto::hkdf::HkdfHash;
+
+fn check_len<'v, 's>(strand: &mut Strand<'v, 's>, slice: &[u8], label: &str) -> Result<'v, 's, ()> {
+    if slice.len() > i32::MAX as usize {
+        return Err(Error::value(
+            strand,
+            format!("HKDF {label} exceeds OpenSSL maximum length"),
+        ));
+    }
+    Ok(())
+}
 
 fn md_for(hash: HkdfHash) -> &'static MdRef {
     match hash {
@@ -24,6 +35,9 @@ pub(crate) async fn derive<'v, 's>(
     info: &[u8],
     out_len: usize,
 ) -> Result<'v, 's, Vec<u8>> {
+    check_len(strand, ikm, "IKM")?;
+    check_len(strand, salt, "salt")?;
+    check_len(strand, info, "info")?;
     let mut ctx =
         PkeyCtx::new_id(Id::HKDF).map_err(|e| openssl_err(strand, e, "failed to init HKDF"))?;
     ctx.derive_init()
@@ -38,12 +52,17 @@ pub(crate) async fn derive<'v, 's>(
         .map_err(|e| openssl_err(strand, e, "failed to set HKDF key"))?;
     ctx.add_hkdf_info(info)
         .map_err(|e| openssl_err(strand, e, "failed to set HKDF info"))?;
-    let mut out = vec![0u8; out_len];
+    let mut out = Zeroizing::new(vec![0u8; out_len]);
     let n = ctx
         .derive(Some(&mut out))
         .map_err(|e| openssl_err(strand, e, "failed to derive HKDF key"))?;
-    out.truncate(n);
-    Ok(out)
+    if n != out_len {
+        return Err(Error::runtime(
+            strand,
+            "OpenSSL HKDF returned unexpected output length",
+        ));
+    }
+    Ok(std::mem::take(&mut *out))
 }
 
 pub(crate) async fn extract<'v, 's>(
@@ -52,6 +71,8 @@ pub(crate) async fn extract<'v, 's>(
     ikm: &[u8],
     salt: &[u8],
 ) -> Result<'v, 's, Vec<u8>> {
+    check_len(strand, ikm, "IKM")?;
+    check_len(strand, salt, "salt")?;
     let mut ctx =
         PkeyCtx::new_id(Id::HKDF).map_err(|e| openssl_err(strand, e, "failed to init HKDF"))?;
     ctx.derive_init()
@@ -64,12 +85,18 @@ pub(crate) async fn extract<'v, 's>(
         .map_err(|e| openssl_err(strand, e, "failed to set HKDF salt"))?;
     ctx.set_hkdf_key(ikm)
         .map_err(|e| openssl_err(strand, e, "failed to set HKDF key"))?;
-    let mut out = vec![0u8; hash.output_len()];
+    let expected = hash.output_len();
+    let mut out = Zeroizing::new(vec![0u8; expected]);
     let n = ctx
         .derive(Some(&mut out))
         .map_err(|e| openssl_err(strand, e, "failed to extract HKDF PRK"))?;
-    out.truncate(n);
-    Ok(out)
+    if n != expected {
+        return Err(Error::runtime(
+            strand,
+            "OpenSSL HKDF-Extract returned unexpected output length",
+        ));
+    }
+    Ok(std::mem::take(&mut *out))
 }
 
 pub(crate) async fn expand<'v, 's>(
@@ -79,6 +106,8 @@ pub(crate) async fn expand<'v, 's>(
     info: &[u8],
     out_len: usize,
 ) -> Result<'v, 's, Vec<u8>> {
+    check_len(strand, prk, "PRK")?;
+    check_len(strand, info, "info")?;
     let mut ctx =
         PkeyCtx::new_id(Id::HKDF).map_err(|e| openssl_err(strand, e, "failed to init HKDF"))?;
     ctx.derive_init()
@@ -91,10 +120,15 @@ pub(crate) async fn expand<'v, 's>(
         .map_err(|e| openssl_err(strand, e, "failed to set HKDF PRK"))?;
     ctx.add_hkdf_info(info)
         .map_err(|e| openssl_err(strand, e, "failed to set HKDF info"))?;
-    let mut out = vec![0u8; out_len];
+    let mut out = Zeroizing::new(vec![0u8; out_len]);
     let n = ctx
         .derive(Some(&mut out))
         .map_err(|e| openssl_err(strand, e, "failed to expand HKDF PRK"))?;
-    out.truncate(n);
-    Ok(out)
+    if n != out_len {
+        return Err(Error::runtime(
+            strand,
+            "OpenSSL HKDF-Expand returned unexpected output length",
+        ));
+    }
+    Ok(std::mem::take(&mut *out))
 }

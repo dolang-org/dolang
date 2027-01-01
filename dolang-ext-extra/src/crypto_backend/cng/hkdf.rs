@@ -169,7 +169,7 @@ fn run_hkdf<'v, 's>(
             &mut buffer
         },
     };
-    let mut out = vec![0u8; out_len];
+    let mut out = zeroize::Zeroizing::new(vec![0u8; out_len]);
     let mut derived_len: u32 = 0;
     let status = unsafe {
         BCryptKeyDerivation(
@@ -182,11 +182,15 @@ fn run_hkdf<'v, 's>(
         )
     };
     if status < 0 {
-        out.zeroize();
         return Err(bcrypt_err(strand, status, "failed to derive HKDF key"));
     }
-    out.truncate(derived_len as usize);
-    Ok(out)
+    if derived_len as usize != out_len {
+        return Err(Error::runtime(
+            strand,
+            "CNG HKDF returned unexpected output length",
+        ));
+    }
+    Ok(std::mem::take(&mut *out))
 }
 
 pub(crate) async fn derive<'v, 's>(
@@ -198,10 +202,8 @@ pub(crate) async fn derive<'v, 's>(
     out_len: usize,
 ) -> Result<'v, 's, Vec<u8>> {
     if ikm.is_empty() {
-        let mut prk = extract(strand, hash, ikm, salt).await?;
-        let out = expand(strand, hash, &prk, info, out_len).await;
-        prk.zeroize();
-        return out;
+        let prk = zeroize::Zeroizing::new(extract(strand, hash, ikm, salt).await?);
+        return expand(strand, hash, &prk, info, out_len).await;
     }
     run_hkdf(strand, hash, ikm, Some(salt), info, out_len)
 }

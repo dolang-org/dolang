@@ -1,11 +1,11 @@
-use dolang::runtime::{Result, Strand};
+use dolang::runtime::{Error, Result, Strand};
 use js_sys::{Object, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{CryptoKey, DomException, SubtleCrypto};
 use zeroize::Zeroizing;
 
-use super::{js_err, key_usages, subtle_crypto};
+use super::{ZeroizingJsBytes, js_err, key_usages, subtle_crypto};
 use crate::crypto::{
     aes_gcm::{NONCE_LEN, TAG_LEN},
     error::auth_error,
@@ -25,14 +25,13 @@ async fn import_aes_gcm_key<'v, 's>(
     )
     .map_err(|e| js_err(strand, e, "failed to construct AES-GCM algorithm"))?;
 
-    let key_js = Uint8Array::from(key);
+    let key_js = ZeroizingJsBytes::from_slice(key);
     let usages_js = key_usages(usages);
-    let res = match subtle.import_key_with_object("raw", &key_js, &alg, false, &usages_js) {
-        Ok(p) => JsFuture::from(p).await,
-        Err(e) => Err(e),
-    };
-    key_js.fill(0, 0, key_js.length());
-    Ok(res
+    let promise = subtle
+        .import_key_with_object("raw", &key_js, &alg, false, &usages_js)
+        .map_err(|e| js_err(strand, e, "failed to import AES-GCM key"))?;
+    Ok(JsFuture::from(promise)
+        .await
         .map_err(|e| js_err(strand, e, "failed to import AES-GCM key"))?
         .unchecked_into::<CryptoKey>())
 }
@@ -96,6 +95,12 @@ pub(crate) async fn decrypt<'v, 's>(
     aad: &[u8],
     sealed: &[u8],
 ) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
+    if sealed.len() < NONCE_LEN + TAG_LEN {
+        return Err(Error::data(
+            strand,
+            "AES-GCM sealed data must be at least 28 bytes (12-byte nonce + 16-byte tag)",
+        ));
+    }
     let subtle = subtle_crypto(strand)?;
     let crypto_key = import_aes_gcm_key(strand, &subtle, key, &["decrypt"]).await?;
     let nonce = &sealed[..NONCE_LEN];
@@ -112,10 +117,9 @@ pub(crate) async fn decrypt<'v, 's>(
         }
         js_err(strand, e, "failed to decrypt AES-GCM ciphertext")
     })?;
-    let pt_js = Uint8Array::new(&buf);
+    let pt_js = ZeroizingJsBytes::from_buffer(&buf);
     let len = pt_js.length() as usize;
     let mut out = Zeroizing::new(vec![0u8; len]);
     pt_js.copy_to(&mut out);
-    pt_js.fill(0, 0, pt_js.length());
     Ok(out)
 }

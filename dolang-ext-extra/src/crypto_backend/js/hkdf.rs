@@ -3,9 +3,9 @@ use js_sys::{Object, Reflect, Uint8Array};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::CryptoKey;
-use zeroize::Zeroize;
+use zeroize::Zeroizing;
 
-use super::{hmac, js_err, key_usages, subtle_crypto};
+use super::{ZeroizingJsBytes, hmac, js_err, key_usages, subtle_crypto};
 use crate::crypto::hkdf::HkdfHash;
 
 fn hash_name(hash: HkdfHash) -> &'static str {
@@ -32,17 +32,16 @@ pub(crate) async fn derive<'v, 's>(
     out_len: usize,
 ) -> Result<'v, 's, Vec<u8>> {
     let subtle = subtle_crypto(strand)?;
-    let ikm_js = Uint8Array::from(ikm);
+    let ikm_js = ZeroizingJsBytes::from_slice(ikm);
     let usages = key_usages(&["deriveBits"]);
-    let import_promise = subtle.import_key_with_str("raw", &ikm_js, "HKDF", false, &usages);
-    let import_res = match import_promise {
-        Ok(p) => JsFuture::from(p).await,
-        Err(e) => Err(e),
-    };
-    ikm_js.fill(0, 0, ikm_js.length());
-    let base_key = import_res
+    let import_promise = subtle
+        .import_key_with_str("raw", &ikm_js, "HKDF", false, &usages)
+        .map_err(|e| js_err(strand, e, "failed to import HKDF key"))?;
+    let base_key = JsFuture::from(import_promise)
+        .await
         .map_err(|e| js_err(strand, e, "failed to import HKDF key"))?
         .unchecked_into::<CryptoKey>();
+    drop(ikm_js);
 
     let params = Object::new();
     Reflect::set(
@@ -64,22 +63,24 @@ pub(crate) async fn derive<'v, 's>(
     Reflect::set(&params, &JsValue::from_str("info"), &info_js)
         .map_err(|e| js_err(strand, e, "failed to construct HKDF parameters"))?;
 
-    let bits = u32::try_from(out_len.saturating_mul(8))
-        .map_err(|_| Error::value(strand, "HKDF output length overflow"))?;
+    let bits = out_len
+        .checked_mul(8)
+        .and_then(|b| u32::try_from(b).ok())
+        .ok_or_else(|| Error::value(strand, "HKDF output length overflow"))?;
     let promise = subtle
         .derive_bits_with_object(&params, &base_key, bits)
         .map_err(|e| js_err(strand, e, "failed to derive HKDF key"))?;
     let buf = JsFuture::from(promise)
         .await
         .map_err(|e| js_err(strand, e, "failed to derive HKDF key"))?;
-    let out_js = Uint8Array::new(&buf);
+    let out_js = ZeroizingJsBytes::from_buffer(&buf);
     let len = out_js.length() as usize;
     if len != out_len {
         return Err(Error::runtime(strand, "HKDF output has unexpected length"));
     }
-    let mut out = vec![0u8; len];
+    let mut out = Zeroizing::new(vec![0u8; len]);
     out_js.copy_to(&mut out);
-    Ok(out)
+    Ok(std::mem::take(&mut *out))
 }
 
 pub(crate) async fn extract<'v, 's>(
@@ -127,9 +128,15 @@ pub(crate) async fn expand<'v, 's>(
     .await?;
     let hash_len = hash.output_len();
     let n = out_len.div_ceil(hash_len);
-    let mut okm = Vec::with_capacity(out_len);
-    let mut prev: Vec<u8> = Vec::new();
-    let mut block_input = Vec::with_capacity(hash_len + info.len() + 1);
+    if n > 255 {
+        return Err(Error::value(
+            strand,
+            "HKDF output length exceeds maximum of 255 * HashLen",
+        ));
+    }
+    let mut okm = Zeroizing::new(Vec::with_capacity(out_len));
+    let mut prev: Zeroizing<Vec<u8>> = Zeroizing::new(Vec::new());
+    let mut block_input = Zeroizing::new(Vec::with_capacity(hash_len + info.len() + 1));
     for counter in 1..=n {
         block_input.clear();
         block_input.extend_from_slice(&prev);
@@ -142,7 +149,5 @@ pub(crate) async fn expand<'v, 's>(
         prev.clear();
         prev.extend_from_slice(t.as_ref());
     }
-    prev.zeroize();
-    block_input.zeroize();
-    Ok(okm)
+    Ok(std::mem::take(&mut *okm))
 }

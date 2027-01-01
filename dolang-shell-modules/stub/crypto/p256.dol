@@ -1,0 +1,279 @@
+# NIST P-256 ECDSA (`ES256`) digital signatures and ECDH key agreement.
+
+@check strict
+
+# Binary key encoding formats.
+pub @let BinaryKeyFormat = $
+  # Raw SEC1 key material (65-byte uncompressed or 33-byte compressed public key on import; 32-byte scalar private key)
+  | :RAW:
+  # ASN.1 DER (SPKI for public keys, PKCS#8 for private keys)
+  | :DER:
+
+# Text key encoding formats.
+pub @let TextKeyFormat = $
+  # RFC 7468 PEM armor wrapping DER
+  | :PEM:
+  # OpenSSH `ecdsa-sha2-nistp256` key format
+  | :OPENSSH:
+
+# Key encoding format for [`PublicKey`](crypto.p256.PublicKey).
+pub @let PublicKeyFormat = (BinaryKeyFormat | TextKeyFormat)
+
+# Key encoding format for [`PrivateKey`](crypto.p256.PrivateKey).
+pub @let PrivateKeyFormat = (BinaryKeyFormat | TextKeyFormat)
+
+# Signature encoding format for ECDSA-SHA256.
+pub @let SignatureFormat = $
+  # Fixed-width 64-byte IEEE P1363 `r || s` signature (JWT/JWS `ES256`)
+  | :RAW:
+  # ASN.1 DER `Ecdsa-Sig-Value` signature (OpenSSL / X.509 / Sigstore)
+  | :DER:
+
+# A NIST P-256 public key for ECDSA verification and ECDH key agreement.
+pub class PublicKey
+  # Parses a binary-encoded P-256 public key.
+  #
+  # For `:RAW:` (the default), `data` may be either a 65-byte uncompressed
+  # (`0x04 || x || y`) or 33-byte compressed (`0x02`/`0x03 || x`) SEC1 point.
+  # For `:DER:`, `data` must be an RFC 5480 `SubjectPublicKeyInfo` with
+  # `id-ecPublicKey` and `prime256v1`.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `data` is malformed, has the wrong length
+  # or OID, or is not a valid P-256 curve point.
+  @def (init)
+    self
+    # Encoded public key bytes.
+    data @ Bin
+    # Binary key encoding format; `:RAW:` by default.
+    :format @ BinaryKeyFormat = ...
+  do -> nil
+
+  # Parses a text-encoded P-256 public key.
+  #
+  # For `:PEM:`, `data` must contain an RFC 7468 `PUBLIC KEY` block wrapping
+  # an RFC 5480 `SubjectPublicKeyInfo`. For `:OPENSSH:`, `data` must be a
+  # single `ecdsa-sha2-nistp256 <base64>[ <comment>]` line.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `data` is not valid UTF-8, is malformed,
+  # has the wrong label or algorithm, or is not a valid P-256 curve point.
+  @def (init)
+    self
+    # Encoded public key text or UTF-8 bytes.
+    data @ (Str | Bin)
+    # Text key encoding format.
+    :format @ TextKeyFormat
+  do -> nil
+
+  pub def (init) self data :format = ...
+    ...
+
+  # Exports the public key in a binary format (`:RAW:` or `:DER:`).
+  #
+  # `:RAW:` always exports the canonical 65-byte uncompressed SEC1 point.
+  @def export
+    self
+    # Binary key encoding format; `:RAW:` by default.
+    :format @ BinaryKeyFormat = ...
+  do -> Bin
+
+  # Exports the public key as an RFC 7468 `PUBLIC KEY` PEM block.
+  @def export
+    self
+    # PEM format.
+    :format @ :PEM:
+  do -> Str
+
+  # Exports the public key in OpenSSH `authorized_keys` format without a
+  # trailing newline.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `comment` contains a newline character.
+  @def export
+    self
+    # OpenSSH format.
+    :format @ :OPENSSH:
+    # Optional trailing comment appended after a space when non-empty.
+    :comment @ Str = ...
+  do -> Str
+
+  pub def export self :format = ... :comment = ...
+    ...
+
+  # Verifies an ECDSA-SHA256 `signature` over `message`.
+  #
+  # Defaults to `:RAW:` (64-byte IEEE P1363 `r || s`). Pass `format: :DER:` to
+  # verify ASN.1 DER `Ecdsa-Sig-Value` signatures produced by OpenSSL, X.509,
+  # or Sigstore. Out-of-range `r` or `s` components return `false`.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `signature` does not have the expected
+  # length or is malformed DER.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import crypto.p256:
+  # #>   - PrivateKey
+  # #> import test:
+  # #>   - assert
+  # let sk = PrivateKey.generate()
+  # let pk = sk.public_key()
+  # let sig = sk.sign "hello"
+  # assert (pk.verify "hello" sig)
+  # assert (!(pk.verify "world" sig))
+  # ```
+  pub def verify
+    self
+    # Message that was signed.
+    message @ (Str | Bin)
+    # ECDSA-SHA256 signature bytes.
+    signature @ Bin
+    # Signature encoding format; `:RAW:` by default.
+    :format @ SignatureFormat = ...
+  do -> Bool
+    ...
+
+  # Compares two P-256 public keys in constant time.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+# A NIST P-256 private key for ECDSA signing and ECDH key agreement.
+#
+# Key material is zeroized when dropped and redacted from string formatting.
+pub class PrivateKey
+  # Parses a binary-encoded P-256 private key.
+  #
+  # For `:RAW:` (the default), `data` must be a 32-byte big-endian scalar `d`
+  # satisfying `1 <= d < n`. For `:DER:`, `data` must be an RFC 5208 / RFC 5915
+  # PKCS#8 `PrivateKeyInfo` (or `OneAsymmetricKey`) wrapping `ECPrivateKey`;
+  # when a public key is embedded, it must match the derived public key.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `data` is malformed, has the wrong length
+  # or OID, has an out-of-range scalar, or embeds a mismatched public key.
+  @def (init)
+    self
+    # Encoded private key bytes.
+    data @ Bin
+    # Binary key encoding format; `:RAW:` by default.
+    :format @ BinaryKeyFormat = ...
+  do -> nil
+
+  # Parses a text-encoded P-256 private key.
+  #
+  # For `:PEM:`, `data` must contain an RFC 7468 `PRIVATE KEY` block wrapping
+  # PKCS#8 DER. For `:OPENSSH:`, `data` must contain an unencrypted
+  # `openssh-key-v1` block with a single `ecdsa-sha2-nistp256` key.
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, wrong label or algorithm, out-of-range scalar, bad checkint or padding, or mismatched embedded public key |
+  # | [`UnsupportedError`](std.UnsupportedError) | Encrypted `ENCRYPTED PRIVATE KEY` PEM or encrypted OpenSSH private key |
+  @def (init)
+    self
+    # Encoded private key text or UTF-8 bytes.
+    data @ (Str | Bin)
+    # Text key encoding format.
+    :format @ TextKeyFormat
+  do -> nil
+
+  pub def (init) self data :format = ...
+    ...
+
+  # Generates a new random P-256 private key from the platform CSPRNG.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import crypto.p256:
+  # #>   - PrivateKey
+  # #> import test:
+  # #>   - assert
+  # let sk = PrivateKey.generate()
+  # let sig = sk.sign b"payload"
+  # assert (sk.public_key().verify b"payload" sig)
+  # ```
+  #[class]
+  pub def generate self -> PrivateKey
+    ...
+
+  # Returns the corresponding [`PublicKey`](crypto.p256.PublicKey).
+  pub def public_key self -> PublicKey
+    ...
+
+  # Signs `message` using ECDSA with SHA-256.
+  #
+  # Defaults to `:RAW:` (64-byte IEEE P1363 `r || s`). Pass `format: :DER:` to
+  # emit ASN.1 DER `Ecdsa-Sig-Value` signatures.
+  pub def sign
+    self
+    # Message to sign.
+    message @ (Str | Bin)
+    # Signature encoding format; `:RAW:` by default.
+    :format @ SignatureFormat = ...
+  do -> Bin
+    ...
+
+  # Performs ECDH key agreement with `peer`, returning the 32-byte big-endian
+  # shared x-coordinate.
+  #
+  # Pass the raw shared secret through a key derivation function such as
+  # [`crypto.hkdf.sha256`](crypto.hkdf.sha256) before using it as a symmetric
+  # key.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import crypto.p256:
+  # #>   - PrivateKey
+  # #> import test:
+  # #>   - assert_eq
+  # let alice = PrivateKey.generate()
+  # let bob = PrivateKey.generate()
+  # assert_eq (alice.shared_secret (bob.public_key())) (bob.shared_secret (alice.public_key()))
+  # ```
+  pub def shared_secret
+    self
+    # Peer's P-256 public key.
+    peer @ PublicKey
+  do -> Bin
+    ...
+
+  # Exports the private key in a binary format (`:RAW:` or `:DER:`).
+  @def export
+    self
+    # Binary key encoding format; `:RAW:` by default.
+    :format @ BinaryKeyFormat = ...
+  do -> Bin
+
+  # Exports the private key as an RFC 7468 `PRIVATE KEY` PEM block.
+  @def export
+    self
+    # PEM format.
+    :format @ :PEM:
+  do -> Str
+
+  # Exports the private key as an unencrypted `openssh-key-v1` PEM block.
+  @def export
+    self
+    # OpenSSH format.
+    :format @ :OPENSSH:
+    # Optional key comment stored in the OpenSSH private key block.
+    :comment @ Str = ...
+  do -> Str
+
+  pub def export self :format = ... :comment = ...
+    ...
+
+  # Compares two P-256 private keys in constant time.
+  pub def (eq) self other @ Value -> Bool
+    ...

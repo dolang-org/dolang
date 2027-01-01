@@ -1,5 +1,6 @@
-use dolang::runtime::{Result, Strand};
+use dolang::runtime::{Error, Result, Strand};
 use openssl::{md::Md, md_ctx::MdCtx, pkey::PKey};
+use zeroize::Zeroizing;
 
 use super::openssl_err;
 use crate::crypto::hmac::{HmacHash, MacBytes, ct_eq_mac};
@@ -24,6 +25,12 @@ impl InnerHmac {
         hash: HmacHash,
         key: &[u8],
     ) -> Result<'v, 's, Self> {
+        if key.len() > i32::MAX as usize {
+            return Err(Error::value(
+                strand,
+                "HMAC key exceeds OpenSSL maximum length",
+            ));
+        }
         let pkey =
             PKey::hmac(key).map_err(|e| openssl_err(strand, e, "failed to create HMAC key"))?;
         let mut ctx =
@@ -43,12 +50,18 @@ impl InnerHmac {
         mut self,
         strand: &mut Strand<'v, 's>,
     ) -> Result<'v, 's, MacBytes> {
-        let mut buf = [0u8; 64];
+        let mut buf = Zeroizing::new([0u8; 64]);
         let expected_len = self.hash.output_len();
         let len = self
             .ctx
             .digest_sign_final(Some(&mut buf[..expected_len]))
             .map_err(|e| openssl_err(strand, e, "failed to finalize HMAC"))?;
+        if len != expected_len {
+            return Err(Error::runtime(
+                strand,
+                "OpenSSL HMAC returned unexpected output length",
+            ));
+        }
         Ok(MacBytes::new(&buf[..len]))
     }
 

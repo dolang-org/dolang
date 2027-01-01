@@ -49,11 +49,10 @@ impl InnerPrivateKey {
     }
 
     pub(crate) async fn generate<'v, 's>(strand: &mut Strand<'v, 's>) -> Result<'v, 's, Self> {
-        let mut seed = [0u8; 32];
-        getrandom::fill(&mut seed)
+        let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+        getrandom::fill(&mut *seed)
             .map_err(|e| Error::runtime(strand, format!("failed to generate key: {e}")))?;
         let inner = SigningKey::from_bytes(&seed);
-        seed.zeroize();
         Ok(Self(inner))
     }
 

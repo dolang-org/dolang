@@ -11,7 +11,7 @@ use zeroize::Zeroize;
 use super::{AlgInfo, bcrypt_err, open_provider};
 use crate::crypto::hmac::{HmacHash, MacBytes, ct_eq_mac};
 
-fn provider_for(hash: HmacHash) -> std::result::Result<&'static AlgInfo, i32> {
+pub(super) fn provider_for(hash: HmacHash) -> std::result::Result<&'static AlgInfo, i32> {
     static SHA1: OnceLock<std::result::Result<AlgInfo, i32>> = OnceLock::new();
     static SHA256: OnceLock<std::result::Result<AlgInfo, i32>> = OnceLock::new();
     static SHA384: OnceLock<std::result::Result<AlgInfo, i32>> = OnceLock::new();
@@ -103,7 +103,7 @@ impl InnerHmac {
         self,
         strand: &mut Strand<'v, 's>,
     ) -> Result<'v, 's, MacBytes> {
-        let mut buf = [0u8; 64];
+        let mut buf = zeroize::Zeroizing::new([0u8; 64]);
         let out_len = self.hash.output_len();
         let status = unsafe { BCryptFinishHash(self.handle, buf.as_mut_ptr(), out_len as u32, 0) };
         if status < 0 {
