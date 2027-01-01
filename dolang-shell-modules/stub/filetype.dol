@@ -2,7 +2,8 @@
 #
 # Detection inspects leading bytes rather than file names, so plain-text and
 # configuration formats without magic headers (such as JSON, YAML, TOML, or
-# CSV) return `nil`.
+# CSV) return `nil`. For pure name- and extension-based MIME lookups without
+# reading file contents, see [`mime`](mime).
 
 @check strict
 

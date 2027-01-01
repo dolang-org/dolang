@@ -37,6 +37,9 @@ pub mod ini;
 #[cfg(feature = "json")]
 pub mod json;
 
+#[cfg(feature = "mime")]
+pub mod mime;
+
 #[cfg(feature = "net")]
 pub mod net;
 

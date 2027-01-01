@@ -43,6 +43,7 @@ default = [
   "glob",
   "http",
   "http_server",
+  "mime",
   "shlex",
   "tar",
   "compress",
@@ -79,11 +80,13 @@ json = ["dolang-ext-extra?/json", "dolang-shell-modules?/json"]
 regex = ["dolang-ext-extra?/regex", "dolang-shell-modules?/regex"]
 filetype = ["dolang-ext-extra?/filetype", "dolang-shell-modules?/filetype"]
 glob = ["dolang-ext-extra?/glob", "dolang-shell-modules?/glob"]
+mime = ["dolang-ext-extra?/mime", "dolang-shell-modules?/mime"]
 shlex = ["dolang-ext-extra?/shlex", "dolang-shell-modules?/shlex"]
 url = ["dolang-ext-extra?/url", "dolang-shell-modules?/url"]
 http = ["dolang-ext-extra?/http", "url", "dolang-shell-modules?/http"]
 http_server = [
   "dolang-ext-extra?/http_server",
+  "mime",
   "url",
   "dolang-shell-modules?/http_server",
 ]

@@ -34,6 +34,7 @@ http = []
 http_server = []
 ini = []
 json = []
+mime = []
 patch = []
 # The shell extension's modules. `lib/` compiles under the shell's prelude.
 shell = []

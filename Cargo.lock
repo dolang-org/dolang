@@ -924,6 +924,7 @@ dependencies = [
  "libc",
  "libsqlite3-sys",
  "md-5",
+ "mime_guess",
  "native-tls",
  "nix",
  "openssl",

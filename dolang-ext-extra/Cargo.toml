@@ -112,6 +112,7 @@ http_server = [
 ]
 ini = []
 json = ["dep:serde", "dep:serde_json"]
+mime = ["dep:dolang-ext-shell", "dep:mime_guess"]
 net = [
   "dep:dolang-ext-shell",
   "dep:dolang-ext-core",
@@ -341,6 +342,11 @@ optional = true
 [dependencies.libsqlite3-sys]
 version = "0.39"
 features = ["bundled-windows"]
+optional = true
+
+
+[dependencies.mime_guess]
+version = "2"
 optional = true
 
 

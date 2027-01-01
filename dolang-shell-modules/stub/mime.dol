@@ -1,0 +1,175 @@
+# Looks up MIME types from file names and extensions, and extensions from MIME
+# types.
+#
+# Lookups are purely name-based and never access the filesystem, so they work on
+# nonexistent paths and URLs but do not verify file contents. For content-based
+# classification from magic bytes, see [`filetype`](filetype).
+
+@check strict
+
+import fs: {@Path}
+
+# Looks up the primary MIME type for `path` from its file extension.
+#
+# Does not access the filesystem. Multi-part names use their final extension
+# (for example, `"archive.tar.gz"` maps to `"application/gzip"`).
+#
+# ## Returns
+#
+# The primary MIME type string, or `nil` if `path` has no recognized extension.
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`TypeError`](std.TypeError) | `path` is not a [`Str`](std.Str) or [`Path`](fs.Path) |
+#
+# ## Example
+#
+# ```playground
+# #> import mime:
+# #>   - from_path
+# #> import test:
+# #>   - assert_eq
+# assert_eq (from_path "archive.tar.gz") "application/gzip"
+# assert_eq (from_path "index.html") "text/html"
+# assert_eq (from_path "README") nil
+# ```
+pub def from_path
+  # File name or path to inspect.
+  path @ (Str | Path)
+do -> (Str | nil)
+  ...
+
+# Looks up the primary MIME type for a file extension.
+#
+# Matching is case-insensitive and accepts extensions with or without a leading
+# dot (for example, `"png"`, `".png"`, and `"PNG"`).
+#
+# ## Returns
+#
+# The primary MIME type string, or `nil` if `ext` is not recognized.
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`TypeError`](std.TypeError) | `ext` is not a [`Str`](std.Str) |
+#
+# ## Example
+#
+# ```playground
+# #> import mime:
+# #>   - from_ext
+# #> import test:
+# #>   - assert_eq
+# assert_eq (from_ext "png") "image/png"
+# assert_eq (from_ext ".PNG") "image/png"
+# assert_eq (from_ext "unknown_ext") nil
+# ```
+pub def from_ext
+  # File extension, with or without a leading dot.
+  ext @ Str
+do -> (Str | nil)
+  ...
+
+# Looks up all matching MIME types for `path` from its file extension.
+#
+# The primary MIME type, if any, appears first.
+#
+# ## Returns
+#
+# An immutable sequence of MIME type strings, or an empty sequence if `path` has
+# no recognized extension.
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`TypeError`](std.TypeError) | `path` is not a [`Str`](std.Str) or [`Path`](fs.Path) |
+#
+# ## Example
+#
+# ```playground
+# #> import mime:
+# #>   - all_from_path
+# #> import test:
+# #>   - assert_eq
+# let types = all_from_path "photo.jpg"
+# assert_eq $types[0] "image/jpeg"
+# assert_eq $(all_from_path "README").len 0
+# ```
+pub def all_from_path
+  # File name or path to inspect.
+  path @ (Str | Path)
+do -> Seq[Str]
+  ...
+
+# Looks up all matching MIME types for a file extension.
+#
+# Matching is case-insensitive and accepts extensions with or without a leading
+# dot. The primary MIME type, if any, appears first.
+#
+# ## Returns
+#
+# An immutable sequence of MIME type strings, or an empty sequence if `ext` is
+# not recognized.
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`TypeError`](std.TypeError) | `ext` is not a [`Str`](std.Str) |
+#
+# ## Example
+#
+# ```playground
+# #> import mime:
+# #>   - all_from_ext
+# #> import test:
+# #>   - assert_eq
+# let types = all_from_ext ".jpg"
+# assert_eq $types[0] "image/jpeg"
+# assert_eq $(all_from_ext "unknown_ext").len 0
+# ```
+pub def all_from_ext
+  # File extension, with or without a leading dot.
+  ext @ Str
+do -> Seq[Str]
+  ...
+
+# Looks up known file extensions for a MIME type.
+#
+# Matching is case-insensitive and ignores media-type parameters such as
+# `; charset=utf-8`. Subtype wildcards such as `"image/*"` return all known
+# extensions for that top-level type.
+#
+# ## Returns
+#
+# An immutable sequence of file extensions without leading dots, or an empty
+# sequence if `mime_type` is not recognized or cannot be parsed.
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`TypeError`](std.TypeError) | `mime_type` is not a [`Str`](std.Str) |
+#
+# ## Example
+#
+# ```playground
+# #> import mime:
+# #>   - exts_for
+# #> import test:
+# #>   - assert
+# #>   - assert_eq
+# let exts = exts_for "image/jpeg"
+# assert ([...exts].contains "jpg")
+# assert ([...exts].contains "jpeg")
+# assert_eq $(exts_for "application/x-does-not-exist").len 0
+# ```
+pub def exts_for
+  # MIME type string, such as `"image/jpeg"` or `"text/*"`.
+  mime_type @ Str
+do -> Seq[Str]
+  ...
