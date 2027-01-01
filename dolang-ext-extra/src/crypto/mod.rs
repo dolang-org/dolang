@@ -15,5 +15,6 @@ mod p256;
 pub(crate) mod p256_util;
 pub(crate) mod pbkdf2;
 pub(crate) mod rsa;
+mod x25519;
 
 pub use extension::CryptoExt;

@@ -32,6 +32,8 @@ pub(crate) mod p256;
 pub(crate) mod pbkdf2;
 #[cfg(feature = "crypto")]
 pub(crate) mod rsa;
+#[cfg(feature = "crypto")]
+pub(crate) mod x25519;
 
 #[cfg(feature = "crypto")]
 pub(super) struct AsymAlg(pub(super) BCRYPT_ALG_HANDLE);

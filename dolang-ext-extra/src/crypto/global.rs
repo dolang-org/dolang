@@ -9,7 +9,7 @@ use crate::crypto::{
     error::AuthError,
     hkdf::HkdfPrk,
     hmac::{HmacInstance, HmacState},
-    p256, rsa,
+    p256, rsa, x25519,
 };
 
 pub(crate) struct Types<'v> {
@@ -21,6 +21,8 @@ pub(crate) struct Types<'v> {
     pub(crate) p256_private_key: Type<'v, p256::PrivateKey>,
     pub(crate) rsa_public_key: Type<'v, rsa::PublicKey>,
     pub(crate) rsa_private_key: Type<'v, rsa::PrivateKey>,
+    pub(crate) x25519_public_key: Type<'v, x25519::PublicKey>,
+    pub(crate) x25519_private_key: Type<'v, x25519::PrivateKey>,
     pub(crate) hmac_state: Type<'v, HmacState>,
     pub(crate) hmac_sha1: Type<'v, HmacInstance>,
     pub(crate) hmac_sha256: Type<'v, HmacInstance>,
@@ -119,6 +121,8 @@ impl<'v> Global<'v> {
                 p256_private_key: builder.register_type(),
                 rsa_public_key: builder.register_type(),
                 rsa_private_key: builder.register_type(),
+                x25519_public_key: builder.register_type(),
+                x25519_private_key: builder.register_type(),
                 hmac_state,
                 hmac_sha1,
                 hmac_sha256,

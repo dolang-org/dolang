@@ -95,6 +95,12 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
         .commit();
 
     builder
+        .module("crypto.x25519")
+        .value("PublicKey", global.types.x25519_public_key)
+        .value("PrivateKey", global.types.x25519_private_key)
+        .commit();
+
+    builder
         .module("crypto.hmac")
         .value("State", global.types.hmac_state)
         .value("Sha1", global.types.hmac_sha1)

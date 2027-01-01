@@ -1,0 +1,303 @@
+# X25519 key agreement (RFC 7748) and HPKE authenticated encryption (RFC 9180).
+
+@check strict
+
+# Binary key encoding formats.
+pub @let BinaryKeyFormat = $
+  # Raw 32-byte key material
+  | :RAW:
+  # ASN.1 DER (SPKI for public keys, PKCS#8 for private keys)
+  | :DER:
+
+# Text key encoding formats.
+pub @let TextKeyFormat = $
+  # RFC 7468 PEM armor wrapping DER
+  | :PEM:
+
+# Key encoding format for [`PublicKey`](crypto.x25519.PublicKey).
+pub @let PublicKeyFormat = (BinaryKeyFormat | TextKeyFormat)
+
+# Key encoding format for [`PrivateKey`](crypto.x25519.PrivateKey).
+pub @let PrivateKeyFormat = (BinaryKeyFormat | TextKeyFormat)
+
+# An X25519 public key for key agreement and HPKE sealing.
+pub class PublicKey
+  # Parses a binary-encoded X25519 public key.
+  #
+  # For `:RAW:` (the default), `data` must be a 32-byte Curve25519 u-coordinate.
+  # For `:DER:`, `data` must be an RFC 8410 `SubjectPublicKeyInfo` with OID
+  # `1.3.101.110`.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `data` is malformed, has the wrong length
+  # or algorithm OID, or is not a valid X25519 public key.
+  @def (init)
+    self
+    # Encoded public key bytes.
+    data @ Bin
+    # Binary key encoding format; `:RAW:` by default.
+    :format @ BinaryKeyFormat = ...
+  do -> nil
+
+  # Parses a PEM-encoded X25519 public key.
+  #
+  # `data` must contain an RFC 7468 `PUBLIC KEY` block wrapping an RFC 8410
+  # `SubjectPublicKeyInfo`.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `data` is not valid UTF-8, is malformed,
+  # has the wrong label or algorithm OID, or is not a valid X25519 public key.
+  @def (init)
+    self
+    # Encoded public key text or UTF-8 bytes.
+    data @ (Str | Bin)
+    # Text key encoding format.
+    :format @ TextKeyFormat
+  do -> nil
+
+  pub def (init) self data :format = ...
+    ...
+
+  # Exports the public key in a binary format (`:RAW:` or `:DER:`).
+  @def export
+    self
+    # Binary key encoding format; `:RAW:` by default.
+    :format @ BinaryKeyFormat = ...
+  do -> Bin
+
+  # Exports the public key as an RFC 7468 `PUBLIC KEY` PEM block.
+  @def export
+    self
+    # PEM format.
+    :format @ :PEM:
+  do -> Str
+
+  pub def export self :format = ...
+    ...
+
+  # Encrypts and authenticates `plaintext` to this public key using RFC 9180
+  # HPKE Base mode (`DHKEM(X25519, HKDF-SHA256)`, `HKDF-SHA256`,
+  # `AES-256-GCM`).
+  #
+  # Returns `enc (32) || ciphertext || tag (16)`, where `enc` is a fresh
+  # ephemeral X25519 public key generated for each call. Decrypt with
+  # [`PrivateKey.open`](crypto.x25519.PrivateKey.open).
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if this public key is a low-order point
+  # producing an all-zero shared secret.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import crypto.x25519:
+  # #>   - PrivateKey
+  # #> import test:
+  # #>   - assert_eq
+  # let recipient = PrivateKey.generate()
+  # let sealed = recipient.public_key().seal "secret" aad: "header"
+  # assert_eq (recipient.open sealed aad: "header") b"secret"
+  # ```
+  pub def seal
+    self
+    # Data to encrypt.
+    plaintext @ (Str | Bin)
+    # Optional associated data authenticated without encryption; empty by default.
+    :aad @ (Str | Bin) = ...
+    # Optional application-specific HPKE info bound into key derivation; empty by default.
+    :info @ (Str | Bin) = ...
+  do -> Bin
+    ...
+
+  # Compares two X25519 public keys in constant time.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+# An X25519 private key for key agreement and HPKE opening.
+#
+# Key material is zeroized when dropped and redacted from string formatting.
+pub class PrivateKey
+  # Parses a binary-encoded X25519 private key.
+  #
+  # For `:RAW:` (the default), `data` must be 32 bytes. For `:DER:`, `data`
+  # must be an RFC 8410 PKCS#8 v1 `PrivateKeyInfo` or v2 `OneAsymmetricKey`
+  # with OID `1.3.101.110`; when v2 embeds a public key, it must match the
+  # derived public key.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `data` is malformed, encrypted without a
+  # `password`, has the wrong length or algorithm OID, or embeds a mismatched
+  # public key.
+  @def (init)
+    self
+    # Encoded private key bytes.
+    data @ Bin
+    # Binary key encoding format; `:RAW:` by default.
+    :format @ BinaryKeyFormat = ...
+  do -> nil
+
+  # Parses a password-encrypted DER-encoded X25519 private key (RFC 8018
+  # PBES2 `EncryptedPrivateKeyInfo`).
+  #
+  # Supports PBKDF2 with HMAC-SHA1, HMAC-SHA256, HMAC-SHA384, or HMAC-SHA512
+  # and AES-128-CBC or AES-256-CBC.
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`DataError`](std.DataError) | Malformed DER, unencrypted key, wrong password, corrupted ciphertext, wrong OID, or mismatched embedded public key |
+  # | [`UnsupportedError`](std.UnsupportedError) | Unsupported encryption scheme, KDF, PRF, cipher, or excessive iteration count |
+  @def (init)
+    self
+    # Encrypted PKCS#8 DER bytes.
+    data @ Bin
+    # DER format.
+    :format @ :DER:
+    # Decryption password.
+    :password @ (Str | Bin)
+  do -> nil
+
+  # Parses a PEM-encoded X25519 private key.
+  #
+  # `data` must contain an RFC 7468 `PRIVATE KEY` block wrapping PKCS#8 DER.
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, encrypted PKCS#8 PEM without a password, wrong label or algorithm OID, or mismatched embedded public key |
+  # | [`UnsupportedError`](std.UnsupportedError) | Legacy `Proc-Type: 4,ENCRYPTED` PEM |
+  @def (init)
+    self
+    # Encoded private key text or UTF-8 bytes.
+    data @ (Str | Bin)
+    # Text key encoding format.
+    :format @ TextKeyFormat
+  do -> nil
+
+  # Parses a password-encrypted PEM-encoded X25519 private key (RFC 7468
+  # `ENCRYPTED PRIVATE KEY` block wrapping PBES2 PKCS#8 DER).
+  #
+  # Supports PBKDF2 with HMAC-SHA1, HMAC-SHA256, HMAC-SHA384, or HMAC-SHA512
+  # and AES-128-CBC or AES-256-CBC.
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, unencrypted PEM, wrong password, corrupted ciphertext, wrong OID, or mismatched embedded public key |
+  # | [`UnsupportedError`](std.UnsupportedError) | Legacy `Proc-Type: 4,ENCRYPTED` PEM, or unsupported encryption scheme, KDF, PRF, cipher, or excessive iteration count |
+  @def (init)
+    self
+    # Encrypted PEM text or UTF-8 bytes.
+    data @ (Str | Bin)
+    # PEM format.
+    :format @ :PEM:
+    # Decryption password.
+    :password @ (Str | Bin)
+  do -> nil
+
+  pub def (init) self data :format = ... :password = ...
+    ...
+
+  # Generates a new random X25519 private key from the platform CSPRNG.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import crypto.x25519:
+  # #>   - PrivateKey
+  # #> import test:
+  # #>   - assert_eq
+  # let alice = PrivateKey.generate()
+  # let bob = PrivateKey.generate()
+  # assert_eq (alice.shared_secret (bob.public_key())) (bob.shared_secret (alice.public_key()))
+  # ```
+  #[class]
+  pub def generate self -> PrivateKey
+    ...
+
+  # Returns the corresponding [`PublicKey`](crypto.x25519.PublicKey).
+  pub def public_key self -> PublicKey
+    ...
+
+  # Performs X25519 Diffie-Hellman key agreement with `peer`, returning the
+  # 32-byte shared secret.
+  #
+  # Pass the raw shared secret through a key derivation function such as
+  # [`crypto.hkdf.sha256`](crypto.hkdf.sha256) before using it as a symmetric
+  # key, or use [`PublicKey.seal`](crypto.x25519.PublicKey.seal) and
+  # [`PrivateKey.open`](crypto.x25519.PrivateKey.open) for public-key
+  # encryption.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if the resulting shared secret is all-zero
+  # (low-order peer public key).
+  pub def shared_secret
+    self
+    # Peer's X25519 public key.
+    peer @ PublicKey
+  do -> Bin
+    ...
+
+  # Decrypts and authenticates a sealed payload produced by
+  # [`PublicKey.seal`](crypto.x25519.PublicKey.seal) using RFC 9180 HPKE Base
+  # mode (`DHKEM(X25519, HKDF-SHA256)`, `HKDF-SHA256`, `AES-256-GCM`).
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`AuthError`](crypto.AuthError) | Authentication failed (wrong key, wrong `aad` or `info`, low-order ephemeral key, or tampered payload). |
+  # | [`DataError`](std.DataError) | `sealed` is shorter than 48 bytes (32-byte ephemeral key + 16-byte tag). |
+  pub def open
+    self
+    # Combined `enc (32) || ciphertext || tag (16)` payload.
+    sealed @ Bin
+    # Optional associated data authenticated without encryption; empty by default.
+    :aad @ (Str | Bin) = ...
+    # Optional application-specific HPKE info bound into key derivation; empty by default.
+    :info @ (Str | Bin) = ...
+  do -> Bin
+    ...
+
+  # Exports the private key in a binary format (`:RAW:` or `:DER:`).
+  @def export
+    self
+    # Binary key encoding format; `:RAW:` by default.
+    :format @ BinaryKeyFormat = ...
+  do -> Bin
+
+  # Exports the private key as password-encrypted PKCS#8 DER (PBES2 with
+  # PBKDF2-HMAC-SHA256, 600,000 iterations, and AES-256-CBC).
+  @def export
+    self
+    # DER format.
+    :format @ :DER:
+    # Encryption password.
+    :password @ (Str | Bin)
+  do -> Bin
+
+  # Exports the private key as an RFC 7468 `PRIVATE KEY` PEM block, or an
+  # `ENCRYPTED PRIVATE KEY` PEM block (PBES2 with PBKDF2-HMAC-SHA256, 600,000
+  # iterations, and AES-256-CBC) when `password` is provided.
+  @def export
+    self
+    # PEM format.
+    :format @ :PEM:
+    # Optional encryption password.
+    :password @ (Str | Bin) = ...
+  do -> Str
+
+  pub def export self :format = ... :password = ...
+    ...
+
+  # Compares two X25519 private keys in constant time.
+  pub def (eq) self other @ Value -> Bool
+    ...

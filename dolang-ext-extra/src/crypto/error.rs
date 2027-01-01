@@ -98,7 +98,6 @@ impl<'v> Object<'v> for AuthError {
 }
 
 /// Builds a `crypto.AuthError` (nominal subclass of `sys.InvalidDataError`).
-#[cfg(not(target_os = "windows"))]
 pub(crate) fn auth_error<'v, 's>(
     strand: &mut Strand<'v, 's>,
     message: impl Into<String>,

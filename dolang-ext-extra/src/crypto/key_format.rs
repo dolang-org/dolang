@@ -444,64 +444,75 @@ pub(crate) fn parse_signature_format<'v, 's>(
 }
 
 // ---------------------------------------------------------------------------
-// RFC 8410 Ed25519 DER (SPKI / PKCS#8)
+// RFC 8410 Curve25519 (Ed25519 & X25519) DER (SPKI / PKCS#8)
 // ---------------------------------------------------------------------------
+
+/// OID `1.3.101.110` (`id-X25519`, RFC 8410).
+const OID_X25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.110");
 
 /// OID `1.3.101.112` (`id-Ed25519`, RFC 8410).
 const OID_ED25519: ObjectIdentifier = ObjectIdentifier::new_unwrap("1.3.101.112");
 
-fn ed25519_alg_id() -> AlgorithmIdentifierRef<'static> {
+fn curve25519_alg_id(oid: ObjectIdentifier) -> AlgorithmIdentifierRef<'static> {
     AlgorithmIdentifierRef {
-        oid: OID_ED25519,
+        oid,
         parameters: None,
     }
 }
 
-fn check_ed25519_alg_id(
+fn check_curve25519_alg_id(
     alg: AlgorithmIdentifierRef<'_>,
+    expected_oid: ObjectIdentifier,
+    alg_name: &str,
 ) -> std::result::Result<(), KeyDecodeError> {
-    if alg.oid != OID_ED25519 {
-        return Err(KeyDecodeError::Data(
-            "DER AlgorithmIdentifier is not Ed25519".into(),
-        ));
+    if alg.oid != expected_oid {
+        return Err(KeyDecodeError::Data(format!(
+            "DER AlgorithmIdentifier is not {alg_name}"
+        )));
     }
     if alg.parameters.is_some() {
-        return Err(KeyDecodeError::Data(
-            "Ed25519 DER AlgorithmIdentifier must omit parameters".into(),
-        ));
+        return Err(KeyDecodeError::Data(format!(
+            "{alg_name} DER AlgorithmIdentifier must omit parameters"
+        )));
     }
     Ok(())
 }
 
-pub(crate) fn encode_ed25519_spki(pub_key: &[u8; 32]) -> Vec<u8> {
+fn encode_curve25519_spki(oid: ObjectIdentifier, pub_key: &[u8; 32]) -> Vec<u8> {
     let spki = SubjectPublicKeyInfoRef {
-        algorithm: ed25519_alg_id(),
+        algorithm: curve25519_alg_id(oid),
         subject_public_key: BitStringRef::from_bytes(pub_key).expect("valid bit string"),
     };
-    spki.to_der().expect("valid Ed25519 SPKI")
+    spki.to_der().expect("valid Curve25519 SPKI")
 }
 
-pub(crate) fn decode_ed25519_spki(der: &[u8]) -> std::result::Result<[u8; 32], KeyDecodeError> {
+fn decode_curve25519_spki(
+    der: &[u8],
+    expected_oid: ObjectIdentifier,
+    alg_name: &str,
+) -> std::result::Result<[u8; 32], KeyDecodeError> {
     let spki = SubjectPublicKeyInfoRef::from_der(der).map_err(|e| der_data_err("SPKI", e))?;
-    check_ed25519_alg_id(spki.algorithm)?;
+    check_curve25519_alg_id(spki.algorithm, expected_oid, alg_name)?;
     let key_bytes = spki
         .subject_public_key
         .as_bytes()
         .ok_or_else(|| KeyDecodeError::Data("DER BIT STRING must have 0 unused bits".into()))?;
     key_bytes.try_into().map_err(|_| {
-        KeyDecodeError::Data("Ed25519 SPKI public key must be exactly 32 bytes".into())
+        KeyDecodeError::Data(format!(
+            "{alg_name} SPKI public key must be exactly 32 bytes"
+        ))
     })
 }
 
-pub(crate) fn encode_ed25519_pkcs8(seed: &[u8; 32]) -> Zeroizing<Vec<u8>> {
+fn encode_curve25519_pkcs8(oid: ObjectIdentifier, raw: &[u8; 32]) -> Zeroizing<Vec<u8>> {
     let inner = Zeroizing::new(
-        OctetStringRef::new(seed)
+        OctetStringRef::new(raw)
             .expect("valid octet string")
             .to_der()
             .expect("valid CurvePrivateKey"),
     );
-    let info = PrivateKeyInfo::new(ed25519_alg_id(), &inner);
-    Zeroizing::new(info.to_der().expect("valid Ed25519 PKCS#8"))
+    let info = PrivateKeyInfo::new(curve25519_alg_id(oid), &inner);
+    Zeroizing::new(info.to_der().expect("valid Curve25519 PKCS#8"))
 }
 
 /// Decoded Ed25519 private key material and optional embedded public key.
@@ -510,29 +521,31 @@ pub(crate) struct DecodedEd25519Private {
     pub(crate) public_key: Option<[u8; 32]>,
 }
 
-pub(crate) fn decode_ed25519_pkcs8(
+fn decode_curve25519_pkcs8(
     der: &[u8],
+    expected_oid: ObjectIdentifier,
+    alg_name: &str,
 ) -> std::result::Result<DecodedEd25519Private, KeyDecodeError> {
     let info = PrivateKeyInfo::from_der(der).map_err(|e| der_data_err("PKCS#8", e))?;
-    check_ed25519_alg_id(info.algorithm)?;
+    check_curve25519_alg_id(info.algorithm, expected_oid, alg_name)?;
 
     let seed_octets = OctetStringRef::from_der(info.private_key)
         .map_err(|e| der_data_err("CurvePrivateKey", e))?;
     let seed_slice = seed_octets.as_bytes();
     let mut seed = Zeroizing::new([0u8; 32]);
     if seed_slice.len() != 32 {
-        return Err(KeyDecodeError::Data(
-            "Ed25519 PKCS#8 private key must be exactly 32 bytes".into(),
-        ));
+        return Err(KeyDecodeError::Data(format!(
+            "{alg_name} PKCS#8 private key must be exactly 32 bytes"
+        )));
     }
     seed.copy_from_slice(seed_slice);
 
     let embedded_pub = match info.public_key {
         Some(pub_bytes) => {
             let arr: [u8; 32] = pub_bytes.try_into().map_err(|_| {
-                KeyDecodeError::Data(
-                    "Ed25519 PKCS#8 embedded public key must be exactly 32 bytes".into(),
-                )
+                KeyDecodeError::Data(format!(
+                    "{alg_name} PKCS#8 embedded public key must be exactly 32 bytes"
+                ))
             })?;
             Some(arr)
         }
@@ -543,6 +556,42 @@ pub(crate) fn decode_ed25519_pkcs8(
         seed,
         public_key: embedded_pub,
     })
+}
+
+pub(crate) fn encode_ed25519_spki(pub_key: &[u8; 32]) -> Vec<u8> {
+    encode_curve25519_spki(OID_ED25519, pub_key)
+}
+
+pub(crate) fn decode_ed25519_spki(der: &[u8]) -> std::result::Result<[u8; 32], KeyDecodeError> {
+    decode_curve25519_spki(der, OID_ED25519, "Ed25519")
+}
+
+pub(crate) fn encode_ed25519_pkcs8(seed: &[u8; 32]) -> Zeroizing<Vec<u8>> {
+    encode_curve25519_pkcs8(OID_ED25519, seed)
+}
+
+pub(crate) fn decode_ed25519_pkcs8(
+    der: &[u8],
+) -> std::result::Result<DecodedEd25519Private, KeyDecodeError> {
+    decode_curve25519_pkcs8(der, OID_ED25519, "Ed25519")
+}
+
+pub(crate) fn encode_x25519_spki(pub_key: &[u8; 32]) -> Vec<u8> {
+    encode_curve25519_spki(OID_X25519, pub_key)
+}
+
+pub(crate) fn decode_x25519_spki(der: &[u8]) -> std::result::Result<[u8; 32], KeyDecodeError> {
+    decode_curve25519_spki(der, OID_X25519, "X25519")
+}
+
+pub(crate) fn encode_x25519_pkcs8(scalar: &[u8; 32]) -> Zeroizing<Vec<u8>> {
+    encode_curve25519_pkcs8(OID_X25519, scalar)
+}
+
+pub(crate) fn decode_x25519_pkcs8(
+    der: &[u8],
+) -> std::result::Result<DecodedEd25519Private, KeyDecodeError> {
+    decode_curve25519_pkcs8(der, OID_X25519, "X25519")
 }
 
 // ---------------------------------------------------------------------------

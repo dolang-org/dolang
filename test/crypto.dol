@@ -14,6 +14,7 @@ import
   crypto.hmac
   crypto.p256
   crypto.pbkdf2
+  crypto.x25519
   io
   std:
     - DataError
@@ -1239,3 +1240,188 @@ def pkcs8_encrypted_errors_and_unsupported()
     crypto.rsa.PrivateKey $legacy_pem format: :PEM: password: "testpass"
   assert_throws $UnsupportedError do
     crypto.rsa.PrivateKey $legacy_pem format: :PEM:
+
+#[test]
+def x25519_rfc7748_vector()
+  # RFC 7748 Section 6.1 test vector.
+  let alice_raw = from_hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"
+  let alice_pub_expected = from_hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"
+  let bob_raw = from_hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"
+  let bob_pub_expected = from_hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"
+  let expected_shared = from_hex "4a5d9d5ba4ce2de1728e3bf480350f25e07e21c947d19e3376f09b3c1e161742"
+
+  let alice = crypto.x25519.PrivateKey $alice_raw
+  let bob = crypto.x25519.PrivateKey $bob_raw
+  let alice_pub = alice.public_key()
+  let bob_pub = bob.public_key()
+
+  # Unclamped raw private key bytes round-trip identically.
+  assert_eq (alice.export()) $alice_raw
+  assert_eq (bob.export()) $bob_raw
+  assert_eq (alice_pub.export()) $alice_pub_expected
+  assert_eq (bob_pub.export()) $bob_pub_expected
+
+  assert_eq (alice.shared_secret bob_pub) $expected_shared
+  assert_eq (bob.shared_secret alice_pub) $expected_shared
+
+  # Equality, hashing, and display redaction.
+  assert_eq $alice (crypto.x25519.PrivateKey alice_raw)
+  assert (alice != bob)
+  assert_eq $alice_pub (crypto.x25519.PublicKey alice_pub_expected)
+  assert (alice_pub != bob_pub)
+  let m = {(alice): "a", (alice_pub): "ap"}
+  assert_eq (m[crypto.x25519.PrivateKey alice_raw]) "a"
+  assert_eq (m[crypto.x25519.PublicKey alice_pub_expected]) "ap"
+  assert_eq (str alice) "<crypto.x25519.PrivateKey>"
+  assert_eq (str alice_pub) "<crypto.x25519.PublicKey 8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a>"
+
+#[test]
+def x25519_generate_and_low_order()
+  let a = crypto.x25519.PrivateKey.generate()
+  let b = crypto.x25519.PrivateKey.generate()
+  assert (a != b)
+  assert_eq (a.export().len) 32
+  assert_eq (a.public_key().export().len) 32
+  let s1 = a.shared_secret (b.public_key())
+  let s2 = b.shared_secret (a.public_key())
+  assert_eq $s1.len 32
+  assert_eq $s1 $s2
+
+  # Low-order Curve25519 points produce all-zero shared secrets and must be rejected.
+  let low_order_points = [
+    from_hex "0000000000000000000000000000000000000000000000000000000000000000",
+    from_hex "0100000000000000000000000000000000000000000000000000000000000000",
+    from_hex "e0eb7a7c3b41b8ae1656e3faf19fc46ada098deb9c32b1fd866205165f49b800",
+    from_hex "5f9c95bca3508c24b1d0b1559c83ef5b04445cc4581c8e86d8224eddd09f1157",
+    from_hex "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+  ]
+  for pt = low_order_points
+    let low_pub = crypto.x25519.PublicKey $pt
+    assert_throws $DataError do
+      a.shared_secret $low_pub
+
+  # Wrong lengths and wrong peer type.
+  assert_throws $DataError do
+    crypto.x25519.PublicKey b"short"
+  assert_throws $DataError do
+    crypto.x25519.PrivateKey b"short"
+  assert_throws $TypeError do
+    (a.shared_secret !@ std.Unknown) (PrivateKey.generate().public_key())
+
+#[test]
+def x25519_der_pem_and_encrypted()
+  let sk = crypto.x25519.PrivateKey.generate()
+  let pk = sk.public_key()
+
+  # Public key DER & PEM round-trip.
+  let pub_der = pk.export format: :DER:
+  let pub_pem = pk.export format: :PEM:
+  assert (pub_pem.starts_with "-----BEGIN PUBLIC KEY-----\n")
+  assert_eq (crypto.x25519.PublicKey pub_der format: :DER:) $pk
+  assert_eq (crypto.x25519.PublicKey pub_pem format: :PEM:) $pk
+  assert_eq (crypto.x25519.PublicKey (Bin pub_pem) format: :PEM:) $pk
+
+  # Private key DER & PEM round-trip.
+  let priv_der = sk.export format: :DER:
+  let priv_pem = sk.export format: :PEM:
+  assert (priv_pem.starts_with "-----BEGIN PRIVATE KEY-----\n")
+  assert_eq (crypto.x25519.PrivateKey priv_der format: :DER:) $sk
+  assert_eq (crypto.x25519.PrivateKey priv_pem format: :PEM:) $sk
+  assert_eq (crypto.x25519.PrivateKey (Bin priv_pem) format: :PEM:) $sk
+
+  # Encrypted PKCS#8 DER & PEM round-trip.
+  let enc_der = sk.export format: :DER: password: "x25519-pw"
+  assert_eq (crypto.x25519.PrivateKey enc_der format: :DER: password: "x25519-pw") $sk
+  let enc_pem = sk.export format: :PEM: password: "x25519-pw"
+  assert (enc_pem.starts_with "-----BEGIN ENCRYPTED PRIVATE KEY-----\n")
+  assert_eq (crypto.x25519.PrivateKey enc_pem format: :PEM: password: "x25519-pw") $sk
+
+  # Encrypted key error handling.
+  assert_throws $DataError do
+    crypto.x25519.PrivateKey $enc_der format: :DER:
+  assert_throws $DataError do
+    crypto.x25519.PrivateKey $enc_pem format: :PEM:
+  assert_throws $DataError do
+    crypto.x25519.PrivateKey $enc_der format: :DER: password: "wrong"
+  assert_throws $DataError do
+    crypto.x25519.PrivateKey $priv_der format: :DER: password: "x25519-pw"
+  assert_throws $DataError do
+    crypto.x25519.PrivateKey $priv_pem format: :PEM: password: "x25519-pw"
+
+  # Reject Ed25519 OIDs and unsupported :OPENSSH: format.
+  let ed_sk = PrivateKey.generate()
+  assert_throws $DataError do
+    crypto.x25519.PublicKey (ed_sk.public_key().export format: :DER:) format: :DER:
+  assert_throws $DataError do
+    crypto.x25519.PrivateKey (ed_sk.export format: :DER:) format: :DER:
+  assert_throws $ValueError do
+    (pk.export !@ std.Unknown) format: :OPENSSH:
+  assert_throws $ValueError do
+    (sk.export !@ std.Unknown) format: :OPENSSH:
+
+  # PKCS#8 v2 (OneAsymmetricKey) with matching and mismatched embedded public key.
+  # RFC 8410 X25519 v2 DER for Alice's key with embedded public key.
+  let v2_good = from_hex "3051020101300506032b656e0422042077076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a8121008520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"
+  let alice_v2 = crypto.x25519.PrivateKey $v2_good format: :DER:
+  assert_eq (alice_v2.export()) (from_hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a")
+  let v2_bad = flip_byte $v2_good (v2_good.len - 1)
+  assert_throws $DataError do
+    crypto.x25519.PrivateKey $v2_bad format: :DER:
+
+#[test]
+def x25519_hpke_seal_open()
+  let recipient = crypto.x25519.PrivateKey.generate()
+  let pub_key = recipient.public_key()
+  let other = crypto.x25519.PrivateKey.generate()
+
+  # Basic round-trip (Str, Bin, empty plaintext, aad, info).
+  let s1 = pub_key.seal "hello hpke"
+  let s2 = pub_key.seal "hello hpke"
+  assert (s1 != s2)
+  assert_eq $s1.len (32 + 10 + 16)
+  assert_eq (recipient.open s1) b"hello hpke"
+  assert_eq (recipient.open s2) b"hello hpke"
+
+  let empty_sealed = pub_key.seal b""
+  assert_eq $empty_sealed.len 48
+  assert_eq (recipient.open empty_sealed) b""
+
+  let bound = pub_key.seal b"classified" aad: "hdr" info: "app-ctx"
+  assert_eq (recipient.open bound aad: "hdr" info: "app-ctx") b"classified"
+
+  # Authentication failure cases raise AuthError.
+  assert_throws $AuthError do
+    other.open $bound aad: "hdr" info: "app-ctx"
+  assert_throws $AuthError do
+    recipient.open $bound aad: "wrong" info: "app-ctx"
+  assert_throws $AuthError do
+    recipient.open $bound aad: "hdr" info: "wrong"
+  assert_throws $AuthError do
+    recipient.open $bound
+  assert_throws $AuthError do
+    recipient.open (flip_byte bound 0) aad: "hdr" info: "app-ctx"
+  assert_throws $AuthError do
+    recipient.open (flip_byte bound 32) aad: "hdr" info: "app-ctx"
+  assert_throws $AuthError do
+    recipient.open (flip_byte bound (bound.len - 1)) aad: "hdr" info: "app-ctx"
+
+  # Low-order ephemeral key in sealed payload raises AuthError.
+  let zero_enc = from_hex "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  assert_throws $AuthError do
+    recipient.open $zero_enc
+
+  # Truncated sealed payload (< 48 bytes) raises DataError.
+  assert_throws $DataError do
+    recipient.open (bound[..47])
+
+  # Sealing to a low-order public key raises DataError.
+  let low_pub = crypto.x25519.PublicKey (from_hex "0000000000000000000000000000000000000000000000000000000000000000")
+  assert_throws $DataError do
+    low_pub.seal "nope"
+
+  # Deterministic RFC 9180 HPKE Base mode (0x0020 / 0x0001 / 0x0002) vector.
+  let sk_r = crypto.x25519.PrivateKey (from_hex "4612c550263fc8ad58375df3f557aac531d26850903e55a9f23f21d8534e8ac8")
+  assert_eq (sk_r.public_key().export()) (from_hex "3948cfe0ad1ddb695d780e59077195da6c56506b027329794ab02bca80815c4d")
+  let vector_sealed = from_hex "37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431090b7dc225419f7da9e8b460becfbb96a26c7964d79b8010d397fa838530a32a397b14f5776db19ff5e57734e0"
+  let opened = sk_r.open $vector_sealed aad: "Count-0" info: "Ode on a Grecian Urn"
+  assert_eq $opened b"Beauty is truth, truth beauty"
