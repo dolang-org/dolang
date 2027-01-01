@@ -14,11 +14,12 @@ use crate::{
     crypto::{
         global::{Global, Tag},
         key_format::{
-            KeyFormat, PEM_LABEL_PRIVATE, PEM_LABEL_PUBLIC, PEM_LABEL_RSA_PRIVATE,
-            PEM_LABEL_RSA_PUBLIC, bytes_as_utf8, decode_openssh_rsa_private,
+            KeyFormat, PEM_LABEL_ENCRYPTED_PRIVATE, PEM_LABEL_PRIVATE, PEM_LABEL_PUBLIC,
+            PEM_LABEL_RSA_PRIVATE, PEM_LABEL_RSA_PUBLIC, bytes_as_utf8, decode_openssh_rsa_private,
             decode_openssh_rsa_public, decode_pem_any, decode_rsa_pkcs1_private,
-            decode_rsa_pkcs1_public, decode_rsa_pkcs8, decode_rsa_spki, encode_openssh_rsa_private,
-            encode_openssh_rsa_public, encode_pem, key_input_bytes, parse_export_comment,
+            decode_rsa_pkcs1_public, decode_rsa_pkcs8, decode_rsa_spki, decrypt_pkcs8_der,
+            encode_openssh_rsa_private, encode_openssh_rsa_public, encode_pem, encrypt_pkcs8_der,
+            key_input_bytes, parse_export_comment, parse_password, resolve_pkcs8_der,
         },
     },
     crypto_backend::{
@@ -342,23 +343,52 @@ impl<'v> Object<'v> for PrivateKey {
     ) -> Result<'v, 's, ()> {
         let global = strand.state::<Tag>();
         let format_sym = global.syms.format;
-        unpack!(strand, args => data, ?format_sym: format);
+        let password_sym = global.syms.password;
+        unpack!(strand, args => data, ?format_sym: format, ?password_sym: password);
         let format = parse_rsa_key_format(strand, global, format.as_deref())?;
+        let password = parse_password(strand, password.as_deref(), format)?;
         let bytes = key_input_bytes(strand, &data, format)?;
         let inner = match format {
             KeyFormat::Der => {
-                let comp = decode_rsa_pkcs8(&bytes).map_err(|e| e.into_error(strand))?;
+                let pkcs8 =
+                    resolve_pkcs8_der(strand, &bytes, password.as_deref().map(Vec::as_slice))
+                        .await?;
+                let comp = decode_rsa_pkcs8(&pkcs8).map_err(|e| e.into_error(strand))?;
                 InnerPrivateKey::from_components(strand, comp).await?
             }
             KeyFormat::Pem => {
                 let text = bytes_as_utf8(strand, &bytes)?;
-                let (label, der) =
-                    decode_pem_any(text, &[PEM_LABEL_PRIVATE, PEM_LABEL_RSA_PRIVATE], true)
-                        .map_err(|e| e.into_error(strand))?;
-                let comp = if label == PEM_LABEL_PRIVATE {
-                    decode_rsa_pkcs8(&der).map_err(|e| e.into_error(strand))?
+                let (label, der) = decode_pem_any(
+                    text,
+                    &[
+                        PEM_LABEL_PRIVATE,
+                        PEM_LABEL_ENCRYPTED_PRIVATE,
+                        PEM_LABEL_RSA_PRIVATE,
+                    ],
+                    false,
+                )
+                .map_err(|e| e.into_error(strand))?;
+                let comp = if label == PEM_LABEL_ENCRYPTED_PRIVATE {
+                    let Some(pw) = password.as_deref() else {
+                        return Err(Error::data(
+                            strand,
+                            "encrypted PKCS#8 private key requires a password",
+                        ));
+                    };
+                    let pkcs8 = decrypt_pkcs8_der(strand, &der, pw).await?;
+                    decode_rsa_pkcs8(&pkcs8).map_err(|e| e.into_error(strand))?
                 } else {
-                    decode_rsa_pkcs1_private(&der).map_err(|e| e.into_error(strand))?
+                    if password.is_some() {
+                        return Err(Error::data(
+                            strand,
+                            "unexpected password for unencrypted private key",
+                        ));
+                    }
+                    if label == PEM_LABEL_PRIVATE {
+                        decode_rsa_pkcs8(&der).map_err(|e| e.into_error(strand))?
+                    } else {
+                        decode_rsa_pkcs1_private(&der).map_err(|e| e.into_error(strand))?
+                    }
                 };
                 InnerPrivateKey::from_components(strand, comp).await?
             }
@@ -440,19 +470,39 @@ impl<'v> Object<'v> for PrivateKey {
                 let global = this.annex().global;
                 let format_sym = global.syms.format;
                 let comment_sym = global.syms.comment;
-                unpack!(strand, args => ?format_sym: format, ?comment_sym: comment);
+                let password_sym = global.syms.password;
+                unpack!(strand, args => ?format_sym: format, ?comment_sym: comment, ?password_sym: password);
                 let format = parse_rsa_key_format(strand, global, format.as_deref())?;
                 let comment = parse_export_comment(strand, comment.as_deref(), format, false)?;
-                let annex = this.annex();
-                let pkcs8 = annex.inner.pkcs8_der();
+                let password = parse_password(strand, password.as_deref(), format)?;
                 match format {
-                    KeyFormat::Der => strand.store(out, pkcs8),
+                    KeyFormat::Der => {
+                        if let Some(pw) = password.as_deref() {
+                            let pkcs8 = Zeroizing::new(this.annex().inner.pkcs8_der().to_vec());
+                            let enc = encrypt_pkcs8_der(strand, &pkcs8, pw).await?;
+                            strand.store(out, enc.as_slice());
+                        } else {
+                            strand.store(out, this.annex().inner.pkcs8_der());
+                        }
+                    }
                     KeyFormat::Pem => {
-                        let pem = Zeroizing::new(encode_pem(PEM_LABEL_PRIVATE, pkcs8, 64));
-                        strand.store(out, pem.as_str());
+                        if let Some(pw) = password.as_deref() {
+                            let pkcs8 = Zeroizing::new(this.annex().inner.pkcs8_der().to_vec());
+                            let enc = encrypt_pkcs8_der(strand, &pkcs8, pw).await?;
+                            let pem = encode_pem(PEM_LABEL_ENCRYPTED_PRIVATE, &enc, 64);
+                            strand.store(out, pem.as_str());
+                        } else {
+                            let pem = Zeroizing::new(encode_pem(
+                                PEM_LABEL_PRIVATE,
+                                this.annex().inner.pkcs8_der(),
+                                64,
+                            ));
+                            strand.store(out, pem.as_str());
+                        }
                     }
                     KeyFormat::Openssh => {
-                        let comp = decode_rsa_pkcs8(pkcs8).map_err(|e| e.into_error(strand))?;
+                        let comp = decode_rsa_pkcs8(this.annex().inner.pkcs8_der())
+                            .map_err(|e| e.into_error(strand))?;
                         let mut check_bytes = [0u8; 4];
                         random_bytes(strand, &mut check_bytes)?;
                         let checkint = u32::from_be_bytes(check_bytes);

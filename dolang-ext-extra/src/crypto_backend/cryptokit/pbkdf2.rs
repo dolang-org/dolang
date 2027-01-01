@@ -6,6 +6,7 @@ use zeroize::Zeroize;
 use crate::crypto::pbkdf2::Pbkdf2Hash;
 
 const K_CC_PBKDF2: u32 = 2;
+const K_CC_PRF_HMAC_SHA1: u32 = 1;
 const K_CC_PRF_HMAC_SHA256: u32 = 3;
 const K_CC_PRF_HMAC_SHA384: u32 = 4;
 const K_CC_PRF_HMAC_SHA512: u32 = 5;
@@ -34,6 +35,7 @@ pub(crate) async fn derive<'v, 's>(
     out_len: usize,
 ) -> Result<'v, 's, Vec<u8>> {
     let prf = match hash {
+        Pbkdf2Hash::Sha1 => K_CC_PRF_HMAC_SHA1,
         Pbkdf2Hash::Sha256 => K_CC_PRF_HMAC_SHA256,
         Pbkdf2Hash::Sha384 => K_CC_PRF_HMAC_SHA384,
         Pbkdf2Hash::Sha512 => K_CC_PRF_HMAC_SHA512,

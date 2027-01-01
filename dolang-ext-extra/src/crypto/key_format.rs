@@ -1,9 +1,17 @@
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+use der::{Decode, Encode};
 use dolang::runtime::{Error, Result, State, Strand, Value, value::View};
+use pkcs8::{
+    EncryptedPrivateKeyInfo,
+    pkcs5::{self, pbes2},
+};
 use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::crypto::global::Global;
+use crate::{
+    crypto::{global::Global, module::as_secret_bytes, pbkdf2::Pbkdf2Hash},
+    crypto_backend::{aes_cbc, pbkdf2, random_bytes},
+};
 
 /// Shared key encoding format vocabulary across asymmetric key modules.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +127,259 @@ pub(crate) fn parse_export_comment<'v, 's>(
         ));
     }
     Ok(Some(text))
+}
+
+/// Validates an optional `:password` argument for private key import/export.
+pub(crate) fn parse_password<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    password: Option<&Value<'v>>,
+    format: KeyFormat,
+) -> Result<'v, 's, Option<Zeroizing<Vec<u8>>>> {
+    let Some(password) = password else {
+        return Ok(None);
+    };
+    if !matches!(format, KeyFormat::Der | KeyFormat::Pem) {
+        return Err(Error::value(
+            strand,
+            "password: only supported for format: :DER: or :PEM:",
+        ));
+    }
+    as_secret_bytes(strand, password).map(Some)
+}
+
+const PBES2_DEFAULT_ITERATIONS: u32 = 600_000;
+const PBES2_MAX_IMPORT_ITERATIONS: u32 = 10_000_000;
+const PBES2_SALT_LEN: usize = 16;
+const AES_CBC_IV_LEN: usize = 16;
+const AES128_KEY_LEN: usize = 16;
+const AES256_KEY_LEN: usize = 32;
+
+/// Encrypts plaintext PKCS#8 `PrivateKeyInfo` DER into an RFC 8018 PBES2
+/// `EncryptedPrivateKeyInfo` DER using PBKDF2-HMAC-SHA256 (600,000 iterations)
+/// and AES-256-CBC.
+pub(crate) async fn encrypt_pkcs8_der<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    pkcs8_der: &[u8],
+    password: &[u8],
+) -> Result<'v, 's, Vec<u8>> {
+    let mut salt = [0u8; PBES2_SALT_LEN];
+    let mut iv = [0u8; AES_CBC_IV_LEN];
+    random_bytes(strand, &mut salt)?;
+    random_bytes(strand, &mut iv)?;
+
+    let key = Zeroizing::new(
+        pbkdf2::derive(
+            strand,
+            Pbkdf2Hash::Sha256,
+            password,
+            &salt,
+            PBES2_DEFAULT_ITERATIONS,
+            AES256_KEY_LEN,
+        )
+        .await?,
+    );
+    let ciphertext = aes_cbc::encrypt(strand, &key, &iv, pkcs8_der).await?;
+    let params = pbes2::Parameters::pbkdf2_sha256_aes256cbc(PBES2_DEFAULT_ITERATIONS, &salt, &iv)
+        .map_err(|e| {
+        Error::runtime(strand, format!("failed to construct PBES2 parameters: {e}"))
+    })?;
+    let enc_info = EncryptedPrivateKeyInfo {
+        encryption_algorithm: params.into(),
+        encrypted_data: &ciphertext,
+    };
+    enc_info.to_der().map_err(|e| {
+        Error::runtime(
+            strand,
+            format!("failed to encode encrypted PKCS#8 DER: {e}"),
+        )
+    })
+}
+
+/// Returns `true` if `der` is a structurally valid `EncryptedPrivateKeyInfo`
+/// envelope (`SEQUENCE { AlgorithmIdentifier, OCTET STRING }`) with a valid
+/// outer algorithm OID (used to distinguish unsupported OIDs from malformed DER).
+fn is_valid_encrypted_pkcs8_envelope(der: &[u8]) -> bool {
+    let mut root = DerReader::new(der);
+    let Ok(mut seq) = root.read_sequence() else {
+        return false;
+    };
+    if root.finish("EncryptedPrivateKeyInfo").is_err() {
+        return false;
+    }
+    let Ok(mut alg) = seq.read_sequence() else {
+        return false;
+    };
+    let Ok(oid_bytes) = alg.read_oid() else {
+        return false;
+    };
+    if der::asn1::ObjectIdentifier::from_bytes(oid_bytes).is_err() {
+        return false;
+    }
+    seq.read_octet_string().is_ok() && seq.finish("EncryptedPrivateKeyInfo").is_ok()
+}
+
+/// Decrypts an RFC 8018 PBES2 `EncryptedPrivateKeyInfo` DER into plaintext
+/// PKCS#8 `PrivateKeyInfo` DER.
+pub(crate) async fn decrypt_pkcs8_der<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    der: &[u8],
+    password: &[u8],
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
+    let enc_info = EncryptedPrivateKeyInfo::from_der(der).map_err(|e| match e.kind() {
+        der::ErrorKind::OidUnknown { oid } => Error::unsupported(
+            strand,
+            format!("unsupported PKCS#8 encryption algorithm OID {oid}"),
+        ),
+        der::ErrorKind::Value {
+            tag: der::Tag::ObjectIdentifier,
+        } if is_valid_encrypted_pkcs8_envelope(der) => {
+            Error::unsupported(strand, "unsupported PKCS#8 encryption algorithm")
+        }
+        _ => Error::data(strand, format!("invalid encrypted PKCS#8 DER: {e}")),
+    })?;
+
+    let pbes2_params = match enc_info.encryption_algorithm {
+        pkcs5::EncryptionScheme::Pbes2(params) => params,
+        _ => {
+            return Err(Error::unsupported(
+                strand,
+                "unsupported PKCS#8 encryption scheme (only PBES2 is supported)",
+            ));
+        }
+    };
+
+    let pbkdf2_params = match pbes2_params.kdf {
+        pbes2::Kdf::Pbkdf2(params) => params,
+        pbes2::Kdf::Scrypt(_) => {
+            return Err(Error::unsupported(
+                strand,
+                "unsupported PBES2 KDF: scrypt is not supported",
+            ));
+        }
+        _ => {
+            return Err(Error::unsupported(
+                strand,
+                "unsupported PBES2 KDF (only PBKDF2 is supported)",
+            ));
+        }
+    };
+
+    if pbkdf2_params.iteration_count == 0 {
+        return Err(Error::data(
+            strand,
+            "PBES2 PBKDF2 iteration count must be at least 1",
+        ));
+    }
+    if pbkdf2_params.iteration_count > PBES2_MAX_IMPORT_ITERATIONS {
+        return Err(Error::unsupported(
+            strand,
+            format!(
+                "PBES2 PBKDF2 iteration count {} exceeds maximum supported ({PBES2_MAX_IMPORT_ITERATIONS})",
+                pbkdf2_params.iteration_count
+            ),
+        ));
+    }
+
+    let hash = match pbkdf2_params.prf {
+        pbes2::Pbkdf2Prf::HmacWithSha1 => Pbkdf2Hash::Sha1,
+        pbes2::Pbkdf2Prf::HmacWithSha256 => Pbkdf2Hash::Sha256,
+        pbes2::Pbkdf2Prf::HmacWithSha384 => Pbkdf2Hash::Sha384,
+        pbes2::Pbkdf2Prf::HmacWithSha512 => Pbkdf2Hash::Sha512,
+        other => {
+            return Err(Error::unsupported(
+                strand,
+                format!("unsupported PBES2 PBKDF2 PRF {other:?}"),
+            ));
+        }
+    };
+
+    let (key_len, iv) = match pbes2_params.encryption {
+        pbes2::EncryptionScheme::Aes128Cbc { iv } => (AES128_KEY_LEN, *iv),
+        pbes2::EncryptionScheme::Aes256Cbc { iv } => (AES256_KEY_LEN, *iv),
+        pbes2::EncryptionScheme::Aes192Cbc { .. } => {
+            return Err(Error::unsupported(
+                strand,
+                "unsupported PBES2 cipher: AES-192-CBC is not supported",
+            ));
+        }
+        _ => {
+            return Err(Error::unsupported(
+                strand,
+                "unsupported PBES2 cipher (only AES-128-CBC and AES-256-CBC are supported)",
+            ));
+        }
+    };
+
+    if let Some(specified_len) = pbkdf2_params.key_length
+        && usize::from(specified_len) != key_len
+    {
+        return Err(Error::data(
+            strand,
+            format!(
+                "PBES2 PBKDF2 keyLength ({specified_len}) does not match cipher key length ({key_len})"
+            ),
+        ));
+    }
+
+    if enc_info.encrypted_data.is_empty() || !enc_info.encrypted_data.len().is_multiple_of(16) {
+        return Err(Error::data(
+            strand,
+            "encrypted PKCS#8 ciphertext must be a non-empty multiple of 16 bytes",
+        ));
+    }
+
+    let key = Zeroizing::new(
+        pbkdf2::derive(
+            strand,
+            hash,
+            password,
+            pbkdf2_params.salt,
+            pbkdf2_params.iteration_count,
+            key_len,
+        )
+        .await?,
+    );
+
+    match aes_cbc::decrypt(strand, &key, &iv, enc_info.encrypted_data).await? {
+        Some(plaintext) => Ok(plaintext),
+        None => Err(Error::data(
+            strand,
+            "failed to decrypt PKCS#8 private key (wrong password or corrupted data)",
+        )),
+    }
+}
+
+/// Inspects a PKCS#8 DER document (`PrivateKeyInfo` vs `EncryptedPrivateKeyInfo`)
+/// and decrypts it when encrypted, enforcing `:password` presence/absence.
+pub(crate) async fn resolve_pkcs8_der<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    der: &[u8],
+    password: Option<&[u8]>,
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
+    let mut root = DerReader::new(der);
+    let inner = root.read_sequence().map_err(|e| e.into_error(strand))?;
+    root.finish("PKCS#8").map_err(|e| e.into_error(strand))?;
+    match inner.peek_tag() {
+        Some(TAG_SEQUENCE) => {
+            let Some(pw) = password else {
+                return Err(Error::data(
+                    strand,
+                    "encrypted PKCS#8 private key requires a password",
+                ));
+            };
+            decrypt_pkcs8_der(strand, der, pw).await
+        }
+        Some(TAG_INTEGER) => {
+            if password.is_some() {
+                return Err(Error::data(
+                    strand,
+                    "unexpected password for unencrypted private key",
+                ));
+            }
+            Ok(Zeroizing::new(der.to_vec()))
+        }
+        _ => Err(Error::data(strand, "invalid PKCS#8 DER structure")),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -568,7 +829,7 @@ pub(crate) fn decode_ed25519_pkcs8(
 
 pub(crate) const PEM_LABEL_PUBLIC: &str = "PUBLIC KEY";
 pub(crate) const PEM_LABEL_PRIVATE: &str = "PRIVATE KEY";
-const PEM_LABEL_ENCRYPTED_PRIVATE: &str = "ENCRYPTED PRIVATE KEY";
+pub(crate) const PEM_LABEL_ENCRYPTED_PRIVATE: &str = "ENCRYPTED PRIVATE KEY";
 const PEM_LABEL_OPENSSH_PRIVATE: &str = "OPENSSH PRIVATE KEY";
 
 pub(crate) fn encode_pem(label: &str, der: &[u8], line_len: usize) -> String {
@@ -625,6 +886,20 @@ pub(crate) fn decode_pem_any(
         return Err(KeyDecodeError::Data(format!(
             "mismatched PEM markers: BEGIN {begin_label}, END {end_label}"
         )));
+    }
+    for line in body.lines() {
+        let trimmed_line = line.trim();
+        if trimmed_line.is_empty() {
+            break;
+        }
+        if trimmed_line.starts_with("Proc-Type:") || trimmed_line.starts_with("DEK-Info:") {
+            return Err(KeyDecodeError::Unsupported(
+                "legacy PEM encryption (Proc-Type: 4,ENCRYPTED) is not supported".into(),
+            ));
+        }
+        if !trimmed_line.contains(':') {
+            break;
+        }
     }
     if reject_encrypted_private && begin_label == PEM_LABEL_ENCRYPTED_PRIVATE {
         return Err(KeyDecodeError::Unsupported(

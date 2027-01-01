@@ -34,6 +34,7 @@ pub(crate) struct Types<'v> {
 pub(crate) struct Syms<'v> {
     pub(crate) format: Sym<'v, 'v>,
     pub(crate) comment: Sym<'v, 'v>,
+    pub(crate) password: Sym<'v, 'v>,
     pub(crate) raw: Sym<'v, 'v>,
     pub(crate) der: Sym<'v, 'v>,
     pub(crate) pem: Sym<'v, 'v>,
@@ -130,6 +131,7 @@ impl<'v> Global<'v> {
             syms: Syms {
                 format: builder.sym("format"),
                 comment: builder.sym("comment"),
+                password: builder.sym("password"),
                 raw: builder.sym("RAW"),
                 der: builder.sym("DER"),
                 pem: builder.sym("PEM"),

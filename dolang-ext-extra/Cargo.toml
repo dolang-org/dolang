@@ -37,6 +37,7 @@ crypto = [
   "dep:core-foundation",
   "dep:crypto-bigint",
   "dep:cryptokit-rs",
+  "dep:der",
   "dep:dolang-ext-shell",
   "dep:dolang-vfs",
   "dep:dolang-winterop",
@@ -46,6 +47,7 @@ crypto = [
   "dep:js-sys",
   "dep:openssl",
   "dep:p256",
+  "dep:pkcs8",
   "dep:security-framework",
   "dep:security-framework-sys",
   "dep:subtle",
@@ -289,6 +291,13 @@ version = "0.1"
 optional = true
 
 
+[dependencies.der]
+version = "0.7"
+default-features = false
+features = ["alloc", "zeroize"]
+optional = true
+
+
 [dependencies.diffy]
 version = "0.5.0"
 features = ["std"]
@@ -357,6 +366,13 @@ optional = true
 
 [dependencies.percent-encoding]
 version = "2.3"
+optional = true
+
+
+[dependencies.pkcs8]
+version = "0.10"
+default-features = false
+features = ["alloc", "pkcs5"]
 optional = true
 
 

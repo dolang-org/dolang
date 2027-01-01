@@ -7,6 +7,7 @@ use crate::crypto::pbkdf2::Pbkdf2Hash;
 
 fn digest_for(hash: Pbkdf2Hash) -> MessageDigest {
     match hash {
+        Pbkdf2Hash::Sha1 => MessageDigest::sha1(),
         Pbkdf2Hash::Sha256 => MessageDigest::sha256(),
         Pbkdf2Hash::Sha384 => MessageDigest::sha384(),
         Pbkdf2Hash::Sha512 => MessageDigest::sha512(),

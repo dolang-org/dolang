@@ -10,6 +10,7 @@ use crate::crypto::pbkdf2::Pbkdf2Hash;
 
 fn hash_name(hash: Pbkdf2Hash) -> &'static str {
     match hash {
+        Pbkdf2Hash::Sha1 => "SHA-1",
         Pbkdf2Hash::Sha256 => "SHA-256",
         Pbkdf2Hash::Sha384 => "SHA-384",
         Pbkdf2Hash::Sha512 => "SHA-512",

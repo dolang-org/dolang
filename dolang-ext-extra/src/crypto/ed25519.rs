@@ -14,11 +14,13 @@ use crate::{
     crypto::{
         global::{Global, Tag},
         key_format::{
-            KeyFormat, PEM_LABEL_PRIVATE, PEM_LABEL_PUBLIC, bytes_as_utf8, decode_ed25519_pkcs8,
-            decode_ed25519_spki, decode_openssh_ed25519_private, decode_openssh_ed25519_public,
-            decode_pem, encode_ed25519_pkcs8, encode_ed25519_spki, encode_openssh_ed25519_private,
-            encode_openssh_ed25519_public, encode_pem, format_hex, key_input_bytes,
-            parse_export_comment, parse_key_format,
+            KeyFormat, PEM_LABEL_ENCRYPTED_PRIVATE, PEM_LABEL_PRIVATE, PEM_LABEL_PUBLIC,
+            bytes_as_utf8, decode_ed25519_pkcs8, decode_ed25519_spki,
+            decode_openssh_ed25519_private, decode_openssh_ed25519_public, decode_pem,
+            decode_pem_any, decrypt_pkcs8_der, encode_ed25519_pkcs8, encode_ed25519_spki,
+            encode_openssh_ed25519_private, encode_openssh_ed25519_public, encode_pem,
+            encrypt_pkcs8_der, format_hex, key_input_bytes, parse_export_comment, parse_key_format,
+            parse_password, resolve_pkcs8_der,
         },
     },
     crypto_backend::{
@@ -304,8 +306,10 @@ impl<'v> Object<'v> for PrivateKey {
     ) -> Result<'v, 's, ()> {
         let global = strand.state::<Tag>();
         let format_sym = global.syms.format;
-        unpack!(strand, args => data, ?format_sym: format);
+        let password_sym = global.syms.password;
+        unpack!(strand, args => data, ?format_sym: format, ?password_sym: password);
         let format = parse_key_format(strand, global, format.as_deref(), KeyFormat::Raw)?;
+        let password = parse_password(strand, password.as_deref(), format)?;
         let bytes = key_input_bytes(strand, &data, format)?;
         let mut decoded = match format {
             KeyFormat::Raw => {
@@ -322,11 +326,38 @@ impl<'v> Object<'v> for PrivateKey {
                     public_key: None,
                 }
             }
-            KeyFormat::Der => decode_ed25519_pkcs8(&bytes).map_err(|e| e.into_error(strand))?,
+            KeyFormat::Der => {
+                let pkcs8 =
+                    resolve_pkcs8_der(strand, &bytes, password.as_deref().map(Vec::as_slice))
+                        .await?;
+                decode_ed25519_pkcs8(&pkcs8).map_err(|e| e.into_error(strand))?
+            }
             KeyFormat::Pem => {
                 let text = bytes_as_utf8(strand, &bytes)?;
-                let der = decode_pem(text, PEM_LABEL_PRIVATE).map_err(|e| e.into_error(strand))?;
-                decode_ed25519_pkcs8(&der).map_err(|e| e.into_error(strand))?
+                let (label, der) = decode_pem_any(
+                    text,
+                    &[PEM_LABEL_PRIVATE, PEM_LABEL_ENCRYPTED_PRIVATE],
+                    false,
+                )
+                .map_err(|e| e.into_error(strand))?;
+                let pkcs8 = if label == PEM_LABEL_ENCRYPTED_PRIVATE {
+                    let Some(pw) = password.as_deref() else {
+                        return Err(Error::data(
+                            strand,
+                            "encrypted PKCS#8 private key requires a password",
+                        ));
+                    };
+                    decrypt_pkcs8_der(strand, &der, pw).await?
+                } else {
+                    if password.is_some() {
+                        return Err(Error::data(
+                            strand,
+                            "unexpected password for unencrypted private key",
+                        ));
+                    }
+                    der
+                };
+                decode_ed25519_pkcs8(&pkcs8).map_err(|e| e.into_error(strand))?
             }
             KeyFormat::Openssh => {
                 let text = bytes_as_utf8(strand, &bytes)?;
@@ -393,33 +424,45 @@ impl<'v> Object<'v> for PrivateKey {
                 let global = this.annex().global;
                 let format_sym = global.syms.format;
                 let comment_sym = global.syms.comment;
-                unpack!(strand, args => ?format_sym: format, ?comment_sym: comment);
+                let password_sym = global.syms.password;
+                unpack!(strand, args => ?format_sym: format, ?comment_sym: comment, ?password_sym: password);
                 let format = parse_key_format(strand, global, format.as_deref(), KeyFormat::Raw)?;
                 let comment = parse_export_comment(strand, comment.as_deref(), format, false)?;
-                let annex = this.annex();
-                let seed = annex.inner.as_bytes();
+                let password = parse_password(strand, password.as_deref(), format)?;
                 match format {
-                    KeyFormat::Raw => strand.store(out, seed.as_slice()),
+                    KeyFormat::Raw => strand.store(out, this.annex().inner.as_bytes().as_slice()),
                     KeyFormat::Der => {
-                        let der = encode_ed25519_pkcs8(seed);
-                        strand.store(out, der.as_slice());
+                        let der = encode_ed25519_pkcs8(this.annex().inner.as_bytes());
+                        if let Some(pw) = password.as_deref() {
+                            let enc = encrypt_pkcs8_der(strand, der.as_slice(), pw).await?;
+                            strand.store(out, enc.as_slice());
+                        } else {
+                            strand.store(out, der.as_slice());
+                        }
                     }
                     KeyFormat::Pem => {
-                        let der = encode_ed25519_pkcs8(seed);
-                        let pem = zeroize::Zeroizing::new(encode_pem(
-                            PEM_LABEL_PRIVATE,
-                            der.as_slice(),
-                            64,
-                        ));
-                        strand.store(out, pem.as_str());
+                        let der = encode_ed25519_pkcs8(this.annex().inner.as_bytes());
+                        if let Some(pw) = password.as_deref() {
+                            let enc = encrypt_pkcs8_der(strand, der.as_slice(), pw).await?;
+                            let pem = encode_pem(PEM_LABEL_ENCRYPTED_PRIVATE, &enc, 64);
+                            strand.store(out, pem.as_str());
+                        } else {
+                            let pem = zeroize::Zeroizing::new(encode_pem(
+                                PEM_LABEL_PRIVATE,
+                                der.as_slice(),
+                                64,
+                            ));
+                            strand.store(out, pem.as_str());
+                        }
                     }
                     KeyFormat::Openssh => {
                         let mut check_bytes = [0u8; 4];
                         random_bytes(strand, &mut check_bytes)?;
                         let checkint = u32::from_be_bytes(check_bytes);
-                        let pub_key = this.annex().inner.public_key_bytes();
+                        let annex = this.annex();
+                        let pub_key = annex.inner.public_key_bytes();
                         let text = encode_openssh_ed25519_private(
-                            seed,
+                            annex.inner.as_bytes(),
                             &pub_key,
                             checkint,
                             comment.as_deref().unwrap_or(""),

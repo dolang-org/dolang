@@ -22,6 +22,7 @@ pub(crate) async fn derive<'v, 's>(
     let out_len_u32 = u32::try_from(out_len)
         .map_err(|_| Error::value(strand, "PBKDF2 output length exceeds CNG maximum length"))?;
     let hmac_hash = match hash {
+        Pbkdf2Hash::Sha1 => HmacHash::Sha1,
         Pbkdf2Hash::Sha256 => HmacHash::Sha256,
         Pbkdf2Hash::Sha384 => HmacHash::Sha384,
         Pbkdf2Hash::Sha512 => HmacHash::Sha512,

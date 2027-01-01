@@ -24,6 +24,7 @@ const MAX_ITERATIONS: i128 = i32::MAX as i128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Pbkdf2Hash {
+    Sha1,
     Sha256,
     Sha384,
     Sha512,
@@ -32,6 +33,7 @@ pub(crate) enum Pbkdf2Hash {
 impl Pbkdf2Hash {
     pub(crate) const fn output_len(self) -> usize {
         match self {
+            Self::Sha1 => 20,
             Self::Sha256 => 32,
             Self::Sha384 => 48,
             Self::Sha512 => 64,
