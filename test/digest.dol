@@ -16,6 +16,8 @@ import compress
     - assert_throws
     - test
   std:
+    - RuntimeError
+    - StateError
     - TypeError
     - ValueError
 
@@ -90,10 +92,33 @@ def test_state func@Hash ty@(() -> digest.State) expected_abc@Str
   assert_eq $first $second
   assert_eq "${first:x}" $expected_abc
 
+  let branch = state.copy()
+  assert_eq (type branch) $ty
+  assert $branch.writable
   state.update "def"
+  branch.update "xyz"
   let third = state.digest()
   assert_eq $third (func "abcdef")
   assert_eq "${third:x}" "${func("abcdef"):x}"
+  assert_eq (branch.finalize()) (func "abcxyz")
+  assert !branch.writable
+
+  assert_eq (state.finalize()) $third
+  assert !state.writable
+  assert_throws $StateError str: "state error: digest state already finalized" do
+    state.update "more"
+  assert_throws $StateError str: "state error: digest state already finalized" do
+    state.write "more"
+  assert_throws $StateError str: "state error: digest state already finalized" do
+    state.write_some "more"
+  assert_throws $StateError str: "state error: digest state already finalized" do
+    state.copy()
+  assert_throws $StateError str: "state error: digest state already finalized" do
+    state.digest()
+  assert_throws $StateError str: "state error: digest state already finalized" do
+    state.finalize()
+  assert_throws $StateError str: "state error: digest state already finalized" do
+    io.copy (io.Cursor b"more") $state
 
   let sink = ty()
   sink.put "ab"
@@ -265,3 +290,44 @@ def canceled_copy_keeps_state()
   let kept = data[..stream.pos]
   state.update "more"
   assert_eq (state.digest()) (digest.blake3 (join [str(kept), "more"]))
+
+#[test]
+def copy_across_chunks_is_independent()
+  let data = DATA
+  for func ty = ALGORITHMS
+    let base = ty()
+    io.copy (io.Cursor data) $base
+    let branch = base.copy()
+    assert_eq (type branch) $ty
+    base.update "one"
+    branch.update "two"
+    assert_eq (base.finalize()) (func (join [str(data), "one"]))
+    assert_eq (branch.finalize()) (func (join [str(data), "two"]))
+
+#[test]
+def finalize_rejects_concurrent_waiter()
+  let data = DATA
+  let state = digest.Sha256()
+  let started_send started = channel()
+  let go_send go = channel()
+  let blocked = false
+  let stream = Pieces $data
+  stream.on_read = do
+    if (!blocked && stream.pos > 0)
+      blocked = true
+      started_send.put true
+      go.next()
+  let writer = spawn do
+    try
+      io.copy $stream $state
+      :OK:
+    catch RuntimeError: e
+      str $e
+  started.next()
+  let kept = data[..stream.pos]
+  let finalizer = spawn do state.finalize()
+  let finalized = finalizer.join()
+  go_send.put true
+  assert_eq (writer.join()) "stream closed"
+  assert_eq $finalized (digest.sha256 kept)
+  assert !state.writable

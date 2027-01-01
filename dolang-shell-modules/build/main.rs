@@ -95,7 +95,7 @@ const TABLE: &[Row] = &[
         sources: &["stub/compress"],
     },
     Row {
-        when: &["crypto"],
+        when: &["shell", "crypto"],
         sources: &["stub/crypto", "stub/crypto/"],
     },
     Row {

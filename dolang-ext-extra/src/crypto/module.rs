@@ -2,10 +2,19 @@ use dolang::runtime::{
     AllocExt, Error, Result, State, Strand, Value, unpack, value::View, vm::Register,
 };
 use subtle::ConstantTimeEq;
+use zeroize::Zeroizing;
 
-use crate::crypto::global::Global;
+use crate::crypto::{
+    aes_gcm::{one_shot_decrypt, one_shot_encrypt},
+    global::Global,
+    hkdf::{HkdfHash, one_shot_hkdf},
+    hmac::{HmacHash, one_shot_hmac, one_shot_verify},
+};
 
-fn as_bytes_vec<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> Result<'v, 's, Vec<u8>> {
+pub(crate) fn as_bytes_vec<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+) -> Result<'v, 's, Vec<u8>> {
     match value.view(strand.vm()) {
         View::Str(s) => Ok(strand.access(|x| s.as_str(x).as_bytes().to_vec())),
         View::Bin(b) => Ok(b.to_vec()),
@@ -13,9 +22,17 @@ fn as_bytes_vec<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> Resul
     }
 }
 
+pub(crate) fn as_secret_bytes<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
+    as_bytes_vec(strand, value).map(Zeroizing::new)
+}
+
 pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Global<'v>>) {
     builder
         .module("crypto")
+        .value("AuthError", global.types.auth_error)
         .function("constant_time_eq", async move |strand, args, out| {
             unpack!(strand, args => a, b);
             let eq = match (a.view(strand.vm()), b.view(strand.vm())) {
@@ -43,8 +60,93 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
         .commit();
 
     builder
+        .module("crypto.aes_gcm")
+        .value("Key", global.types.aes_gcm_key)
+        .function("encrypt", async move |strand, args, out| {
+            let aad_sym = global.syms.aad;
+            let nonce_sym = global.syms.nonce;
+            unpack!(strand, args => key, plaintext, ?aad_sym: aad, ?nonce_sym: nonce);
+            one_shot_encrypt(strand, key, plaintext, aad, nonce, out).await
+        })
+        .function("decrypt", async move |strand, args, out| {
+            let aad_sym = global.syms.aad;
+            unpack!(strand, args => key, sealed, ?aad_sym: aad);
+            one_shot_decrypt(strand, key, sealed, aad, out).await
+        })
+        .commit();
+
+    builder
         .module("crypto.ed25519")
         .value("PublicKey", global.types.ed25519_public_key)
         .value("PrivateKey", global.types.ed25519_private_key)
+        .commit();
+
+    builder
+        .module("crypto.hmac")
+        .value("State", global.types.hmac_state)
+        .value("Sha1", global.types.hmac_sha1)
+        .value("Sha256", global.types.hmac_sha256)
+        .value("Sha384", global.types.hmac_sha384)
+        .value("Sha512", global.types.hmac_sha512)
+        .function("sha1", async move |strand, args, out| {
+            unpack!(strand, args => key, data);
+            one_shot_hmac(strand, HmacHash::Sha1, key, data, out).await
+        })
+        .function("sha256", async move |strand, args, out| {
+            unpack!(strand, args => key, data);
+            one_shot_hmac(strand, HmacHash::Sha256, key, data, out).await
+        })
+        .function("sha384", async move |strand, args, out| {
+            unpack!(strand, args => key, data);
+            one_shot_hmac(strand, HmacHash::Sha384, key, data, out).await
+        })
+        .function("sha512", async move |strand, args, out| {
+            unpack!(strand, args => key, data);
+            one_shot_hmac(strand, HmacHash::Sha512, key, data, out).await
+        })
+        .function("verify_sha1", async move |strand, args, out| {
+            unpack!(strand, args => key, data, expected);
+            one_shot_verify(strand, HmacHash::Sha1, key, data, expected, out).await
+        })
+        .function("verify_sha256", async move |strand, args, out| {
+            unpack!(strand, args => key, data, expected);
+            one_shot_verify(strand, HmacHash::Sha256, key, data, expected, out).await
+        })
+        .function("verify_sha384", async move |strand, args, out| {
+            unpack!(strand, args => key, data, expected);
+            one_shot_verify(strand, HmacHash::Sha384, key, data, expected, out).await
+        })
+        .function("verify_sha512", async move |strand, args, out| {
+            unpack!(strand, args => key, data, expected);
+            one_shot_verify(strand, HmacHash::Sha512, key, data, expected, out).await
+        })
+        .commit();
+
+    builder
+        .module("crypto.hkdf")
+        .value("Sha256", global.types.hkdf_sha256)
+        .value("Sha384", global.types.hkdf_sha384)
+        .value("Sha512", global.types.hkdf_sha512)
+        .function("sha256", async move |strand, args, out| {
+            let salt_sym = global.syms.salt;
+            let info_sym = global.syms.info;
+            let len_sym = global.syms.len;
+            unpack!(strand, args => ikm, ?salt_sym: salt, ?info_sym: info, ?len_sym: len);
+            one_shot_hkdf(strand, HkdfHash::Sha256, ikm, salt, info, len, out).await
+        })
+        .function("sha384", async move |strand, args, out| {
+            let salt_sym = global.syms.salt;
+            let info_sym = global.syms.info;
+            let len_sym = global.syms.len;
+            unpack!(strand, args => ikm, ?salt_sym: salt, ?info_sym: info, ?len_sym: len);
+            one_shot_hkdf(strand, HkdfHash::Sha384, ikm, salt, info, len, out).await
+        })
+        .function("sha512", async move |strand, args, out| {
+            let salt_sym = global.syms.salt;
+            let info_sym = global.syms.info;
+            let len_sym = global.syms.len;
+            unpack!(strand, args => ikm, ?salt_sym: salt, ?info_sym: info, ?len_sym: len);
+            one_shot_hkdf(strand, HkdfHash::Sha512, ikm, salt, info, len, out).await
+        })
         .commit();
 }

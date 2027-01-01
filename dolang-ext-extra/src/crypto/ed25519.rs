@@ -7,39 +7,98 @@ use dolang::runtime::{
     value::{View, fmt::Format},
     with_instance,
 };
-use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
-use crate::crypto::global::{Global, Tag};
+use crate::{
+    crypto::{
+        global::{Global, Tag},
+        key_format::{
+            KeyFormat, PEM_LABEL_PRIVATE, PEM_LABEL_PUBLIC, bytes_as_utf8, decode_ed25519_pkcs8,
+            decode_ed25519_spki, decode_openssh_ed25519_private, decode_openssh_ed25519_public,
+            decode_pem, encode_ed25519_pkcs8, encode_ed25519_spki, encode_openssh_ed25519_private,
+            encode_openssh_ed25519_public, encode_pem, key_input_bytes, parse_export_comment,
+            parse_key_format,
+        },
+    },
+    crypto_backend::{
+        ed25519::{InnerPrivateKey, InnerPublicKey},
+        random_bytes,
+    },
+};
+
+/// The 8 canonically encoded small-order (8-torsion) points on Ed25519.
+///
+/// Several backends (`SubtleCrypto` in Chromium/BoringSSL, OpenSSL's default
+/// RFC 8032 verifier, and others) do not reject small-order `A` or `R` points,
+/// so we reject them uniformly here before delegating to the backend.
+const SMALL_ORDER_POINTS: [[u8; 32]; 8] = [
+    // (0, 1) — order 1 (identity)
+    [
+        0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00,
+    ],
+    // (0, -1) — order 2
+    [
+        0xec, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+        0xff, 0x7f,
+    ],
+    // (sqrt(-1), 0) — order 4
+    [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00,
+    ],
+    // (-sqrt(-1), 0) — order 4
+    [
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x80,
+    ],
+    // order 8
+    [
+        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98,
+        0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
+        0xfc, 0x05,
+    ],
+    // order 8
+    [
+        0x26, 0xe8, 0x95, 0x8f, 0xc2, 0xb2, 0x27, 0xb0, 0x45, 0xc3, 0xf4, 0x89, 0xf2, 0xef, 0x98,
+        0xf0, 0xd5, 0xdf, 0xac, 0x05, 0xd3, 0xc6, 0x33, 0x39, 0xb1, 0x38, 0x02, 0x88, 0x6d, 0x53,
+        0xfc, 0x85,
+    ],
+    // order 8
+    [
+        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67,
+        0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
+        0x03, 0x7a,
+    ],
+    // order 8
+    [
+        0xc7, 0x17, 0x6a, 0x70, 0x3d, 0x4d, 0xd8, 0x4f, 0xba, 0x3c, 0x0b, 0x76, 0x0d, 0x10, 0x67,
+        0x0f, 0x2a, 0x20, 0x53, 0xfa, 0x2c, 0x39, 0xcc, 0xc6, 0x4e, 0xc7, 0xfd, 0x77, 0x92, 0xac,
+        0x03, 0xfa,
+    ],
+];
+
+fn is_small_order(point: &[u8]) -> bool {
+    SMALL_ORDER_POINTS.iter().any(|p| p.as_slice() == point)
+}
 
 pub(crate) struct PublicKey;
 
 pub(crate) struct PublicKeyAnnex<'v> {
-    inner: VerifyingKey,
+    inner: InnerPublicKey,
     global: State<'v, Global<'v>>,
 }
 
 pub(crate) struct PrivateKey;
 
 pub(crate) struct PrivateKeyAnnex<'v> {
-    inner: SigningKey,
+    inner: InnerPrivateKey,
     global: State<'v, Global<'v>>,
-}
-
-fn check_raw_format<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    global: State<'v, Global<'v>>,
-    format: Option<&Value<'v>>,
-) -> Result<'v, 's, ()> {
-    let Some(format) = format else {
-        return Ok(());
-    };
-    match format.view(strand.vm()) {
-        View::Sym(sym) if sym == global.syms.raw => Ok(()),
-        View::Sym(_) => Err(Error::value(strand, "format: expected :RAW:")),
-        _ => Err(Error::type_error(strand, "format: expected Sym")),
-    }
 }
 
 fn bin_bytes<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> Result<'v, 's, Vec<u8>> {
@@ -52,7 +111,7 @@ fn bin_bytes<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> Result<'
 fn create_public_key<'v, 'a>(
     global: State<'v, Global<'v>>,
     strand: &mut Strand<'v, '_>,
-    inner: VerifyingKey,
+    inner: InnerPublicKey,
     out: Slot<'v, 'a>,
 ) {
     global.types.ed25519_public_key.create_with_annex(
@@ -66,7 +125,7 @@ fn create_public_key<'v, 'a>(
 fn create_private_key<'v, 'a>(
     global: State<'v, Global<'v>>,
     strand: &mut Strand<'v, '_>,
-    inner: SigningKey,
+    inner: InnerPrivateKey,
     out: Slot<'v, 'a>,
 ) {
     global.types.ed25519_private_key.create_with_annex(
@@ -103,13 +162,25 @@ impl<'v> Object<'v> for PublicKey {
         let global = strand.state::<Tag>();
         let format_sym = global.syms.format;
         unpack!(strand, args => data, ?format_sym: format);
-        check_raw_format(strand, global, format.as_deref())?;
-        let bytes = bin_bytes(strand, &data)?;
-        let arr: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| Error::data(strand, "Ed25519 public key must be exactly 32 bytes"))?;
-        let inner = VerifyingKey::from_bytes(&arr)
-            .map_err(|e| Error::data(strand, format!("invalid Ed25519 public key: {e}")))?;
+        let format = parse_key_format(strand, global, format.as_deref(), KeyFormat::Raw)?;
+        let bytes = key_input_bytes(strand, &data, format)?;
+        let arr: [u8; 32] = match format {
+            KeyFormat::Raw => bytes
+                .as_slice()
+                .try_into()
+                .map_err(|_| Error::data(strand, "Ed25519 public key must be exactly 32 bytes"))?,
+            KeyFormat::Der => decode_ed25519_spki(&bytes).map_err(|e| e.into_error(strand))?,
+            KeyFormat::Pem => {
+                let text = bytes_as_utf8(strand, &bytes)?;
+                let der = decode_pem(text, PEM_LABEL_PUBLIC).map_err(|e| e.into_error(strand))?;
+                decode_ed25519_spki(&der).map_err(|e| e.into_error(strand))?
+            }
+            KeyFormat::Openssh => {
+                let text = bytes_as_utf8(strand, &bytes)?;
+                decode_openssh_ed25519_public(text).map_err(|e| e.into_error(strand))?
+            }
+        };
+        let inner = InnerPublicKey::from_bytes(strand, arr).await?;
         create_public_key(global, strand, inner, out);
         Ok(())
     }
@@ -137,12 +208,30 @@ impl<'v> Object<'v> for PublicKey {
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         builder
-            .method("to_bin", async move |this, strand, args, out| {
+            .method("export", async move |this, strand, args, out| {
                 let global = this.annex().global;
                 let format_sym = global.syms.format;
-                unpack!(strand, args => ?format_sym: format);
-                check_raw_format(strand, global, format.as_deref())?;
-                strand.store(out, this.annex().inner.as_bytes().as_slice());
+                let comment_sym = global.syms.comment;
+                unpack!(strand, args => ?format_sym: format, ?comment_sym: comment);
+                let format = parse_key_format(strand, global, format.as_deref(), KeyFormat::Raw)?;
+                let comment = parse_export_comment(strand, comment.as_deref(), format, true)?;
+                let raw = *this.annex().inner.as_bytes();
+                match format {
+                    KeyFormat::Raw => strand.store(out, raw.as_slice()),
+                    KeyFormat::Der => {
+                        let der = encode_ed25519_spki(&raw);
+                        strand.store(out, der.as_slice());
+                    }
+                    KeyFormat::Pem => {
+                        let der = encode_ed25519_spki(&raw);
+                        let pem = encode_pem(PEM_LABEL_PUBLIC, &der, 64);
+                        strand.store(out, pem.as_str());
+                    }
+                    KeyFormat::Openssh => {
+                        let text = encode_openssh_ed25519_public(&raw, comment.as_deref());
+                        strand.store(out, text.as_str());
+                    }
+                }
                 Ok(())
             })
             .method("verify", async move |this, strand, args, out| {
@@ -155,17 +244,11 @@ impl<'v> Object<'v> for PublicKey {
                 let sig_arr: [u8; 64] = sig_bytes.try_into().map_err(|_| {
                     Error::data(strand, "Ed25519 signature must be exactly 64 bytes")
                 })?;
-                let sig = Signature::from_bytes(&sig_arr);
-                let key = this.annex().inner;
-                let valid = match message.view(strand.vm()) {
-                    View::Str(s) => {
-                        strand.access(|x| key.verify_strict(s.as_str(x).as_bytes(), &sig).is_ok())
-                    }
-                    View::Bin(b) => {
-                        strand.access(|x| key.verify_strict(b.as_slice(x), &sig).is_ok())
-                    }
-                    _ => unreachable!(),
-                };
+                if is_small_order(this.annex().inner.as_bytes()) || is_small_order(&sig_arr[..32]) {
+                    strand.store(out, false);
+                    return Ok(());
+                }
+                let valid = this.annex().inner.verify(strand, &message, sig_arr).await?;
                 strand.store(out, valid);
                 Ok(())
             })
@@ -216,20 +299,44 @@ impl<'v> Object<'v> for PrivateKey {
         let global = strand.state::<Tag>();
         let format_sym = global.syms.format;
         unpack!(strand, args => data, ?format_sym: format);
-        check_raw_format(strand, global, format.as_deref())?;
-        let mut bytes = bin_bytes(strand, &data)?;
-        if bytes.len() != 32 {
-            bytes.zeroize();
+        let format = parse_key_format(strand, global, format.as_deref(), KeyFormat::Raw)?;
+        let bytes = key_input_bytes(strand, &data, format)?;
+        let mut decoded = match format {
+            KeyFormat::Raw => {
+                if bytes.len() != 32 {
+                    return Err(Error::data(
+                        strand,
+                        "Ed25519 private key must be exactly 32 bytes",
+                    ));
+                }
+                let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+                seed.copy_from_slice(&bytes);
+                crate::crypto::key_format::DecodedEd25519Private {
+                    seed,
+                    public_key: None,
+                }
+            }
+            KeyFormat::Der => decode_ed25519_pkcs8(&bytes).map_err(|e| e.into_error(strand))?,
+            KeyFormat::Pem => {
+                let text = bytes_as_utf8(strand, &bytes)?;
+                let der = decode_pem(text, PEM_LABEL_PRIVATE).map_err(|e| e.into_error(strand))?;
+                decode_ed25519_pkcs8(&der).map_err(|e| e.into_error(strand))?
+            }
+            KeyFormat::Openssh => {
+                let text = bytes_as_utf8(strand, &bytes)?;
+                decode_openssh_ed25519_private(text).map_err(|e| e.into_error(strand))?
+            }
+        };
+        let inner = InnerPrivateKey::from_seed(strand, &mut decoded.seed).await?;
+        decoded.seed.zeroize();
+        if let Some(expected_pub) = decoded.public_key
+            && !bool::from(inner.public_key_bytes().ct_eq(&expected_pub))
+        {
             return Err(Error::data(
                 strand,
-                "Ed25519 private key must be exactly 32 bytes",
+                "public key in encoded private key does not match private seed",
             ));
         }
-        let mut seed = [0u8; 32];
-        seed.copy_from_slice(&bytes);
-        bytes.zeroize();
-        let inner = SigningKey::from_bytes(&seed);
-        seed.zeroize();
         create_private_key(global, strand, inner, out);
         Ok(())
     }
@@ -254,11 +361,7 @@ impl<'v> Object<'v> for PrivateKey {
         builder
             .type_method("generate", async move |_this, strand, args, out| {
                 unpack!(strand, args =>);
-                let mut seed = [0u8; 32];
-                getrandom::fill(&mut seed)
-                    .map_err(|e| Error::runtime(strand, format!("failed to generate key: {e}")))?;
-                let inner = SigningKey::from_bytes(&seed);
-                seed.zeroize();
+                let inner = InnerPrivateKey::generate(strand).await?;
                 let global = strand.state::<Tag>();
                 create_private_key(global, strand, inner, out);
                 Ok(())
@@ -266,30 +369,54 @@ impl<'v> Object<'v> for PrivateKey {
             .method("public_key", async move |this, strand, args, out| {
                 unpack!(strand, args =>);
                 let global = this.annex().global;
-                let pub_key = this.annex().inner.verifying_key();
+                let pub_key = this.annex().inner.public_key();
                 create_public_key(global, strand, pub_key, out);
                 Ok(())
             })
             .method("sign", async move |this, strand, args, out| {
                 unpack!(strand, args => message);
-                let sig = match message.view(strand.vm()) {
-                    View::Str(s) => {
-                        strand.access(|x| this.annex().inner.sign(s.as_str(x).as_bytes()))
-                    }
-                    View::Bin(b) => strand.access(|x| this.annex().inner.sign(b.as_slice(x))),
-                    _ => return Err(Error::type_error(strand, "expected Str or Bin")),
-                };
-                strand.store(out, sig.to_bytes().as_slice());
+                let sig = this.annex().inner.sign(strand, &message).await?;
+                strand.store(out, sig.as_slice());
                 Ok(())
             })
-            .method("to_bin", async move |this, strand, args, out| {
+            .method("export", async move |this, strand, args, out| {
                 let global = this.annex().global;
                 let format_sym = global.syms.format;
-                unpack!(strand, args => ?format_sym: format);
-                check_raw_format(strand, global, format.as_deref())?;
-                let mut seed = this.annex().inner.to_bytes();
-                strand.store(out, seed.as_slice());
-                seed.zeroize();
+                let comment_sym = global.syms.comment;
+                unpack!(strand, args => ?format_sym: format, ?comment_sym: comment);
+                let format = parse_key_format(strand, global, format.as_deref(), KeyFormat::Raw)?;
+                let comment = parse_export_comment(strand, comment.as_deref(), format, false)?;
+                let annex = this.annex();
+                let seed = annex.inner.as_bytes();
+                match format {
+                    KeyFormat::Raw => strand.store(out, seed.as_slice()),
+                    KeyFormat::Der => {
+                        let der = encode_ed25519_pkcs8(seed);
+                        strand.store(out, der.as_slice());
+                    }
+                    KeyFormat::Pem => {
+                        let der = encode_ed25519_pkcs8(seed);
+                        let pem = zeroize::Zeroizing::new(encode_pem(
+                            PEM_LABEL_PRIVATE,
+                            der.as_slice(),
+                            64,
+                        ));
+                        strand.store(out, pem.as_str());
+                    }
+                    KeyFormat::Openssh => {
+                        let mut check_bytes = [0u8; 4];
+                        random_bytes(strand, &mut check_bytes)?;
+                        let checkint = u32::from_be_bytes(check_bytes);
+                        let pub_key = this.annex().inner.public_key_bytes();
+                        let text = encode_openssh_ed25519_private(
+                            seed,
+                            &pub_key,
+                            checkint,
+                            comment.as_deref().unwrap_or(""),
+                        );
+                        strand.store(out, text.as_str());
+                    }
+                }
                 Ok(())
             })
     }
@@ -301,12 +428,12 @@ impl<'v> Object<'v> for PrivateKey {
     ) -> Result<'v, 's, bool> {
         if let Some(other) = this.annex().global.types.ed25519_private_key.cast(other) {
             Ok(with_instance!(strand, other, |other| {
-                let mut a = this.annex().inner.to_bytes();
-                let mut b = other.annex().inner.to_bytes();
-                let eq = bool::from(a.ct_eq(&b));
-                a.zeroize();
-                b.zeroize();
-                eq
+                bool::from(
+                    this.annex()
+                        .inner
+                        .as_bytes()
+                        .ct_eq(other.annex().inner.as_bytes()),
+                )
             }))
         } else {
             Err(Error::unsupported(strand, "`==`"))
@@ -322,7 +449,7 @@ impl<'v> Object<'v> for PrivateKey {
         // so equal private keys have equal hashes without exposing secret bytes
         // to the non-cryptographic hasher.
         b"crypto.ed25519.PrivateKey".hash(hasher);
-        this.annex().inner.verifying_key().as_bytes().hash(hasher);
+        this.annex().inner.public_key_bytes().hash(hasher);
         Ok(())
     }
 }

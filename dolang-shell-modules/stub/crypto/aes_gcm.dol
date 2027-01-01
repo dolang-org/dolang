@@ -1,0 +1,155 @@
+# AES-GCM authenticated encryption (NIST SP 800-38D).
+#
+# Supports 128-bit and 256-bit keys with a 12-byte nonce and a 16-byte
+# authentication tag. Sealed payloads use the combined layout
+# `nonce (12) || ciphertext || tag (16)`.
+
+@check strict
+
+# Key size in bits for [`Key.generate`](crypto.aes_gcm.Key.generate).
+pub @let KeyBits = $
+  # 128-bit key (16 bytes)
+  | 128
+  # 256-bit key (32 bytes)
+  | 256
+
+# An AES-128-GCM or AES-256-GCM symmetric key.
+#
+# Key material is zeroized when dropped and redacted from string formatting.
+# Hashing a `Key` raises [`UnsupportedError`](std.UnsupportedError).
+pub class Key
+  # Wraps an existing 16-byte (AES-128) or 32-byte (AES-256) key.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `raw` is not 16 or 32 bytes.
+  pub def (init)
+    self
+    # Raw key bytes.
+    raw @ Bin
+  do
+    ...
+
+  # Generates a random AES-GCM key.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `bits` is not `128` or `256`.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import crypto.aes_gcm:
+  # #>   - Key
+  # #> import test:
+  # #>   - assert_eq
+  # let key = Key.generate()
+  # let sealed = key.encrypt "secret" aad: "header"
+  # assert_eq (key.decrypt sealed aad: "header") b"secret"
+  # ```
+  #[class]
+  pub def generate
+    self
+    # Key size in bits; `256` by default.
+    :bits @ KeyBits = ...
+  do -> Key
+    ...
+
+  # Raw key bytes (16 or 32 bytes).
+  #[getter]
+  pub def bin self -> Bin
+    ...
+
+  # Encrypts `plaintext` and returns `nonce (12) || ciphertext || tag (16)`.
+  #
+  # When `nonce` is omitted, a fresh 12-byte random nonce is generated.
+  # Never reuse a nonce with the same key.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `nonce` is not 12 bytes.
+  pub def encrypt
+    self
+    # Data to encrypt.
+    plaintext @ (Str | Bin)
+    # Optional associated data authenticated without encryption; empty by default.
+    :aad @ (Str | Bin) = ...
+    # Optional 12-byte nonce; generated randomly when omitted.
+    :nonce @ Bin = ...
+  do -> Bin
+    ...
+
+  # Decrypts and authenticates a sealed payload produced by
+  # [`encrypt`](crypto.aes_gcm.Key.encrypt).
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`AuthError`](crypto.AuthError) | Authentication failed (wrong key, wrong `aad`, or tampered payload). |
+  # | [`DataError`](std.DataError) | `sealed` is shorter than 28 bytes (12-byte nonce + 16-byte tag). |
+  pub def decrypt
+    self
+    # Combined `nonce (12) || ciphertext || tag (16)` payload.
+    sealed @ Bin
+    # Optional associated data authenticated without encryption; empty by default.
+    :aad @ (Str | Bin) = ...
+  do -> Bin
+    ...
+
+  # Compares two keys in constant time.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+# Encrypts `plaintext` with `key` and returns `nonce (12) || ciphertext || tag (16)`.
+#
+# When `nonce` is omitted, a fresh 12-byte random nonce is generated.
+# Never reuse a nonce with the same key.
+#
+# ## Errors
+#
+# [`DataError`](std.DataError) if `key` is a `Bin` that is not 16 or 32 bytes,
+# or if `nonce` is not 12 bytes.
+#
+# ## Example
+#
+# ```playground
+# #> import crypto.aes_gcm:
+# #>   - Key
+# #>   - decrypt
+# #>   - encrypt
+# #> import test:
+# #>   - assert_eq
+# let key = Key.generate bits: 128
+# let sealed = encrypt $key "hello"
+# assert_eq (decrypt key sealed) b"hello"
+# ```
+pub def encrypt
+  # Encryption key (16 or 32 bytes when passed as `Bin`).
+  key @ (Key | Bin)
+  # Data to encrypt.
+  plaintext @ (Str | Bin)
+  # Optional associated data authenticated without encryption; empty by default.
+  :aad @ (Str | Bin) = ...
+  # Optional 12-byte nonce; generated randomly when omitted.
+  :nonce @ Bin = ...
+do -> Bin
+  ...
+
+# Decrypts and authenticates a sealed payload with `key`.
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`AuthError`](crypto.AuthError) | Authentication failed (wrong key, wrong `aad`, or tampered payload). |
+# | [`DataError`](std.DataError) | `key` is a `Bin` that is not 16 or 32 bytes, or `sealed` is shorter than 28 bytes. |
+pub def decrypt
+  # Decryption key (16 or 32 bytes when passed as `Bin`).
+  key @ (Key | Bin)
+  # Combined `nonce (12) || ciphertext || tag (16)` payload.
+  sealed @ Bin
+  # Optional associated data authenticated without encryption; empty by default.
+  :aad @ (Str | Bin) = ...
+do -> Bin
+  ...

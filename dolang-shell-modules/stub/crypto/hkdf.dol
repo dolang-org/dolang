@@ -1,0 +1,228 @@
+# HMAC-based Extract-and-Expand Key Derivation Function (RFC 5869).
+
+@check strict
+
+# Extracted pseudorandom key (PRK) for HKDF-SHA256.
+#
+# Key material is zeroized when dropped and redacted from string formatting.
+pub class Sha256
+  # Wraps an existing 32-byte HKDF-SHA256 pseudorandom key.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `prk` is not 32 bytes.
+  pub def (init)
+    self
+    # 32-byte pseudorandom key.
+    prk @ Bin
+  do
+    ...
+
+  # Runs HKDF-Extract with SHA-256.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import crypto.hkdf:
+  # #>   - Sha256
+  # #>   - sha256
+  # #> import test:
+  # #>   - assert_eq
+  # let prk = Sha256.extract b"master-secret" salt: b"salt"
+  # let k1 = prk.expand info: "enc" len: 32
+  # assert_eq $k1 (sha256 b"master-secret" salt: b"salt" info: "enc" len: 32)
+  # ```
+  #[class]
+  pub def extract
+    self
+    # Input keying material.
+    ikm @ (Str | Bin)
+    # Optional salt; treated as 32 zero bytes when omitted or empty.
+    :salt @ (Str | Bin) = ...
+  do -> Sha256
+    ...
+
+  # Runs HKDF-Expand with SHA-256.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `len` is not between 1 and 8160 (`255 * 32`).
+  pub def expand
+    self
+    # Optional context and application-specific information; empty by default.
+    :info @ (Str | Bin) = ...
+    # Output length in bytes; 32 by default.
+    :len @ Int = ...
+  do -> Bin
+    ...
+
+  # Raw 32-byte PRK.
+  #[getter]
+  pub def bin self -> Bin
+    ...
+
+  # Compares two PRKs in constant time.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+# Extracted pseudorandom key (PRK) for HKDF-SHA384.
+#
+# Key material is zeroized when dropped and redacted from string formatting.
+pub class Sha384
+  # Wraps an existing 48-byte HKDF-SHA384 pseudorandom key.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `prk` is not 48 bytes.
+  pub def (init)
+    self
+    # 48-byte pseudorandom key.
+    prk @ Bin
+  do
+    ...
+
+  # Runs HKDF-Extract with SHA-384.
+  #[class]
+  pub def extract
+    self
+    # Input keying material.
+    ikm @ (Str | Bin)
+    # Optional salt; treated as 48 zero bytes when omitted or empty.
+    :salt @ (Str | Bin) = ...
+  do -> Sha384
+    ...
+
+  # Runs HKDF-Expand with SHA-384.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `len` is not between 1 and 12240 (`255 * 48`).
+  pub def expand
+    self
+    # Optional context and application-specific information; empty by default.
+    :info @ (Str | Bin) = ...
+    # Output length in bytes; 48 by default.
+    :len @ Int = ...
+  do -> Bin
+    ...
+
+  # Raw 48-byte PRK.
+  #[getter]
+  pub def bin self -> Bin
+    ...
+
+  # Compares two PRKs in constant time.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+# Extracted pseudorandom key (PRK) for HKDF-SHA512.
+#
+# Key material is zeroized when dropped and redacted from string formatting.
+pub class Sha512
+  # Wraps an existing 64-byte HKDF-SHA512 pseudorandom key.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `prk` is not 64 bytes.
+  pub def (init)
+    self
+    # 64-byte pseudorandom key.
+    prk @ Bin
+  do
+    ...
+
+  # Runs HKDF-Extract with SHA-512.
+  #[class]
+  pub def extract
+    self
+    # Input keying material.
+    ikm @ (Str | Bin)
+    # Optional salt; treated as 64 zero bytes when omitted or empty.
+    :salt @ (Str | Bin) = ...
+  do -> Sha512
+    ...
+
+  # Runs HKDF-Expand with SHA-512.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `len` is not between 1 and 16320 (`255 * 64`).
+  pub def expand
+    self
+    # Optional context and application-specific information; empty by default.
+    :info @ (Str | Bin) = ...
+    # Output length in bytes; 64 by default.
+    :len @ Int = ...
+  do -> Bin
+    ...
+
+  # Raw 64-byte PRK.
+  #[getter]
+  pub def bin self -> Bin
+    ...
+
+  # Compares two PRKs in constant time.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+# Derives key material using HKDF-SHA256.
+#
+# ## Errors
+#
+# [`ValueError`](std.ValueError) if `len` is not between 1 and 8160 (`255 * 32`).
+#
+# ## Example
+#
+# ```playground
+# #> import crypto.hkdf:
+# #>   - sha256
+# #> import test:
+# #>   - assert_eq
+# let key = sha256 b"master-secret" salt: b"salt" info: "enc" len: 32
+# assert_eq $key.len 32
+# ```
+pub def sha256
+  # Input keying material.
+  ikm @ (Str | Bin)
+  # Optional salt; treated as 32 zero bytes when omitted or empty.
+  :salt @ (Str | Bin) = ...
+  # Optional context and application-specific information; empty by default.
+  :info @ (Str | Bin) = ...
+  # Output length in bytes; 32 by default.
+  :len @ Int = ...
+do -> Bin
+  ...
+
+# Derives key material using HKDF-SHA384.
+#
+# ## Errors
+#
+# [`ValueError`](std.ValueError) if `len` is not between 1 and 12240 (`255 * 48`).
+pub def sha384
+  # Input keying material.
+  ikm @ (Str | Bin)
+  # Optional salt; treated as 48 zero bytes when omitted or empty.
+  :salt @ (Str | Bin) = ...
+  # Optional context and application-specific information; empty by default.
+  :info @ (Str | Bin) = ...
+  # Output length in bytes; 48 by default.
+  :len @ Int = ...
+do -> Bin
+  ...
+
+# Derives key material using HKDF-SHA512.
+#
+# ## Errors
+#
+# [`ValueError`](std.ValueError) if `len` is not between 1 and 16320 (`255 * 64`).
+pub def sha512
+  # Input keying material.
+  ikm @ (Str | Bin)
+  # Optional salt; treated as 64 zero bytes when omitted or empty.
+  :salt @ (Str | Bin) = ...
+  # Optional context and application-specific information; empty by default.
+  :info @ (Str | Bin) = ...
+  # Output length in bytes; 64 by default.
+  :len @ Int = ...
+do -> Bin
+  ...

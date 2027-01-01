@@ -1,4 +1,4 @@
 mod extension;
-mod module;
+pub(crate) mod module;
 
 pub use extension::DigestExt;
