@@ -1,5 +1,6 @@
 mod addr;
 mod base;
+mod error;
 mod extension;
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 mod family;

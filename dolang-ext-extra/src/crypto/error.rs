@@ -6,7 +6,7 @@ use dolang::runtime::{
     object::{Request, TypeBuilder, fmt},
     value::{Nil, TypeObject, fmt::Format},
 };
-use dolang_ext_shell::{invalid_data_error_type, store_system_code};
+use dolang_ext_shell::{SysErrorType, store_system_code, sys_error_type};
 use dolang_vfs::error::{Error as VfsError, ErrorKind, SystemCode};
 
 use crate::crypto::global::Tag;
@@ -46,7 +46,7 @@ impl<'v> Object<'v> for AuthError {
     type TypeAnnex = ();
 
     fn build<'a>(mut builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
-        let builder = match invalid_data_error_type(&mut builder) {
+        let builder = match sys_error_type(&mut builder, SysErrorType::InvalidData) {
             Some(base) => builder.nominal_supertype(base),
             None => builder.nominal_supertype(TypeObject::DataError),
         };

@@ -8,10 +8,10 @@ use std::{
 use dolang::runtime::{
     AllocExt as _, Error, Result, Slot, State, Strand, Value, unpack, vm::ModuleBuilder, with_slots,
 };
-use dolang_ext_shell::sys_error_or;
 
 use crate::net::{
     addr,
+    error::resolve_error,
     global::Global,
     require_network,
     sock_addr::{self, Parts},
@@ -84,15 +84,6 @@ impl Endpoint {
         }
         Ok(addrs)
     }
-}
-
-/// Raises a failure of [`Endpoint::resolve`].
-pub(super) fn resolve_error<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    global: State<'v, Global<'v>>,
-    error: io::Error,
-) -> Error<'v, 's> {
-    sys_error_or(strand, error, global.types.resolve_error)
 }
 
 pub(super) fn configure<'v, 'a>(

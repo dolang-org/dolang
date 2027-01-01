@@ -12,11 +12,9 @@ use dolang::runtime::{
 use socket2::SockRef;
 use tokio::net;
 
-use super::{
-    TcpFamily,
-    resolve::{Endpoint, resolve_error},
-};
+use super::{TcpFamily, resolve::Endpoint};
 use crate::net::{
+    error::resolve_error,
     global::{Global, Tag},
     listener::{self, value_to_backlog},
     require_network,

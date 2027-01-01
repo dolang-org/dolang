@@ -552,9 +552,15 @@ Convert foreign errors with a method that names the class:
 - `io::state_error` and `io::conflict_error` go the other way: a stream raises
   the `io::Error` they make, and it reaches Do as a `StateError` or
   `ConflictError`, also through a lent handle.
-- `sys_error_or` (`dolang_ext_shell`) raises the `sys` class that fits an
-  `io::Error`, or the module's own `sys.Error` subclass when none does.
-  `register_sys_error` registers one, as `net.ResolveError` is.
+- A module's own subclass of a `sys` class is a dedicated `Object` type. Its
+  `build` sets `nominal_supertype` from `dolang_ext_shell::sys_error_type`,
+  which takes a `SysErrorType` naming the class (`Error`, `InvalidData`, and so
+  on). It returns `None` when the shell extension isn't loaded, so fall back to
+  a `std` class such as `TypeObject::RuntimeError`. The type implements the
+  `sys.Error` interface itself: `code` and `paths` getters, and an `IoError`
+  `provide`. `crypto.AuthError` and `net.ResolveError` are examples. To raise
+  the `sys` class that fits an `io::Error` and only otherwise the subclass,
+  convert with `into_sys` first, as `net.ResolveError` does.
 - `into_do_value` / `into_do_data` for other errors, keeping only the message.
 - A conversion into the module's error class when the error carries structure
   callers need, such as a line and column.
