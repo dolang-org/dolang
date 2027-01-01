@@ -1,0 +1,196 @@
+@check strict
+
+import
+  compress
+  filetype
+  fs
+  io
+  sys
+  tar
+  test:
+    - assert
+    - assert_eq
+    - assert_ne
+    - assert_throws
+    - assert_type
+    - test
+  testlib.vfs:
+    - vfs
+  std:
+    - TypeError
+    - ValueError
+
+let PNG = b"\x89PNG\r\n\x1a\n"
+let JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01"
+let GIF = b"GIF89a\x01\x00\x01\x00\x00\x00\x00;"
+let PDF = b"%PDF-1.7\n"
+let GZIP = b"\x1f\x8b\x08\x00\x00\x00\x00\x00"
+let ELF = b"\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"
+let WASM = b"\x00asm\x01\x00\x00\x00"
+let WOFF2 = b"wOF2\x00\x01\x00\x00\x00\x00\x00\x00"
+
+#[test]
+def detect_bin()
+  let cases @ Array[(Bin, Str, Str, filetype.Kind)] = $
+    - (PNG, "image/png", "png", :IMAGE:)
+    - (JPEG, "image/jpeg", "jpg", :IMAGE:)
+    - (GIF, "image/gif", "gif", :IMAGE:)
+    - (PDF, "application/pdf", "pdf", :ARCHIVE:)
+    - (GZIP, "application/gzip", "gz", :ARCHIVE:)
+    - (ELF, "application/x-executable", "elf", :APP:)
+    - (WASM, "application/wasm", "wasm", :APP:)
+    - (WOFF2, "application/font-woff", "woff2", :FONT:)
+  for data mime ext kind = cases
+    let t = filetype.detect $data
+    assert $t
+    if t
+      assert_type $filetype.Type $t
+      assert_eq $t.mime $mime
+      assert_eq $t.ext $ext
+      assert_eq $t.kind $kind
+
+#[test, vfs]
+def detect_path_and_str()
+  fs.write "sample.bin" $PNG
+  let from_str = filetype.detect "sample.bin"
+  let from_path = filetype.detect (fs.Path "sample.bin")
+  assert $from_str
+  assert $from_path
+  assert_eq $from_str $from_path
+  if from_str
+    assert_eq $from_str.mime "image/png"
+    assert_eq $from_str.ext "png"
+    assert_eq $from_str.kind :IMAGE:
+
+  # Larger than the 8 KiB prefix: only leading bytes are needed.
+  let big = BinBuf()
+  big.extend $PDF
+  for _ = (0..20000)
+    big.extend b"x"
+  fs.write "big.bin" (big.freeze())
+  let big_t = filetype.detect "big.bin"
+  assert $big_t
+  if big_t
+    assert_eq $big_t.mime "application/pdf"
+    assert_eq $big_t.ext "pdf"
+    assert_eq $big_t.kind :ARCHIVE:
+
+#[test, vfs]
+def detect_tar_and_compressed()
+  tar.write "archive.tar" do |writer|
+    writer.entry "hello.txt" size: 5 do |entry|
+      entry.write "hello"
+  let tar_t = filetype.detect "archive.tar"
+  assert $tar_t
+  if tar_t
+    assert_eq $tar_t.mime "application/x-tar"
+    assert_eq $tar_t.ext "tar"
+    assert_eq $tar_t.kind :ARCHIVE:
+
+  compress.compress "data.zst" :ZSTD: do |stream|
+    stream.write "hello world"
+  let zst_t = filetype.detect "data.zst"
+  assert $zst_t
+  if zst_t
+    assert_eq $zst_t.mime "application/zstd"
+    assert_eq $zst_t.ext "zst"
+    assert_eq $zst_t.kind :ARCHIVE:
+
+#[test, vfs]
+def detect_io()
+  let cursor = io.Cursor $PNG
+  let t = filetype.detect $cursor
+  assert $t
+  if t
+    assert_eq $t.mime "image/png"
+    assert_eq $t.ext "png"
+    assert_eq $t.kind :IMAGE:
+
+  # An open file stays open and advances by at most 8 KiB.
+  let payload = BinBuf()
+  payload.extend $PNG
+  for _ = (0..10000)
+    payload.extend b"a"
+  fs.write "stream.bin" (payload.freeze())
+  fs.open "stream.bin" do |file|
+    let ft = filetype.detect $file
+    assert $ft
+    assert $file.readable
+    assert_eq (file.seek 0) 8192
+
+class ChunkedReader: io.Io
+  field data @ Bin = b""
+  field pos @ Int = 0
+
+  pub def (init) self data @ Bin
+    self.#data = data
+    self.#pos = 0
+
+  #[getter]
+  pub def readable _self -> Bool
+    true
+
+  pub def read_some self size @ Int -> Bin
+    if (self.#pos >= self.#data.len)
+      return b""
+    # Return at most 3 bytes at a time to exercise looping reads.
+    let step = (size < 3 && size || 3)
+    let end = (self.#pos + step)
+    if (end > self.#data.len)
+      end = self.#data.len
+    let chunk = (self.#data[self.#pos..end])
+    self.#pos = end
+    chunk
+
+#[test]
+def detect_do_io_subclass()
+  let reader = ChunkedReader $PNG
+  let t = filetype.detect $reader
+  assert $t
+  if t
+    assert_eq $t.mime "image/png"
+    assert_eq $t.ext "png"
+    assert_eq $t.kind :IMAGE:
+
+#[test, vfs]
+def detect_unrecognized()
+  assert_eq (filetype.detect b"") nil
+  assert_eq (filetype.detect b"hello world\n") nil
+  assert_eq (filetype.detect b"{\"key\": \"value\"}") nil
+
+  fs.write "empty" b""
+  assert_eq (filetype.detect "empty") nil
+  fs.write "plain.txt" "just plain text\n"
+  assert_eq (filetype.detect "plain.txt") nil
+
+#[test]
+def value_semantics()
+  let png1 = filetype.detect $PNG
+  let png2 = filetype.detect $PNG
+  let gif = filetype.detect $GIF
+  assert $png1
+  assert $png2
+  assert $gif
+  assert_eq $png1 $png2
+  assert_ne $png1 $gif
+  assert_ne $png1 "image/png"
+  assert_eq (str png1) "image/png"
+
+  # Hashable as Dict/Set keys.
+  if (png1 && png2 && gif)
+    let counts @ Dict[filetype.Type, Int] = {}
+    counts[png1] = 1
+    counts[gif] = 2
+    assert_eq $counts[png2] 1
+    assert_eq $counts[gif] 2
+
+  # Cannot be instantiated directly.
+  assert_throws $TypeError do filetype.Type()
+
+#[test, vfs]
+def errors()
+  assert_throws $sys.NotFoundError do filetype.detect "does-not-exist.bin"
+  assert_throws $TypeError do filetype.detect (123 !@ std.Unknown)
+
+  fs.open "writeonly.bin" "w" do |file|
+    assert_throws $ValueError do filetype.detect $file

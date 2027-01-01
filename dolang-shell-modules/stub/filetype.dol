@@ -1,0 +1,90 @@
+# Classifies files and byte streams by content (magic bytes).
+#
+# Detection inspects leading bytes rather than file names, so plain-text and
+# configuration formats without magic headers (such as JSON, YAML, TOML, or
+# CSV) return `nil`.
+
+@check strict
+
+import fs: {@Path}
+import io: {@Io}
+
+# Coarse category of a detected file type.
+pub @let Kind = $
+  # Application or executable format, such as ELF, PE, Mach-O, or WebAssembly
+  | :APP:
+  # Archive or compressed format, such as ZIP, TAR, gzip, Zstandard, or XZ
+  | :ARCHIVE:
+  # Audio format, such as MP3, WAV, FLAC, or Ogg
+  | :AUDIO:
+  # E-book format, such as EPUB or MOBI
+  | :BOOK:
+  # Document format, such as DOCX, XLSX, PPTX, or ODT
+  | :DOC:
+  # Font format, such as TTF, OTF, WOFF, or WOFF2
+  | :FONT:
+  # Image format, such as PNG, JPEG, GIF, or WebP
+  | :IMAGE:
+  # Text-based format with a recognizable header, such as HTML, XML, or shell scripts
+  | :TEXT:
+  # Video format, such as MP4, WebM, or Matroska
+  | :VIDEO:
+
+# Detected file type metadata.
+#
+# Returned by [`detect`](filetype.detect). String conversion produces the MIME
+# type.
+pub class Type
+  # MIME type, such as `"image/png"`.
+  #[getter]
+  pub def mime self -> Str
+    ...
+
+  # Canonical file extension without a leading dot, such as `"png"`.
+  #[getter]
+  pub def ext self -> Str
+    ...
+
+  # Coarse format category.
+  #[getter]
+  pub def kind self -> Kind
+    ...
+
+# Detects the file type of `source` from its leading bytes.
+#
+# A [`Bin`](std.Bin) is inspected in memory. A path is opened for reading and
+# at most 8 KiB is read. A readable [`Io`](io.Io) reads at most 8 KiB from its
+# current position without closing the stream.
+#
+# ## Returns
+#
+# The detected [`Type`](filetype.Type), or `nil` if the content is not
+# recognized.
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`TypeError`](std.TypeError) | `source` is not a path, [`Bin`](std.Bin), or [`Io`](io.Io) |
+# | [`ValueError`](std.ValueError) | `source` is an [`Io`](io.Io) that is not readable |
+# | [`sys.Error`](sys.Error) | Opening or reading `source` failed |
+#
+# ## Example
+#
+# ```playground
+# #> import filetype:
+# #>   - detect
+# #> import test:
+# #>   - assert_eq
+# let png = b"\x89PNG\r\n\x1a\n"
+# let t = detect $png
+# if t
+#   assert_eq $t.mime "image/png"
+#   assert_eq $t.ext "png"
+#   assert_eq $t.kind :IMAGE:
+# ```
+pub def detect
+  # Path, bytes, or readable stream to inspect.
+  source @ (Str | Path | Io | Bin)
+do -> (Type | nil)
+  ...

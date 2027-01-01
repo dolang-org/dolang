@@ -39,6 +39,7 @@ default = [
   "ini",
   "json",
   "regex",
+  "filetype",
   "glob",
   "http",
   "http_server",
@@ -76,6 +77,7 @@ csv = ["dolang-ext-extra?/csv", "dolang-shell-modules?/csv"]
 ini = ["dolang-ext-extra?/ini", "dolang-shell-modules?/ini"]
 json = ["dolang-ext-extra?/json", "dolang-shell-modules?/json"]
 regex = ["dolang-ext-extra?/regex", "dolang-shell-modules?/regex"]
+filetype = ["dolang-ext-extra?/filetype", "dolang-shell-modules?/filetype"]
 glob = ["dolang-ext-extra?/glob", "dolang-shell-modules?/glob"]
 shlex = ["dolang-ext-extra?/shlex", "dolang-shell-modules?/shlex"]
 url = ["dolang-ext-extra?/url", "dolang-shell-modules?/url"]

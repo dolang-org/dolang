@@ -19,6 +19,9 @@ mod crypto_backend;
 #[cfg(feature = "digest")]
 pub mod digest;
 
+#[cfg(feature = "filetype")]
+pub mod filetype;
+
 #[cfg(feature = "glob")]
 pub mod glob;
 

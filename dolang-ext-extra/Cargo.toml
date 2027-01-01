@@ -68,6 +68,7 @@ digest = [
   "tokio?/rt",
   "dep:windows-sys",
 ]
+filetype = ["dep:dolang-ext-shell", "dep:futures", "dep:infer"]
 glob = ["dep:dolang-vfs"]
 http = [
   "url",
@@ -318,6 +319,12 @@ optional = true
 [dependencies.hyper-util]
 version = "0.1"
 features = ["server", "server-auto", "http1", "http2", "tokio"]
+optional = true
+
+
+[dependencies.infer]
+version = "0.19"
+default-features = false
 optional = true
 
 

@@ -103,6 +103,10 @@ const TABLE: &[Row] = &[
         sources: &["stub/csv"],
     },
     Row {
+        when: &["shell", "filetype"],
+        sources: &["stub/filetype"],
+    },
+    Row {
         when: &["glob"],
         sources: &["stub/glob"],
     },
