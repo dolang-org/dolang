@@ -4,32 +4,14 @@ use dolang::runtime::{Error, Result, Strand};
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_HKDF_ALGORITHM, BCRYPT_HKDF_HASH_ALGORITHM, BCRYPT_HKDF_PRK_AND_FINALIZE,
     BCRYPT_HKDF_SALT_AND_FINALIZE, BCRYPT_KEY_HANDLE, BCryptBuffer, BCryptBufferDesc,
-    BCryptDestroyKey, BCryptGenerateSymmetricKey, BCryptKeyDerivation, BCryptSetProperty,
-    KDF_HKDF_INFO,
+    BCryptGenerateSymmetricKey, BCryptKeyDerivation, BCryptSetProperty, KDF_HKDF_INFO,
 };
 use zeroize::Zeroize;
 
-use super::{AlgInfo, bcrypt_err, hmac::InnerHmac, open_provider};
+use super::{AlgInfo, KeyGuard, bcrypt_err, hmac::InnerHmac, open_provider};
 use crate::crypto::{hkdf::HkdfHash, hmac::HmacHash};
 
 const BCRYPTBUFFER_VERSION: u32 = 0;
-
-struct KeyGuard {
-    handle: BCRYPT_KEY_HANDLE,
-    key_object: Vec<u8>,
-}
-
-impl Drop for KeyGuard {
-    fn drop(&mut self) {
-        if !self.handle.is_null() {
-            unsafe {
-                BCryptDestroyKey(self.handle);
-            }
-            self.handle = ptr::null_mut();
-        }
-        self.key_object.zeroize();
-    }
-}
 
 fn hkdf_provider() -> std::result::Result<&'static AlgInfo, i32> {
     static PROVIDER: OnceLock<std::result::Result<AlgInfo, i32>> = OnceLock::new();

@@ -4,7 +4,9 @@ import
   _shell
   base64
   crypto:
+    - AuthError
     - constant_time_eq
+  crypto.aes_gcm
   crypto.ed25519:
     - PrivateKey
     - PublicKey
@@ -17,6 +19,7 @@ import
     - TypeError
     - UnsupportedError
     - ValueError
+  sys
   test:
     - assert
     - assert_eq
@@ -566,3 +569,155 @@ def hkdf_errors()
     crypto.hkdf.sha256 (123 !@ std.Unknown)
   assert_throws $TypeError do
     crypto.hkdf.sha256 b"ikm" len: ("32" !@ std.Unknown)
+
+def flip_byte data@Bin index@Int -> Bin
+  let buf = BinBuf()
+  let i = 0
+  for b = data.unpack()
+    if (i == index)
+      buf.push (b ^ 0x01)
+    else
+      buf.push $b
+    i = (i + 1)
+  buf.freeze()
+
+#[test]
+def aes_gcm_nist_vectors()
+  # NIST SP 800-38D Test Case 1 (AES-128, empty PT and AAD)
+  let k128_0 = repeat_byte 0x00 16
+  let n0 = repeat_byte 0x00 12
+  let tc1 = from_hex "00000000000000000000000058e2fccefa7e3061367f1d57a4e7455a"
+  let key1 = crypto.aes_gcm.Key $k128_0
+  assert_eq (key1.encrypt b"" nonce: n0) $tc1
+  assert_eq (crypto.aes_gcm.encrypt k128_0 b"" nonce: n0) $tc1
+  assert_eq (key1.decrypt tc1) b""
+  assert_eq (crypto.aes_gcm.decrypt k128_0 tc1) b""
+
+  # NIST SP 800-38D Test Case 2 (AES-128, 16-byte zero PT, empty AAD)
+  let tc2 = from_hex "0000000000000000000000000388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf"
+  assert_eq (key1.encrypt (repeat_byte 0x00 16) nonce: n0) $tc2
+  assert_eq (key1.decrypt tc2) (repeat_byte 0x00 16)
+
+  # NIST SP 800-38D Test Case 4 (AES-128, 60-byte PT, 20-byte AAD)
+  let k4 = from_hex "feffe9928665731c6d6a8f9467308308"
+  let n4 = from_hex "cafebabefacedbaddecaf888"
+  let aad4 = from_hex "feedfacedeadbeeffeedfacedeadbeefabaddad2"
+  let pt4 = from_hex "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39"
+  let tc4 = from_hex "cafebabefacedbaddecaf88842831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e0915bc94fbc3221a5db94fae95ae7121a47"
+  assert_eq (crypto.aes_gcm.encrypt k4 pt4 aad: aad4 nonce: n4) $tc4
+  assert_eq (crypto.aes_gcm.decrypt k4 tc4 aad: aad4) $pt4
+
+  # NIST SP 800-38D Test Case 13 (AES-256, empty PT and AAD)
+  let k256_0 = repeat_byte 0x00 32
+  let tc13 = from_hex "000000000000000000000000530f8afbc74536b9a963b4f1c4cb738b"
+  let key13 = crypto.aes_gcm.Key $k256_0
+  assert_eq (key13.encrypt b"" nonce: n0) $tc13
+  assert_eq (key13.decrypt tc13) b""
+
+  # NIST SP 800-38D Test Case 16 (AES-256, 60-byte PT, 20-byte AAD)
+  let k16 = from_hex "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308"
+  let tc16 = from_hex "cafebabefacedbaddecaf888522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f66276fc6ece0f4e1768cddf8853bb2d551b"
+  let key16 = crypto.aes_gcm.Key $k16
+  assert_eq (key16.encrypt pt4 aad: aad4 nonce: n4) $tc16
+  assert_eq (key16.decrypt tc16 aad: aad4) $pt4
+
+#[test]
+def aes_gcm_key_and_round_trip()
+  let k_default = crypto.aes_gcm.Key.generate()
+  assert_eq $k_default.bin.len 32
+  assert_eq (str k_default) "<crypto.aes_gcm.Key 256-bit>"
+  assert_eq "${k_default:?}" "<crypto.aes_gcm.Key 256-bit>"
+
+  let k128 = crypto.aes_gcm.Key.generate bits: 128
+  assert_eq $k128.bin.len 16
+  assert_eq (str k128) "<crypto.aes_gcm.Key 128-bit>"
+  assert_eq (crypto.aes_gcm.Key k128.bin) $k128
+  assert (k128 != k_default)
+
+  # Auto-generated nonces produce distinct sealed payloads.
+  let s1 = k_default.encrypt "secret message" aad: "header"
+  let s2 = k_default.encrypt "secret message" aad: "header"
+  assert (s1 != s2)
+  assert_eq $s1.len (12 + 14 + 16)
+  assert_eq (k_default.decrypt s1 aad: "header") b"secret message"
+  assert_eq (k_default.decrypt s2 aad: "header") b"secret message"
+  assert_eq (crypto.aes_gcm.decrypt k_default s1 aad: b"header") b"secret message"
+
+  # Module helper works with both Key and Bin.
+  let s3 = crypto.aes_gcm.encrypt $k128 b"payload"
+  assert_eq (crypto.aes_gcm.decrypt k128 s3) b"payload"
+
+  # Keys refuse hashing so secret bytes are never exposed.
+  assert_throws $UnsupportedError do
+    Set [k_default]
+
+#[test]
+def aes_gcm_auth_and_validation_errors()
+  let key = crypto.aes_gcm.Key.generate()
+  let other = crypto.aes_gcm.Key.generate()
+  let sealed = key.encrypt "hello world" aad: "context"
+
+  # AuthError is a subclass of std.DataError with optional code.
+  assert_throws $AuthError do
+    key.decrypt (flip_byte sealed 0) aad: "context"
+  assert_throws $AuthError do
+    key.decrypt (flip_byte sealed 12) aad: "context"
+  assert_throws $AuthError do
+    key.decrypt (flip_byte sealed (sealed.len - 1)) aad: "context"
+  assert_throws $AuthError do
+    key.decrypt $sealed aad: "wrong"
+  assert_throws $AuthError do
+    key.decrypt $sealed
+  assert_throws $AuthError do
+    other.decrypt $sealed aad: "context"
+  assert_throws $sys.InvalidDataError do
+    other.decrypt $sealed aad: "context"
+  assert_throws $sys.Error do
+    other.decrypt $sealed aad: "context"
+  assert_throws $DataError do
+    other.decrypt $sealed aad: "context"
+
+  let caught = try
+    key.decrypt $sealed aad: "wrong"
+    nil
+  catch AuthError: err
+    err
+  match caught
+    nil => assert false
+    err@AuthError
+      match err.code
+        nil => nil
+        code@sys.ErrorCode => assert (code == code)
+
+  # Extra AAD when encrypted without AAD also fails authentication.
+  let no_aad = key.encrypt "hello"
+  assert_throws $AuthError do
+    key.decrypt $no_aad aad: "extra"
+
+  # Key length validation (including rejecting 24-byte AES-192 for cross-platform parity).
+  for bad_len = [0, 15, 24, 31, 33]
+    assert_throws $DataError do
+      crypto.aes_gcm.Key (repeat_byte 0x42 bad_len)
+    assert_throws $DataError do
+      crypto.aes_gcm.encrypt (repeat_byte 0x42 bad_len) b"x"
+    assert_throws $DataError do
+      crypto.aes_gcm.decrypt (repeat_byte 0x42 bad_len) $no_aad
+
+  # Nonce length validation.
+  for bad_len = [0, 11, 13, 16]
+    assert_throws $DataError do
+      key.encrypt b"x" nonce: (repeat_byte 0x01 bad_len)
+
+  # Truncated sealed payload (< 28 bytes).
+  assert_throws $DataError do
+    key.decrypt (repeat_byte 0x00 27)
+
+  # Invalid generate bits and type errors.
+  assert_throws $ValueError do
+    crypto.aes_gcm.Key.generate bits: (192 !@ std.Unknown)
+  assert_throws $TypeError do
+    crypto.aes_gcm.Key ("not bin" !@ std.Unknown)
+  assert_throws $TypeError do
+    key.encrypt "x" nonce: ("0123456789ab" !@ std.Unknown)
+  assert_throws $TypeError do
+    key.decrypt ("not bin" !@ std.Unknown)

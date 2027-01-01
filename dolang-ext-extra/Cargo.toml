@@ -35,6 +35,9 @@ xz = ["async-compression?/xz"]
 crypto = [
   "dep:base64",
   "dep:cryptokit-rs",
+  "dep:dolang-ext-shell",
+  "dep:dolang-vfs",
+  "dep:dolang-winterop",
   "dep:ed25519-dalek",
   "dep:futures",
   "dep:getrandom",

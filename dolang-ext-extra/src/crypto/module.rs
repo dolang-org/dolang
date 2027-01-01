@@ -5,6 +5,7 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::crypto::{
+    aes_gcm::{one_shot_decrypt, one_shot_encrypt},
     global::Global,
     hkdf::{HkdfHash, one_shot_hkdf},
     hmac::{HmacHash, one_shot_hmac, one_shot_verify},
@@ -31,6 +32,7 @@ pub(crate) fn as_secret_bytes<'v, 's>(
 pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Global<'v>>) {
     builder
         .module("crypto")
+        .value("AuthError", global.types.auth_error)
         .function("constant_time_eq", async move |strand, args, out| {
             unpack!(strand, args => a, b);
             let eq = match (a.view(strand.vm()), b.view(strand.vm())) {
@@ -54,6 +56,22 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
             };
             strand.store(out, eq);
             Ok(())
+        })
+        .commit();
+
+    builder
+        .module("crypto.aes_gcm")
+        .value("Key", global.types.aes_gcm_key)
+        .function("encrypt", async move |strand, args, out| {
+            let aad_sym = global.syms.aad;
+            let nonce_sym = global.syms.nonce;
+            unpack!(strand, args => key, plaintext, ?aad_sym: aad, ?nonce_sym: nonce);
+            one_shot_encrypt(strand, key, plaintext, aad, nonce, out).await
+        })
+        .function("decrypt", async move |strand, args, out| {
+            let aad_sym = global.syms.aad;
+            unpack!(strand, args => key, sealed, ?aad_sym: aad);
+            one_shot_decrypt(strand, key, sealed, aad, out).await
         })
         .commit();
 

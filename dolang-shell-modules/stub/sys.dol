@@ -385,6 +385,7 @@ pub class InterruptedError: Error
 
 # Input data is malformed or violates a protocol. Also a
 # [`DataError`](std.DataError).
+#[unsealed "crypto"]
 pub class InvalidDataError: Error std.DataError
   # Creates the error. Parameters match [`Error`](sys.Error.(init)).
   pub def (init)

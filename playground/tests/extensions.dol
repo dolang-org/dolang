@@ -116,6 +116,9 @@ assert_throws $ValueError do
 assert_throws $TypeError do
   PublicKey ("not bin" !@ std.Unknown)
 
+import crypto:
+  - AuthError
+import crypto.aes_gcm
 import crypto.hmac
 import crypto.hkdf
 import io
@@ -153,6 +156,20 @@ assert_eq (hkdf_prk.expand info: hkdf_info len: 42) $hkdf_expected
 assert_eq $(crypto.hkdf.sha256 b"" len: 16).len 16
 assert_eq (crypto.hkdf.sha256 hkdf_ikm_bin len: 42)
   (from_hex "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8")
+
+# AES-GCM (NIST SP 800-38D test case 16 + round-trip + AuthError)
+let aes_k = from_hex "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308"
+let aes_n = from_hex "cafebabefacedbaddecaf888"
+let aes_aad = from_hex "feedfacedeadbeeffeedfacedeadbeefabaddad2"
+let aes_pt = from_hex "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39"
+let aes_expected = from_hex "cafebabefacedbaddecaf888522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f66276fc6ece0f4e1768cddf8853bb2d551b"
+assert_eq (crypto.aes_gcm.encrypt aes_k aes_pt aad: aes_aad nonce: aes_n) $aes_expected
+assert_eq (crypto.aes_gcm.decrypt aes_k aes_expected aad: aes_aad) $aes_pt
+let aes_key = crypto.aes_gcm.Key.generate()
+let aes_sealed = aes_key.encrypt "secret" aad: "hdr"
+assert_eq (aes_key.decrypt aes_sealed aad: "hdr") b"secret"
+assert_throws $AuthError do
+  aes_key.decrypt $aes_sealed aad: "bad"
 
 echo "extensions passed"
 "extensions passed"

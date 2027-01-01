@@ -4,12 +4,16 @@ use dolang::runtime::{
 };
 
 use crate::crypto::{
+    aes_gcm::AesGcmKey,
     ed25519::{PrivateKey, PublicKey},
+    error::AuthError,
     hkdf::HkdfPrk,
     hmac::{HmacInstance, HmacState},
 };
 
 pub(crate) struct Types<'v> {
+    pub(crate) auth_error: Type<'v, AuthError>,
+    pub(crate) aes_gcm_key: Type<'v, AesGcmKey>,
     pub(crate) ed25519_public_key: Type<'v, PublicKey>,
     pub(crate) ed25519_private_key: Type<'v, PrivateKey>,
     pub(crate) hmac_state: Type<'v, HmacState>,
@@ -32,6 +36,9 @@ pub(crate) struct Syms<'v> {
     pub(crate) salt: Sym<'v, 'v>,
     pub(crate) info: Sym<'v, 'v>,
     pub(crate) len: Sym<'v, 'v>,
+    pub(crate) aad: Sym<'v, 'v>,
+    pub(crate) nonce: Sym<'v, 'v>,
+    pub(crate) bits: Sym<'v, 'v>,
 }
 
 pub(crate) struct Global<'v> {
@@ -87,8 +94,11 @@ impl<'v> Global<'v> {
             "Sha512",
             crate::crypto::hkdf::HkdfHash::Sha512,
         );
+        let auth_error = builder.register_type();
         Self {
             types: Types {
+                auth_error,
+                aes_gcm_key: builder.register_type(),
                 ed25519_public_key: builder.register_type(),
                 ed25519_private_key: builder.register_type(),
                 hmac_state,
@@ -110,6 +120,9 @@ impl<'v> Global<'v> {
                 salt: builder.sym("salt"),
                 info: builder.sym("info"),
                 len: builder.sym("len"),
+                aad: builder.sym("aad"),
+                nonce: builder.sym("nonce"),
+                bits: builder.sym("bits"),
             },
         }
     }

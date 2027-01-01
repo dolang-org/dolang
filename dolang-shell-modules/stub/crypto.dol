@@ -1,11 +1,17 @@
 # Cryptographic operations and utilities.
 #
 # Algorithm-specific primitives live in submodules such as
-# [`crypto.ed25519`](crypto.ed25519), [`crypto.hmac`](crypto.hmac), and
-# [`crypto.hkdf`](crypto.hkdf). For unkeyed hashing and checksums, use
-# [`digest`](digest).
+# [`crypto.aes_gcm`](crypto.aes_gcm), [`crypto.ed25519`](crypto.ed25519),
+# [`crypto.hmac`](crypto.hmac), and [`crypto.hkdf`](crypto.hkdf). For unkeyed
+# hashing and checksums, use [`digest`](digest).
 
 @check strict
+
+import sys:
+  - InvalidDataError
+
+# Thrown when authenticated decryption fails.
+pub class AuthError: InvalidDataError
 
 # Compares two byte sequences in constant time.
 #

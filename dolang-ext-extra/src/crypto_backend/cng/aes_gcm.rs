@@ -1,0 +1,275 @@
+use std::{ffi::c_void, ptr, sync::OnceLock};
+
+use dolang::runtime::{Error, Result, Strand};
+use windows_sys::Win32::{
+    Foundation::STATUS_AUTH_TAG_MISMATCH,
+    Security::Cryptography::{
+        BCRYPT_AES_ALGORITHM, BCRYPT_AUTH_MODE_CHAIN_CALLS_FLAG,
+        BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO, BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION,
+        BCRYPT_CHAINING_MODE, BCRYPT_KEY_HANDLE, BCRYPT_OBJECT_LENGTH,
+        BCryptCloseAlgorithmProvider, BCryptDecrypt, BCryptEncrypt, BCryptGenerateSymmetricKey,
+        BCryptGetProperty, BCryptOpenAlgorithmProvider, BCryptSetProperty,
+    },
+};
+use zeroize::{Zeroize, Zeroizing};
+
+use super::{AlgInfo, KeyGuard, bcrypt_err, format_bcrypt_err};
+use crate::crypto::{
+    aes_gcm::{NONCE_LEN, TAG_LEN},
+    error::auth_error_with_ntstatus,
+};
+
+// "ChainingModeGCM\0" as UTF-16LE.
+const CHAIN_MODE_GCM: &[u16] = &[
+    b'C' as u16,
+    b'h' as u16,
+    b'a' as u16,
+    b'i' as u16,
+    b'n' as u16,
+    b'i' as u16,
+    b'n' as u16,
+    b'g' as u16,
+    b'M' as u16,
+    b'o' as u16,
+    b'd' as u16,
+    b'e' as u16,
+    b'G' as u16,
+    b'C' as u16,
+    b'M' as u16,
+    0,
+];
+
+fn aes_gcm_provider() -> std::result::Result<&'static AlgInfo, i32> {
+    static PROVIDER: OnceLock<std::result::Result<AlgInfo, i32>> = OnceLock::new();
+    PROVIDER
+        .get_or_init(|| {
+            let mut handle = ptr::null_mut();
+            let status = unsafe {
+                BCryptOpenAlgorithmProvider(&mut handle, BCRYPT_AES_ALGORITHM, ptr::null(), 0)
+            };
+            if status < 0 {
+                return Err(status);
+            }
+            let status = unsafe {
+                BCryptSetProperty(
+                    handle,
+                    BCRYPT_CHAINING_MODE,
+                    CHAIN_MODE_GCM.as_ptr().cast::<u8>(),
+                    std::mem::size_of_val(CHAIN_MODE_GCM) as u32,
+                    0,
+                )
+            };
+            if status < 0 {
+                unsafe {
+                    BCryptCloseAlgorithmProvider(handle, 0);
+                }
+                return Err(status);
+            }
+            let mut obj_len: u32 = 0;
+            let mut result_len: u32 = 0;
+            let status = unsafe {
+                BCryptGetProperty(
+                    handle,
+                    BCRYPT_OBJECT_LENGTH,
+                    (&raw mut obj_len).cast::<u8>(),
+                    std::mem::size_of::<u32>() as u32,
+                    &mut result_len,
+                    0,
+                )
+            };
+            if status < 0 {
+                unsafe {
+                    BCryptCloseAlgorithmProvider(handle, 0);
+                }
+                return Err(status);
+            }
+            Ok(AlgInfo {
+                handle,
+                object_len: obj_len as usize,
+            })
+        })
+        .as_ref()
+        .map_err(|&s| s)
+}
+
+fn import_key<'v, 's>(strand: &mut Strand<'v, 's>, key: &[u8]) -> Result<'v, 's, KeyGuard> {
+    let alg = aes_gcm_provider()
+        .map_err(|s| bcrypt_err(strand, s, "failed to open CNG AES-GCM provider"))?;
+    let mut key_object = vec![0u8; alg.object_len];
+    let mut handle: BCRYPT_KEY_HANDLE = ptr::null_mut();
+    let key_len = u32::try_from(key.len())
+        .map_err(|_| Error::value(strand, "AES-GCM key exceeds CNG maximum length"))?;
+    let status = unsafe {
+        BCryptGenerateSymmetricKey(
+            alg.handle,
+            &mut handle,
+            key_object.as_mut_ptr(),
+            key_object.len() as u32,
+            key.as_ptr(),
+            key_len,
+            0,
+        )
+    };
+    if status < 0 {
+        key_object.zeroize();
+        return Err(bcrypt_err(strand, status, "failed to import AES-GCM key"));
+    }
+    Ok(KeyGuard { handle, key_object })
+}
+
+fn make_auth_info(
+    nonce: &[u8],
+    aad: &[u8],
+    tag: &mut [u8],
+) -> BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO {
+    BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO {
+        cbSize: std::mem::size_of::<BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO>() as u32,
+        dwInfoVersion: BCRYPT_AUTHENTICATED_CIPHER_MODE_INFO_VERSION,
+        pbNonce: nonce.as_ptr() as *mut u8,
+        cbNonce: nonce.len() as u32,
+        pbAuthData: if aad.is_empty() {
+            ptr::null_mut()
+        } else {
+            aad.as_ptr() as *mut u8
+        },
+        cbAuthData: aad.len() as u32,
+        pbTag: tag.as_mut_ptr(),
+        cbTag: tag.len() as u32,
+        ..Default::default()
+    }
+}
+
+pub(crate) async fn encrypt<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    key: &[u8],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Result<'v, 's, Vec<u8>> {
+    let guard = import_key(strand, key)?;
+    let _ = u32::try_from(aad.len())
+        .map_err(|_| Error::value(strand, "AES-GCM AAD exceeds CNG maximum length"))?;
+    let pt_len = u32::try_from(plaintext.len())
+        .map_err(|_| Error::value(strand, "AES-GCM plaintext exceeds CNG maximum length"))?;
+
+    let mut out = vec![0u8; NONCE_LEN + plaintext.len() + TAG_LEN];
+    out[..NONCE_LEN].copy_from_slice(nonce);
+    let mut tag = [0u8; TAG_LEN];
+    let mut mac_ctx = [0u8; TAG_LEN];
+    let mut info = make_auth_info(nonce, aad, &mut tag);
+    let mut result_len: u32 = 0;
+
+    if plaintext.is_empty() && dolang_winterop::is_wine() {
+        // Wine's single-shot BCryptEncrypt skips writing the GCM tag when
+        // cbInput == 0 (tracked in #2412). A chained AAD-only call followed by
+        // the final empty call computes the tag under Wine, while native
+        // Windows CNG takes the standard single-shot path below.
+        info.pbMacContext = mac_ctx.as_mut_ptr();
+        info.cbMacContext = mac_ctx.len() as u32;
+        info.dwFlags = BCRYPT_AUTH_MODE_CHAIN_CALLS_FLAG;
+        let status = unsafe {
+            BCryptEncrypt(
+                guard.handle,
+                ptr::null(),
+                0,
+                (&raw const info).cast::<c_void>(),
+                ptr::null_mut(),
+                0,
+                ptr::null_mut(),
+                0,
+                &mut result_len,
+                0,
+            )
+        };
+        if status < 0 {
+            return Err(bcrypt_err(
+                strand,
+                status,
+                "failed to encrypt AES-GCM plaintext",
+            ));
+        }
+        info.pbAuthData = ptr::null_mut();
+        info.cbAuthData = 0;
+        info.dwFlags = 0;
+    }
+
+    let status = unsafe {
+        BCryptEncrypt(
+            guard.handle,
+            plaintext.as_ptr(),
+            pt_len,
+            (&raw const info).cast::<c_void>(),
+            ptr::null_mut(),
+            0,
+            out[NONCE_LEN..].as_mut_ptr(),
+            pt_len,
+            &mut result_len,
+            0,
+        )
+    };
+    if status < 0 {
+        return Err(bcrypt_err(
+            strand,
+            status,
+            "failed to encrypt AES-GCM plaintext",
+        ));
+    }
+    let ct_len = result_len as usize;
+    out[NONCE_LEN + ct_len..NONCE_LEN + ct_len + TAG_LEN].copy_from_slice(&tag);
+    out.truncate(NONCE_LEN + ct_len + TAG_LEN);
+    Ok(out)
+}
+
+pub(crate) async fn decrypt<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    key: &[u8],
+    aad: &[u8],
+    sealed: &[u8],
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
+    let guard = import_key(strand, key)?;
+    let nonce = &sealed[..NONCE_LEN];
+    let ct_end = sealed.len() - TAG_LEN;
+    let ciphertext = &sealed[NONCE_LEN..ct_end];
+    let mut tag = [0u8; TAG_LEN];
+    tag.copy_from_slice(&sealed[ct_end..]);
+
+    let _ = u32::try_from(aad.len())
+        .map_err(|_| Error::value(strand, "AES-GCM AAD exceeds CNG maximum length"))?;
+    let ct_len = u32::try_from(ciphertext.len())
+        .map_err(|_| Error::value(strand, "AES-GCM ciphertext exceeds CNG maximum length"))?;
+
+    let info = make_auth_info(nonce, aad, &mut tag);
+    let mut out = Zeroizing::new(vec![0u8; ciphertext.len()]);
+    let mut result_len: u32 = 0;
+
+    let status = unsafe {
+        BCryptDecrypt(
+            guard.handle,
+            ciphertext.as_ptr(),
+            ct_len,
+            (&raw const info).cast::<c_void>(),
+            ptr::null_mut(),
+            0,
+            out.as_mut_ptr(),
+            ct_len,
+            &mut result_len,
+            0,
+        )
+    };
+    if status == STATUS_AUTH_TAG_MISMATCH {
+        return Err(auth_error_with_ntstatus(
+            strand,
+            format_bcrypt_err(status, "AES-GCM authentication failed"),
+            status,
+        ));
+    }
+    if status < 0 {
+        return Err(bcrypt_err(
+            strand,
+            status,
+            "failed to decrypt AES-GCM ciphertext",
+        ));
+    }
+    out.truncate(result_len as usize);
+    Ok(out)
+}

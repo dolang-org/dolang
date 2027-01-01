@@ -249,6 +249,25 @@ pub fn register_sys_error<'v>(
         .build()
 }
 
+/// Returns the `sys.InvalidDataError` type object for nominal inheritance,
+/// or `None` if the shell extension is not loaded.
+pub fn invalid_data_error_type<'v>(
+    builder: &mut Register<'v>,
+) -> Option<impl dolang::runtime::value::Input<'v> + use<'v>> {
+    builder.try_state::<Tag>()?;
+    Some(builder.force_state::<ErrorTag>().types.invalid_data)
+}
+
+/// Stores a tagged native OS error code as a `sys.ErrorCode`
+/// (`Errno` on Unix, `WinError` on Windows).
+pub fn store_system_code<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    code: dolang_vfs::error::SystemCode,
+    out: impl dolang::runtime::Output<'v>,
+) {
+    error_code::create_system_code(strand, code.operating_system(), code.raw(), out);
+}
+
 /// Raises `error` as the `sys` class for its kind, or as `fallback` when no
 /// class is more specific than `sys.Error`.
 pub fn sys_error_or<'v, 's>(

@@ -254,3 +254,37 @@ assert_eq $(crypto.hkdf.sha256 b"" len: 16).len 16
   expect(result.error).toBeUndefined();
   expect(result.result).toBe('hmac+hkdf passed');
 });
+
+test('crypto.aes_gcm delegates to SubtleCrypto in Wasm', async () => {
+  const { result } = await runSource(`import crypto: {AuthError}
+import crypto.aes_gcm
+import test: {assert, assert_eq, assert_throws}
+def from_hex s@Str -> Bin
+  let buf = BinBuf()
+  for i = (0..s.len).by 2
+    buf.push (int (s[i..(i + 2)]) base: 16)
+  buf.freeze()
+let k128 = from_hex "00000000000000000000000000000000"
+let n0 = from_hex "000000000000000000000000"
+let tc1 = from_hex "00000000000000000000000058e2fccefa7e3061367f1d57a4e7455a"
+assert_eq (crypto.aes_gcm.encrypt k128 b"" nonce: n0) $tc1
+assert_eq (crypto.aes_gcm.decrypt k128 tc1) b""
+let k256 = from_hex "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308"
+let n4 = from_hex "cafebabefacedbaddecaf888"
+let aad = from_hex "feedfacedeadbeeffeedfacedeadbeefabaddad2"
+let pt = from_hex "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39"
+let tc16 = from_hex "cafebabefacedbaddecaf888522dc1f099567d07f47f37a32a84427d643a8cdcbfe5c0c97598a2bd2555d1aa8cb08e48590dbb3da7b08b1056828838c5f61e6393ba7a0abcc9f66276fc6ece0f4e1768cddf8853bb2d551b"
+let key = crypto.aes_gcm.Key $k256
+assert_eq (key.encrypt pt aad: aad nonce: n4) $tc16
+assert_eq (key.decrypt tc16 aad: aad) $pt
+assert_throws $AuthError do
+  key.decrypt $tc16 aad: "wrong"
+let gen = crypto.aes_gcm.Key.generate()
+let s1 = gen.encrypt "hello"
+let s2 = gen.encrypt "hello"
+assert (s1 != s2)
+assert_eq (gen.decrypt s1) b"hello"
+"aes_gcm passed"`);
+  expect(result.error).toBeUndefined();
+  expect(result.result).toBe('aes_gcm passed');
+});

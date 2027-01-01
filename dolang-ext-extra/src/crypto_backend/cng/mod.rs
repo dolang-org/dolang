@@ -14,6 +14,8 @@ use windows_sys::{
     core::PCWSTR,
 };
 
+#[cfg(feature = "crypto")]
+pub(crate) mod aes_gcm;
 #[cfg(feature = "digest")]
 pub(crate) mod digest;
 #[cfg(feature = "crypto")]
@@ -22,6 +24,26 @@ pub(crate) mod ed25519;
 pub(crate) mod hkdf;
 #[cfg(feature = "crypto")]
 pub(crate) mod hmac;
+
+#[cfg(feature = "crypto")]
+pub(super) struct KeyGuard {
+    pub(super) handle: windows_sys::Win32::Security::Cryptography::BCRYPT_KEY_HANDLE,
+    pub(super) key_object: Vec<u8>,
+}
+
+#[cfg(feature = "crypto")]
+impl Drop for KeyGuard {
+    fn drop(&mut self) {
+        use zeroize::Zeroize;
+        if !self.handle.is_null() {
+            unsafe {
+                windows_sys::Win32::Security::Cryptography::BCryptDestroyKey(self.handle);
+            }
+            self.handle = ptr::null_mut();
+        }
+        self.key_object.zeroize();
+    }
+}
 
 pub(super) struct AlgInfo {
     pub(super) handle: BCRYPT_ALG_HANDLE,

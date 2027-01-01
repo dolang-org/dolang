@@ -1,3 +1,5 @@
+#[cfg(feature = "crypto")]
+pub(crate) mod aes_gcm;
 #[cfg(feature = "digest")]
 pub(crate) mod digest;
 #[cfg(feature = "crypto")]

@@ -1,4 +1,6 @@
+pub(crate) mod aes_gcm;
 mod ed25519;
+pub(crate) mod error;
 mod extension;
 mod global;
 pub(crate) mod hkdf;

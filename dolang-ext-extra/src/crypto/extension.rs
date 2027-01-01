@@ -41,7 +41,13 @@ impl Extension for CryptoExt {
 
     fn apply_vm<'v>(&self, builder: &mut Builder<'v>) -> Result<(), Infallible> {
         builder.lazy::<global::Tag>(
-            &["crypto", "crypto.ed25519", "crypto.hmac", "crypto.hkdf"],
+            &[
+                "crypto",
+                "crypto.aes_gcm",
+                "crypto.ed25519",
+                "crypto.hmac",
+                "crypto.hkdf",
+            ],
             |reg| {
                 let global = Global::new(reg);
                 let global = reg.register_state::<global::Tag>(global);
