@@ -1,0 +1,47 @@
+# title: File Types
+import filetype io mime
+
+# `mime` inspects names and extensions only, with no I/O.
+echo "Name-based MIME lookups:"
+for path = ["index.html", "archive.tar.gz", "PHOTO.JPG", "README"]
+  let found = (mime.from_path path || "(unknown)")
+  echo "  $path -> $found"
+
+echo "\nExtensions for MIME types:"
+echo "  image/jpeg: $(", ".join(mime.exts_for("image/jpeg")))"
+echo "  text/html; charset=utf-8: $(", ".join(mime.exts_for("text/html; charset=utf-8")))"
+echo "  image/*: $(mime.exts_for("image/*").len) known extensions"
+echo "  all MIME types for .jpg: $(", ".join(mime.all_from_ext(".jpg")))"
+
+# `filetype.detect` inspects leading magic bytes from a `Bin`, `Path`, or `Io`.
+let PNG = b"\x89PNG\r\n\x1a\n"
+let JPEG = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01"
+let PDF = b"%PDF-1.7\n"
+let GZIP = b"\x1f\x8b\x08\x00\x00\x00\x00\x00"
+let WASM = b"\x00asm\x01\x00\x00\x00"
+let JSON = b"{\"ok\": true}\n"
+
+# Compare each file's extension against its actual magic bytes.
+let samples = $
+  - ("logo.png", PNG)
+  - ("report.pdf", PNG)
+  - ("notes.txt", GZIP)
+  - ("module", WASM)
+  - ("photo.jpg", JPEG)
+  - ("manual.pdf", PDF)
+  - ("data.json", JSON)
+
+echo "\nExtension vs content check:"
+for name bytes = samples
+  let by_name = mime.from_path $name
+  let by_content = filetype.detect (io.Cursor bytes)
+  let status = if (by_content == nil)
+    "no magic header (plain text or unknown)"
+  else if (by_name == nil)
+    "detected as $(by_content.mime) (.$(by_content.ext), $(by_content.kind))"
+  else if (by_content.mime == by_name)
+    "ok ($(by_content.kind))"
+  else
+    "MISMATCH! looks like $(by_content.mime) (.$(by_content.ext), $(by_content.kind))"
+  let label = (by_name || "(none)")
+  echo "  $name  name=$label  ->  $status"

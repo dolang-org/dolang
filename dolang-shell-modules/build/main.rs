@@ -99,6 +99,14 @@ const TABLE: &[Row] = &[
         sources: &["stub/crypto", "stub/crypto/"],
     },
     Row {
+        when: &["csv"],
+        sources: &["stub/csv"],
+    },
+    Row {
+        when: &["shell", "filetype"],
+        sources: &["stub/filetype"],
+    },
+    Row {
         when: &["glob"],
         sources: &["stub/glob"],
     },
@@ -111,11 +119,19 @@ const TABLE: &[Row] = &[
         sources: &["stub/http/_server"],
     },
     Row {
-        when: &["!wasm", "http_server", "url"],
+        when: &["!wasm", "http_server", "mime", "url"],
         sources: &["lib/http/server"],
     },
     Row {
-        when: &["!wasm", "http_server", "json", "progress", "regex", "url"],
+        when: &[
+            "!wasm",
+            "http_server",
+            "json",
+            "mime",
+            "progress",
+            "regex",
+            "url",
+        ],
         sources: &["lib/http/mock"],
     },
     Row {
@@ -125,6 +141,10 @@ const TABLE: &[Row] = &[
     Row {
         when: &["json"],
         sources: &["stub/json"],
+    },
+    Row {
+        when: &["shell", "mime"],
+        sources: &["stub/mime"],
     },
     Row {
         when: &["shell", "patch"],

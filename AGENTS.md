@@ -94,3 +94,16 @@ and `stub/` files, read [`agents/DOC_STYLE.md`](./agents/DOC_STYLE.md).
 Before writing or changing a `dolang-ext-*` crate, or other Rust code that
 registers native types or modules, read
 [`agents/EXTENSIONS.md`](./agents/EXTENSIONS.md).
+
+## Commit Messages
+
+Every commit message must include:
+
+1. A concise, imperative subject line (optionally scoped as `area: summary`).
+   Do **not** include issue references such as `(fixes #123)` in the subject
+   line.
+2. A blank line followed by a body describing what changed and why — summarize
+   the key components, behavior, tests, and notable trade-offs or constraints.
+   Title-only commit messages are not acceptable.
+3. When closing an issue, a blank line followed by `Closes #<number>` on its
+   own line at the end of the message (not in the title).

@@ -24,10 +24,6 @@ default-features = false
 features = ["deflate", "zstd"]
 
 
-[dependencies.backtrace]
-version = "0.3"
-
-
 [dependencies.dirs]
 version = "6.0.0"
 
@@ -36,16 +32,13 @@ version = "6.0.0"
 workspace = true
 
 
-[dependencies.env_logger]
-version = "0.11.8"
-
-
 [dependencies.futures]
 workspace = true
 
 
 [dependencies.log]
 version = "0.4.28"
+features = ["std"]
 
 
 [dependencies.serde_json]

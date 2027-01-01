@@ -229,6 +229,15 @@ fn config() -> Config<'static> {
     dolang_ext_extra::compress::CompressExt
         .apply_compiler(&mut config)
         .unwrap();
+    dolang_ext_extra::csv::CsvExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_extra::filetype::FiletypeExt
+        .apply_compiler(&mut config)
+        .unwrap();
+    dolang_ext_extra::mime::MimeExt
+        .apply_compiler(&mut config)
+        .unwrap();
     dolang_ext_extra::crypto::CryptoExt
         .apply_compiler(&mut config)
         .unwrap();
@@ -315,6 +324,11 @@ async fn execute(
         dolang_ext_extra::compress::CompressExt
             .apply_vm(builder)
             .unwrap();
+        dolang_ext_extra::csv::CsvExt.apply_vm(builder).unwrap();
+        dolang_ext_extra::filetype::FiletypeExt
+            .apply_vm(builder)
+            .unwrap();
+        dolang_ext_extra::mime::MimeExt.apply_vm(builder).unwrap();
         dolang_ext_extra::crypto::CryptoExt
             .apply_vm(builder)
             .unwrap();

@@ -10,11 +10,17 @@ pub mod compress;
 #[cfg(feature = "crypto")]
 pub mod crypto;
 
+#[cfg(feature = "csv")]
+pub mod csv;
+
 #[cfg(any(feature = "crypto", feature = "digest"))]
 mod crypto_backend;
 
 #[cfg(feature = "digest")]
 pub mod digest;
+
+#[cfg(feature = "filetype")]
+pub mod filetype;
 
 #[cfg(feature = "glob")]
 pub mod glob;
@@ -30,6 +36,9 @@ pub mod ini;
 
 #[cfg(feature = "json")]
 pub mod json;
+
+#[cfg(feature = "mime")]
+pub mod mime;
 
 #[cfg(feature = "net")]
 pub mod net;

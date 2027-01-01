@@ -35,12 +35,15 @@ default = [
   "entrypoints",
   "base64",
   "crypto",
+  "csv",
   "ini",
   "json",
   "regex",
+  "filetype",
   "glob",
   "http",
   "http_server",
+  "mime",
   "shlex",
   "tar",
   "compress",
@@ -71,15 +74,19 @@ entrypoints = ["dolang-shell-modules?/entrypoints"]
 debug = ["dolang/debug", "dolang-shell-modules?/debug"]
 base64 = ["dolang-ext-extra?/base64", "dolang-shell-modules?/base64"]
 crypto = ["dolang-ext-extra?/crypto", "dolang-shell-modules?/crypto"]
+csv = ["dolang-ext-extra?/csv", "dolang-shell-modules?/csv"]
 ini = ["dolang-ext-extra?/ini", "dolang-shell-modules?/ini"]
 json = ["dolang-ext-extra?/json", "dolang-shell-modules?/json"]
 regex = ["dolang-ext-extra?/regex", "dolang-shell-modules?/regex"]
+filetype = ["dolang-ext-extra?/filetype", "dolang-shell-modules?/filetype"]
 glob = ["dolang-ext-extra?/glob", "dolang-shell-modules?/glob"]
+mime = ["dolang-ext-extra?/mime", "dolang-shell-modules?/mime"]
 shlex = ["dolang-ext-extra?/shlex", "dolang-shell-modules?/shlex"]
 url = ["dolang-ext-extra?/url", "dolang-shell-modules?/url"]
 http = ["dolang-ext-extra?/http", "url", "dolang-shell-modules?/http"]
 http_server = [
   "dolang-ext-extra?/http_server",
+  "mime",
   "url",
   "dolang-shell-modules?/http_server",
 ]

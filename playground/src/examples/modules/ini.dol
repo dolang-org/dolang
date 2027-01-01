@@ -1,0 +1,56 @@
+# title: INI Files
+import ini
+
+# 1. Parse a Git config into an AST that keeps comments, order, and casing.
+let git_source = r|
+  # Repository settings
+  [core]
+    bare = true
+    IgnoreCase = false
+  [remote "origin"]
+    url = https://example.com/do.git
+    fetch = +refs/heads/*:refs/remotes/origin/*
+
+let doc = ini.parse $git_source dialect: :GIT:
+let origin = doc[("remote", "origin")]
+echo "Git config:"
+echo "  core.bare = $(doc["core"]["bare"]) ($(type(doc["core"]["bare"])))"
+echo "  origin.url = $(origin["url"])"
+
+# Updating preserves original spelling (`IgnoreCase`) and comments.
+doc["core"]["ignorecase"] = true
+let upstream = doc.ensure_section "remote" subsection: "upstream"
+upstream.push (ini.Comment " Added automatically")
+upstream["url"] = "https://upstream.example.com/do.git"
+echo "\nEdited Git config:"
+echo $ ini.emit $doc
+
+# 2. Systemd preserves case, repeated keys, empty resets, and `\` continuations.
+let unit = ini.parse dialect: :SYSTEMD: r|
+  [Service]
+  ExecStart=
+  ExecStart=/usr/bin/do \
+    --mode serve
+  ExecStart=/usr/bin/do --verify
+
+echo "Systemd ExecStart entries:"
+for entry = unit["Service"].get_all("ExecStart")
+  echo "  \"$entry\""
+
+# 3. Freedesktop Desktop entries unescape `\s`, `\n`, `\t`, `\r`, and `\\`.
+let desktop = ini.decode dialect: :DESKTOP: r|
+  [Desktop Entry]
+  Name=Do Playground
+  Comment=Line one\nLine two
+  Categories=Development;Utility;
+
+echo "\nDesktop entry:"
+echo "  name: $(desktop["Desktop Entry"]["Name"])"
+echo "  comment: $([...desktop["Desktop Entry"]["Comment"].split("\n")])"
+echo "  categories: $(desktop["Desktop Entry"]["Categories"])"
+
+# 4. Parse errors report their kind, line, and column.
+try
+  ini.parse "[unclosed\nkey = val\n" dialect: :WINDOWS:
+catch ini.ParseError: err
+  echo "\nParse error: $(err.kind) at line $(err.line), column $(err.column)"

@@ -1,0 +1,122 @@
+@check strict
+
+import fs: {Path}
+  fs.unix: {Path: UnixPath}
+  fs.windows: {Path: WinPath}
+  mime
+  std: {Error, TypeError, @Unknown}
+  test: {assert, assert_eq, assert_throws, test}
+
+#[test]
+def from_path_strings()
+  assert_eq (mime.from_path "photo.png") "image/png"
+  assert_eq (mime.from_path "dir/sub/index.html") "text/html"
+  assert_eq (mime.from_path "archive.tar.gz") "application/gzip"
+  assert_eq (mime.from_path "PHOTO.PNG") "image/png"
+  assert_eq (mime.from_path "nonexistent/path/app.wasm") "application/wasm"
+  assert_eq (mime.from_path "README") nil
+  assert_eq (mime.from_path ".gitignore") nil
+  assert_eq (mime.from_path "file.unknown_ext_xyz") nil
+  assert_eq (mime.from_path "") nil
+
+#[test]
+def from_path_objects()
+  assert_eq (mime.from_path (Path "dir/style.css")) "text/css"
+  assert_eq (mime.from_path (Path "no_extension")) nil
+  assert_eq (mime.from_path (UnixPath "/var/www/index.html")) "text/html"
+  assert_eq (mime.from_path (UnixPath "/etc/hosts")) nil
+  assert_eq (mime.from_path (WinPath "C:\\Users\\demo\\photo.jpg")) "image/jpeg"
+  assert_eq (mime.from_path (WinPath "C:\\Users\\demo\\README")) nil
+
+#[test]
+def from_ext_variants()
+  assert_eq (mime.from_ext "png") "image/png"
+  assert_eq (mime.from_ext ".png") "image/png"
+  assert_eq (mime.from_ext "PNG") "image/png"
+  assert_eq (mime.from_ext ".JPG") "image/jpeg"
+  assert_eq (mime.from_ext "json") "application/json"
+  assert_eq (mime.from_ext "wasm") "application/wasm"
+  assert_eq (mime.from_ext "") nil
+  assert_eq (mime.from_ext ".") nil
+  assert_eq (mime.from_ext "..png") nil
+  assert_eq (mime.from_ext "unknown_ext_xyz") nil
+
+#[test]
+def all_from_path_and_ext()
+  let by_path = mime.all_from_path "photo.jpg"
+  let by_ext = mime.all_from_ext "jpg"
+  let by_dot = mime.all_from_ext ".JPG"
+  assert (by_path.len >= 1)
+  assert_eq $by_path[0] (mime.from_path "photo.jpg")
+  assert_eq $by_ext[0] "image/jpeg"
+  assert_eq [...by_path] [...by_ext]
+  assert_eq [...by_ext] [...by_dot]
+
+  # Path objects work too.
+  let by_win = mime.all_from_path (WinPath "C:\\a\\b.png")
+  assert_eq $by_win[0] "image/png"
+  assert_eq $(mime.all_from_path (UnixPath "/no/ext")).len 0
+
+  # Unknown or missing extensions return an empty sequence.
+  assert_eq $(mime.all_from_path "README").len 0
+  assert_eq $(mime.all_from_ext "unknown_ext_xyz").len 0
+  assert_eq $(mime.all_from_ext "").len 0
+
+  # Result is immutable (a Tuple).
+  let v = (by_ext !@ Unknown)
+  assert_throws $Error do
+    v[0] = "text/plain"
+
+#[test]
+def exts_for_known_and_wildcard()
+  let jpeg = mime.exts_for "image/jpeg"
+  assert (jpeg.len >= 2)
+  assert ([...jpeg].contains "jpg")
+  assert ([...jpeg].contains "jpeg")
+
+  # Case-insensitive and ignores parameters.
+  let png = mime.exts_for "IMAGE/PNG"
+  assert ([...png].contains "png")
+  let html = mime.exts_for "text/html; charset=utf-8"
+  assert ([...html].contains "html")
+
+  # Subtype wildcards work lazily over large slices.
+  let imgs = mime.exts_for "image/*"
+  assert (imgs.len > 10)
+  assert ([...imgs].contains "png")
+
+  let apps = mime.exts_for "application/*"
+  assert (apps.len > 50)
+  assert (apps[0].len > 0)
+
+  # Iteration and slicing work as a Seq[Str].
+  let first_two = [...apps[..2]]
+  assert_eq $first_two.len 2
+  assert_eq $first_two[0] $apps[0]
+  assert_eq $first_two[1] $apps[1]
+
+  # Unknown or unparseable MIME types return an empty sequence.
+  assert_eq $(mime.exts_for "application/x-does-not-exist").len 0
+  assert_eq $(mime.exts_for "not a mime type").len 0
+  assert_eq $(mime.exts_for "").len 0
+
+  # Result is immutable.
+  let v = (jpeg !@ Unknown)
+  assert_throws $Error do
+    v[0] = "png"
+
+#[test]
+def type_errors()
+  let bad_path = (42 !@ Unknown)
+  assert_throws $TypeError do
+    mime.from_path $bad_path
+  assert_throws $TypeError do
+    mime.all_from_path $bad_path
+
+  let path_val = (Path "a.png" !@ Unknown)
+  assert_throws $TypeError do
+    mime.from_ext $path_val
+  assert_throws $TypeError do
+    mime.all_from_ext $path_val
+  assert_throws $TypeError do
+    mime.exts_for $path_val
