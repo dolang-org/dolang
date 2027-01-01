@@ -17,15 +17,18 @@ use windows_sys::Win32::{
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
-    AsymAlg, AsymKeyGuard, SecretGuard, bcrypt_err, hash_message, open_asym_provider,
-    sha256_provider,
+    AsymAlg, AsymKeyGuard, SecretGuard, bcrypt_err, format_bcrypt_err, hash_bytes_sync,
+    hash_message, open_asym_provider, sha256_provider,
 };
-use crate::crypto::{
-    key_format::{
-        P256_COMPRESSED_POINT_LEN, P256_POINT_LEN, P256_SCALAR_LEN, P256_SIG_LEN,
-        is_valid_p256_scalar,
+use crate::{
+    crypto::{
+        key_format::{
+            P256_COMPRESSED_POINT_LEN, P256_POINT_LEN, P256_SCALAR_LEN, P256_SIG_LEN,
+            is_valid_p256_scalar,
+        },
+        p256_util,
     },
-    p256_util,
+    crypto_backend::offload::{BackendError, BackendResult},
 };
 
 const ECC_BLOB_HEADER_LEN: usize = std::mem::size_of::<BCRYPT_ECCKEY_BLOB>();
@@ -46,6 +49,14 @@ fn ecdh_provider() -> std::result::Result<&'static AsymAlg, i32> {
         .get_or_init(|| open_asym_provider(BCRYPT_ECDH_P256_ALGORITHM))
         .as_ref()
         .map_err(|&s| s)
+}
+
+fn hash_sha256_sync(message: &[u8]) -> BackendResult<[u8; 32]> {
+    let alg = sha256_provider()
+        .map_err(|s| BackendError::runtime(format_bcrypt_err(s, "failed to open CNG SHA-256")))?;
+    let mut digest = [0u8; 32];
+    hash_bytes_sync(alg, message, &mut digest)?;
+    Ok(digest)
 }
 
 fn hash_sha256<'v, 's>(
@@ -184,7 +195,7 @@ impl InnerPublicKey {
         &self.bytes
     }
 
-    pub(crate) async fn verify<'v, 's>(
+    pub(crate) fn verify_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -211,6 +222,35 @@ impl InnerPublicKey {
                 status,
                 "failed to verify P-256 signature",
             ));
+        }
+        Ok(true)
+    }
+
+    pub(crate) fn verify_bytes(
+        &self,
+        message: &[u8],
+        signature: [u8; P256_SIG_LEN],
+    ) -> BackendResult<bool> {
+        let digest = hash_sha256_sync(message)?;
+        let status = unsafe {
+            BCryptVerifySignature(
+                self.key.0,
+                ptr::null(),
+                digest.as_ptr(),
+                digest.len() as u32,
+                signature.as_ptr(),
+                signature.len() as u32,
+                0,
+            )
+        };
+        if status == STATUS_INVALID_SIGNATURE {
+            return Ok(false);
+        }
+        if status < 0 {
+            return Err(BackendError::runtime(format_bcrypt_err(
+                status,
+                "failed to verify P-256 signature",
+            )));
         }
         Ok(true)
     }
@@ -354,7 +394,7 @@ impl InnerPrivateKey {
         &self.scalar
     }
 
-    pub(crate) async fn sign<'v, 's>(
+    pub(crate) fn sign_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -386,7 +426,37 @@ impl InnerPrivateKey {
         Ok(sig)
     }
 
-    pub(crate) async fn shared_secret<'v, 's>(
+    pub(crate) fn sign_bytes(&self, message: &[u8]) -> BackendResult<[u8; P256_SIG_LEN]> {
+        let digest = hash_sha256_sync(message)?;
+        let mut sig = [0u8; P256_SIG_LEN];
+        let mut result_len: u32 = 0;
+        let status = unsafe {
+            BCryptSignHash(
+                self.key.0,
+                ptr::null(),
+                digest.as_ptr(),
+                digest.len() as u32,
+                sig.as_mut_ptr(),
+                sig.len() as u32,
+                &mut result_len,
+                0,
+            )
+        };
+        if status < 0 {
+            return Err(BackendError::runtime(format_bcrypt_err(
+                status,
+                "failed to sign message",
+            )));
+        }
+        if result_len as usize != P256_SIG_LEN {
+            return Err(BackendError::runtime(
+                "P-256 signature has unexpected length",
+            ));
+        }
+        Ok(sig)
+    }
+
+    pub(crate) fn shared_secret_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         peer: &InnerPublicKey,

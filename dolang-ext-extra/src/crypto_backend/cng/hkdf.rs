@@ -1,15 +1,18 @@
 use std::{ffi::c_void, ptr, sync::OnceLock};
 
-use dolang::runtime::{Error, Result, Strand};
+use dolang::runtime::{Result, Strand};
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_HKDF_ALGORITHM, BCRYPT_HKDF_HASH_ALGORITHM, BCRYPT_HKDF_PRK_AND_FINALIZE,
-    BCRYPT_HKDF_SALT_AND_FINALIZE, BCRYPT_KEY_HANDLE, BCryptBuffer, BCryptBufferDesc,
-    BCryptGenerateSymmetricKey, BCryptKeyDerivation, BCryptSetProperty, KDF_HKDF_INFO,
+    BCRYPT_KEY_HANDLE, BCryptBuffer, BCryptBufferDesc, BCryptGenerateSymmetricKey,
+    BCryptKeyDerivation, BCryptSetProperty, KDF_HKDF_INFO,
 };
-use zeroize::Zeroize;
+use zeroize::{Zeroize, Zeroizing};
 
-use super::{AlgInfo, KeyGuard, bcrypt_err, hmac::InnerHmac, open_provider};
-use crate::crypto::{hkdf::HkdfHash, hmac::HmacHash};
+use super::{AlgInfo, KeyGuard, format_bcrypt_err, hmac::InnerHmac, open_provider};
+use crate::{
+    crypto::{hkdf::HkdfHash, hmac::HmacHash},
+    crypto_backend::offload::{BackendError, BackendResult, offload, should_offload_bytes},
+};
 
 const BCRYPTBUFFER_VERSION: u32 = 0;
 
@@ -53,39 +56,34 @@ fn hash_name_utf16(hash: HkdfHash) -> &'static [u16] {
     }
 }
 
-fn run_hkdf<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    hash: HkdfHash,
-    key: &[u8],
-    salt: Option<&[u8]>,
-    info: &[u8],
-    out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
-    let alg =
-        hkdf_provider().map_err(|s| bcrypt_err(strand, s, "failed to open CNG HKDF provider"))?;
+fn expand_sync(hash: HkdfHash, prk: &[u8], info: &[u8], out_len: usize) -> BackendResult<Vec<u8>> {
+    let alg = hkdf_provider().map_err(|s| {
+        BackendError::runtime(format_bcrypt_err(s, "failed to open CNG HKDF provider"))
+    })?;
     let mut key_object = vec![0u8; alg.object_len];
     let mut handle: BCRYPT_KEY_HANDLE = ptr::null_mut();
-    // Windows CNG's `BCRYPT_HKDF_ALGORITHM` rejects a null/empty secret in
-    // `BCryptGenerateSymmetricKey` with STATUS_INVALID_PARAMETER (0xc000000d).
-    // Callers route empty IKM through `extract` + `expand`, and PRK is always
-    // HashLen bytes.
-    debug_assert!(!key.is_empty());
-    let key_len = u32::try_from(key.len())
-        .map_err(|_| Error::value(strand, "HKDF key exceeds CNG maximum length"))?;
+    // PRK is always HashLen (32/48/64) bytes, avoiding CNG's empty-secret and
+    // large-secret limits in `BCryptGenerateSymmetricKey` for `BCRYPT_HKDF_ALGORITHM`.
+    debug_assert!(!prk.is_empty());
+    let key_len = u32::try_from(prk.len())
+        .map_err(|_| BackendError::value("HKDF key exceeds CNG maximum length"))?;
     let status = unsafe {
         BCryptGenerateSymmetricKey(
             alg.handle,
             &mut handle,
             key_object.as_mut_ptr(),
             key_object.len() as u32,
-            key.as_ptr(),
+            prk.as_ptr(),
             key_len,
             0,
         )
     };
     if status < 0 {
         key_object.zeroize();
-        return Err(bcrypt_err(strand, status, "failed to import HKDF key"));
+        return Err(BackendError::runtime(format_bcrypt_err(
+            status,
+            "failed to import HKDF key",
+        )));
     }
     let guard = KeyGuard { handle, key_object };
 
@@ -100,57 +98,30 @@ fn run_hkdf<'v, 's>(
         )
     };
     if status < 0 {
-        return Err(bcrypt_err(
-            strand,
+        return Err(BackendError::runtime(format_bcrypt_err(
             status,
             "failed to set HKDF hash algorithm",
-        ));
+        )));
     }
 
-    match salt {
-        Some(salt_bytes) => {
-            // Pass explicit zero bytes instead of (NULL, 0) for an empty salt:
-            // RFC 5869 defines them identically, and Wine's bcrypt skips
-            // HKDF-Extract when BCRYPT_HKDF_SALT_AND_FINALIZE receives (NULL, 0).
-            let zeros = [0u8; 64];
-            let effective_salt = if salt_bytes.is_empty() {
-                &zeros[..hash.output_len()]
-            } else {
-                salt_bytes
-            };
-            let salt_len = u32::try_from(effective_salt.len())
-                .map_err(|_| Error::value(strand, "HKDF salt exceeds CNG maximum length"))?;
-            let status = unsafe {
-                BCryptSetProperty(
-                    guard.handle,
-                    BCRYPT_HKDF_SALT_AND_FINALIZE,
-                    effective_salt.as_ptr(),
-                    salt_len,
-                    0,
-                )
-            };
-            if status < 0 {
-                return Err(bcrypt_err(strand, status, "failed to finalize HKDF salt"));
-            }
-        }
-        None => {
-            let status = unsafe {
-                BCryptSetProperty(
-                    guard.handle,
-                    BCRYPT_HKDF_PRK_AND_FINALIZE,
-                    ptr::null(),
-                    0,
-                    0,
-                )
-            };
-            if status < 0 {
-                return Err(bcrypt_err(strand, status, "failed to finalize HKDF PRK"));
-            }
-        }
+    let status = unsafe {
+        BCryptSetProperty(
+            guard.handle,
+            BCRYPT_HKDF_PRK_AND_FINALIZE,
+            ptr::null(),
+            0,
+            0,
+        )
+    };
+    if status < 0 {
+        return Err(BackendError::runtime(format_bcrypt_err(
+            status,
+            "failed to finalize HKDF PRK",
+        )));
     }
 
     let info_len = u32::try_from(info.len())
-        .map_err(|_| Error::value(strand, "HKDF info exceeds CNG maximum length"))?;
+        .map_err(|_| BackendError::value("HKDF info exceeds CNG maximum length"))?;
     let mut buffer = BCryptBuffer {
         cbBuffer: info_len,
         BufferType: KDF_HKDF_INFO,
@@ -169,7 +140,7 @@ fn run_hkdf<'v, 's>(
             &mut buffer
         },
     };
-    let mut out = zeroize::Zeroizing::new(vec![0u8; out_len]);
+    let mut out = Zeroizing::new(vec![0u8; out_len]);
     let mut derived_len: u32 = 0;
     let status = unsafe {
         BCryptKeyDerivation(
@@ -182,38 +153,20 @@ fn run_hkdf<'v, 's>(
         )
     };
     if status < 0 {
-        return Err(bcrypt_err(strand, status, "failed to derive HKDF key"));
+        return Err(BackendError::runtime(format_bcrypt_err(
+            status,
+            "failed to derive HKDF key",
+        )));
     }
     if derived_len as usize != out_len {
-        return Err(Error::runtime(
-            strand,
+        return Err(BackendError::runtime(
             "CNG HKDF returned unexpected output length",
         ));
     }
     Ok(std::mem::take(&mut *out))
 }
 
-pub(crate) async fn derive<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    hash: HkdfHash,
-    ikm: &[u8],
-    salt: &[u8],
-    info: &[u8],
-    out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
-    if ikm.is_empty() {
-        let prk = zeroize::Zeroizing::new(extract(strand, hash, ikm, salt).await?);
-        return expand(strand, hash, &prk, info, out_len).await;
-    }
-    run_hkdf(strand, hash, ikm, Some(salt), info, out_len)
-}
-
-pub(crate) async fn extract<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    hash: HkdfHash,
-    ikm: &[u8],
-    salt: &[u8],
-) -> Result<'v, 's, Vec<u8>> {
+fn extract_sync(hash: HkdfHash, ikm: &[u8], salt: &[u8]) -> BackendResult<Vec<u8>> {
     let hmac_hash = match hash {
         HkdfHash::Sha256 => HmacHash::Sha256,
         HkdfHash::Sha384 => HmacHash::Sha384,
@@ -225,11 +178,53 @@ pub(crate) async fn extract<'v, 's>(
     } else {
         salt
     };
-    let mut mac = InnerHmac::new(strand, hmac_hash, effective_salt).await?;
-    mac.update_raw(ikm)
-        .map_err(|msg| Error::runtime(strand, msg))?;
-    let prk = mac.finalize(strand).await?;
+    let mut mac = InnerHmac::new_sync(hmac_hash, effective_salt)?;
+    mac.update_raw(ikm).map_err(BackendError::runtime)?;
+    let prk = mac.finalize_sync()?;
     Ok(prk.as_ref().to_vec())
+}
+
+pub(crate) async fn derive<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    hash: HkdfHash,
+    ikm: &[u8],
+    salt: &[u8],
+    info: &[u8],
+    out_len: usize,
+) -> Result<'v, 's, Vec<u8>> {
+    if should_offload_bytes(
+        ikm.len()
+            .saturating_add(salt.len())
+            .saturating_add(info.len()),
+    ) {
+        let ikm = Zeroizing::new(ikm.to_vec());
+        let salt = Zeroizing::new(salt.to_vec());
+        let info = Zeroizing::new(info.to_vec());
+        return offload(move || {
+            let prk = Zeroizing::new(extract_sync(hash, &ikm, &salt)?);
+            expand_sync(hash, &prk, &info, out_len)
+        })
+        .await
+        .map_err(|e| e.into_error(strand));
+    }
+    let prk = Zeroizing::new(extract_sync(hash, ikm, salt).map_err(|e| e.into_error(strand))?);
+    expand_sync(hash, &prk, info, out_len).map_err(|e| e.into_error(strand))
+}
+
+pub(crate) async fn extract<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    hash: HkdfHash,
+    ikm: &[u8],
+    salt: &[u8],
+) -> Result<'v, 's, Vec<u8>> {
+    if should_offload_bytes(ikm.len().saturating_add(salt.len())) {
+        let ikm = Zeroizing::new(ikm.to_vec());
+        let salt = Zeroizing::new(salt.to_vec());
+        return offload(move || extract_sync(hash, &ikm, &salt))
+            .await
+            .map_err(|e| e.into_error(strand));
+    }
+    extract_sync(hash, ikm, salt).map_err(|e| e.into_error(strand))
 }
 
 pub(crate) async fn expand<'v, 's>(
@@ -239,5 +234,12 @@ pub(crate) async fn expand<'v, 's>(
     info: &[u8],
     out_len: usize,
 ) -> Result<'v, 's, Vec<u8>> {
-    run_hkdf(strand, hash, prk, None, info, out_len)
+    if should_offload_bytes(info.len()) {
+        let prk = Zeroizing::new(prk.to_vec());
+        let info = Zeroizing::new(info.to_vec());
+        return offload(move || expand_sync(hash, &prk, &info, out_len))
+            .await
+            .map_err(|e| e.into_error(strand));
+    }
+    expand_sync(hash, prk, info, out_len).map_err(|e| e.into_error(strand))
 }

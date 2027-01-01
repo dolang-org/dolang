@@ -6,6 +6,7 @@ use openssl::{
 use zeroize::Zeroize;
 
 use super::openssl_err;
+use crate::crypto_backend::offload::{BackendError, BackendResult};
 
 pub(crate) struct InnerPublicKey {
     key: PKey<Public>,
@@ -62,7 +63,7 @@ impl InnerPublicKey {
         &self.bytes
     }
 
-    pub(crate) async fn verify<'v, 's>(
+    pub(crate) fn verify_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -78,6 +79,15 @@ impl InnerPublicKey {
             _ => return Err(Error::type_error(strand, "expected Str or Bin")),
         };
         res.map_err(|e| openssl_err(strand, e, "failed to verify Ed25519 signature"))
+    }
+
+    pub(crate) fn verify_bytes(&self, message: &[u8], signature: [u8; 64]) -> BackendResult<bool> {
+        let mut verifier = Verifier::new_without_digest(&self.key).map_err(|e| {
+            BackendError::runtime(format!("failed to verify Ed25519 signature: {e}"))
+        })?;
+        verifier
+            .verify_oneshot(&signature, message)
+            .map_err(|e| BackendError::runtime(format!("failed to verify Ed25519 signature: {e}")))
     }
 }
 
@@ -140,7 +150,7 @@ impl InnerPrivateKey {
         &self.seed
     }
 
-    pub(crate) async fn sign<'v, 's>(
+    pub(crate) fn sign_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -159,6 +169,21 @@ impl InnerPrivateKey {
         if len != 64 {
             return Err(Error::runtime(
                 strand,
+                "Ed25519 signature has unexpected length",
+            ));
+        }
+        Ok(sig)
+    }
+
+    pub(crate) fn sign_bytes(&self, message: &[u8]) -> BackendResult<[u8; 64]> {
+        let mut signer = Signer::new_without_digest(&self.private_key)
+            .map_err(|e| BackendError::runtime(format!("failed to sign message: {e}")))?;
+        let mut sig = [0u8; 64];
+        let len = signer
+            .sign_oneshot(&mut sig, message)
+            .map_err(|e| BackendError::runtime(format!("failed to sign message: {e}")))?;
+        if len != 64 {
+            return Err(BackendError::runtime(
                 "Ed25519 signature has unexpected length",
             ));
         }

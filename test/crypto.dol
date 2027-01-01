@@ -17,13 +17,17 @@ import
   crypto.x25519
   io
   std:
+    - CanceledError
+    - ConflictError
     - DataError
     - MissingKeyError
     - StateError
     - TypeError
     - UnsupportedError
     - ValueError
+  strand
   sys
+  time
   test:
     - assert
     - assert_eq
@@ -396,9 +400,8 @@ def embedded_verify_key_resource_is_valid()
 
 def repeat_byte b@Int count@Int -> Bin
   let buf = BinBuf()
-  for _ = (0..count)
-    buf.push $b
-  buf.freeze()
+  buf.push $b
+  buf.freeze().repeat $count
 
 #[test]
 def hmac_rfc2202_sha1()
@@ -1425,3 +1428,157 @@ def x25519_hpke_seal_open()
   let vector_sealed = from_hex "37fda3567bdbd628e88668c3c8d7e97d1d1253b6d4ea6d44c150f741f1bf4431090b7dc225419f7da9e8b460becfbb96a26c7964d79b8010d397fa838530a32a397b14f5776db19ff5e57734e0"
   let opened = sk_r.open $vector_sealed aad: "Count-0" info: "Ode on a Grecian Urn"
   assert_eq $opened b"Beauty is truth, truth beauty"
+
+#[test]
+def offload_large_inputs()
+  # Exercise the >= 64 KiB offload paths across all bulk operations.
+  let big = repeat_byte 0x5a (128 * 1024)
+  let aad = b"large-aad"
+
+  # AES-GCM (one-shot and Key).
+  let aes_key = crypto.aes_gcm.Key.generate()
+  let sealed = aes_key.encrypt $big aad: $aad
+  assert_eq (aes_key.decrypt sealed aad: aad) $big
+  let sealed2 = crypto.aes_gcm.encrypt $aes_key $big aad: $aad
+  assert_eq (crypto.aes_gcm.decrypt aes_key sealed2 aad: aad) $big
+
+  # X25519 HPKE seal/open (delegates bulk AES-256-GCM).
+  let x_sk = crypto.x25519.PrivateKey.generate()
+  let x_pk = x_sk.public_key()
+  let x_sealed = x_pk.seal $big aad: $aad info: "bulk"
+  assert_eq (x_sk.open x_sealed aad: aad info: "bulk") $big
+
+  # HKDF derive/extract/expand with large inputs.
+  let hkdf_out = crypto.hkdf.sha256 $big salt: b"s" info: b"i" len: 32
+  let hkdf_prk = crypto.hkdf.Sha256.extract $big salt: b"s"
+  assert_eq (hkdf_prk.expand info: b"i" len: 32) $hkdf_out
+  let hkdf_big_info = hkdf_prk.expand info: $big len: 32
+  assert_eq $hkdf_big_info.len 32
+  assert_eq (crypto.hkdf.sha256 big salt: b"s" info: big len: 32) $hkdf_big_info
+
+  # HMAC one-shot, streaming State, and io.copy with 128 KiB input.
+  let mac1 = crypto.hmac.sha256 b"key" $big
+  assert (crypto.hmac.verify_sha256 b"key" big mac1)
+  let st = crypto.hmac.Sha256 b"key"
+  st.update $big
+  assert_eq (st.finalize()) $mac1
+  let st_io = crypto.hmac.Sha256 b"key"
+  io.copy (io.Cursor big) $st_io
+  assert (st_io.verify mac1)
+
+  # Ed25519 large-message sign/verify + self-equality.
+  let ed_sk = PrivateKey.generate()
+  let ed_pk = ed_sk.public_key()
+  assert (ed_sk == ed_sk)
+  assert (ed_pk == ed_pk)
+  let ed_sig = ed_sk.sign $big
+  assert (ed_pk.verify big ed_sig)
+
+  # P-256 large-message sign/verify + self-equality.
+  let p_sk = crypto.p256.PrivateKey.generate()
+  let p_pk = p_sk.public_key()
+  assert (p_sk == p_sk)
+  assert (p_pk == p_pk)
+  let p_sig = p_sk.sign $big
+  assert (p_pk.verify big p_sig)
+
+  # RSA sign/verify (small and large message) + self-equality.
+  let r_sk = crypto.rsa.PrivateKey.generate()
+  let r_pk = r_sk.public_key()
+  assert (r_sk == r_sk)
+  assert (r_pk == r_pk)
+  let r_sig_small = r_sk.sign b"small"
+  assert (r_pk.verify b"small" r_sig_small)
+  let r_sig_big = r_sk.sign $big
+  assert (r_pk.verify big r_sig_big)
+
+  # PBKDF2 below and above the 1,000-iteration offload threshold.
+  let k_inline = crypto.pbkdf2.sha256 "pw" salt: "salt" iterations: 10
+  let k_offload = crypto.pbkdf2.sha256 "pw" salt: "salt" iterations: 5000
+  assert_eq $k_inline.len 32
+  assert_eq $k_offload.len 32
+  assert (k_inline != k_offload)
+
+#[test]
+def offload_concurrent_conflict_and_progress()
+  let sk = crypto.rsa.PrivateKey.generate()
+  let pk = sk.public_key()
+  let big = repeat_byte 0x42 (4 * 1024 * 1024)
+  let stop = [false]
+
+  let worker = strand.spawn do
+    while (!stop[0])
+      sk.sign $big
+
+  let saw_conflict = false
+  for _ = (0..200)
+    let hit = try
+      sk.bits()
+      false
+    catch ConflictError: _
+      true
+    if hit
+      saw_conflict = true
+      break
+    time.sleep 0.001
+
+  stop[0] = true
+  worker.join()
+  assert $saw_conflict
+
+  # Key works normally once the concurrent offloaded operation completes.
+  let sig = sk.sign b"after-conflict"
+  assert (pk.verify b"after-conflict" sig)
+
+  # Concurrent PBKDF2 does not block another strand from making progress.
+  let slow = strand.spawn do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 50000
+  let fast = strand.spawn do
+    let sum = 0
+    for i = (0..100)
+      sum = (sum + i)
+    sum
+  assert_eq $fast.join() 4950
+  assert_eq $slow.join().len 32
+
+#[test]
+def offload_cancel_preserves_key()
+  let sk = crypto.rsa.PrivateKey.generate()
+  let pk = sk.public_key()
+  let big = repeat_byte 0x33 (4 * 1024 * 1024)
+
+  let worker = strand.spawn do
+    loop
+      sk.sign $big
+
+  # Wait until the worker is actively inside an offloaded sign.
+  for _ = (0..200)
+    let busy = try
+      sk.bits()
+      false
+    catch ConflictError: _
+      true
+    if busy
+      break
+    time.sleep 0.001
+
+  worker.cancel()
+  assert_throws $CanceledError do
+    worker.join()
+
+  # Wait briefly for any detached blocking task to release the mutex, then
+  # verify the key is intact and still signs/verifies cleanly.
+  let sig = b""
+  let ok = false
+  for _ = (0..500)
+    let res = try
+      sig = sk.sign b"after-cancel"
+      true
+    catch ConflictError: _
+      false
+    if res
+      ok = true
+      break
+    time.sleep 0.001
+  assert $ok
+  assert (pk.verify b"after-cancel" sig)

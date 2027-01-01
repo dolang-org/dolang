@@ -51,6 +51,8 @@ crypto = [
   "dep:security-framework",
   "dep:security-framework-sys",
   "dep:subtle",
+  "dep:tokio",
+  "tokio?/rt",
   "dep:wasm-bindgen",
   "dep:wasm-bindgen-futures",
   "dep:web-sys",

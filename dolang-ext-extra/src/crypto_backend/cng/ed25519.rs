@@ -2,6 +2,8 @@ use dolang::runtime::{Error, Result, Strand, Value, value::View};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use zeroize::Zeroize;
 
+use crate::crypto_backend::offload::BackendResult;
+
 pub(crate) struct InnerPublicKey(VerifyingKey);
 
 pub(crate) struct InnerPrivateKey(SigningKey);
@@ -20,7 +22,7 @@ impl InnerPublicKey {
         self.0.as_bytes()
     }
 
-    pub(crate) async fn verify<'v, 's>(
+    pub(crate) fn verify_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -35,6 +37,11 @@ impl InnerPublicKey {
             _ => return Err(Error::type_error(strand, "expected Str or Bin")),
         };
         Ok(valid)
+    }
+
+    pub(crate) fn verify_bytes(&self, message: &[u8], signature: [u8; 64]) -> BackendResult<bool> {
+        let sig = Signature::from_bytes(&signature);
+        Ok(self.0.verify_strict(message, &sig).is_ok())
     }
 }
 
@@ -68,7 +75,7 @@ impl InnerPrivateKey {
         self.0.as_bytes()
     }
 
-    pub(crate) async fn sign<'v, 's>(
+    pub(crate) fn sign_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -79,5 +86,9 @@ impl InnerPrivateKey {
             _ => return Err(Error::type_error(strand, "expected Str or Bin")),
         };
         Ok(sig.to_bytes())
+    }
+
+    pub(crate) fn sign_bytes(&self, message: &[u8]) -> BackendResult<[u8; 64]> {
+        Ok(self.0.sign(message).to_bytes())
     }
 }

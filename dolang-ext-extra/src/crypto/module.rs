@@ -12,6 +12,17 @@ use crate::crypto::{
     pbkdf2::{Pbkdf2Hash, one_shot_pbkdf2},
 };
 
+pub(crate) fn message_len<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    value: &Value<'v>,
+) -> Result<'v, 's, usize> {
+    match value.view(strand.vm()) {
+        View::Str(s) => Ok(strand.access(|x| s.as_str(x).len())),
+        View::Bin(b) => Ok(strand.access(|x| b.as_slice(x).len())),
+        _ => Err(Error::type_error(strand, "expected Str or Bin")),
+    }
+}
+
 pub(crate) fn as_bytes_vec<'v, 's>(
     strand: &mut Strand<'v, 's>,
     value: &Value<'v>,

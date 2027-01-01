@@ -12,9 +12,12 @@ use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{SecretBigNum, openssl_err};
-use crate::crypto::key_format::{
-    P256_COMPRESSED_POINT_LEN, P256_POINT_LEN, P256_SCALAR_LEN, P256_SIG_LEN, decode_p256_sig_der,
-    encode_p256_sig_der, is_valid_p256_scalar,
+use crate::{
+    crypto::key_format::{
+        P256_COMPRESSED_POINT_LEN, P256_POINT_LEN, P256_SCALAR_LEN, P256_SIG_LEN,
+        decode_p256_sig_der, encode_p256_sig_der, is_valid_p256_scalar,
+    },
+    crypto_backend::offload::{BackendError, BackendResult},
 };
 
 pub(crate) struct InnerPublicKey {
@@ -94,7 +97,7 @@ impl InnerPublicKey {
         &self.bytes
     }
 
-    pub(crate) async fn verify<'v, 's>(
+    pub(crate) fn verify_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -111,6 +114,19 @@ impl InnerPublicKey {
             _ => return Err(Error::type_error(strand, "expected Str or Bin")),
         };
         res.map_err(|e| openssl_err(strand, e, "failed to verify P-256 signature"))
+    }
+
+    pub(crate) fn verify_bytes(
+        &self,
+        message: &[u8],
+        signature: [u8; P256_SIG_LEN],
+    ) -> BackendResult<bool> {
+        let der_sig = encode_p256_sig_der(&signature);
+        let mut verifier = Verifier::new(MessageDigest::sha256(), &self.key)
+            .map_err(|e| BackendError::runtime(format!("failed to verify P-256 signature: {e}")))?;
+        verifier
+            .verify_oneshot(&der_sig, message)
+            .map_err(|e| BackendError::runtime(format!("failed to verify P-256 signature: {e}")))
     }
 }
 
@@ -218,7 +234,7 @@ impl InnerPrivateKey {
         &self.scalar
     }
 
-    pub(crate) async fn sign<'v, 's>(
+    pub(crate) fn sign_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -243,7 +259,24 @@ impl InnerPrivateKey {
         Ok(raw)
     }
 
-    pub(crate) async fn shared_secret<'v, 's>(
+    pub(crate) fn sign_bytes(&self, message: &[u8]) -> BackendResult<[u8; P256_SIG_LEN]> {
+        let mut signer = Signer::new(MessageDigest::sha256(), &self.private_key)
+            .map_err(|e| BackendError::runtime(format!("failed to sign message: {e}")))?;
+        let der = signer
+            .sign_oneshot_to_vec(message)
+            .map_err(|e| BackendError::runtime(format!("failed to sign message: {e}")))?;
+        let raw = decode_p256_sig_der(&der)?;
+        if !is_valid_p256_scalar(raw[..32].try_into().expect("32 bytes"))
+            || !is_valid_p256_scalar(raw[32..].try_into().expect("32 bytes"))
+        {
+            return Err(BackendError::runtime(
+                "OpenSSL produced out-of-range P-256 signature component",
+            ));
+        }
+        Ok(raw)
+    }
+
+    pub(crate) fn shared_secret_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         peer: &InnerPublicKey,

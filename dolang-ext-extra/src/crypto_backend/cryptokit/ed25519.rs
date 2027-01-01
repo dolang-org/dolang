@@ -3,11 +3,17 @@ use dolang::runtime::{Error, Result, Strand, Value, value::View};
 use zeroize::Zeroize;
 
 use super::cryptokit_err;
+use crate::crypto_backend::offload::{BackendError, BackendResult};
 
 pub(crate) struct InnerPublicKey {
     key: Ed25519PublicKey,
     bytes: [u8; 32],
 }
+
+// SAFETY: Apple CryptoKit `Curve25519.Signing.PublicKey` is an immutable
+// `Sendable` value with no thread affinity; exclusive access is enforced by
+// `KeySlot<T>`.
+unsafe impl Send for InnerPublicKey {}
 
 pub(crate) struct InnerPrivateKey {
     private_key: Ed25519PrivateKey,
@@ -15,6 +21,11 @@ pub(crate) struct InnerPrivateKey {
     seed: [u8; 32],
     public_bytes: [u8; 32],
 }
+
+// SAFETY: Apple CryptoKit `Curve25519.Signing.PrivateKey` is an immutable
+// `Sendable` value with no thread affinity; exclusive access is enforced by
+// `KeySlot<T>`.
+unsafe impl Send for InnerPrivateKey {}
 
 impl Drop for InnerPrivateKey {
     fn drop(&mut self) {
@@ -49,7 +60,7 @@ impl InnerPublicKey {
         &self.bytes
     }
 
-    pub(crate) async fn verify<'v, 's>(
+    pub(crate) fn verify_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -61,6 +72,12 @@ impl InnerPublicKey {
             _ => return Err(Error::type_error(strand, "expected Str or Bin")),
         };
         res.map_err(|e| cryptokit_err(strand, e, "failed to verify Ed25519 signature"))
+    }
+
+    pub(crate) fn verify_bytes(&self, message: &[u8], signature: [u8; 64]) -> BackendResult<bool> {
+        self.key
+            .verify(message, &signature)
+            .map_err(|e| BackendError::runtime(format!("failed to verify Ed25519 signature: {e}")))
     }
 }
 
@@ -120,7 +137,7 @@ impl InnerPrivateKey {
         &self.seed
     }
 
-    pub(crate) async fn sign<'v, 's>(
+    pub(crate) fn sign_inline<'v, 's>(
         &self,
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
@@ -133,5 +150,14 @@ impl InnerPrivateKey {
         let sig = res.map_err(|e| cryptokit_err(strand, e, "failed to sign message"))?;
         sig.try_into()
             .map_err(|_| Error::runtime(strand, "Ed25519 signature has unexpected length"))
+    }
+
+    pub(crate) fn sign_bytes(&self, message: &[u8]) -> BackendResult<[u8; 64]> {
+        let sig = self
+            .private_key
+            .sign(message)
+            .map_err(|e| BackendError::runtime(format!("failed to sign message: {e}")))?;
+        sig.try_into()
+            .map_err(|_| BackendError::runtime("Ed25519 signature has unexpected length"))
     }
 }

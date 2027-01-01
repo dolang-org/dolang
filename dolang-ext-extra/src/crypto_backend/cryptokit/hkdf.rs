@@ -5,18 +5,20 @@ use cryptokit::{
     symmetric::SymmetricKey,
 };
 use dolang::runtime::{Result, Strand};
+use zeroize::Zeroizing;
 
-use super::cryptokit_err;
-use crate::crypto::hkdf::HkdfHash;
+use crate::{
+    crypto::hkdf::HkdfHash,
+    crypto_backend::offload::{BackendError, BackendResult, offload, should_offload_bytes},
+};
 
-pub(crate) async fn derive<'v, 's>(
-    strand: &mut Strand<'v, 's>,
+fn derive_sync(
     hash: HkdfHash,
     ikm: &[u8],
     salt: &[u8],
     info: &[u8],
     out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
+) -> BackendResult<Vec<u8>> {
     let alg = match hash {
         HkdfHash::Sha256 => HkdfAlgorithm::Sha256,
         HkdfHash::Sha384 => HkdfAlgorithm::Sha384,
@@ -24,16 +26,11 @@ pub(crate) async fn derive<'v, 's>(
     };
     let key = SymmetricKey::from_bytes(ikm.to_vec());
     let derived = hkdf::hkdf(alg, &key, salt, info, out_len)
-        .map_err(|e| cryptokit_err(strand, e, "failed to derive HKDF key"))?;
+        .map_err(|e| BackendError::runtime(format!("failed to derive HKDF key: {e}")))?;
     Ok(derived.as_bytes().to_vec())
 }
 
-pub(crate) async fn extract<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    hash: HkdfHash,
-    ikm: &[u8],
-    salt: &[u8],
-) -> Result<'v, 's, Vec<u8>> {
+fn extract_sync(hash: HkdfHash, ikm: &[u8], salt: &[u8]) -> BackendResult<Vec<u8>> {
     let key = SymmetricKey::from_bytes(ikm.to_vec());
     let salt_opt = (!salt.is_empty()).then_some(salt);
     let res = match hash {
@@ -41,16 +38,10 @@ pub(crate) async fn extract<'v, 's>(
         HkdfHash::Sha384 => hkdf::extract::<Sha384>(&key, salt_opt).map(|p| p.as_bytes().to_vec()),
         HkdfHash::Sha512 => hkdf::extract::<Sha512>(&key, salt_opt).map(|p| p.as_bytes().to_vec()),
     };
-    res.map_err(|e| cryptokit_err(strand, e, "failed to extract HKDF PRK"))
+    res.map_err(|e| BackendError::runtime(format!("failed to extract HKDF PRK: {e}")))
 }
 
-pub(crate) async fn expand<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    hash: HkdfHash,
-    prk: &[u8],
-    info: &[u8],
-    out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
+fn expand_sync(hash: HkdfHash, prk: &[u8], info: &[u8], out_len: usize) -> BackendResult<Vec<u8>> {
     let info_opt = (!info.is_empty()).then_some(info);
     let res = match hash {
         HkdfHash::Sha256 => {
@@ -66,6 +57,63 @@ pub(crate) async fn expand<'v, 's>(
             prk.and_then(|p| hkdf::expand::<Sha512>(&p, info_opt, out_len))
         }
     };
-    let derived = res.map_err(|e| cryptokit_err(strand, e, "failed to expand HKDF PRK"))?;
+    let derived =
+        res.map_err(|e| BackendError::runtime(format!("failed to expand HKDF PRK: {e}")))?;
     Ok(derived.as_bytes().to_vec())
+}
+
+pub(crate) async fn derive<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    hash: HkdfHash,
+    ikm: &[u8],
+    salt: &[u8],
+    info: &[u8],
+    out_len: usize,
+) -> Result<'v, 's, Vec<u8>> {
+    if should_offload_bytes(
+        ikm.len()
+            .saturating_add(salt.len())
+            .saturating_add(info.len()),
+    ) {
+        let ikm = Zeroizing::new(ikm.to_vec());
+        let salt = Zeroizing::new(salt.to_vec());
+        let info = Zeroizing::new(info.to_vec());
+        return offload(move || derive_sync(hash, &ikm, &salt, &info, out_len))
+            .await
+            .map_err(|e| e.into_error(strand));
+    }
+    derive_sync(hash, ikm, salt, info, out_len).map_err(|e| e.into_error(strand))
+}
+
+pub(crate) async fn extract<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    hash: HkdfHash,
+    ikm: &[u8],
+    salt: &[u8],
+) -> Result<'v, 's, Vec<u8>> {
+    if should_offload_bytes(ikm.len().saturating_add(salt.len())) {
+        let ikm = Zeroizing::new(ikm.to_vec());
+        let salt = Zeroizing::new(salt.to_vec());
+        return offload(move || extract_sync(hash, &ikm, &salt))
+            .await
+            .map_err(|e| e.into_error(strand));
+    }
+    extract_sync(hash, ikm, salt).map_err(|e| e.into_error(strand))
+}
+
+pub(crate) async fn expand<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    hash: HkdfHash,
+    prk: &[u8],
+    info: &[u8],
+    out_len: usize,
+) -> Result<'v, 's, Vec<u8>> {
+    if should_offload_bytes(info.len()) {
+        let prk = Zeroizing::new(prk.to_vec());
+        let info = Zeroizing::new(info.to_vec());
+        return offload(move || expand_sync(hash, &prk, &info, out_len))
+            .await
+            .map_err(|e| e.into_error(strand));
+    }
+    expand_sync(hash, prk, info, out_len).map_err(|e| e.into_error(strand))
 }

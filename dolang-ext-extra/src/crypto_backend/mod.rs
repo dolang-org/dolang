@@ -1,3 +1,6 @@
+#[cfg(feature = "crypto")]
+pub(crate) mod offload;
+
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 mod js;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]

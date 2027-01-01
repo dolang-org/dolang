@@ -1,34 +1,40 @@
 use std::ptr;
 
-use dolang::runtime::{Error, Result, Strand};
+use dolang::runtime::{Result, Strand};
 use windows_sys::Win32::Security::Cryptography::BCryptDeriveKeyPBKDF2;
 use zeroize::Zeroizing;
 
-use super::{bcrypt_err, hmac::provider_for};
-use crate::crypto::{hmac::HmacHash, pbkdf2::Pbkdf2Hash};
+use super::{format_bcrypt_err, hmac::provider_for};
+use crate::{
+    crypto::{hmac::HmacHash, pbkdf2::Pbkdf2Hash},
+    crypto_backend::offload::{BackendError, BackendResult, offload, should_offload_pbkdf2},
+};
 
-pub(crate) async fn derive<'v, 's>(
-    strand: &mut Strand<'v, 's>,
+fn derive_sync(
     hash: Pbkdf2Hash,
     password: &[u8],
     salt: &[u8],
     iterations: u32,
     out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
+) -> BackendResult<Vec<u8>> {
     let pw_len = u32::try_from(password.len())
-        .map_err(|_| Error::value(strand, "PBKDF2 password exceeds CNG maximum length"))?;
+        .map_err(|_| BackendError::value("PBKDF2 password exceeds CNG maximum length"))?;
     let salt_len = u32::try_from(salt.len())
-        .map_err(|_| Error::value(strand, "PBKDF2 salt exceeds CNG maximum length"))?;
+        .map_err(|_| BackendError::value("PBKDF2 salt exceeds CNG maximum length"))?;
     let out_len_u32 = u32::try_from(out_len)
-        .map_err(|_| Error::value(strand, "PBKDF2 output length exceeds CNG maximum length"))?;
+        .map_err(|_| BackendError::value("PBKDF2 output length exceeds CNG maximum length"))?;
     let hmac_hash = match hash {
         Pbkdf2Hash::Sha1 => HmacHash::Sha1,
         Pbkdf2Hash::Sha256 => HmacHash::Sha256,
         Pbkdf2Hash::Sha384 => HmacHash::Sha384,
         Pbkdf2Hash::Sha512 => HmacHash::Sha512,
     };
-    let alg = provider_for(hmac_hash)
-        .map_err(|s| bcrypt_err(strand, s, "failed to open CNG PBKDF2 PRF provider"))?;
+    let alg = provider_for(hmac_hash).map_err(|s| {
+        BackendError::runtime(format_bcrypt_err(
+            s,
+            "failed to open CNG PBKDF2 PRF provider",
+        ))
+    })?;
     let pw_ptr = if password.is_empty() {
         ptr::null()
     } else {
@@ -54,7 +60,33 @@ pub(crate) async fn derive<'v, 's>(
         )
     };
     if status < 0 {
-        return Err(bcrypt_err(strand, status, "failed to derive PBKDF2 key"));
+        return Err(BackendError::runtime(format_bcrypt_err(
+            status,
+            "failed to derive PBKDF2 key",
+        )));
     }
     Ok(std::mem::take(&mut *out))
+}
+
+pub(crate) async fn derive<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    hash: Pbkdf2Hash,
+    password: &[u8],
+    salt: &[u8],
+    iterations: u32,
+    out_len: usize,
+) -> Result<'v, 's, Vec<u8>> {
+    if should_offload_pbkdf2(
+        hash.output_len(),
+        password.len().saturating_add(salt.len()),
+        iterations,
+        out_len,
+    ) {
+        let pw = Zeroizing::new(password.to_vec());
+        let salt = salt.to_vec();
+        return offload(move || derive_sync(hash, &pw, &salt, iterations, out_len))
+            .await
+            .map_err(|e| e.into_error(strand));
+    }
+    derive_sync(hash, password, salt, iterations, out_len).map_err(|e| e.into_error(strand))
 }

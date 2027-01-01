@@ -1,6 +1,6 @@
 use std::{ffi::c_void, ptr, sync::OnceLock};
 
-use dolang::runtime::{Error, Result, Strand};
+use dolang::runtime::{Result, Strand};
 use windows_sys::Win32::{
     Foundation::STATUS_AUTH_TAG_MISMATCH,
     Security::Cryptography::{
@@ -13,10 +13,10 @@ use windows_sys::Win32::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{AlgInfo, KeyGuard, bcrypt_err, format_bcrypt_err};
-use crate::crypto::{
-    aes_gcm::{NONCE_LEN, TAG_LEN},
-    error::auth_error_with_ntstatus,
+use super::{AlgInfo, KeyGuard, format_bcrypt_err};
+use crate::{
+    crypto::aes_gcm::{NONCE_LEN, TAG_LEN},
+    crypto_backend::offload::{BackendError, BackendResult, offload, should_offload_bytes},
 };
 
 // "ChainingModeGCM\0" as UTF-16LE.
@@ -92,13 +92,14 @@ fn aes_gcm_provider() -> std::result::Result<&'static AlgInfo, i32> {
         .map_err(|&s| s)
 }
 
-fn import_key<'v, 's>(strand: &mut Strand<'v, 's>, key: &[u8]) -> Result<'v, 's, KeyGuard> {
-    let alg = aes_gcm_provider()
-        .map_err(|s| bcrypt_err(strand, s, "failed to open CNG AES-GCM provider"))?;
+fn import_key_sync(key: &[u8]) -> BackendResult<KeyGuard> {
+    let alg = aes_gcm_provider().map_err(|s| {
+        BackendError::runtime(format_bcrypt_err(s, "failed to open CNG AES-GCM provider"))
+    })?;
     let mut key_object = vec![0u8; alg.object_len];
     let mut handle: BCRYPT_KEY_HANDLE = ptr::null_mut();
     let key_len = u32::try_from(key.len())
-        .map_err(|_| Error::value(strand, "AES-GCM key exceeds CNG maximum length"))?;
+        .map_err(|_| BackendError::value("AES-GCM key exceeds CNG maximum length"))?;
     let status = unsafe {
         BCryptGenerateSymmetricKey(
             alg.handle,
@@ -112,7 +113,10 @@ fn import_key<'v, 's>(strand: &mut Strand<'v, 's>, key: &[u8]) -> Result<'v, 's,
     };
     if status < 0 {
         key_object.zeroize();
-        return Err(bcrypt_err(strand, status, "failed to import AES-GCM key"));
+        return Err(BackendError::runtime(format_bcrypt_err(
+            status,
+            "failed to import AES-GCM key",
+        )));
     }
     Ok(KeyGuard { handle, key_object })
 }
@@ -139,18 +143,17 @@ fn make_auth_info(
     }
 }
 
-pub(crate) async fn encrypt<'v, 's>(
-    strand: &mut Strand<'v, 's>,
+fn encrypt_sync(
     key: &[u8],
     nonce: &[u8; NONCE_LEN],
     aad: &[u8],
     plaintext: &[u8],
-) -> Result<'v, 's, Vec<u8>> {
-    let guard = import_key(strand, key)?;
+) -> BackendResult<Vec<u8>> {
+    let guard = import_key_sync(key)?;
     let _ = u32::try_from(aad.len())
-        .map_err(|_| Error::value(strand, "AES-GCM AAD exceeds CNG maximum length"))?;
+        .map_err(|_| BackendError::value("AES-GCM AAD exceeds CNG maximum length"))?;
     let pt_len = u32::try_from(plaintext.len())
-        .map_err(|_| Error::value(strand, "AES-GCM plaintext exceeds CNG maximum length"))?;
+        .map_err(|_| BackendError::value("AES-GCM plaintext exceeds CNG maximum length"))?;
 
     let mut out = vec![0u8; NONCE_LEN + plaintext.len() + TAG_LEN];
     out[..NONCE_LEN].copy_from_slice(nonce);
@@ -182,11 +185,10 @@ pub(crate) async fn encrypt<'v, 's>(
             )
         };
         if status < 0 {
-            return Err(bcrypt_err(
-                strand,
+            return Err(BackendError::runtime(format_bcrypt_err(
                 status,
                 "failed to encrypt AES-GCM plaintext",
-            ));
+            )));
         }
         info.pbAuthData = ptr::null_mut();
         info.cbAuthData = 0;
@@ -213,16 +215,14 @@ pub(crate) async fn encrypt<'v, 's>(
         )
     };
     if status < 0 {
-        return Err(bcrypt_err(
-            strand,
+        return Err(BackendError::runtime(format_bcrypt_err(
             status,
             "failed to encrypt AES-GCM plaintext",
-        ));
+        )));
     }
     let ct_len = result_len as usize;
     if ct_len != plaintext.len() {
-        return Err(Error::runtime(
-            strand,
+        return Err(BackendError::runtime(
             "CNG AES-GCM encryption returned unexpected output length",
         ));
     }
@@ -230,13 +230,8 @@ pub(crate) async fn encrypt<'v, 's>(
     Ok(out)
 }
 
-pub(crate) async fn decrypt<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    key: &[u8],
-    aad: &[u8],
-    sealed: &[u8],
-) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
-    let guard = import_key(strand, key)?;
+fn decrypt_sync(key: &[u8], aad: &[u8], sealed: &[u8]) -> BackendResult<Zeroizing<Vec<u8>>> {
+    let guard = import_key_sync(key)?;
     let nonce = &sealed[..NONCE_LEN];
     let ct_end = sealed.len() - TAG_LEN;
     let ciphertext = &sealed[NONCE_LEN..ct_end];
@@ -244,9 +239,9 @@ pub(crate) async fn decrypt<'v, 's>(
     tag.copy_from_slice(&sealed[ct_end..]);
 
     let _ = u32::try_from(aad.len())
-        .map_err(|_| Error::value(strand, "AES-GCM AAD exceeds CNG maximum length"))?;
+        .map_err(|_| BackendError::value("AES-GCM AAD exceeds CNG maximum length"))?;
     let ct_len = u32::try_from(ciphertext.len())
-        .map_err(|_| Error::value(strand, "AES-GCM ciphertext exceeds CNG maximum length"))?;
+        .map_err(|_| BackendError::value("AES-GCM ciphertext exceeds CNG maximum length"))?;
 
     let mut info = make_auth_info(nonce, aad, &mut tag);
     let mut out = Zeroizing::new(vec![0u8; ciphertext.len()]);
@@ -272,24 +267,57 @@ pub(crate) async fn decrypt<'v, 's>(
         )
     };
     if status == STATUS_AUTH_TAG_MISMATCH {
-        return Err(auth_error_with_ntstatus(
-            strand,
+        return Err(BackendError::auth_ntstatus(
             format_bcrypt_err(status, "AES-GCM authentication failed"),
             status,
         ));
     }
     if status < 0 {
-        return Err(bcrypt_err(
-            strand,
+        return Err(BackendError::runtime(format_bcrypt_err(
             status,
             "failed to decrypt AES-GCM ciphertext",
-        ));
+        )));
     }
     if result_len as usize != ciphertext.len() {
-        return Err(Error::runtime(
-            strand,
+        return Err(BackendError::runtime(
             "CNG AES-GCM decryption returned unexpected output length",
         ));
     }
     Ok(out)
+}
+
+pub(crate) async fn encrypt<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    key: &[u8],
+    nonce: &[u8; NONCE_LEN],
+    aad: &[u8],
+    plaintext: &[u8],
+) -> Result<'v, 's, Vec<u8>> {
+    if should_offload_bytes(aad.len().saturating_add(plaintext.len())) {
+        let key = Zeroizing::new(key.to_vec());
+        let nonce = *nonce;
+        let aad = aad.to_vec();
+        let plaintext = Zeroizing::new(plaintext.to_vec());
+        return offload(move || encrypt_sync(&key, &nonce, &aad, &plaintext))
+            .await
+            .map_err(|e| e.into_error(strand));
+    }
+    encrypt_sync(key, nonce, aad, plaintext).map_err(|e| e.into_error(strand))
+}
+
+pub(crate) async fn decrypt<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    key: &[u8],
+    aad: &[u8],
+    sealed: &[u8],
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
+    if should_offload_bytes(aad.len().saturating_add(sealed.len())) {
+        let key = Zeroizing::new(key.to_vec());
+        let aad = aad.to_vec();
+        let sealed = sealed.to_vec();
+        return offload(move || decrypt_sync(&key, &aad, &sealed))
+            .await
+            .map_err(|e| e.into_error(strand));
+    }
+    decrypt_sync(key, aad, sealed).map_err(|e| e.into_error(strand))
 }

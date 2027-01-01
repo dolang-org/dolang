@@ -8,8 +8,11 @@ use windows_sys::Win32::Security::Cryptography::{
 };
 use zeroize::Zeroize;
 
-use super::{AlgInfo, bcrypt_err, open_provider};
-use crate::crypto::hmac::{HmacHash, MacBytes, ct_eq_mac};
+use super::{AlgInfo, format_bcrypt_err, open_provider};
+use crate::{
+    crypto::hmac::{HmacHash, MacBytes, ct_eq_mac},
+    crypto_backend::offload::{BackendError, BackendResult},
+};
 
 pub(super) fn provider_for(hash: HmacHash) -> std::result::Result<&'static AlgInfo, i32> {
     static SHA1: OnceLock<std::result::Result<AlgInfo, i32>> = OnceLock::new();
@@ -49,21 +52,17 @@ impl Drop for InnerHmac {
 }
 
 impl InnerHmac {
-    pub(crate) async fn new<'v, 's>(
-        strand: &mut Strand<'v, 's>,
-        hash: HmacHash,
-        key: &[u8],
-    ) -> Result<'v, 's, Self> {
-        let alg = provider_for(hash)
-            .map_err(|s| bcrypt_err(strand, s, "failed to open CNG HMAC provider"))?;
+    pub(crate) fn new_sync(hash: HmacHash, key: &[u8]) -> BackendResult<Self> {
+        let alg = provider_for(hash).map_err(|s| {
+            BackendError::runtime(format_bcrypt_err(s, "failed to open CNG HMAC provider"))
+        })?;
         let mut hash_object = vec![0u8; alg.object_len];
         let mut handle: BCRYPT_HASH_HANDLE = ptr::null_mut();
         let (key_ptr, key_len) = if key.is_empty() {
             (ptr::null(), 0u32)
         } else {
-            let len = u32::try_from(key.len()).map_err(|_| {
-                dolang::runtime::Error::value(strand, "HMAC key exceeds CNG maximum length")
-            })?;
+            let len = u32::try_from(key.len())
+                .map_err(|_| BackendError::value("HMAC key exceeds CNG maximum length"))?;
             (key.as_ptr(), len)
         };
         let status = unsafe {
@@ -79,13 +78,24 @@ impl InnerHmac {
         };
         if status < 0 {
             hash_object.zeroize();
-            return Err(bcrypt_err(strand, status, "failed to initialize HMAC"));
+            return Err(BackendError::runtime(format_bcrypt_err(
+                status,
+                "failed to initialize HMAC",
+            )));
         }
         Ok(Self {
             handle,
             hash_object,
             hash,
         })
+    }
+
+    pub(crate) async fn new<'v, 's>(
+        strand: &mut Strand<'v, 's>,
+        hash: HmacHash,
+        key: &[u8],
+    ) -> Result<'v, 's, Self> {
+        Self::new_sync(hash, key).map_err(|e| e.into_error(strand))
     }
 
     pub(crate) fn update_raw(&mut self, data: &[u8]) -> std::result::Result<(), String> {
@@ -99,17 +109,24 @@ impl InnerHmac {
         Ok(())
     }
 
-    pub(crate) async fn finalize<'v, 's>(
-        self,
-        strand: &mut Strand<'v, 's>,
-    ) -> Result<'v, 's, MacBytes> {
+    pub(crate) fn finalize_sync(self) -> BackendResult<MacBytes> {
         let mut buf = zeroize::Zeroizing::new([0u8; 64]);
         let out_len = self.hash.output_len();
         let status = unsafe { BCryptFinishHash(self.handle, buf.as_mut_ptr(), out_len as u32, 0) };
         if status < 0 {
-            return Err(bcrypt_err(strand, status, "failed to finalize HMAC"));
+            return Err(BackendError::runtime(format_bcrypt_err(
+                status,
+                "failed to finalize HMAC",
+            )));
         }
         Ok(MacBytes::new(&buf[..out_len]))
+    }
+
+    pub(crate) async fn finalize<'v, 's>(
+        self,
+        strand: &mut Strand<'v, 's>,
+    ) -> Result<'v, 's, MacBytes> {
+        self.finalize_sync().map_err(|e| e.into_error(strand))
     }
 
     pub(crate) async fn verify<'v, 's>(
