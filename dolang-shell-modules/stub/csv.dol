@@ -1,0 +1,535 @@
+# CSV and TSV streaming and in-memory serialization.
+
+@check strict
+
+import io: {@Io}
+import std: {@BaseStruct}
+
+# Supported delimited-text dialects.
+pub @let Dialect = $
+  # Comma-separated values with `"` quoting
+  | :CSV:
+  # Tab-separated values with quoting disabled by default
+  | :TSV:
+
+# Which fields have leading and trailing whitespace stripped when reading.
+pub @let Trim = $
+  # Strip no whitespace
+  | :NONE:
+  # Strip whitespace from header names only
+  | :HEADERS:
+  # Strip whitespace from data fields only
+  | :FIELDS:
+  # Strip whitespace from both headers and data fields
+  | :ALL:
+
+# When fields are wrapped in quotes while writing.
+pub @let QuoteStyle = $
+  # Quote only fields containing the delimiter, quote, or line terminator
+  | :NECESSARY:
+  # Quote every field
+  | :ALWAYS:
+  # Never quote fields
+  | :NEVER:
+  # Quote every field that does not parse as a number
+  | :NON_NUMERIC:
+
+# What is wrong with CSV input; see [`DecodeError.kind`](csv.DecodeError.kind).
+pub @let DecodeErrorKind = $
+  # Input bytes are not valid UTF-8
+  | :UTF8:
+  # A record has a different number of fields than expected
+  | :UNEQUAL_LENGTHS:
+  # A required schema header is absent from the input
+  | :MISSING_HEADER:
+  # Two input headers match the same schema column
+  | :DUPLICATE_HEADER:
+  # A schema column's `parse` callable rejected a field
+  | :PARSE:
+
+# Thrown when reading or decoding invalid CSV input, or when a schema column's
+# `parse` callable fails.
+#
+# ## Example
+#
+# ```playground
+# #> import csv:
+# #>   - DecodeError
+# #>   - decode
+# try
+#   decode "a,b\n1\n"
+# catch DecodeError: err
+#   echo "bad CSV at line $(err.line), record $(err.record): $(err.kind)"
+# ```
+pub class DecodeError: std.DataError
+  # What is wrong with the input.
+  #[getter]
+  pub def kind self -> DecodeErrorKind
+    ...
+
+  # 1-based line where the record starts.
+  #[getter]
+  pub def line self -> Int
+    ...
+
+  # 1-based record number (counting the header row as record 1 when present).
+  #[getter]
+  pub def record self -> Int
+    ...
+
+  # Column name or 0-based column index when applicable, or `nil`.
+  #[getter]
+  pub def column self -> (Str | Int | nil)
+    ...
+
+# A scalar value that can be formatted as a CSV field.
+pub @let CellValue = (nil | Bool | Int | Float | Str | Sym)
+
+# A row accepted by [`Writer`](csv.Writer) and [`encode`](csv.encode).
+pub @let RowValue = $
+  | BaseArray[CellValue]
+  | Tuple[*CellValue]
+  | BaseDict[Str | Sym, CellValue]
+  | BaseStruct[**CellValue]
+
+# Column specification schema for [`schema`](csv.schema).
+pub @match ColSchema[T]
+  | @[P]
+    # Parser converting a raw field string into `P`
+    parse: (Str -> P)
+    # Optional formatter converting `P` back to a field string
+    ?format: (P -> Str)
+    # CSV header name when it differs from the struct field name
+    ?header: Str
+  => ColSchema[P]
+  | ?format: (Str -> Str)
+    ?header: Str
+  => ColSchema[Str]
+
+# A column specification whose decoded field type is `T`.
+pub @let ColSpec[T] = BaseDict[ColSchema[T]]
+
+# Streaming iterator over CSV or TSV records from an [`Io`](io.Io).
+#
+# Returned by [`read`](csv.read). Yields `Array[Str]` without headers or
+# `Dict[Str, Str]` with `headers: true`.
+pub class Reader[T]: Iter[T]
+  # Header names when `headers: true` and the input was non-empty, or `nil`.
+  #[getter]
+  pub def headers self -> (Array[Str] | nil)
+    ...
+
+  # Number of records read so far (including the header row when present).
+  #[getter]
+  pub def record self -> Int
+    ...
+
+  # Current 1-based line number in the input stream.
+  #[getter]
+  pub def line self -> Int
+    ...
+
+  # Returns the reader as its own iterator.
+  pub def (iter) self -> Reader[T]
+    ...
+
+  # Yields the next row.
+  pub def (next) self -> T
+    ...
+
+# Streaming sink writing CSV or TSV rows to an [`Io`](io.Io).
+#
+# Returned by [`write`](csv.write). Each row is formatted and written directly
+# to the underlying stream.
+pub class Writer: Sink[RowValue]
+  # Writes a single row.
+  pub def write_row self row @ RowValue
+    ...
+
+  # Flushes the underlying stream.
+  pub def flush self
+    ...
+
+  # Returns the writer as its own sink.
+  pub def (sink) self -> Writer
+    ...
+
+  # Writes a single row.
+  pub def (put) self value @ RowValue
+    ...
+
+# Streaming iterator yielding schema-typed `Struct[...S]` records.
+#
+# Returned by [`Schema.read`](csv.Schema.read).
+pub class SchemaReader[...S @ {*(Sym): Value}]: Iter[Struct[...S]]
+  # Header names declared by the schema, in column order.
+  #[getter]
+  pub def headers self -> Array[Str]
+    ...
+
+  # Number of records read so far (including the header row when present).
+  #[getter]
+  pub def record self -> Int
+    ...
+
+  # Current 1-based line number in the input stream.
+  #[getter]
+  pub def line self -> Int
+    ...
+
+  # Returns the reader as its own iterator.
+  pub def (iter) self -> SchemaReader[...S]
+    ...
+
+  # Yields the next typed `Struct` record.
+  pub def (next) self -> Struct[...S]
+    ...
+
+# Streaming sink writing schema-typed rows to an [`Io`](io.Io).
+#
+# Returned by [`Schema.write`](csv.Schema.write).
+pub class SchemaWriter[...S @ {*(Sym): Value}]: Sink[Index[S]]
+  # Writes a single row.
+  pub def write_row self row @ Index[S]
+    ...
+
+  # Flushes the underlying stream.
+  pub def flush self
+    ...
+
+  # Returns the writer as its own sink.
+  pub def (sink) self -> SchemaWriter[...S]
+    ...
+
+  # Writes a single row.
+  pub def (put) self value @ Index[S]
+    ...
+
+# A pre-compiled CSV/TSV column schema made by [`schema`](csv.schema).
+#
+# Reads and decodes records as statically-typed `Struct[...S]` values, and
+# writes or encodes rows matching `Index[S]`.
+#
+# ## Example
+#
+# ```playground
+# #> import csv
+# #> import test:
+# #>   - assert_eq
+# let users = csv.schema
+#   id: {parse: int}
+#   email: {}
+#   score: {header: "Score (%)", parse: csv.nullable float}
+#   active: {parse: csv.bool}
+#
+# let rows = users.decode "id,email,Score (%),active\n1,alice@example.com,98.5,true\n2,bob@example.com,,false\n"
+# assert_eq $rows[0].id 1
+# assert_eq $rows[0].score 98.5
+# assert_eq $rows[1].score nil
+# assert_eq $rows[1].active false
+# ```
+pub class Schema[...S @ {*(Sym): Value}]
+  # Header names declared by this schema, in column order.
+  #[getter]
+  pub def headers self -> Array[Str]
+    ...
+
+  # Opens a streaming [`SchemaReader`](csv.SchemaReader) over `source`.
+  #
+  # With `headers: true` (the default), matches columns by header name and
+  # ignores extra columns. With `headers: false`, matches columns positionally.
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`TypeError`](std.TypeError) | `source` is not an `Io` |
+  # | [`ValueError`](std.ValueError) | `source` is not readable, or an option is invalid |
+  # | [`DecodeError`](csv.DecodeError) | The header row is invalid or a record fails decoding |
+  pub def read
+    self
+    # Readable byte stream.
+    source @ Io
+    # Dialect preset. Defaults to `:CSV:`.
+    :dialect @ Dialect = ...
+    # Single-byte ASCII field delimiter.
+    :delimiter @ Str = ...
+    # Single-byte ASCII quote character, or `nil` to disable quoting.
+    :quote @ (Str | nil) = ...
+    # Single-byte ASCII escape character, or `nil` to use doubled quotes.
+    :escape @ (Str | nil) = ...
+    # Single-byte ASCII comment-line prefix, or `nil`.
+    :comment @ (Str | nil) = ...
+    # Whether the first record is a header row. Defaults to `true`.
+    :headers @ Bool = ...
+    # Allow records with varying field counts. Defaults to `false`.
+    :flexible @ Bool = ...
+    # Whitespace trimming policy. Defaults to `:NONE:`.
+    :trim @ Trim = ...
+  do -> SchemaReader[...S]
+    ...
+
+  # Opens a streaming [`SchemaWriter`](csv.SchemaWriter) over `sink`.
+  #
+  # When `headers: true` (the default), writes the schema's header row
+  # immediately.
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`TypeError`](std.TypeError) | `sink` is not an `Io` |
+  # | [`ValueError`](std.ValueError) | `sink` is not writable, or an option is invalid |
+  pub def write
+    self
+    # Writable byte stream.
+    sink @ Io
+    # Dialect preset. Defaults to `:CSV:`.
+    :dialect @ Dialect = ...
+    # Single-byte ASCII field delimiter.
+    :delimiter @ Str = ...
+    # Single-byte ASCII quote character, or `nil` to disable quoting.
+    :quote @ (Str | nil) = ...
+    # Single-byte ASCII escape character, or `nil` to use doubled quotes.
+    :escape @ (Str | nil) = ...
+    # Whether to emit a header row first. Defaults to `true`.
+    :headers @ Bool = ...
+    # Field quoting policy.
+    :quote_style @ QuoteStyle = ...
+    # Line terminator (`"\n"` or `"\r\n"`). Defaults to `"\n"`.
+    :terminator @ Str = ...
+  do -> SchemaWriter[...S]
+    ...
+
+  # Decodes `text` into an array of `Struct[...S]` records.
+  #
+  # ## Errors
+  #
+  # [`DecodeError`](csv.DecodeError) if the input is invalid or a `parse`
+  # callable rejects a field.
+  pub def decode
+    self
+    # CSV or TSV text to parse.
+    text @ Str
+    # Dialect preset. Defaults to `:CSV:`.
+    :dialect @ Dialect = ...
+    # Single-byte ASCII field delimiter.
+    :delimiter @ Str = ...
+    # Single-byte ASCII quote character, or `nil` to disable quoting.
+    :quote @ (Str | nil) = ...
+    # Single-byte ASCII escape character, or `nil` to use doubled quotes.
+    :escape @ (Str | nil) = ...
+    # Single-byte ASCII comment-line prefix, or `nil`.
+    :comment @ (Str | nil) = ...
+    # Whether the first record is a header row. Defaults to `true`.
+    :headers @ Bool = ...
+    # Allow records with varying field counts. Defaults to `false`.
+    :flexible @ Bool = ...
+    # Whitespace trimming policy. Defaults to `:NONE:`.
+    :trim @ Trim = ...
+  do -> Array[Struct[...S]]
+    ...
+
+  # Encodes an iterable of rows matching `Index[S]` to a CSV or TSV string.
+  pub def encode
+    self
+    # Rows to serialize.
+    rows @ Iterable[Index[S]]
+    # Dialect preset. Defaults to `:CSV:`.
+    :dialect @ Dialect = ...
+    # Single-byte ASCII field delimiter.
+    :delimiter @ Str = ...
+    # Single-byte ASCII quote character, or `nil` to disable quoting.
+    :quote @ (Str | nil) = ...
+    # Single-byte ASCII escape character, or `nil` to use doubled quotes.
+    :escape @ (Str | nil) = ...
+    # Whether to emit a header row first. Defaults to `true`.
+    :headers @ Bool = ...
+    # Field quoting policy.
+    :quote_style @ QuoteStyle = ...
+    # Line terminator (`"\n"` or `"\r\n"`). Defaults to `"\n"`.
+    :terminator @ Str = ...
+  do -> Str
+    ...
+
+# Opens a streaming [`Reader`](csv.Reader) over `source`.
+#
+# Yields `Array[Str]` by default, or `Dict[Str, Str]` when `headers: true`.
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`TypeError`](std.TypeError) | `source` is not an `Io` |
+# | [`ValueError`](std.ValueError) | `source` is not readable, or an option is invalid |
+# | [`DecodeError`](csv.DecodeError) | A record is not valid UTF-8 or violates field-count rules |
+@def read
+  source @ Io
+  :dialect @ Dialect = ...
+  :delimiter @ Str = ...
+  :quote @ (Str | nil) = ...
+  :escape @ (Str | nil) = ...
+  :comment @ (Str | nil) = ...
+  :headers @ true
+  :flexible @ Bool = ...
+  :trim @ Trim = ...
+do -> Reader[Dict[Str, Str]]
+
+@def read
+  source @ Io
+  :dialect @ Dialect = ...
+  :delimiter @ Str = ...
+  :quote @ (Str | nil) = ...
+  :escape @ (Str | nil) = ...
+  :comment @ (Str | nil) = ...
+  :headers @ false = ...
+  :flexible @ Bool = ...
+  :trim @ Trim = ...
+do -> Reader[Array[Str]]
+
+pub def read source ...options
+  ...
+
+# Opens a streaming [`Writer`](csv.Writer) over `sink`.
+#
+# When `headers:` is given, writes the header row immediately. When `headers:`
+# is omitted and a dict or struct row is written, infers header names from the
+# first row's keys and emits the header row before it.
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`TypeError`](std.TypeError) | `sink` is not an `Io` |
+# | [`ValueError`](std.ValueError) | `sink` is not writable, or an option is invalid |
+pub def write
+  # Writable byte stream.
+  sink @ Io
+  # Dialect preset. Defaults to `:CSV:`.
+  :dialect @ Dialect = ...
+  # Single-byte ASCII field delimiter.
+  :delimiter @ Str = ...
+  # Single-byte ASCII quote character, or `nil` to disable quoting.
+  :quote @ (Str | nil) = ...
+  # Single-byte ASCII escape character, or `nil` to use doubled quotes.
+  :escape @ (Str | nil) = ...
+  # Column header names to write and use for dict/struct rows.
+  :headers @ (BaseArray[Str | Sym] | Tuple[*(Str | Sym)] | nil) = ...
+  # Field quoting policy.
+  :quote_style @ QuoteStyle = ...
+  # Line terminator (`"\n"` or `"\r\n"`). Defaults to `"\n"`.
+  :terminator @ Str = ...
+do -> Writer
+  ...
+
+# Decodes a CSV or TSV string into an array of rows.
+#
+# Returns `Array[Array[Str]]` by default, or `Array[Dict[Str, Str]]` when
+# `headers: true`.
+#
+# ## Errors
+#
+# [`DecodeError`](csv.DecodeError) if a record violates field-count rules.
+#
+# ## Example
+#
+# ```playground
+# #> import csv:
+# #>   - decode
+# #> import test:
+# #>   - assert_eq
+# assert_eq (decode "a,b\n1,2\n") [["a", "b"], ["1", "2"]]
+# assert_eq (decode "a,b\n1,2\n" headers: true) [{"a": "1", "b": "2"}]
+# ```
+@def decode
+  text @ Str
+  :dialect @ Dialect = ...
+  :delimiter @ Str = ...
+  :quote @ (Str | nil) = ...
+  :escape @ (Str | nil) = ...
+  :comment @ (Str | nil) = ...
+  :headers @ true
+  :flexible @ Bool = ...
+  :trim @ Trim = ...
+do -> Array[Dict[Str, Str]]
+
+@def decode
+  text @ Str
+  :dialect @ Dialect = ...
+  :delimiter @ Str = ...
+  :quote @ (Str | nil) = ...
+  :escape @ (Str | nil) = ...
+  :comment @ (Str | nil) = ...
+  :headers @ false = ...
+  :flexible @ Bool = ...
+  :trim @ Trim = ...
+do -> Array[Array[Str]]
+
+pub def decode text ...options
+  ...
+
+# Encodes an iterable of rows into a CSV or TSV string.
+#
+# ## Example
+#
+# ```playground
+# #> import csv:
+# #>   - encode
+# #> import test:
+# #>   - assert_eq
+# assert_eq (encode [["a", "b"], [1, 2]]) "a,b\n1,2\n"
+# assert_eq (encode [{name: "Alice", age: 30}]) "name,age\nAlice,30\n"
+# ```
+pub def encode
+  # Rows to serialize.
+  rows @ Iterable[RowValue]
+  # Dialect preset. Defaults to `:CSV:`.
+  :dialect @ Dialect = ...
+  # Single-byte ASCII field delimiter.
+  :delimiter @ Str = ...
+  # Single-byte ASCII quote character, or `nil` to disable quoting.
+  :quote @ (Str | nil) = ...
+  # Single-byte ASCII escape character, or `nil` to use doubled quotes.
+  :escape @ (Str | nil) = ...
+  # Column header names to write and use for dict/struct rows.
+  :headers @ (BaseArray[Str | Sym] | Tuple[*(Str | Sym)] | nil) = ...
+  # Field quoting policy.
+  :quote_style @ QuoteStyle = ...
+  # Line terminator (`"\n"` or `"\r\n"`). Defaults to `"\n"`.
+  :terminator @ Str = ...
+do -> Str
+  ...
+
+# Compiles a [`Schema`](csv.Schema) from keyed column specifications.
+#
+# Each key names a field in the resulting `Struct`. Its value is a dict with
+# optional `parse:`, `format:`, and `header:` entries; `{}` leaves the field as
+# `Str`.
+#
+# ## Errors
+#
+# [`ValueError`](std.ValueError) if no columns are given, a spec has an unknown
+# key, or two columns declare the same header name.
+pub def schema[*K @ Sym, *T]
+  # Column specifications keyed by struct field name.
+  **columns @ {...(K): ColSpec[T]}
+do -> Schema[...{...(K): T}]
+  ...
+
+# Wraps `parse` so empty fields (`""`) decode as `nil`.
+pub def nullable[T]
+  # Parser applied to non-empty fields.
+  parse @ (Str -> T)
+do -> (Str -> (T | nil))
+  ...
+
+# Parses `"true"` or `"false"` (case-insensitive) into a `Bool`.
+#
+# ## Errors
+#
+# [`ValueError`](std.ValueError) for any other string.
+pub def bool
+  # Field text to parse.
+  text @ Str
+do -> Bool
+  ...

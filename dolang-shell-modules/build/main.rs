@@ -99,6 +99,10 @@ const TABLE: &[Row] = &[
         sources: &["stub/crypto", "stub/crypto/"],
     },
     Row {
+        when: &["csv"],
+        sources: &["stub/csv"],
+    },
+    Row {
         when: &["glob"],
         sources: &["stub/glob"],
     },

@@ -1927,6 +1927,18 @@ impl<'v, 's> Strand<'v, 's> {
         self.range_inner(&mut start, &mut end, Slot::from_output(&mut out));
     }
 
+    /// Store a struct of the elements of the array `values` into `out`, keyed in order
+    /// by the elements of the array `keys`, which must be distinct symbols of the same
+    /// length.
+    pub fn struct_from_columns(
+        &mut self,
+        keys: &Value<'v>,
+        values: &Value<'v>,
+        out: impl Output<'v>,
+    ) -> Result<'v, 's, ()> {
+        crate::object::structure::Struct::from_columns(self, keys, values, out)
+    }
+
     fn range_inner(
         &mut self,
         start: &mut dyn Input<'v>,

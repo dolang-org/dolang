@@ -35,6 +35,7 @@ default = [
   "entrypoints",
   "base64",
   "crypto",
+  "csv",
   "ini",
   "json",
   "regex",
@@ -71,6 +72,7 @@ entrypoints = ["dolang-shell-modules?/entrypoints"]
 debug = ["dolang/debug", "dolang-shell-modules?/debug"]
 base64 = ["dolang-ext-extra?/base64", "dolang-shell-modules?/base64"]
 crypto = ["dolang-ext-extra?/crypto", "dolang-shell-modules?/crypto"]
+csv = ["dolang-ext-extra?/csv", "dolang-shell-modules?/csv"]
 ini = ["dolang-ext-extra?/ini", "dolang-shell-modules?/ini"]
 json = ["dolang-ext-extra?/json", "dolang-shell-modules?/json"]
 regex = ["dolang-ext-extra?/regex", "dolang-shell-modules?/regex"]

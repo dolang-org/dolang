@@ -1,0 +1,248 @@
+@check strict
+
+import
+  compress
+  csv
+  csv:
+    - DecodeError
+  io:
+    - Cursor
+    - Io
+  std:
+    - ValueError
+  test:
+    - assert_catch
+    - assert_eq
+    - assert_throws
+    - test
+
+# Custom Do subclass of Io (tests async ByteHandle dispatch)
+#[final]
+class ChunkedMem: Io
+  pub field data @ Bin
+  pub field pos @ Int
+
+  def (init) self data@Bin
+    self.data = data
+    self.pos = 0
+
+  #[getter]
+  pub def readable _self -> Bool
+    true
+
+  pub def read_some self size@Int -> Bin
+    let step = if (size < 3)
+      size
+    else
+      3
+    let end = (self.pos + step)
+    if (end > self.data.len)
+      end = self.data.len
+    let chunk = self.data[self.pos..end]
+    self.pos = end
+    chunk
+
+# Basic decode/encode
+
+#[test]
+def decode_and_encode_basics()
+  assert_eq (csv.decode "") ([] @ Array[Never])
+  assert_eq (csv.decode "a,b,c\n1,2,3\n") [["a", "b", "c"], ["1", "2", "3"]]
+  assert_eq (csv.decode "a,b\n1,2") [["a", "b"], ["1", "2"]]
+  assert_eq (csv.decode "a,b\r\n1,2\r\n") [["a", "b"], ["1", "2"]]
+
+  # Quoting, doubled quotes, embedded delimiters and newlines
+  let complex = "\"hello, world\",\"a\"\"b\",\"line1\nline2\"\n\"\",plain,\n"
+  assert_eq (csv.decode complex) [["hello, world", "a\"b", "line1\nline2"], ["", "plain", ""]]
+
+  # Round-trip encode -> decode
+  let rows = [["hello, world", "a\"b", "line1\nline2"], ["", "plain", "x"]]
+  let encoded = csv.encode $rows
+  assert_eq (csv.decode encoded) $rows
+
+  # Scalar formatting on encode
+  assert_eq (csv.encode [["k", "v"], [:sym:, 42], [nil, true], [false, 3.5]]) "k,v\nsym,42\n,true\nfalse,3.5\n"
+
+# Headers and dict rows
+
+#[test]
+def headers_and_dict_rows()
+  assert_eq (csv.decode "" headers: true) ([] @ Array[Never])
+  assert_eq (csv.decode "name,age\n" headers: true) ([] @ Array[Never])
+  assert_eq (csv.decode "name,age\nAlice,30\nBob,25\n" headers: true)
+    - [{"name": "Alice", "age": "30"}, {"name": "Bob", "age": "25"}]
+
+  # Dict encode infers headers from first row
+  let text = csv.encode [{name: "Alice", age: 30}, {name: "Bob", age: 25}]
+  assert_eq $text "name,age\nAlice,30\nBob,25\n"
+
+  # Explicit headers control order and missing keys become ""
+  let ordered = csv.encode [{"b": 2, "a": 1}, {"b": 4}] headers: ["a", "b", "c"]
+  assert_eq $ordered "a,b,c\n1,2,\n,4,\n"
+
+  # Empty rows with explicit headers still emit header row
+  assert_eq (csv.encode [] headers: ["x", "y"]) "x,y\n"
+
+# TSV and dialect options
+
+#[test]
+def tsv_and_dialect_options()
+  # TSV disables quoting by default, so literal quotes pass through
+  let tsv = "name\tnote\nAlice\t5\" tall\n"
+  assert_eq (csv.decode tsv dialect: :TSV: headers: true) [{"name": "Alice", "note": "5\" tall"}]
+  assert_eq (csv.encode [["a", "5\" tall"]] dialect: :TSV:) "a\t5\" tall\n"
+
+  # Semicolon delimiter and backslash escape
+  assert_eq (csv.decode "a;b\n\"x\\\"y\";z\n" delimiter: ";" escape: "\\") [["a", "b"], ["x\"y", "z"]]
+
+  # Comment lines
+  assert_eq (csv.decode "# comment\na,b\n# another\n1,2\n" comment: "#") [["a", "b"], ["1", "2"]]
+
+  # Trimming
+  assert_eq (csv.decode " a , b \n 1 , 2 \n" headers: true trim: :HEADERS:) [{"a": " 1 ", "b": " 2 "}]
+  assert_eq (csv.decode " a , b \n 1 , 2 \n" headers: true trim: :FIELDS:) [{" a ": "1", " b ": "2"}]
+  assert_eq (csv.decode " a , b \n 1 , 2 \n" headers: true trim: :ALL:) [{"a": "1", "b": "2"}]
+
+  # UTF-8 BOM stripping
+  assert_eq (csv.decode "\u{feff}a,b\n1,2\n" headers: true) [{"a": "1", "b": "2"}]
+
+  # Flexible field counts
+  assert_eq (csv.decode "a,b\n1\n2,3,4\n" flexible: true) [["a", "b"], ["1"], ["2", "3", "4"]]
+
+  # Quote styles and CRLF terminator
+  assert_eq (csv.encode [["a", 1]] quote_style: :ALWAYS:) "\"a\",\"1\"\n"
+  assert_eq (csv.encode [["a", 1]] quote_style: :NON_NUMERIC:) "\"a\",1\n"
+  assert_eq (csv.encode [["a", "b"], [1, 2]] terminator: "\r\n") "a,b\r\n1,2\r\n"
+
+# Streaming over Io (Cursor, compress, Do Io subclass)
+
+#[test]
+def streaming_reader_and_writer_over_io()
+  let cur = Cursor "x,y\n1,2\n3,4\n"
+  let reader = csv.read $cur headers: true
+  assert_eq $reader.headers ["x", "y"]
+  let rows = [...reader]
+  assert_eq $rows [{"x": "1", "y": "2"}, {"x": "3", "y": "4"}]
+  assert_eq $reader.record 3
+
+  # Writer as Sink
+  let buf = StrBuf()
+  let w = csv.write (Cursor buf) headers: ["k", "v"]
+  w.put {k: "one", v: 1}
+  w.write_row {k: "two", v: 2}
+  w.flush()
+  assert_eq (buf.freeze()) "k,v\none,1\ntwo,2\n"
+
+  # Chaining through compress.compress / compress.decompress
+  let packed = BinBuf()
+  compress.compress (Cursor packed) :GZIP: do |stream|
+    let cw = csv.write $stream headers: ["a", "b"]
+    cw.put [10, 20]
+    cw.put [30, 40]
+  compress.decompress (Cursor (packed.freeze())) do |stream|
+    let cr = csv.read $stream headers: true
+    assert_eq [...cr] [{"a": "10", "b": "20"}, {"a": "30", "b": "40"}]
+
+  let custom_rows = [...csv.read (ChunkedMem b"\xef\xbb\xbfa,b\n1,2\n3,4\n") headers: true]
+  assert_eq $custom_rows [{"a": "1", "b": "2"}, {"a": "3", "b": "4"}]
+
+# Schema-typed reading and writing
+
+#[test]
+def precompiled_schema()
+  let users = csv.schema
+    id: {parse: int}
+    email: {}
+    cost:
+      header: "Cost (\$)"
+      parse: $ csv.nullable $float
+    active: {parse: csv.bool}
+
+  assert_eq $users.headers ["id", "email", "Cost (\$)", "active"]
+
+  # Reordered headers and extra ignored column
+  let input = "extra,Cost (\$),active,id,email\nignored,12.5,TRUE,1,alice@example.com\nignored,,false,2,bob@example.com\n"
+  let rows = users.decode $input
+  assert_eq $rows.len 2
+  assert_eq $rows[0].id 1
+  assert_eq $rows[0].email "alice@example.com"
+  assert_eq $rows[0].cost 12.5
+  assert_eq $rows[0].active true
+  assert_eq $rows[1].id 2
+  assert_eq $rows[1].cost nil
+  assert_eq $rows[1].active false
+
+  # Encode back out in schema column order
+  let encoded = users.encode $rows
+  assert_eq $encoded "id,email,Cost (\$),active\n1,alice@example.com,12.5,true\n2,bob@example.com,,false\n"
+
+  # Streaming SchemaReader and SchemaWriter
+  let out_buf = StrBuf()
+  let sw = users.write (Cursor out_buf)
+  for r = users.read (Cursor encoded)
+    sw.put $r
+  sw.flush()
+  assert_eq (out_buf.freeze()) $encoded
+
+  # Positional (headers: false) mode
+  let pos_rows = users.decode "7,carol@example.com,3.25,true\n" headers: false
+  assert_eq $pos_rows[0].id 7
+  assert_eq $pos_rows[0].cost 3.25
+
+  # Custom format function
+  let fmt_schema = csv.schema
+    n:
+      parse: $int
+      format: do |x| "0x$x"
+  assert_eq (fmt_schema.encode [{n: 42}]) "n\n0x42\n"
+
+  # Empty input yields []
+  assert_eq (users.decode "") ([] @ Array[Never])
+
+# Errors
+
+#[test]
+def error_handling()
+  # Unequal field counts
+  let err1 = assert_catch $DecodeError do
+    csv.decode "a,b\n1,2\n3\n"
+  assert_eq $err1.kind :UNEQUAL_LENGTHS:
+  assert_eq $err1.line 3
+  assert_eq $err1.record 3
+
+  # Invalid UTF-8
+  let err2 = assert_catch $DecodeError do
+    [...csv.read (Cursor b"a,b\n\xff,2\n")]
+  assert_eq $err2.kind :UTF8:
+  assert_eq $err2.line 2
+  assert_eq $err2.record 2
+  assert_eq $err2.column 0
+
+  # Missing schema header
+  let s = csv.schema id: {parse: int} name: {}
+  let err3 = assert_catch $DecodeError do
+    s.decode "id,other\n1,x\n"
+  assert_eq $err3.kind :MISSING_HEADER:
+  assert_eq $err3.column "name"
+
+  # Duplicate schema header
+  let err4 = assert_catch $DecodeError do
+    s.decode "id,name,id\n1,Alice,2\n"
+  assert_eq $err4.kind :DUPLICATE_HEADER:
+  assert_eq $err4.column "id"
+
+  # Parse failure wrapped with line/record/column
+  let err5 = assert_catch $DecodeError do
+    s.decode "id,name\n1,Alice\nnope,Bob\n"
+  assert_eq $err5.kind :PARSE:
+  assert_eq $err5.line 3
+  assert_eq $err5.record 3
+  assert_eq $err5.column "id"
+
+  # Bad options -> ValueError
+  assert_throws $ValueError do
+    csv.decode "a,b\n" delimiter: "::"
+  assert_throws $ValueError do
+    csv.encode [["a"]] terminator: "\r"
+  assert_throws $ValueError do
+    csv.bool "maybe"
