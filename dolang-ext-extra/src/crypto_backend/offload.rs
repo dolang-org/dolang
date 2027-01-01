@@ -94,6 +94,10 @@ pub(crate) enum BackendError {
     Auth(String),
     #[cfg(target_os = "windows")]
     AuthNtStatus(String, i32),
+    #[cfg(target_os = "windows")]
+    NtStatus(String, i32),
+    #[cfg(target_os = "windows")]
+    DataNtStatus(String, i32),
     Unsupported(String),
 }
 
@@ -131,7 +135,22 @@ impl BackendError {
         Self::AuthNtStatus(msg.into(), status)
     }
 
+    #[cfg(target_os = "windows")]
+    pub(crate) fn ntstatus(msg: impl Into<String>, status: i32) -> Self {
+        Self::NtStatus(msg.into(), status)
+    }
+
+    #[cfg(target_os = "windows")]
+    pub(crate) fn data_ntstatus(msg: impl Into<String>, status: i32) -> Self {
+        Self::DataNtStatus(msg.into(), status)
+    }
+
     pub(crate) fn into_error<'v, 's>(self, strand: &mut Strand<'v, 's>) -> Error<'v, 's> {
+        #[cfg(target_os = "windows")]
+        use dolang_ext_shell::ErrorExt as _;
+        #[cfg(target_os = "windows")]
+        use dolang_vfs::error::{Error as VfsError, ErrorKind, SystemCode};
+
         match self {
             Self::Runtime(msg) => Error::runtime(strand, msg),
             Self::Data(msg) => Error::data(strand, msg),
@@ -141,7 +160,44 @@ impl BackendError {
             Self::AuthNtStatus(msg, status) => {
                 crate::crypto::error::auth_error_with_ntstatus(strand, msg, status)
             }
+            #[cfg(target_os = "windows")]
+            Self::NtStatus(msg, status) => {
+                VfsError::from_system_code_with_message(SystemCode::NtStatus(status as u32), msg)
+                    .into_sys(strand)
+            }
+            #[cfg(target_os = "windows")]
+            Self::DataNtStatus(msg, status) => VfsError::new(ErrorKind::InvalidData, msg)
+                .with_system_code(SystemCode::NtStatus(status as u32))
+                .into_sys(strand),
             Self::Unsupported(msg) => Error::unsupported(strand, msg),
+        }
+    }
+
+    /// Converts this backend error into an [`std::io::Error`], preserving
+    /// native `NTSTATUS` codes on Windows so `AsyncWrite` callers (such as
+    /// `io.copy` into `crypto.hmac.State`) surface them as `sys.Error`.
+    pub(crate) fn into_io_error(self) -> std::io::Error {
+        #[cfg(target_os = "windows")]
+        use dolang_vfs::error::{Error as VfsError, ErrorKind, SystemCode};
+
+        match self {
+            Self::Runtime(msg) => std::io::Error::other(msg),
+            Self::Data(msg) | Self::Auth(msg) => {
+                std::io::Error::new(std::io::ErrorKind::InvalidData, msg)
+            }
+            Self::Value(msg) => std::io::Error::new(std::io::ErrorKind::InvalidInput, msg),
+            #[cfg(target_os = "windows")]
+            Self::AuthNtStatus(msg, status) | Self::DataNtStatus(msg, status) => {
+                VfsError::new(ErrorKind::InvalidData, msg)
+                    .with_system_code(SystemCode::NtStatus(status as u32))
+                    .into_io_error()
+            }
+            #[cfg(target_os = "windows")]
+            Self::NtStatus(msg, status) => {
+                VfsError::from_system_code_with_message(SystemCode::NtStatus(status as u32), msg)
+                    .into_io_error()
+            }
+            Self::Unsupported(msg) => std::io::Error::new(std::io::ErrorKind::Unsupported, msg),
         }
     }
 }

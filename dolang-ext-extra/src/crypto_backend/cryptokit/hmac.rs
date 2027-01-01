@@ -3,7 +3,10 @@ use std::{ffi::c_void, ptr};
 use dolang::runtime::{Result, Strand};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::crypto::hmac::{HmacHash, MacBytes, ct_eq_mac};
+use crate::{
+    crypto::hmac::{HmacHash, MacBytes, ct_eq_mac},
+    crypto_backend::offload::BackendResult,
+};
 
 /// `<CommonCrypto/CommonHMAC.h>` algorithm constants.
 const K_CC_HMAC_ALG_SHA1: u32 = 0;
@@ -65,7 +68,7 @@ impl InnerHmac {
         Ok(Self { ctx, hash })
     }
 
-    pub(crate) fn update_raw(&mut self, data: &[u8]) -> std::result::Result<(), String> {
+    pub(crate) fn update_raw(&mut self, data: &[u8]) -> BackendResult<()> {
         if !data.is_empty() {
             unsafe {
                 CCHmacUpdate(&mut self.ctx, data.as_ptr().cast::<c_void>(), data.len());

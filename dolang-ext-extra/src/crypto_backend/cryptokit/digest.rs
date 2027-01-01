@@ -6,7 +6,7 @@
 
 use std::{ffi::c_void, mem::MaybeUninit};
 
-use crate::digest::module::{Algorithm, DigestBytes, HashAlgorithm};
+use crate::digest::module::{Algorithm, DigestBytes, DigestError, DigestResult, HashAlgorithm};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -69,11 +69,13 @@ unsafe extern "C" {
     fn CC_SHA512_Final(md: *mut u8, c: *mut CcSha512Ctx) -> i32;
 }
 
-fn check(rc: i32, context: &str) -> std::result::Result<(), String> {
+fn check(rc: i32, context: &str) -> DigestResult<()> {
     if rc == 1 {
         Ok(())
     } else {
-        Err(format!("{context}: CommonCrypto returned {rc}"))
+        Err(DigestError::runtime(format!(
+            "{context}: CommonCrypto returned {rc}"
+        )))
     }
 }
 
@@ -86,7 +88,7 @@ enum CommonCryptoHasher {
 }
 
 impl CommonCryptoHasher {
-    fn finish_in_place(&mut self) -> std::result::Result<DigestBytes, String> {
+    fn finish_in_place(&mut self) -> DigestResult<DigestBytes> {
         let mut buf = [0u8; 64];
         let len = match self {
             Self::Md5(ctx) => {
@@ -123,7 +125,7 @@ impl CommonCryptoHasher {
 }
 
 impl Algorithm for CommonCryptoHasher {
-    fn absorb(&mut self, bytes: &[u8]) -> std::result::Result<(), String> {
+    fn absorb(&mut self, bytes: &[u8]) -> DigestResult<()> {
         for chunk in bytes.chunks(u32::MAX as usize) {
             let ptr = chunk.as_ptr().cast::<c_void>();
             let len = chunk.len() as u32;
@@ -138,21 +140,21 @@ impl Algorithm for CommonCryptoHasher {
         Ok(())
     }
 
-    fn duplicate(&self) -> std::result::Result<Box<dyn Algorithm>, String> {
+    fn duplicate(&self) -> DigestResult<Box<dyn Algorithm>> {
         Ok(Box::new(*self))
     }
 
-    fn finish(&self) -> std::result::Result<DigestBytes, String> {
+    fn finish(&self) -> DigestResult<DigestBytes> {
         let mut copy = *self;
         copy.finish_in_place()
     }
 
-    fn finish_consuming(mut self: Box<Self>) -> std::result::Result<DigestBytes, String> {
+    fn finish_consuming(mut self: Box<Self>) -> DigestResult<DigestBytes> {
         self.finish_in_place()
     }
 }
 
-pub(crate) fn make(alg: HashAlgorithm) -> std::result::Result<Box<dyn Algorithm>, String> {
+pub(crate) fn make(alg: HashAlgorithm) -> DigestResult<Box<dyn Algorithm>> {
     let hasher = match alg {
         HashAlgorithm::Md5 => {
             let mut ctx = MaybeUninit::<CcMd5Ctx>::zeroed();

@@ -8,7 +8,7 @@ use windows_sys::Win32::Security::Cryptography::{
 };
 use zeroize::Zeroize;
 
-use super::{AlgInfo, format_bcrypt_err, open_provider};
+use super::{AlgInfo, bcrypt_message, open_provider};
 use crate::{
     crypto::hmac::{HmacHash, MacBytes, ct_eq_mac},
     crypto_backend::offload::{BackendError, BackendResult},
@@ -54,7 +54,7 @@ impl Drop for InnerHmac {
 impl InnerHmac {
     pub(crate) fn new_sync(hash: HmacHash, key: &[u8]) -> BackendResult<Self> {
         let alg = provider_for(hash).map_err(|s| {
-            BackendError::runtime(format_bcrypt_err(s, "failed to open CNG HMAC provider"))
+            BackendError::ntstatus(bcrypt_message(s, "failed to open CNG HMAC provider"), s)
         })?;
         let mut hash_object = vec![0u8; alg.object_len];
         let mut handle: BCRYPT_HASH_HANDLE = ptr::null_mut();
@@ -78,10 +78,10 @@ impl InnerHmac {
         };
         if status < 0 {
             hash_object.zeroize();
-            return Err(BackendError::runtime(format_bcrypt_err(
+            return Err(BackendError::ntstatus(
+                bcrypt_message(status, "failed to initialize HMAC"),
                 status,
-                "failed to initialize HMAC",
-            )));
+            ));
         }
         Ok(Self {
             handle,
@@ -98,12 +98,15 @@ impl InnerHmac {
         Self::new_sync(hash, key).map_err(|e| e.into_error(strand))
     }
 
-    pub(crate) fn update_raw(&mut self, data: &[u8]) -> std::result::Result<(), String> {
+    pub(crate) fn update_raw(&mut self, data: &[u8]) -> BackendResult<()> {
         for chunk in data.chunks(u32::MAX as usize) {
             let status =
                 unsafe { BCryptHashData(self.handle, chunk.as_ptr(), chunk.len() as u32, 0) };
             if status < 0 {
-                return Err(format!("failed to update HMAC: NTSTATUS {status:#010x}"));
+                return Err(BackendError::ntstatus(
+                    bcrypt_message(status, "failed to update HMAC"),
+                    status,
+                ));
             }
         }
         Ok(())
@@ -114,10 +117,10 @@ impl InnerHmac {
         let out_len = self.hash.output_len();
         let status = unsafe { BCryptFinishHash(self.handle, buf.as_mut_ptr(), out_len as u32, 0) };
         if status < 0 {
-            return Err(BackendError::runtime(format_bcrypt_err(
+            return Err(BackendError::ntstatus(
+                bcrypt_message(status, "failed to finalize HMAC"),
                 status,
-                "failed to finalize HMAC",
-            )));
+            ));
         }
         Ok(MacBytes::new(&buf[..out_len]))
     }

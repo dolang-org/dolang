@@ -119,10 +119,10 @@ pub(super) fn hash_bytes_sync(
         )
     };
     if status < 0 {
-        return Err(BackendError::runtime(format_bcrypt_err(
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to create hash"),
             status,
-            "failed to create hash",
-        )));
+        ));
     }
     let guard = HashGuard {
         handle,
@@ -131,18 +131,18 @@ pub(super) fn hash_bytes_sync(
     for chunk in data.chunks(u32::MAX as usize) {
         let status = unsafe { BCryptHashData(guard.handle, chunk.as_ptr(), chunk.len() as u32, 0) };
         if status < 0 {
-            return Err(BackendError::runtime(format_bcrypt_err(
+            return Err(BackendError::ntstatus(
+                bcrypt_message(status, "failed to hash message"),
                 status,
-                "failed to hash message",
-            )));
+            ));
         }
     }
     let status = unsafe { BCryptFinishHash(guard.handle, out.as_mut_ptr(), out.len() as u32, 0) };
     if status < 0 {
-        return Err(BackendError::runtime(format_bcrypt_err(
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to finish hash"),
             status,
-            "failed to finish hash",
-        )));
+        ));
     }
     Ok(())
 }
@@ -290,6 +290,22 @@ pub(super) fn open_provider(alg_id: PCWSTR, flags: u32) -> std::result::Result<A
     })
 }
 
+/// Formats a CNG error message for `sys.Error`.
+///
+/// `SysErrorAnnex::message` already appends `({name})` when the `NTSTATUS`
+/// code is known, so only unnamed codes include the raw hex value here.
+pub(super) fn bcrypt_message(status: i32, context: &str) -> String {
+    if dolang_vfs::error::SystemCode::NtStatus(status as u32)
+        .name()
+        .is_some()
+    {
+        context.to_owned()
+    } else {
+        format!("{context}: NTSTATUS {status:#010x}")
+    }
+}
+
+#[cfg(feature = "crypto")]
 pub(super) fn format_bcrypt_err(status: i32, context: &str) -> String {
     format!("{context}: NTSTATUS {status:#010x}")
 }
@@ -310,5 +326,24 @@ pub(super) fn bcrypt_err<'v, 's>(
     status: i32,
     context: &str,
 ) -> dolang::runtime::Error<'v, 's> {
-    dolang::runtime::Error::runtime(strand, format_bcrypt_err(status, context))
+    use dolang_ext_shell::ErrorExt as _;
+    use dolang_vfs::error::{Error as VfsError, SystemCode};
+    VfsError::from_system_code_with_message(
+        SystemCode::NtStatus(status as u32),
+        bcrypt_message(status, context),
+    )
+    .into_sys(strand)
+}
+
+#[cfg(feature = "crypto")]
+pub(super) fn bcrypt_data_err<'v, 's>(
+    strand: &mut dolang::runtime::Strand<'v, 's>,
+    status: i32,
+    context: &str,
+) -> dolang::runtime::Error<'v, 's> {
+    use dolang_ext_shell::ErrorExt as _;
+    use dolang_vfs::error::{Error as VfsError, ErrorKind, SystemCode};
+    VfsError::new(ErrorKind::InvalidData, bcrypt_message(status, context))
+        .with_system_code(SystemCode::NtStatus(status as u32))
+        .into_sys(strand)
 }

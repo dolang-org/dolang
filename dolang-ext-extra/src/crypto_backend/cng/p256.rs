@@ -17,8 +17,8 @@ use windows_sys::Win32::{
 use zeroize::{Zeroize, Zeroizing};
 
 use super::{
-    AsymAlg, AsymKeyGuard, SecretGuard, bcrypt_err, format_bcrypt_err, hash_bytes_sync,
-    hash_message, open_asym_provider, sha256_provider,
+    AsymAlg, AsymKeyGuard, SecretGuard, bcrypt_data_err, bcrypt_err, bcrypt_message,
+    hash_bytes_sync, hash_message, open_asym_provider, sha256_provider,
 };
 use crate::{
     crypto::{
@@ -53,7 +53,7 @@ fn ecdh_provider() -> std::result::Result<&'static AsymAlg, i32> {
 
 fn hash_sha256_sync(message: &[u8]) -> BackendResult<[u8; 32]> {
     let alg = sha256_provider()
-        .map_err(|s| BackendError::runtime(format_bcrypt_err(s, "failed to open CNG SHA-256")))?;
+        .map_err(|s| BackendError::ntstatus(bcrypt_message(s, "failed to open CNG SHA-256"), s))?;
     let mut digest = [0u8; 32];
     hash_bytes_sync(alg, message, &mut digest)?;
     Ok(digest)
@@ -101,10 +101,7 @@ fn import_public_blob<'v, 's>(
         )
     };
     if status < 0 {
-        return Err(Error::data(
-            strand,
-            format!("invalid P-256 public key: NTSTATUS {status:#010x}"),
-        ));
+        return Err(bcrypt_data_err(strand, status, "invalid P-256 public key"));
     }
     Ok(AsymKeyGuard(handle))
 }
@@ -133,10 +130,7 @@ fn import_private_blob<'v, 's>(
         )
     };
     if status < 0 {
-        return Err(Error::data(
-            strand,
-            format!("invalid P-256 private key: NTSTATUS {status:#010x}"),
-        ));
+        return Err(bcrypt_data_err(strand, status, "invalid P-256 private key"));
     }
     Ok(AsymKeyGuard(handle))
 }
@@ -247,10 +241,10 @@ impl InnerPublicKey {
             return Ok(false);
         }
         if status < 0 {
-            return Err(BackendError::runtime(format_bcrypt_err(
+            return Err(BackendError::ntstatus(
+                bcrypt_message(status, "failed to verify P-256 signature"),
                 status,
-                "failed to verify P-256 signature",
-            )));
+            ));
         }
         Ok(true)
     }
@@ -443,10 +437,10 @@ impl InnerPrivateKey {
             )
         };
         if status < 0 {
-            return Err(BackendError::runtime(format_bcrypt_err(
+            return Err(BackendError::ntstatus(
+                bcrypt_message(status, "failed to sign message"),
                 status,
-                "failed to sign message",
-            )));
+            ));
         }
         if result_len as usize != P256_SIG_LEN {
             return Err(BackendError::runtime(

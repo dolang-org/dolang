@@ -8,7 +8,7 @@ use windows_sys::Win32::Security::Cryptography::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{AlgInfo, KeyGuard, format_bcrypt_err, hmac::InnerHmac, open_provider};
+use super::{AlgInfo, KeyGuard, bcrypt_message, hmac::InnerHmac, open_provider};
 use crate::{
     crypto::{hkdf::HkdfHash, hmac::HmacHash},
     crypto_backend::offload::{BackendError, BackendResult, offload, should_offload_bytes},
@@ -58,7 +58,7 @@ fn hash_name_utf16(hash: HkdfHash) -> &'static [u16] {
 
 fn expand_sync(hash: HkdfHash, prk: &[u8], info: &[u8], out_len: usize) -> BackendResult<Vec<u8>> {
     let alg = hkdf_provider().map_err(|s| {
-        BackendError::runtime(format_bcrypt_err(s, "failed to open CNG HKDF provider"))
+        BackendError::ntstatus(bcrypt_message(s, "failed to open CNG HKDF provider"), s)
     })?;
     let mut key_object = vec![0u8; alg.object_len];
     let mut handle: BCRYPT_KEY_HANDLE = ptr::null_mut();
@@ -80,10 +80,10 @@ fn expand_sync(hash: HkdfHash, prk: &[u8], info: &[u8], out_len: usize) -> Backe
     };
     if status < 0 {
         key_object.zeroize();
-        return Err(BackendError::runtime(format_bcrypt_err(
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to import HKDF key"),
             status,
-            "failed to import HKDF key",
-        )));
+        ));
     }
     let guard = KeyGuard { handle, key_object };
 
@@ -98,10 +98,10 @@ fn expand_sync(hash: HkdfHash, prk: &[u8], info: &[u8], out_len: usize) -> Backe
         )
     };
     if status < 0 {
-        return Err(BackendError::runtime(format_bcrypt_err(
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to set HKDF hash algorithm"),
             status,
-            "failed to set HKDF hash algorithm",
-        )));
+        ));
     }
 
     let status = unsafe {
@@ -114,10 +114,10 @@ fn expand_sync(hash: HkdfHash, prk: &[u8], info: &[u8], out_len: usize) -> Backe
         )
     };
     if status < 0 {
-        return Err(BackendError::runtime(format_bcrypt_err(
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to finalize HKDF PRK"),
             status,
-            "failed to finalize HKDF PRK",
-        )));
+        ));
     }
 
     let info_len = u32::try_from(info.len())
@@ -153,10 +153,10 @@ fn expand_sync(hash: HkdfHash, prk: &[u8], info: &[u8], out_len: usize) -> Backe
         )
     };
     if status < 0 {
-        return Err(BackendError::runtime(format_bcrypt_err(
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to derive HKDF key"),
             status,
-            "failed to derive HKDF key",
-        )));
+        ));
     }
     if derived_len as usize != out_len {
         return Err(BackendError::runtime(
@@ -179,7 +179,7 @@ fn extract_sync(hash: HkdfHash, ikm: &[u8], salt: &[u8]) -> BackendResult<Vec<u8
         salt
     };
     let mut mac = InnerHmac::new_sync(hmac_hash, effective_salt)?;
-    mac.update_raw(ikm).map_err(BackendError::runtime)?;
+    mac.update_raw(ikm)?;
     let prk = mac.finalize_sync()?;
     Ok(prk.as_ref().to_vec())
 }

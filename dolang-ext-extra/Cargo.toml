@@ -64,6 +64,8 @@ csv = ["dep:csv-core", "dep:futures"]
 digest = [
   "dep:blake3",
   "dep:digest",
+  "dep:dolang-ext-shell",
+  "dep:dolang-vfs",
   "dep:md-5",
   "dep:sha1",
   "dep:sha2",

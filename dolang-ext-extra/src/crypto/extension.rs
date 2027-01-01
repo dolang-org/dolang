@@ -34,6 +34,7 @@ impl Extension for CryptoExt {
     const NAME: &str = "dolang-crypto";
     const VERSION: Version = dolang::package_version!();
     const DESCRIPTION: &str = "Do Cryptographic Operations Extension";
+    const DEPENDS: &'static [&'static str] = &[<dolang_ext_shell::Shell as Extension>::NAME];
 
     fn apply_compiler(&self, _config: &mut Config) -> Result<(), Infallible> {
         Ok(())

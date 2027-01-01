@@ -4,7 +4,7 @@ use dolang::runtime::{Result, Strand};
 use windows_sys::Win32::Security::Cryptography::BCryptDeriveKeyPBKDF2;
 use zeroize::Zeroizing;
 
-use super::{format_bcrypt_err, hmac::provider_for};
+use super::{bcrypt_message, hmac::provider_for};
 use crate::{
     crypto::{hmac::HmacHash, pbkdf2::Pbkdf2Hash},
     crypto_backend::offload::{BackendError, BackendResult, offload, should_offload_pbkdf2},
@@ -30,10 +30,10 @@ fn derive_sync(
         Pbkdf2Hash::Sha512 => HmacHash::Sha512,
     };
     let alg = provider_for(hmac_hash).map_err(|s| {
-        BackendError::runtime(format_bcrypt_err(
+        BackendError::ntstatus(
+            bcrypt_message(s, "failed to open CNG PBKDF2 PRF provider"),
             s,
-            "failed to open CNG PBKDF2 PRF provider",
-        ))
+        )
     })?;
     let pw_ptr = if password.is_empty() {
         ptr::null()
@@ -60,10 +60,10 @@ fn derive_sync(
         )
     };
     if status < 0 {
-        return Err(BackendError::runtime(format_bcrypt_err(
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to derive PBKDF2 key"),
             status,
-            "failed to derive PBKDF2 key",
-        )));
+        ));
     }
     Ok(std::mem::take(&mut *out))
 }
