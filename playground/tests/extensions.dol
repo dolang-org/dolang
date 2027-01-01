@@ -61,8 +61,8 @@ let ed_expected_pk = from_hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325a
 let ed_expected_sig = from_hex "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
 let ed_sk = PrivateKey $ed_seed
 let ed_pk = ed_sk.public_key()
-assert_eq $ed_pk.to_bin() $ed_expected_pk
-assert_eq $ed_sk.to_bin() $ed_seed
+assert_eq $ed_pk.export() $ed_expected_pk
+assert_eq $ed_sk.export() $ed_seed
 let ed_sig = ed_sk.sign b""
 assert_eq $ed_sig $ed_expected_sig
 assert (ed_pk.verify b"" ed_sig)
@@ -80,8 +80,14 @@ assert (!(gen_pk.verify "tampered" gen_sig))
 let bad_buf = BinBuf $gen_sig
 bad_buf[0] = (bad_buf[0] ^ 0xff)
 assert (!(gen_pk.verify "hello wasm" bad_buf.freeze()))
-assert_eq (PrivateKey(gen_sk.to_bin(format: :RAW:), format: :RAW:)) $gen_sk
-assert_eq (PublicKey(gen_pk.to_bin(format: :RAW:), format: :RAW:)) $gen_pk
+assert_eq (PrivateKey(gen_sk.export(format: :RAW:), format: :RAW:)) $gen_sk
+assert_eq (PublicKey(gen_pk.export(format: :RAW:), format: :RAW:)) $gen_pk
+assert_eq (PrivateKey(gen_sk.export(format: :DER:), format: :DER:)) $gen_sk
+assert_eq (PublicKey(gen_pk.export(format: :DER:), format: :DER:)) $gen_pk
+assert_eq (PrivateKey(gen_sk.export(format: :PEM:), format: :PEM:)) $gen_sk
+assert_eq (PublicKey(gen_pk.export(format: :PEM:), format: :PEM:)) $gen_pk
+assert_eq (PrivateKey(gen_sk.export(format: :OPENSSH:, comment: "wasm"), format: :OPENSSH:)) $gen_sk
+assert_eq (PublicKey(gen_pk.export(format: :OPENSSH:, comment: "wasm"), format: :OPENSSH:)) $gen_pk
 
 # Small-order points rejected (Chromium/BoringSSL accepts these without the guard)
 let small_pk = PublicKey (from_hex "0100000000000000000000000000000000000000000000000000000000000000")
@@ -106,7 +112,7 @@ assert_throws $DataError do
 assert_throws $DataError do
   ed_pk.verify "msg" b"short"
 assert_throws $ValueError do
-  ed_pk.to_bin format: (:PEM: !@ std.Unknown)
+  ed_pk.export format: (:JWK: !@ std.Unknown)
 assert_throws $TypeError do
   PublicKey ("not bin" !@ std.Unknown)
 

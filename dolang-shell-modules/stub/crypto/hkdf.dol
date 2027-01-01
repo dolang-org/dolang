@@ -56,8 +56,9 @@ pub class Sha256
   do -> Bin
     ...
 
-  # Exports the raw 32-byte PRK.
-  pub def to_bin self -> Bin
+  # Raw 32-byte PRK.
+  #[getter]
+  pub def bin self -> Bin
     ...
 
   # Compares two PRKs in constant time.
@@ -105,8 +106,9 @@ pub class Sha384
   do -> Bin
     ...
 
-  # Exports the raw 48-byte PRK.
-  pub def to_bin self -> Bin
+  # Raw 48-byte PRK.
+  #[getter]
+  pub def bin self -> Bin
     ...
 
   # Compares two PRKs in constant time.
@@ -154,8 +156,9 @@ pub class Sha512
   do -> Bin
     ...
 
-  # Exports the raw 64-byte PRK.
-  pub def to_bin self -> Bin
+  # Raw 64-byte PRK.
+  #[getter]
+  pub def bin self -> Bin
     ...
 
   # Compares two PRKs in constant time.

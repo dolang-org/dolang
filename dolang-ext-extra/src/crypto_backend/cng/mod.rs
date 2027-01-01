@@ -67,6 +67,16 @@ pub(super) fn format_bcrypt_err(status: i32, context: &str) -> String {
 }
 
 #[cfg(feature = "crypto")]
+pub(crate) fn random_bytes<'v, 's>(
+    strand: &mut dolang::runtime::Strand<'v, 's>,
+    out: &mut [u8],
+) -> dolang::runtime::Result<'v, 's, ()> {
+    getrandom::fill(out).map_err(|e| {
+        dolang::runtime::Error::runtime(strand, format!("failed to generate random bytes: {e}"))
+    })
+}
+
+#[cfg(feature = "crypto")]
 pub(super) fn bcrypt_err<'v, 's>(
     strand: &mut dolang::runtime::Strand<'v, 's>,
     status: i32,

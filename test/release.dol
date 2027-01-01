@@ -22,7 +22,7 @@ def sign_manifest manifest@Bin key_id@Str sk@PrivateKey -> Str
 def load_trusted_keys_contains_verify_key_1()
   let keys = _release.load_trusted_keys()
   assert (keys.contains "verify-key-1")
-  assert_eq $keys["verify-key-1"].to_bin().len 32
+  assert_eq $keys["verify-key-1"].export().len 32
 
 #[test]
 def verify_manifest_valid_and_key_rotation()

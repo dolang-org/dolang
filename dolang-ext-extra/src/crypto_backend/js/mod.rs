@@ -8,6 +8,23 @@ pub(crate) mod hkdf;
 pub(crate) mod hmac;
 
 #[cfg(feature = "crypto")]
+pub(crate) fn random_bytes<'v, 's>(
+    strand: &mut dolang::runtime::Strand<'v, 's>,
+    out: &mut [u8],
+) -> dolang::runtime::Result<'v, 's, ()> {
+    use wasm_bindgen::{JsCast, JsValue};
+    let crypto = js_sys::Reflect::get(&js_sys::global(), &JsValue::from_str("crypto"))
+        .map_err(|e| js_err(strand, e, "failed to access global crypto"))?;
+    let crypto = crypto.dyn_into::<web_sys::Crypto>().map_err(|_| {
+        dolang::runtime::Error::unsupported(strand, "Web Crypto API (crypto.getRandomValues)")
+    })?;
+    crypto
+        .get_random_values_with_u8_array(out)
+        .map_err(|e| js_err(strand, e, "failed to generate random bytes"))?;
+    Ok(())
+}
+
+#[cfg(feature = "crypto")]
 pub(super) fn subtle_crypto<'v, 's>(
     strand: &mut dolang::runtime::Strand<'v, 's>,
 ) -> dolang::runtime::Result<'v, 's, web_sys::SubtleCrypto> {

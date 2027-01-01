@@ -33,6 +33,7 @@ gzip = ["async-compression?/gzip"]
 zstd = ["async-compression?/zstd"]
 xz = ["async-compression?/xz"]
 crypto = [
+  "dep:base64",
   "dep:cryptokit-rs",
   "dep:ed25519-dalek",
   "dep:futures",

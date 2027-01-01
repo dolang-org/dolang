@@ -207,7 +207,9 @@ let expected_pk = from_hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af02
 let expected_sig = from_hex "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
 let sk = PrivateKey $seed
 let pk = sk.public_key()
-assert_eq $pk.to_bin() $expected_pk
+assert_eq $pk.export() $expected_pk
+assert_eq (PublicKey(pk.export(format: :PEM:), format: :PEM:)) $pk
+assert_eq (PrivateKey(sk.export(format: :OPENSSH:), format: :OPENSSH:)) $sk
 assert_eq $sk.sign(b"") $expected_sig
 assert (pk.verify "" expected_sig)
 let gen = PrivateKey.generate()
@@ -245,6 +247,7 @@ let info = from_hex "f0f1f2f3f4f5f6f7f8f9"
 let expected_okm = from_hex "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
 assert_eq (crypto.hkdf.sha256 ikm_bin salt: salt info: info len: 42) $expected_okm
 let prk = crypto.hkdf.Sha256.extract $ikm_bin salt: $salt
+assert_eq $prk.bin.len 32
 assert_eq (prk.expand info: info len: 42) $expected_okm
 assert_eq $(crypto.hkdf.sha256 b"" len: 16).len 16
 "hmac+hkdf passed"`);

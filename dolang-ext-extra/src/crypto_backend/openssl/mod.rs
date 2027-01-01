@@ -8,6 +8,15 @@ pub(crate) mod hkdf;
 pub(crate) mod hmac;
 
 #[cfg(feature = "crypto")]
+pub(crate) fn random_bytes<'v, 's>(
+    strand: &mut dolang::runtime::Strand<'v, 's>,
+    out: &mut [u8],
+) -> dolang::runtime::Result<'v, 's, ()> {
+    openssl::rand::rand_bytes(out)
+        .map_err(|e| openssl_err(strand, e, "failed to generate random bytes"))
+}
+
+#[cfg(feature = "crypto")]
 pub(super) fn openssl_err<'v, 's>(
     strand: &mut dolang::runtime::Strand<'v, 's>,
     err: openssl::error::ErrorStack,

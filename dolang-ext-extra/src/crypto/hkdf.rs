@@ -203,8 +203,7 @@ impl<'v> Object<'v> for HkdfPrk {
                 okm.zeroize();
                 Ok(())
             })
-            .method("to_bin", async move |this, strand, args, out| {
-                unpack!(strand, args =>);
+            .get("bin", |this, strand, out| {
                 let state = this.borrow(strand)?;
                 strand.store(out, state.prk.as_slice());
                 Ok(())

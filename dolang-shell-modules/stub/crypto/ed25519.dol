@@ -2,44 +2,98 @@
 
 @check strict
 
-# Key encoding format for [`PublicKey`](crypto.ed25519.PublicKey).
-pub @let PublicKeyFormat = $
-  # Raw 32-byte compressed Edwards Y point
+# Binary key encoding formats.
+pub @let BinaryKeyFormat = $
+  # Raw 32-byte key material
   | :RAW:
+  # ASN.1 DER (SPKI for public keys, PKCS#8 for private keys)
+  | :DER:
+
+# Text key encoding formats.
+pub @let TextKeyFormat = $
+  # RFC 7468 PEM armor wrapping DER
+  | :PEM:
+  # OpenSSH key format
+  | :OPENSSH:
+
+# Key encoding format for [`PublicKey`](crypto.ed25519.PublicKey).
+pub @let PublicKeyFormat = (BinaryKeyFormat | TextKeyFormat)
 
 # Key encoding format for [`PrivateKey`](crypto.ed25519.PrivateKey).
-pub @let PrivateKeyFormat = $
-  # Raw 32-byte Ed25519 seed
-  | :RAW:
+pub @let PrivateKeyFormat = (BinaryKeyFormat | TextKeyFormat)
 
 # An Ed25519 public (verifying) key.
 pub class PublicKey
-  # Parses an Ed25519 public key.
+  # Parses a binary-encoded Ed25519 public key.
   #
   # For `:RAW:` (the default), `data` must be a 32-byte compressed Edwards Y
-  # point. On some backends, curve-point validation is deferred to
+  # point. For `:DER:`, `data` must be an RFC 8410 `SubjectPublicKeyInfo`. On
+  # some backends, curve-point validation is deferred to
   # [`verify`](crypto.ed25519.PublicKey.verify), which returns `false` for
   # invalid points.
   #
   # ## Errors
   #
-  # [`DataError`](std.DataError) if `data` is not 32 bytes or is not a valid
-  # Ed25519 public key.
-  pub def (init)
+  # [`DataError`](std.DataError) if `data` is malformed, has the wrong length
+  # or algorithm OID, or is not a valid Ed25519 public key.
+  @def (init)
     self
     # Encoded public key bytes.
     data @ Bin
-    # Key encoding format; `:RAW:` by default.
-    :format @ PublicKeyFormat = ...
-  do
+    # Binary key encoding format; `:RAW:` by default.
+    :format @ BinaryKeyFormat = ...
+  do -> nil
+
+  # Parses a text-encoded Ed25519 public key.
+  #
+  # For `:PEM:`, `data` must contain an RFC 7468 `PUBLIC KEY` block wrapping
+  # an RFC 8410 `SubjectPublicKeyInfo`. For `:OPENSSH:`, `data` must be a
+  # single `ssh-ed25519 <base64>[ <comment>]` line.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `data` is not valid UTF-8, is malformed,
+  # has the wrong label or algorithm, or is not a valid Ed25519 public key.
+  @def (init)
+    self
+    # Encoded public key text or UTF-8 bytes.
+    data @ (Str | Bin)
+    # Text key encoding format.
+    :format @ TextKeyFormat
+  do -> nil
+
+  pub def (init) self data :format = ...
     ...
 
-  # Exports the public key in `format`.
-  pub def to_bin
+  # Exports the public key in a binary format (`:RAW:` or `:DER:`).
+  @def export
     self
-    # Key encoding format; `:RAW:` by default.
-    :format @ PublicKeyFormat = ...
+    # Binary key encoding format; `:RAW:` by default.
+    :format @ BinaryKeyFormat = ...
   do -> Bin
+
+  # Exports the public key as an RFC 7468 `PUBLIC KEY` PEM block.
+  @def export
+    self
+    # PEM format.
+    :format @ :PEM:
+  do -> Str
+
+  # Exports the public key in OpenSSH `authorized_keys` format without a
+  # trailing newline.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `comment` contains a newline character.
+  @def export
+    self
+    # OpenSSH format.
+    :format @ :OPENSSH:
+    # Optional trailing comment appended after a space when non-empty.
+    :comment @ Str = ...
+  do -> Str
+
+  pub def export self :format = ... :comment = ...
     ...
 
   # Verifies an Ed25519 `signature` over `message` using strict verification.
@@ -82,20 +136,46 @@ pub class PublicKey
 #
 # Key material is zeroized when dropped and redacted from string formatting.
 pub class PrivateKey
-  # Parses an Ed25519 private key.
+  # Parses a binary-encoded Ed25519 private key.
   #
-  # For `:RAW:` (the default), `data` must be a 32-byte seed.
+  # For `:RAW:` (the default), `data` must be a 32-byte seed. For `:DER:`,
+  # `data` must be an RFC 8410 PKCS#8 v1 `PrivateKeyInfo` or v2
+  # `OneAsymmetricKey`; when v2 embeds a public key, it must match the derived
+  # public key.
   #
   # ## Errors
   #
-  # [`DataError`](std.DataError) if `data` is not 32 bytes.
-  pub def (init)
+  # [`DataError`](std.DataError) if `data` is malformed, has the wrong length
+  # or algorithm OID, or embeds a mismatched public key.
+  @def (init)
     self
     # Encoded private key bytes.
     data @ Bin
-    # Key encoding format; `:RAW:` by default.
-    :format @ PrivateKeyFormat = ...
-  do
+    # Binary key encoding format; `:RAW:` by default.
+    :format @ BinaryKeyFormat = ...
+  do -> nil
+
+  # Parses a text-encoded Ed25519 private key.
+  #
+  # For `:PEM:`, `data` must contain an RFC 7468 `PRIVATE KEY` block wrapping
+  # PKCS#8 DER. For `:OPENSSH:`, `data` must contain an unencrypted
+  # `openssh-key-v1` block with a single `ssh-ed25519` key.
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, wrong label or algorithm, bad checkint or padding, or mismatched embedded public key |
+  # | [`UnsupportedError`](std.UnsupportedError) | Encrypted `ENCRYPTED PRIVATE KEY` PEM or encrypted OpenSSH private key |
+  @def (init)
+    self
+    # Encoded private key text or UTF-8 bytes.
+    data @ (Str | Bin)
+    # Text key encoding format.
+    :format @ TextKeyFormat
+  do -> nil
+
+  pub def (init) self data :format = ...
     ...
 
   # Generates a new random Ed25519 private key from the OS CSPRNG.
@@ -131,12 +211,30 @@ pub class PrivateKey
   do -> Bin
     ...
 
-  # Exports the private key in `format`.
-  pub def to_bin
+  # Exports the private key in a binary format (`:RAW:` or `:DER:`).
+  @def export
     self
-    # Key encoding format; `:RAW:` by default.
-    :format @ PrivateKeyFormat = ...
+    # Binary key encoding format; `:RAW:` by default.
+    :format @ BinaryKeyFormat = ...
   do -> Bin
+
+  # Exports the private key as an RFC 7468 `PRIVATE KEY` PEM block.
+  @def export
+    self
+    # PEM format.
+    :format @ :PEM:
+  do -> Str
+
+  # Exports the private key as an unencrypted `openssh-key-v1` PEM block.
+  @def export
+    self
+    # OpenSSH format.
+    :format @ :OPENSSH:
+    # Optional key comment stored in the OpenSSH private key block.
+    :comment @ Str = ...
+  do -> Str
+
+  pub def export self :format = ... :comment = ...
     ...
 
   # Compares two Ed25519 private keys in constant time.

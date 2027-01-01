@@ -24,7 +24,11 @@ pub(crate) struct Types<'v> {
 
 pub(crate) struct Syms<'v> {
     pub(crate) format: Sym<'v, 'v>,
+    pub(crate) comment: Sym<'v, 'v>,
     pub(crate) raw: Sym<'v, 'v>,
+    pub(crate) der: Sym<'v, 'v>,
+    pub(crate) pem: Sym<'v, 'v>,
+    pub(crate) openssh: Sym<'v, 'v>,
     pub(crate) salt: Sym<'v, 'v>,
     pub(crate) info: Sym<'v, 'v>,
     pub(crate) len: Sym<'v, 'v>,
@@ -98,7 +102,11 @@ impl<'v> Global<'v> {
             },
             syms: Syms {
                 format: builder.sym("format"),
+                comment: builder.sym("comment"),
                 raw: builder.sym("RAW"),
+                der: builder.sym("DER"),
+                pem: builder.sym("PEM"),
+                openssh: builder.sym("OPENSSH"),
                 salt: builder.sym("salt"),
                 info: builder.sym("info"),
                 len: builder.sym("len"),

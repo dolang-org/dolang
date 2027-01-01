@@ -6,18 +6,7 @@ use web_sys::{CryptoKey, CryptoKeyPair};
 use zeroize::Zeroize;
 
 use super::{js_err, key_usages, message_to_u8_array, subtle_crypto};
-
-/// ASN.1 DER PKCS#8 `PrivateKeyInfo` prefix for a 32-byte Ed25519 seed (RFC 8410).
-const PKCS8_PREFIX: [u8; 16] = [
-    0x30, 0x2e, // SEQUENCE (46 bytes)
-    0x02, 0x01, 0x00, // INTEGER 0 (version v1)
-    0x30, 0x05, // SEQUENCE (5 bytes) AlgorithmIdentifier
-    0x06, 0x03, 0x2b, 0x65, 0x70, // OID 1.3.101.112 (id-Ed25519)
-    0x04, 0x22, // OCTET STRING (34 bytes)
-    0x04, 0x20, // OCTET STRING (32 bytes)
-];
-
-const PKCS8_LEN: usize = PKCS8_PREFIX.len() + 32;
+use crate::crypto::key_format::{ED25519_PKCS8_LEN, ED25519_PKCS8_PREFIX, encode_ed25519_pkcs8};
 
 const ALGORITHM: &str = "Ed25519";
 
@@ -133,11 +122,8 @@ impl InnerPrivateKey {
     ) -> Result<'v, 's, Self> {
         let subtle = subtle_crypto(strand)?;
 
-        let mut pkcs8 = [0u8; PKCS8_LEN];
-        pkcs8[..PKCS8_PREFIX.len()].copy_from_slice(&PKCS8_PREFIX);
-        pkcs8[PKCS8_PREFIX.len()..].copy_from_slice(seed);
+        let pkcs8 = encode_ed25519_pkcs8(seed);
         let pkcs8_js = Uint8Array::from(pkcs8.as_slice());
-        pkcs8.zeroize();
 
         let usages = key_usages(&["sign"]);
         // Extractable so we can derive the public key via JWK export (`x`).
@@ -147,7 +133,7 @@ impl InnerPrivateKey {
             Ok(promise) => JsFuture::from(promise).await,
             Err(e) => Err(e),
         };
-        pkcs8_js.fill(0, 0, PKCS8_LEN as u32);
+        pkcs8_js.fill(0, 0, ED25519_PKCS8_LEN as u32);
         let private_key = import_result
             .map_err(|e| js_err(strand, e, "invalid Ed25519 private key"))?
             .unchecked_into::<CryptoKey>();
@@ -213,17 +199,17 @@ impl InnerPrivateKey {
             .map_err(|e| js_err(strand, e, "failed to export Ed25519 private key"))?;
         let priv_js = Uint8Array::new(&priv_buf);
         let len = priv_js.length() as usize;
-        if len != PKCS8_LEN {
+        if len != ED25519_PKCS8_LEN {
             priv_js.fill(0, 0, len as u32);
             return Err(Error::runtime(
                 strand,
                 "exported Ed25519 private key has unexpected PKCS#8 length",
             ));
         }
-        let mut pkcs8 = [0u8; PKCS8_LEN];
+        let mut pkcs8 = [0u8; ED25519_PKCS8_LEN];
         priv_js.copy_to(&mut pkcs8);
-        priv_js.fill(0, 0, PKCS8_LEN as u32);
-        if pkcs8[..PKCS8_PREFIX.len()] != PKCS8_PREFIX {
+        priv_js.fill(0, 0, ED25519_PKCS8_LEN as u32);
+        if pkcs8[..ED25519_PKCS8_PREFIX.len()] != ED25519_PKCS8_PREFIX {
             pkcs8.zeroize();
             return Err(Error::runtime(
                 strand,
@@ -231,7 +217,7 @@ impl InnerPrivateKey {
             ));
         }
         let mut seed = [0u8; 32];
-        seed.copy_from_slice(&pkcs8[PKCS8_PREFIX.len()..]);
+        seed.copy_from_slice(&pkcs8[ED25519_PKCS8_PREFIX.len()..]);
         pkcs8.zeroize();
 
         Ok(Self {

@@ -8,6 +8,21 @@ pub(crate) mod hkdf;
 pub(crate) mod hmac;
 
 #[cfg(feature = "crypto")]
+pub(crate) fn random_bytes<'v, 's>(
+    _strand: &mut dolang::runtime::Strand<'v, 's>,
+    out: &mut [u8],
+) -> dolang::runtime::Result<'v, 's, ()> {
+    unsafe extern "C" {
+        fn arc4random_buf(buf: *mut std::ffi::c_void, nbytes: usize);
+    }
+    // SAFETY: `out` is a valid, exclusively borrowed buffer of `out.len()` bytes.
+    unsafe {
+        arc4random_buf(out.as_mut_ptr().cast(), out.len());
+    }
+    Ok(())
+}
+
+#[cfg(feature = "crypto")]
 pub(super) fn cryptokit_err<'v, 's>(
     strand: &mut dolang::runtime::Strand<'v, 's>,
     err: cryptokit::CryptoKitError,

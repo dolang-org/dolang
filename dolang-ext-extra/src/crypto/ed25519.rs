@@ -11,8 +11,20 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
 use crate::{
-    crypto::global::{Global, Tag},
-    crypto_backend::ed25519::{InnerPrivateKey, InnerPublicKey},
+    crypto::{
+        global::{Global, Tag},
+        key_format::{
+            KeyFormat, PEM_LABEL_PRIVATE, PEM_LABEL_PUBLIC, bytes_as_utf8, decode_ed25519_pkcs8,
+            decode_ed25519_spki, decode_openssh_ed25519_private, decode_openssh_ed25519_public,
+            decode_pem, encode_ed25519_pkcs8, encode_ed25519_spki, encode_openssh_ed25519_private,
+            encode_openssh_ed25519_public, encode_pem, key_input_bytes, parse_export_comment,
+            parse_key_format,
+        },
+    },
+    crypto_backend::{
+        ed25519::{InnerPrivateKey, InnerPublicKey},
+        random_bytes,
+    },
 };
 
 /// The 8 canonically encoded small-order (8-torsion) points on Ed25519.
@@ -89,21 +101,6 @@ pub(crate) struct PrivateKeyAnnex<'v> {
     global: State<'v, Global<'v>>,
 }
 
-fn check_raw_format<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    global: State<'v, Global<'v>>,
-    format: Option<&Value<'v>>,
-) -> Result<'v, 's, ()> {
-    let Some(format) = format else {
-        return Ok(());
-    };
-    match format.view(strand.vm()) {
-        View::Sym(sym) if sym == global.syms.raw => Ok(()),
-        View::Sym(_) => Err(Error::value(strand, "format: expected :RAW:")),
-        _ => Err(Error::type_error(strand, "format: expected Sym")),
-    }
-}
-
 fn bin_bytes<'v, 's>(strand: &mut Strand<'v, 's>, value: &Value<'v>) -> Result<'v, 's, Vec<u8>> {
     match value.view(strand.vm()) {
         View::Bin(bin) => Ok(bin.to_vec()),
@@ -165,11 +162,24 @@ impl<'v> Object<'v> for PublicKey {
         let global = strand.state::<Tag>();
         let format_sym = global.syms.format;
         unpack!(strand, args => data, ?format_sym: format);
-        check_raw_format(strand, global, format.as_deref())?;
-        let bytes = bin_bytes(strand, &data)?;
-        let arr: [u8; 32] = bytes
-            .try_into()
-            .map_err(|_| Error::data(strand, "Ed25519 public key must be exactly 32 bytes"))?;
+        let format = parse_key_format(strand, global, format.as_deref(), KeyFormat::Raw)?;
+        let bytes = key_input_bytes(strand, &data, format)?;
+        let arr: [u8; 32] = match format {
+            KeyFormat::Raw => bytes
+                .as_slice()
+                .try_into()
+                .map_err(|_| Error::data(strand, "Ed25519 public key must be exactly 32 bytes"))?,
+            KeyFormat::Der => decode_ed25519_spki(&bytes).map_err(|e| e.into_error(strand))?,
+            KeyFormat::Pem => {
+                let text = bytes_as_utf8(strand, &bytes)?;
+                let der = decode_pem(text, PEM_LABEL_PUBLIC).map_err(|e| e.into_error(strand))?;
+                decode_ed25519_spki(&der).map_err(|e| e.into_error(strand))?
+            }
+            KeyFormat::Openssh => {
+                let text = bytes_as_utf8(strand, &bytes)?;
+                decode_openssh_ed25519_public(text).map_err(|e| e.into_error(strand))?
+            }
+        };
         let inner = InnerPublicKey::from_bytes(strand, arr).await?;
         create_public_key(global, strand, inner, out);
         Ok(())
@@ -198,12 +208,30 @@ impl<'v> Object<'v> for PublicKey {
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         builder
-            .method("to_bin", async move |this, strand, args, out| {
+            .method("export", async move |this, strand, args, out| {
                 let global = this.annex().global;
                 let format_sym = global.syms.format;
-                unpack!(strand, args => ?format_sym: format);
-                check_raw_format(strand, global, format.as_deref())?;
-                strand.store(out, this.annex().inner.as_bytes().as_slice());
+                let comment_sym = global.syms.comment;
+                unpack!(strand, args => ?format_sym: format, ?comment_sym: comment);
+                let format = parse_key_format(strand, global, format.as_deref(), KeyFormat::Raw)?;
+                let comment = parse_export_comment(strand, comment.as_deref(), format, true)?;
+                let raw = *this.annex().inner.as_bytes();
+                match format {
+                    KeyFormat::Raw => strand.store(out, raw.as_slice()),
+                    KeyFormat::Der => {
+                        let der = encode_ed25519_spki(&raw);
+                        strand.store(out, der.as_slice());
+                    }
+                    KeyFormat::Pem => {
+                        let der = encode_ed25519_spki(&raw);
+                        let pem = encode_pem(PEM_LABEL_PUBLIC, &der, 64);
+                        strand.store(out, pem.as_str());
+                    }
+                    KeyFormat::Openssh => {
+                        let text = encode_openssh_ed25519_public(&raw, comment.as_deref());
+                        strand.store(out, text.as_str());
+                    }
+                }
                 Ok(())
             })
             .method("verify", async move |this, strand, args, out| {
@@ -271,21 +299,45 @@ impl<'v> Object<'v> for PrivateKey {
         let global = strand.state::<Tag>();
         let format_sym = global.syms.format;
         unpack!(strand, args => data, ?format_sym: format);
-        check_raw_format(strand, global, format.as_deref())?;
-        let mut bytes = bin_bytes(strand, &data)?;
-        if bytes.len() != 32 {
-            bytes.zeroize();
+        let format = parse_key_format(strand, global, format.as_deref(), KeyFormat::Raw)?;
+        let bytes = key_input_bytes(strand, &data, format)?;
+        let mut decoded = match format {
+            KeyFormat::Raw => {
+                if bytes.len() != 32 {
+                    return Err(Error::data(
+                        strand,
+                        "Ed25519 private key must be exactly 32 bytes",
+                    ));
+                }
+                let mut seed = zeroize::Zeroizing::new([0u8; 32]);
+                seed.copy_from_slice(&bytes);
+                crate::crypto::key_format::DecodedEd25519Private {
+                    seed,
+                    public_key: None,
+                }
+            }
+            KeyFormat::Der => decode_ed25519_pkcs8(&bytes).map_err(|e| e.into_error(strand))?,
+            KeyFormat::Pem => {
+                let text = bytes_as_utf8(strand, &bytes)?;
+                let der = decode_pem(text, PEM_LABEL_PRIVATE).map_err(|e| e.into_error(strand))?;
+                decode_ed25519_pkcs8(&der).map_err(|e| e.into_error(strand))?
+            }
+            KeyFormat::Openssh => {
+                let text = bytes_as_utf8(strand, &bytes)?;
+                decode_openssh_ed25519_private(text).map_err(|e| e.into_error(strand))?
+            }
+        };
+        let inner = InnerPrivateKey::from_seed(strand, &mut decoded.seed).await?;
+        decoded.seed.zeroize();
+        if let Some(expected_pub) = decoded.public_key
+            && !bool::from(inner.public_key_bytes().ct_eq(&expected_pub))
+        {
             return Err(Error::data(
                 strand,
-                "Ed25519 private key must be exactly 32 bytes",
+                "public key in encoded private key does not match private seed",
             ));
         }
-        let mut seed = [0u8; 32];
-        seed.copy_from_slice(&bytes);
-        bytes.zeroize();
-        let inner = InnerPrivateKey::from_seed(strand, &mut seed).await;
-        seed.zeroize();
-        create_private_key(global, strand, inner?, out);
+        create_private_key(global, strand, inner, out);
         Ok(())
     }
 
@@ -327,12 +379,44 @@ impl<'v> Object<'v> for PrivateKey {
                 strand.store(out, sig.as_slice());
                 Ok(())
             })
-            .method("to_bin", async move |this, strand, args, out| {
+            .method("export", async move |this, strand, args, out| {
                 let global = this.annex().global;
                 let format_sym = global.syms.format;
-                unpack!(strand, args => ?format_sym: format);
-                check_raw_format(strand, global, format.as_deref())?;
-                strand.store(out, this.annex().inner.as_bytes().as_slice());
+                let comment_sym = global.syms.comment;
+                unpack!(strand, args => ?format_sym: format, ?comment_sym: comment);
+                let format = parse_key_format(strand, global, format.as_deref(), KeyFormat::Raw)?;
+                let comment = parse_export_comment(strand, comment.as_deref(), format, false)?;
+                let annex = this.annex();
+                let seed = annex.inner.as_bytes();
+                match format {
+                    KeyFormat::Raw => strand.store(out, seed.as_slice()),
+                    KeyFormat::Der => {
+                        let der = encode_ed25519_pkcs8(seed);
+                        strand.store(out, der.as_slice());
+                    }
+                    KeyFormat::Pem => {
+                        let der = encode_ed25519_pkcs8(seed);
+                        let pem = zeroize::Zeroizing::new(encode_pem(
+                            PEM_LABEL_PRIVATE,
+                            der.as_slice(),
+                            64,
+                        ));
+                        strand.store(out, pem.as_str());
+                    }
+                    KeyFormat::Openssh => {
+                        let mut check_bytes = [0u8; 4];
+                        random_bytes(strand, &mut check_bytes)?;
+                        let checkint = u32::from_be_bytes(check_bytes);
+                        let pub_key = this.annex().inner.public_key_bytes();
+                        let text = encode_openssh_ed25519_private(
+                            seed,
+                            &pub_key,
+                            checkint,
+                            comment.as_deref().unwrap_or(""),
+                        );
+                        strand.store(out, text.as_str());
+                    }
+                }
                 Ok(())
             })
     }
