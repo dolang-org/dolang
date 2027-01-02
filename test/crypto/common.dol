@@ -3,7 +3,7 @@
 import
   io strand sys sys.windows time
   crypto: {constant_time_eq}
-  crypto.aes_gcm crypto.argon2 crypto.hkdf crypto.hmac crypto.p256 crypto.pbkdf2 crypto.rsa crypto.x25519
+  crypto.aes_cbc crypto.aes_ctr crypto.aes_gcm crypto.argon2 crypto.hkdf crypto.hmac crypto.p256 crypto.pbkdf2 crypto.rsa crypto.x25519
   crypto.ed25519: {PrivateKey}
   std: {CanceledError, ConflictError, DataError, TypeError, UnsupportedError, ValueError}
   test: {assert, assert_eq, assert_throws, test}
@@ -167,6 +167,21 @@ def offload_large_inputs()
   # Exercise the >= 64 KiB offload paths across all bulk operations.
   let big = b"\x5a".repeat (128 * 1024)
   let aad = b"large-aad"
+
+  # AES-CBC (one-shot and Key).
+  let cbc_key = crypto.aes_cbc.Key.generate()
+  let iv = b"\x0f".repeat 16
+  let cbc_ct = cbc_key.encrypt $big iv: $iv
+  assert_eq (cbc_key.decrypt cbc_ct iv: iv) $big
+  let cbc_ct2 = crypto.aes_cbc.encrypt $cbc_key $big iv: $iv
+  assert_eq (crypto.aes_cbc.decrypt cbc_key cbc_ct2 iv: iv) $big
+
+  # AES-CTR (one-shot and Key).
+  let ctr_key = crypto.aes_ctr.Key.generate()
+  let ctr_ct = ctr_key.encrypt $big iv: $iv
+  assert_eq (ctr_key.decrypt ctr_ct iv: iv) $big
+  let ctr_ct2 = crypto.aes_ctr.encrypt $ctr_key $big iv: $iv
+  assert_eq (crypto.aes_ctr.decrypt ctr_key ctr_ct2 iv: iv) $big
 
   # AES-GCM (one-shot and Key).
   let aes_key = crypto.aes_gcm.Key.generate()

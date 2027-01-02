@@ -44,6 +44,8 @@ impl Extension for CryptoExt {
         builder.lazy::<global::Tag>(
             &[
                 "crypto",
+                "crypto.aes_cbc",
+                "crypto.aes_ctr",
                 "crypto.aes_gcm",
                 "crypto.argon2",
                 "crypto.ed25519",

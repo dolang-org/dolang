@@ -34,18 +34,17 @@ Operations are grouped into four tiers on native targets:
    or `password.len() + salt.len() >= BYTE_OFFLOAD_THRESHOLD` (64 KiB).
 3. **Byte-size-thresholded (`>= BYTE_OFFLOAD_THRESHOLD`, 64 KiB)**: Bulk
    linear-time operations matching `BYTE_STREAM_CHUNK_SIZE` in `digest` —
-   `crypto.aes_gcm` (and indirectly `crypto.x25519` `seal`/`open`),
-   `crypto.hkdf`, `crypto.hmac` (one-shot and streaming `State`), and message
-   hashing for `crypto.rsa.PublicKey.verify`, `crypto.p256.{sign, verify}`, and
-   `crypto.ed25519.{sign, verify}`. Below 64 KiB, these run inline and
-   zero-copy via `Strand::access`.
+   `crypto.aes_cbc`, `crypto.aes_ctr`, `crypto.aes_gcm` (and indirectly
+   `crypto.x25519` `seal`/`open`), `crypto.hkdf`, `crypto.hmac` (one-shot and
+   streaming `State`), and message hashing for `crypto.rsa.PublicKey.verify`,
+   `crypto.p256.{sign, verify}`, and `crypto.ed25519.{sign, verify}`. Below 64
+   KiB, these run inline and zero-copy via `Strand::access`.
 4. **Always inline**: Fast fixed-size operations (~1–150 µs) where thread-pool
    dispatch overhead would dominate — `p256`/`ed25519`/`x25519` key generation,
    import, and `shared_secret`; `rsa` public key import, `bits`, unencrypted
-   `export`, and `public_key`; internal `aes_cbc` (PKCS#8 DER only) and
-   `aes_ctr` (OpenSSH private keys only);
-   `aes_gcm.Key.generate`; `x509.Certificate` and `x509.Csr` parsing, metadata
-   inspection, `export`, `fingerprint`, DER construction, signature
+   `export`, and `public_key`; `aes_cbc.Key.generate`, `aes_ctr.Key.generate`,
+   and `aes_gcm.Key.generate`; `x509.Certificate` and `x509.Csr` parsing,
+   metadata inspection, `export`, `fingerprint`, DER construction, signature
    verification, and Ed25519/P-256 signing (RSA certificate and CSR signing
    offload via `crypto.rsa`; all `x509` signing/hashing/verification entry
    points remain `async` for `SubtleCrypto` on Wasm); and `constant_time_eq`.

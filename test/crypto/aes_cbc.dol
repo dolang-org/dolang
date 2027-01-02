@@ -1,0 +1,133 @@
+@check strict
+
+import
+  crypto.aes_cbc
+  std: {DataError, MissingKeyError, TypeError, UnsupportedError, ValueError}
+  test: {assert, assert_eq, assert_throws, test}
+
+def from_hex s@Str -> Bin
+  let buf = BinBuf()
+  for i = (0..s.len).by 2
+    buf.push (int (s[i..(i + 2)]) base: 16)
+  buf.freeze()
+
+
+def flip_byte data@Bin index@Int -> Bin
+  let buf = BinBuf $data
+  buf[index] = (buf[index] ^ 0x01)
+  buf.freeze()
+
+
+#[test]
+def aes_cbc_nist_vectors()
+  let iv = from_hex "000102030405060708090a0b0c0d0e0f"
+  let pt = from_hex "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710"
+
+  # NIST SP 800-38A F.2.1 (CBC-AES128) + trailing PKCS#7 padding block
+  let k128 = from_hex "2b7e151628aed2a6abf7158809cf4f3c"
+  let ct128_prefix = from_hex "7649abac8119b246cee98e9b12e9197d5086cb9b507219ee95db113a917678b273bed6b8e3c1743b7116e69e222295163ff1caa1681fac09120eca307586e1a7"
+  let key128 = crypto.aes_cbc.Key $k128
+  let ct128 = key128.encrypt $pt iv: $iv
+  assert_eq $ct128.len 80
+  assert_eq $ct128[0..64] $ct128_prefix
+  assert_eq (crypto.aes_cbc.encrypt k128 pt iv: iv) $ct128
+  assert_eq (key128.decrypt ct128 iv: iv) $pt
+  assert_eq (crypto.aes_cbc.decrypt k128 ct128 iv: iv) $pt
+
+  # NIST SP 800-38A F.2.5 (CBC-AES256) + trailing PKCS#7 padding block
+  let k256 = from_hex "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"
+  let ct256_prefix = from_hex "f58c4c04d6e5f1ba779eabfb5f7bfbd69cfc4e967edb808d679f777bc6702c7d39f23369a9d9bacfa530e26304231461b2eb05e2c39be9fcda6c19078c6a9d1b"
+  let key256 = crypto.aes_cbc.Key $k256
+  let ct256 = key256.encrypt $pt iv: $iv
+  assert_eq $ct256.len 80
+  assert_eq $ct256[0..64] $ct256_prefix
+  assert_eq (crypto.aes_cbc.encrypt k256 pt iv: iv) $ct256
+  assert_eq (key256.decrypt ct256 iv: iv) $pt
+  assert_eq (crypto.aes_cbc.decrypt k256 ct256 iv: iv) $pt
+
+
+#[test]
+def aes_cbc_key_and_padding_boundaries()
+  let k_default = crypto.aes_cbc.Key.generate()
+  assert_eq $k_default.bin.len 32
+  assert_eq (str k_default) "<crypto.aes_cbc.Key 256-bit>"
+  assert_eq "${k_default:?}" "<crypto.aes_cbc.Key 256-bit>"
+
+  let k128 = crypto.aes_cbc.Key.generate bits: 128
+  assert_eq $k128.bin.len 16
+  assert_eq (str k128) "<crypto.aes_cbc.Key 128-bit>"
+  assert_eq (crypto.aes_cbc.Key k128.bin) $k128
+  assert (k128 != k_default)
+
+  let iv = b"\x11".repeat 16
+  # PKCS#7 padding across block boundaries: 0->16, 1->16, 15->16, 16->32, 17->32, 32->48
+  for pair = [[0, 16], [1, 16], [15, 16], [16, 32], [17, 32], [32, 48]]
+    let pt_len = pair[0]
+    let expected_ct_len = pair[1]
+    let pt = b"\x42".repeat $pt_len
+    let ct = k_default.encrypt $pt iv: $iv
+    assert_eq $ct.len $expected_ct_len
+    assert_eq (k_default.decrypt ct iv: iv) $pt
+
+  # Str plaintext works via both method and module helper.
+  let ct_str = crypto.aes_cbc.encrypt $k128 "hello world" iv: $iv
+  assert_eq (crypto.aes_cbc.decrypt k128 ct_str iv: iv) b"hello world"
+
+  # Keys refuse hashing so secret bytes are never exposed.
+  assert_throws $UnsupportedError do
+    Set [k_default]
+
+
+#[test]
+def aes_cbc_errors()
+  let key = crypto.aes_cbc.Key.generate()
+  let iv = b"\x01".repeat 16
+  let ct = key.encrypt "hello world" iv: $iv
+
+  # Corrupted padding raises DataError.
+  assert_throws $DataError do
+    key.decrypt (flip_byte ct (ct.len - 1)) iv: $iv
+
+  # Empty or unaligned ciphertext raises DataError.
+  assert_throws $DataError do
+    key.decrypt b"" iv: $iv
+  assert_throws $DataError do
+    key.decrypt (b"\x00".repeat 15) iv: $iv
+  assert_throws $DataError do
+    key.decrypt (b"\x00".repeat 17) iv: $iv
+
+  # Key length validation (including rejecting 24-byte AES-192).
+  for bad_len = [0, 15, 24, 31, 33]
+    assert_throws $DataError do
+      crypto.aes_cbc.Key (b"\x42".repeat bad_len)
+    assert_throws $DataError do
+      crypto.aes_cbc.encrypt (b"\x42".repeat bad_len) b"x" iv: $iv
+    assert_throws $DataError do
+      crypto.aes_cbc.decrypt (b"\x42".repeat bad_len) $ct iv: $iv
+
+  # IV length validation.
+  for bad_len = [0, 12, 15, 17]
+    assert_throws $DataError do
+      key.encrypt b"x" iv: (b"\x01".repeat bad_len)
+    assert_throws $DataError do
+      key.decrypt $ct iv: (b"\x01".repeat bad_len)
+
+  # Missing :iv raises MissingKeyError.
+  assert_throws $MissingKeyError do
+    (key.encrypt !@ std.Unknown) b"x"
+  assert_throws $MissingKeyError do
+    (key.decrypt !@ std.Unknown) $ct
+  assert_throws $MissingKeyError do
+    (crypto.aes_cbc.encrypt !@ std.Unknown) $key b"x"
+  assert_throws $MissingKeyError do
+    (crypto.aes_cbc.decrypt !@ std.Unknown) $key $ct
+
+  # Invalid generate bits and type errors.
+  assert_throws $ValueError do
+    crypto.aes_cbc.Key.generate bits: (192 !@ std.Unknown)
+  assert_throws $TypeError do
+    crypto.aes_cbc.Key ("not bin" !@ std.Unknown)
+  assert_throws $TypeError do
+    key.encrypt "x" iv: ("0123456789abcdef" !@ std.Unknown)
+  assert_throws $TypeError do
+    key.decrypt ("not bin" !@ std.Unknown) iv: $iv

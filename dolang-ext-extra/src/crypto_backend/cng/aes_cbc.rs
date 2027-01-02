@@ -1,6 +1,6 @@
 use std::{ptr, sync::OnceLock};
 
-use dolang::runtime::{Error, Result, Strand};
+use dolang::runtime::{Result, Strand};
 use windows_sys::Win32::Security::Cryptography::{
     BCRYPT_AES_ALGORITHM, BCRYPT_CHAINING_MODE, BCRYPT_KEY_HANDLE, BCRYPT_OBJECT_LENGTH,
     BCryptCloseAlgorithmProvider, BCryptDecrypt, BCryptEncrypt, BCryptGenerateSymmetricKey,
@@ -8,8 +8,11 @@ use windows_sys::Win32::Security::Cryptography::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{AlgInfo, KeyGuard, bcrypt_err};
-use crate::crypto_backend::{pkcs7_pad, pkcs7_unpad};
+use super::{AlgInfo, KeyGuard, bcrypt_message};
+use crate::crypto_backend::{
+    offload::{BackendError, BackendResult, offload, should_offload_bytes},
+    pkcs7_pad, pkcs7_unpad,
+};
 
 // "ChainingModeCBC\0" as UTF-16LE.
 const CHAIN_MODE_CBC: &[u16] = &[
@@ -84,13 +87,14 @@ fn aes_cbc_provider() -> std::result::Result<&'static AlgInfo, i32> {
         .map_err(|&s| s)
 }
 
-fn import_key<'v, 's>(strand: &mut Strand<'v, 's>, key: &[u8]) -> Result<'v, 's, KeyGuard> {
-    let alg = aes_cbc_provider()
-        .map_err(|s| bcrypt_err(strand, s, "failed to open CNG AES-CBC provider"))?;
+fn import_key_sync(key: &[u8]) -> BackendResult<KeyGuard> {
+    let alg = aes_cbc_provider().map_err(|s| {
+        BackendError::ntstatus(bcrypt_message(s, "failed to open CNG AES-CBC provider"), s)
+    })?;
     let mut key_object = vec![0u8; alg.object_len];
     let mut handle: BCRYPT_KEY_HANDLE = ptr::null_mut();
     let key_len = u32::try_from(key.len())
-        .map_err(|_| Error::value(strand, "AES-CBC key exceeds CNG maximum length"))?;
+        .map_err(|_| BackendError::value("AES-CBC key exceeds CNG maximum length"))?;
     let status = unsafe {
         BCryptGenerateSymmetricKey(
             alg.handle,
@@ -104,21 +108,19 @@ fn import_key<'v, 's>(strand: &mut Strand<'v, 's>, key: &[u8]) -> Result<'v, 's,
     };
     if status < 0 {
         key_object.zeroize();
-        return Err(bcrypt_err(strand, status, "failed to import AES-CBC key"));
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to import AES-CBC key"),
+            status,
+        ));
     }
     Ok(KeyGuard { handle, key_object })
 }
 
-pub(crate) async fn encrypt<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    key: &[u8],
-    iv: &[u8; 16],
-    plaintext: &[u8],
-) -> Result<'v, 's, Vec<u8>> {
-    let guard = import_key(strand, key)?;
+fn encrypt_sync(key: &[u8], iv: &[u8; 16], plaintext: &[u8]) -> BackendResult<Vec<u8>> {
+    let guard = import_key_sync(key)?;
     let padded = pkcs7_pad(plaintext);
     let in_len = u32::try_from(padded.len())
-        .map_err(|_| Error::value(strand, "AES-CBC plaintext exceeds CNG maximum length"))?;
+        .map_err(|_| BackendError::value("AES-CBC plaintext exceeds CNG maximum length"))?;
     let mut iv_buf = *iv;
     let mut out = vec![0u8; padded.len()];
     let mut result_len: u32 = 0;
@@ -137,33 +139,30 @@ pub(crate) async fn encrypt<'v, 's>(
         )
     };
     if status < 0 {
-        return Err(bcrypt_err(
-            strand,
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to encrypt AES-CBC plaintext"),
             status,
-            "failed to encrypt AES-CBC plaintext",
         ));
     }
     if result_len as usize != padded.len() {
-        return Err(Error::runtime(
-            strand,
+        return Err(BackendError::runtime(
             "CNG AES-CBC encryption returned unexpected output length",
         ));
     }
     Ok(out)
 }
 
-pub(crate) async fn decrypt<'v, 's>(
-    strand: &mut Strand<'v, 's>,
+fn decrypt_sync(
     key: &[u8],
     iv: &[u8; 16],
     ciphertext: &[u8],
-) -> Result<'v, 's, Option<Zeroizing<Vec<u8>>>> {
+) -> BackendResult<Option<Zeroizing<Vec<u8>>>> {
     if ciphertext.is_empty() || !ciphertext.len().is_multiple_of(16) {
         return Ok(None);
     }
-    let guard = import_key(strand, key)?;
+    let guard = import_key_sync(key)?;
     let ct_len = u32::try_from(ciphertext.len())
-        .map_err(|_| Error::value(strand, "AES-CBC ciphertext exceeds CNG maximum length"))?;
+        .map_err(|_| BackendError::value("AES-CBC ciphertext exceeds CNG maximum length"))?;
     let mut iv_buf = *iv;
     let mut out = Zeroizing::new(vec![0u8; ciphertext.len()]);
     let mut result_len: u32 = 0;
@@ -182,15 +181,13 @@ pub(crate) async fn decrypt<'v, 's>(
         )
     };
     if status < 0 {
-        return Err(bcrypt_err(
-            strand,
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to decrypt AES-CBC ciphertext"),
             status,
-            "failed to decrypt AES-CBC ciphertext",
         ));
     }
     if result_len as usize != ciphertext.len() {
-        return Err(Error::runtime(
-            strand,
+        return Err(BackendError::runtime(
             "CNG AES-CBC decryption returned unexpected output length",
         ));
     }
@@ -199,4 +196,38 @@ pub(crate) async fn decrypt<'v, 's>(
     } else {
         Ok(None)
     }
+}
+
+pub(crate) async fn encrypt<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    key: &[u8],
+    iv: &[u8; 16],
+    plaintext: &[u8],
+) -> Result<'v, 's, Vec<u8>> {
+    if should_offload_bytes(plaintext.len()) {
+        let key = Zeroizing::new(key.to_vec());
+        let iv = *iv;
+        let plaintext = Zeroizing::new(plaintext.to_vec());
+        return offload(move || encrypt_sync(&key, &iv, &plaintext))
+            .await
+            .map_err(|e| e.into_error(strand));
+    }
+    encrypt_sync(key, iv, plaintext).map_err(|e| e.into_error(strand))
+}
+
+pub(crate) async fn decrypt<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    key: &[u8],
+    iv: &[u8; 16],
+    ciphertext: &[u8],
+) -> Result<'v, 's, Option<Zeroizing<Vec<u8>>>> {
+    if should_offload_bytes(ciphertext.len()) {
+        let key = Zeroizing::new(key.to_vec());
+        let iv = *iv;
+        let ciphertext = ciphertext.to_vec();
+        return offload(move || decrypt_sync(&key, &iv, &ciphertext))
+            .await
+            .map_err(|e| e.into_error(strand));
+    }
+    decrypt_sync(key, iv, ciphertext).map_err(|e| e.into_error(strand))
 }

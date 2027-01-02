@@ -1,6 +1,7 @@
 # Cryptographic operations and utilities.
 #
 # Algorithm-specific primitives live in submodules such as
+# [`crypto.aes_cbc`](crypto.aes_cbc), [`crypto.aes_ctr`](crypto.aes_ctr),
 # [`crypto.aes_gcm`](crypto.aes_gcm), [`crypto.argon2`](crypto.argon2),
 # [`crypto.ed25519`](crypto.ed25519),
 # [`crypto.hmac`](crypto.hmac), [`crypto.hkdf`](crypto.hkdf),

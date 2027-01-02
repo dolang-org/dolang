@@ -5,6 +5,8 @@ use dolang::runtime::{
 };
 
 use crate::crypto::{
+    aes_cbc::AesCbcKey,
+    aes_ctr::AesCtrKey,
     aes_gcm::AesGcmKey,
     ed25519::{PrivateKey, PublicKey},
     error::AuthError,
@@ -15,6 +17,8 @@ use crate::crypto::{
 
 pub(crate) struct Types<'v> {
     pub(crate) auth_error: Type<'v, AuthError>,
+    pub(crate) aes_cbc_key: Type<'v, AesCbcKey>,
+    pub(crate) aes_ctr_key: Type<'v, AesCtrKey>,
     pub(crate) aes_gcm_key: Type<'v, AesGcmKey>,
     pub(crate) ed25519_public_key: Type<'v, PublicKey>,
     pub(crate) ed25519_private_key: Type<'v, PrivateKey>,
@@ -54,6 +58,7 @@ pub(crate) struct Syms<'v> {
     pub(crate) info: Sym<'v, 'v>,
     pub(crate) len: Sym<'v, 'v>,
     pub(crate) aad: Sym<'v, 'v>,
+    pub(crate) iv: Sym<'v, 'v>,
     pub(crate) nonce: Sym<'v, 'v>,
     pub(crate) bits: Sym<'v, 'v>,
     pub(crate) scheme: Sym<'v, 'v>,
@@ -149,6 +154,8 @@ impl<'v> Global<'v> {
         Self {
             types: Types {
                 auth_error,
+                aes_cbc_key: builder.register_type(),
+                aes_ctr_key: builder.register_type(),
                 aes_gcm_key: builder.register_type(),
                 ed25519_public_key: builder.register_type(),
                 ed25519_private_key: builder.register_type(),
@@ -187,6 +194,7 @@ impl<'v> Global<'v> {
                 info: builder.sym("info"),
                 len: builder.sym("len"),
                 aad: builder.sym("aad"),
+                iv: builder.sym("iv"),
                 nonce: builder.sym("nonce"),
                 bits: builder.sym("bits"),
                 scheme: builder.sym("scheme"),

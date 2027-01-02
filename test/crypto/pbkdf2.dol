@@ -13,6 +13,26 @@ def from_hex s@Str -> Bin
 
 
 #[test]
+def pbkdf2_sha1_rfc6070_vectors()
+  # RFC 6070 PBKDF2-HMAC-SHA1 test vectors.
+  assert_eq (crypto.pbkdf2.sha1 "password" salt: "salt" iterations: 1)
+    (from_hex "0c60c80f961f0e71f3a9b524af6012062fe037a6")
+  assert_eq (crypto.pbkdf2.sha1 b"password" salt: b"salt" iterations: 2)
+    (from_hex "ea6c014dc72d6f8ccd1ed92ace1d41f0d8de8957")
+  assert_eq (crypto.pbkdf2.sha1 "password" salt: "salt" iterations: 4096)
+    (from_hex "4b007901b765489abead49d926f721d065a429c1")
+  assert_eq (crypto.pbkdf2.sha1 "passwordPASSWORDpassword" salt: "saltSALTsaltSALTsaltSALTsaltSALTsalt" iterations: 4096 len: 25)
+    (from_hex "3d2eec4fe41c849b80c8d83662c0e44a8b291a964cf2f07038")
+  assert_eq (crypto.pbkdf2.sha1 b"pass\x00word" salt: b"sa\x00lt" iterations: 4096 len: 16)
+    (from_hex "56fa6aa75548099dcc37d7f03425e0c3")
+  assert_eq $(crypto.pbkdf2.sha1 "password" salt: "salt" iterations: 1).len 20
+
+  # Empty password and/or empty salt.
+  assert_eq $(crypto.pbkdf2.sha1 b"" salt: b"salt" iterations: 2).len 20
+  assert_eq $(crypto.pbkdf2.sha1 b"password" salt: b"" iterations: 2).len 20
+  assert_eq $(crypto.pbkdf2.sha1 b"" salt: b"" iterations: 1 len: 32).len 32
+
+#[test]
 def pbkdf2_vectors_and_defaults()
   # RFC 7914 §11 / OpenSSL / Python hashlib.pbkdf2_hmac vectors for SHA-256.
   assert_eq (crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 1)
@@ -53,6 +73,10 @@ def pbkdf2_errors()
     (crypto.pbkdf2.sha256 !@ std.Unknown) "password" iterations: 1
   assert_throws $MissingKeyError do
     (crypto.pbkdf2.sha256 !@ std.Unknown) "password" salt: "salt"
+  assert_throws $ValueError do
+    crypto.pbkdf2.sha1 "password" salt: "salt" iterations: 0
+  assert_throws $ValueError do
+    crypto.pbkdf2.sha1 "password" salt: "salt" iterations: 1 len: 0
   assert_throws $ValueError do
     crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 0
   assert_throws $ValueError do

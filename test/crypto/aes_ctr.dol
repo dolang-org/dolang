@@ -1,0 +1,117 @@
+@check strict
+
+import
+  crypto.aes_ctr
+  std: {DataError, MissingKeyError, TypeError, UnsupportedError, ValueError}
+  test: {assert, assert_eq, assert_throws, test}
+
+def from_hex s@Str -> Bin
+  let buf = BinBuf()
+  for i = (0..s.len).by 2
+    buf.push (int (s[i..(i + 2)]) base: 16)
+  buf.freeze()
+
+
+#[test]
+def aes_ctr_nist_vectors()
+  let iv = from_hex "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+  let pt = from_hex "6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e5130c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710"
+
+  # NIST SP 800-38A F.5.1 (CTR-AES128)
+  let k128 = from_hex "2b7e151628aed2a6abf7158809cf4f3c"
+  let expected128 = from_hex "874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee"
+  let key128 = crypto.aes_ctr.Key $k128
+  assert_eq (key128.encrypt pt iv: iv) $expected128
+  assert_eq (crypto.aes_ctr.encrypt k128 pt iv: iv) $expected128
+  assert_eq (key128.decrypt expected128 iv: iv) $pt
+  assert_eq (crypto.aes_ctr.decrypt k128 expected128 iv: iv) $pt
+
+  # NIST SP 800-38A F.5.5 (CTR-AES256)
+  let k256 = from_hex "603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"
+  let expected256 = from_hex "601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c52b0930daa23de94ce87017ba2d84988ddfc9c58db67aada613c2dd08457941a6"
+  let key256 = crypto.aes_ctr.Key $k256
+  assert_eq (key256.encrypt pt iv: iv) $expected256
+  assert_eq (crypto.aes_ctr.encrypt k256 pt iv: iv) $expected256
+  assert_eq (key256.decrypt expected256 iv: iv) $pt
+  assert_eq (crypto.aes_ctr.decrypt k256 expected256 iv: iv) $pt
+
+
+#[test]
+def aes_ctr_key_lengths_and_wraparound()
+  let k_default = crypto.aes_ctr.Key.generate()
+  assert_eq $k_default.bin.len 32
+  assert_eq (str k_default) "<crypto.aes_ctr.Key 256-bit>"
+  assert_eq "${k_default:?}" "<crypto.aes_ctr.Key 256-bit>"
+
+  let k128 = crypto.aes_ctr.Key.generate bits: 128
+  assert_eq $k128.bin.len 16
+  assert_eq (str k128) "<crypto.aes_ctr.Key 128-bit>"
+  assert_eq (crypto.aes_ctr.Key k128.bin) $k128
+  assert (k128 != k_default)
+
+  let iv = b"\x22".repeat 16
+  # Empty, sub-block, exact block, and multi-block lengths preserve exact size.
+  for pt_len = [0, 1, 7, 15, 16, 17, 65]
+    let pt = b"\x5a".repeat $pt_len
+    let ct = k_default.encrypt $pt iv: $iv
+    assert_eq $ct.len $pt_len
+    assert_eq (k_default.decrypt ct iv: iv) $pt
+
+  # Str plaintext works via both method and module helper.
+  let ct_str = crypto.aes_ctr.encrypt $k128 "hello stream" iv: $iv
+  assert_eq (crypto.aes_ctr.decrypt k128 ct_str iv: iv) b"hello stream"
+
+  # 128-bit big-endian counter wraps from 0xff..ff to 0x00..00 on block 2.
+  let iv_max = b"\xff".repeat 16
+  let iv_zero = b"\x00".repeat 16
+  let zeros32 = b"\x00".repeat 32
+  let ks = k_default.encrypt $zeros32 iv: $iv_max
+  let block2_expected = k_default.encrypt (b"\x00".repeat 16) iv: $iv_zero
+  assert_eq $ks[16..32] $block2_expected
+
+  # Keys refuse hashing so secret bytes are never exposed.
+  assert_throws $UnsupportedError do
+    Set [k_default]
+
+
+#[test]
+def aes_ctr_errors()
+  let key = crypto.aes_ctr.Key.generate()
+  let iv = b"\x01".repeat 16
+  let ct = key.encrypt "hello" iv: $iv
+
+  # Key length validation (including rejecting 24-byte AES-192).
+  for bad_len = [0, 15, 24, 31, 33]
+    assert_throws $DataError do
+      crypto.aes_ctr.Key (b"\x42".repeat bad_len)
+    assert_throws $DataError do
+      crypto.aes_ctr.encrypt (b"\x42".repeat bad_len) b"x" iv: $iv
+    assert_throws $DataError do
+      crypto.aes_ctr.decrypt (b"\x42".repeat bad_len) $ct iv: $iv
+
+  # IV length validation.
+  for bad_len = [0, 12, 15, 17]
+    assert_throws $DataError do
+      key.encrypt b"x" iv: (b"\x01".repeat bad_len)
+    assert_throws $DataError do
+      key.decrypt $ct iv: (b"\x01".repeat bad_len)
+
+  # Missing :iv raises MissingKeyError.
+  assert_throws $MissingKeyError do
+    (key.encrypt !@ std.Unknown) b"x"
+  assert_throws $MissingKeyError do
+    (key.decrypt !@ std.Unknown) $ct
+  assert_throws $MissingKeyError do
+    (crypto.aes_ctr.encrypt !@ std.Unknown) $key b"x"
+  assert_throws $MissingKeyError do
+    (crypto.aes_ctr.decrypt !@ std.Unknown) $key $ct
+
+  # Invalid generate bits and type errors.
+  assert_throws $ValueError do
+    crypto.aes_ctr.Key.generate bits: (192 !@ std.Unknown)
+  assert_throws $TypeError do
+    crypto.aes_ctr.Key ("not bin" !@ std.Unknown)
+  assert_throws $TypeError do
+    key.encrypt "x" iv: ("0123456789abcdef" !@ std.Unknown)
+  assert_throws $TypeError do
+    key.decrypt ("not bin" !@ std.Unknown) iv: $iv

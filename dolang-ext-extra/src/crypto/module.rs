@@ -5,6 +5,7 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::crypto::{
+    aes_cbc, aes_ctr,
     aes_gcm::{one_shot_decrypt, one_shot_encrypt},
     argon2::{
         Argon2Options, one_shot_derive as one_shot_argon2_derive,
@@ -72,6 +73,36 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
             };
             strand.store(out, eq);
             Ok(())
+        })
+        .commit();
+
+    builder
+        .module("crypto.aes_cbc")
+        .value("Key", global.types.aes_cbc_key)
+        .function("encrypt", async move |strand, args, out| {
+            let iv_sym = global.syms.iv;
+            unpack!(strand, args => key, plaintext, iv_sym: iv);
+            aes_cbc::one_shot_encrypt(strand, key, plaintext, iv, out).await
+        })
+        .function("decrypt", async move |strand, args, out| {
+            let iv_sym = global.syms.iv;
+            unpack!(strand, args => key, ciphertext, iv_sym: iv);
+            aes_cbc::one_shot_decrypt(strand, key, ciphertext, iv, out).await
+        })
+        .commit();
+
+    builder
+        .module("crypto.aes_ctr")
+        .value("Key", global.types.aes_ctr_key)
+        .function("encrypt", async move |strand, args, out| {
+            let iv_sym = global.syms.iv;
+            unpack!(strand, args => key, plaintext, iv_sym: iv);
+            aes_ctr::one_shot_encrypt(strand, key, plaintext, iv, out).await
+        })
+        .function("decrypt", async move |strand, args, out| {
+            let iv_sym = global.syms.iv;
+            unpack!(strand, args => key, ciphertext, iv_sym: iv);
+            aes_ctr::one_shot_decrypt(strand, key, ciphertext, iv, out).await
         })
         .commit();
 
@@ -258,6 +289,22 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
 
     builder
         .module("crypto.pbkdf2")
+        .function("sha1", async move |strand, args, out| {
+            let salt_sym = global.syms.salt;
+            let iterations_sym = global.syms.iterations;
+            let len_sym = global.syms.len;
+            unpack!(strand, args => password, salt_sym: salt, iterations_sym: iterations, ?len_sym: len);
+            one_shot_pbkdf2(
+                strand,
+                Pbkdf2Hash::Sha1,
+                password,
+                salt,
+                iterations,
+                len,
+                out,
+            )
+            .await
+        })
         .function("sha256", async move |strand, args, out| {
             let salt_sym = global.syms.salt;
             let iterations_sym = global.syms.iterations;

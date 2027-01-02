@@ -1,0 +1,162 @@
+# AES-CBC symmetric encryption with PKCS#7 padding (NIST SP 800-38A).
+#
+# Supports 128-bit and 256-bit keys with a 16-byte initialization vector (IV).
+#
+# AES-CBC is **unauthenticated**: it provides confidentiality only and is
+# vulnerable to tampering and padding-oracle attacks unless paired with a
+# separate MAC over the IV and ciphertext. Use [`crypto.aes_gcm`](crypto.aes_gcm)
+# for new designs; use this module only for interoperability with legacy
+# formats and protocols.
+
+@check strict
+
+# Key size in bits for [`Key.generate`](crypto.aes_cbc.Key.generate).
+pub @let KeyBits = $
+  # 128-bit key (16 bytes)
+  | 128
+  # 256-bit key (32 bytes)
+  | 256
+
+# An AES-128-CBC or AES-256-CBC symmetric key.
+#
+# Key material is zeroized when dropped and redacted from string formatting.
+# Hashing a `Key` raises [`UnsupportedError`](std.UnsupportedError).
+pub class Key
+  # Wraps an existing 16-byte (AES-128) or 32-byte (AES-256) key.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `raw` is not 16 or 32 bytes.
+  pub def (init)
+    self
+    # Raw key bytes.
+    raw @ Bin
+  do
+    ...
+
+  # Generates a random AES-CBC key.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `bits` is not `128` or `256`.
+  #
+  # ## Example
+  #
+  # ```playground
+  # #> import crypto.aes_cbc:
+  # #>   - Key
+  # #> import rand
+  # #> import test:
+  # #>   - assert_eq
+  # let key = Key.generate()
+  # let iv = rand.bin 16
+  # let ct = key.encrypt "secret" iv: $iv
+  # assert_eq (key.decrypt ct iv: iv) b"secret"
+  # ```
+  #[class]
+  pub def generate
+    self
+    # Key size in bits; `256` by default.
+    :bits @ KeyBits = ...
+  do -> Key
+    ...
+
+  # Raw key bytes (16 or 32 bytes).
+  #[getter]
+  pub def bin self -> Bin
+    ...
+
+  # Encrypts `plaintext` with PKCS#7 padding and returns raw ciphertext.
+  #
+  # Use a fresh, unpredictable 16-byte `iv` for each encryption under the same
+  # key. The IV is not prepended to the returned ciphertext.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `iv` is not 16 bytes.
+  pub def encrypt
+    self
+    # Data to encrypt.
+    plaintext @ (Str | Bin)
+    # 16-byte initialization vector.
+    :iv @ Bin
+  do -> Bin
+    ...
+
+  # Decrypts PKCS#7-padded `ciphertext`.
+  #
+  # AES-CBC does not authenticate ciphertext; verify an external MAC before
+  # decrypting untrusted data.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `iv` is not 16 bytes, `ciphertext` is empty
+  # or not a multiple of 16 bytes, or PKCS#7 padding is invalid.
+  pub def decrypt
+    self
+    # PKCS#7-padded ciphertext (non-empty multiple of 16 bytes).
+    ciphertext @ Bin
+    # 16-byte initialization vector.
+    :iv @ Bin
+  do -> Bin
+    ...
+
+  # Compares two keys in constant time.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+# Encrypts `plaintext` with PKCS#7 padding using `key` and returns raw
+# ciphertext.
+#
+# AES-CBC is unauthenticated; prefer [`crypto.aes_gcm`](crypto.aes_gcm) for new
+# designs.
+#
+# ## Errors
+#
+# [`DataError`](std.DataError) if `key` is a `Bin` that is not 16 or 32 bytes,
+# or if `iv` is not 16 bytes.
+#
+# ## Example
+#
+# ```playground
+# #> import crypto.aes_cbc:
+# #>   - Key
+# #>   - decrypt
+# #>   - encrypt
+# #> import rand
+# #> import test:
+# #>   - assert_eq
+# let key = Key.generate bits: 128
+# let iv = rand.bin 16
+# let ct = encrypt $key "hello" iv: $iv
+# assert_eq (decrypt key ct iv: iv) b"hello"
+# ```
+pub def encrypt
+  # Encryption key (16 or 32 bytes when passed as `Bin`).
+  key @ (Key | Bin)
+  # Data to encrypt.
+  plaintext @ (Str | Bin)
+  # 16-byte initialization vector.
+  :iv @ Bin
+do -> Bin
+  ...
+
+# Decrypts PKCS#7-padded `ciphertext` with `key`.
+#
+# AES-CBC is unauthenticated; verify an external MAC before decrypting
+# untrusted data.
+#
+# ## Errors
+#
+# [`DataError`](std.DataError) if `key` is a `Bin` that is not 16 or 32 bytes,
+# `iv` is not 16 bytes, `ciphertext` is empty or not a multiple of 16 bytes, or
+# PKCS#7 padding is invalid.
+pub def decrypt
+  # Decryption key (16 or 32 bytes when passed as `Bin`).
+  key @ (Key | Bin)
+  # PKCS#7-padded ciphertext (non-empty multiple of 16 bytes).
+  ciphertext @ Bin
+  # 16-byte initialization vector.
+  :iv @ Bin
+do -> Bin
+  ...

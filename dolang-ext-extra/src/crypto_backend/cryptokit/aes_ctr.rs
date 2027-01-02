@@ -1,7 +1,9 @@
 use std::{ffi::c_void, ptr};
 
-use dolang::runtime::{Error, Result, Strand};
+use dolang::runtime::{Result, Strand};
 use zeroize::Zeroizing;
+
+use crate::crypto_backend::offload::{BackendError, BackendResult, offload, should_offload_bytes};
 
 const K_CC_ENCRYPT: u32 = 0;
 const K_CC_MODE_CTR: u32 = 4;
@@ -53,14 +55,7 @@ impl Drop for CryptorGuard {
     }
 }
 
-/// Encrypts or decrypts `input` with AES-128-CTR or AES-256-CTR using a
-/// 128-bit big-endian initial counter `iv`.
-pub(crate) async fn apply<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    key: &[u8],
-    iv: &[u8; 16],
-    input: &[u8],
-) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
+fn apply_sync(key: &[u8], iv: &[u8; 16], input: &[u8]) -> BackendResult<Zeroizing<Vec<u8>>> {
     if input.is_empty() {
         return Ok(Zeroizing::new(Vec::new()));
     }
@@ -82,10 +77,9 @@ pub(crate) async fn apply<'v, 's>(
         )
     };
     if status != K_CC_SUCCESS {
-        return Err(Error::runtime(
-            strand,
-            format!("failed to initialize AES-CTR: CommonCrypto status {status}"),
-        ));
+        return Err(BackendError::runtime(format!(
+            "failed to initialize AES-CTR: CommonCrypto status {status}"
+        )));
     }
     let guard = CryptorGuard(cryptor);
 
@@ -102,16 +96,36 @@ pub(crate) async fn apply<'v, 's>(
         )
     };
     if status != K_CC_SUCCESS {
-        return Err(Error::runtime(
-            strand,
-            format!("failed to process AES-CTR data: CommonCrypto status {status}"),
-        ));
+        return Err(BackendError::runtime(format!(
+            "failed to process AES-CTR data: CommonCrypto status {status}"
+        )));
     }
     if moved != input.len() {
-        return Err(Error::runtime(
-            strand,
+        return Err(BackendError::runtime(
             "CommonCrypto AES-CTR returned unexpected output length",
         ));
     }
     Ok(out)
+}
+
+/// Encrypts or decrypts `input` with AES-128-CTR or AES-256-CTR using a
+/// 128-bit big-endian initial counter `iv`.
+pub(crate) async fn apply<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    key: &[u8],
+    iv: &[u8; 16],
+    input: &[u8],
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
+    if input.is_empty() {
+        return Ok(Zeroizing::new(Vec::new()));
+    }
+    if should_offload_bytes(input.len()) {
+        let key = Zeroizing::new(key.to_vec());
+        let iv = *iv;
+        let input = Zeroizing::new(input.to_vec());
+        return offload(move || apply_sync(&key, &iv, &input))
+            .await
+            .map_err(|e| e.into_error(strand));
+    }
+    apply_sync(key, iv, input).map_err(|e| e.into_error(strand))
 }
