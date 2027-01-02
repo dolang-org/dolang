@@ -3,8 +3,8 @@
 The `crypto` extension is split into two layers:
 
 - `dolang-ext-extra/src/crypto/`: Do-facing types, argument validation, key
-  serialization (`key_format`), HPKE framing (`x25519`), and streaming state
-  (`hmac`).
+  serialization (`key_format`), HPKE framing (`x25519`), streaming state
+  (`hmac`), and cross-platform pure-Rust primitives (`argon2`).
 - `dolang-ext-extra/src/crypto_backend/`: Platform-specific cryptographic
   primitives selected at compile time (`openssl` on Unix, `cryptokit` on macOS,
   `cng` on Windows, `js` / `SubtleCrypto` on `wasm32-unknown-unknown`), plus
@@ -24,9 +24,8 @@ Operations are grouped into four tiers on native targets:
 
 1. **Always offload**: Unconditionally expensive or unbounded work —
    `crypto.rsa.PrivateKey.generate`, RSA private key import
-   (`from_components`, `from_openssh`), and `crypto.rsa.PrivateKey.sign`. Future
-   memory-hard password KDFs (such as Argon2, tracked in #2583) belong in this
-   tier regardless of parameters.
+   (`from_components`, `from_openssh`), `crypto.rsa.PrivateKey.sign`, and
+   `crypto.argon2.{derive, hash, verify}` regardless of parameters.
 2. **Iteration-thresholded**: `crypto.pbkdf2` (including internal PBES2
    encrypted PKCS#8 import and export in `key_format`) offloads when
    `iterations * ceil(out_len / hash_len) >= PBKDF2_OFFLOAD_THRESHOLD` (1,000)

@@ -45,6 +45,7 @@ impl Extension for CryptoExt {
             &[
                 "crypto",
                 "crypto.aes_gcm",
+                "crypto.argon2",
                 "crypto.ed25519",
                 "crypto.hmac",
                 "crypto.hkdf",

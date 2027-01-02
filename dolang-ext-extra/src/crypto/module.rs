@@ -6,6 +6,10 @@ use zeroize::Zeroizing;
 
 use crate::crypto::{
     aes_gcm::{one_shot_decrypt, one_shot_encrypt},
+    argon2::{
+        Argon2Options, one_shot_derive as one_shot_argon2_derive,
+        one_shot_hash as one_shot_argon2_hash, one_shot_verify as one_shot_argon2_verify,
+    },
     global::Global,
     hkdf::{HkdfHash, one_shot_hkdf},
     hmac::{HmacHash, one_shot_hmac, one_shot_verify},
@@ -84,6 +88,69 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
             let aad_sym = global.syms.aad;
             unpack!(strand, args => key, sealed, ?aad_sym: aad);
             one_shot_decrypt(strand, key, sealed, aad, out).await
+        })
+        .commit();
+
+    builder
+        .module("crypto.argon2")
+        .function("derive", async move |strand, args, out| {
+            let salt_sym = global.syms.salt;
+            let memory_kib_sym = global.syms.memory_kib;
+            let iterations_sym = global.syms.iterations;
+            let parallelism_sym = global.syms.parallelism;
+            let len_sym = global.syms.len;
+            unpack!(
+                strand,
+                args => password,
+                salt_sym: salt,
+                ?memory_kib_sym: memory_kib,
+                ?iterations_sym: iterations,
+                ?parallelism_sym: parallelism,
+                ?len_sym: len
+            );
+            one_shot_argon2_derive(
+                strand,
+                password,
+                salt,
+                Argon2Options {
+                    memory_kib,
+                    iterations,
+                    parallelism,
+                    len,
+                },
+                out,
+            )
+            .await
+        })
+        .function("hash", async move |strand, args, out| {
+            let memory_kib_sym = global.syms.memory_kib;
+            let iterations_sym = global.syms.iterations;
+            let parallelism_sym = global.syms.parallelism;
+            let len_sym = global.syms.len;
+            unpack!(
+                strand,
+                args => password,
+                ?memory_kib_sym: memory_kib,
+                ?iterations_sym: iterations,
+                ?parallelism_sym: parallelism,
+                ?len_sym: len
+            );
+            one_shot_argon2_hash(
+                strand,
+                password,
+                Argon2Options {
+                    memory_kib,
+                    iterations,
+                    parallelism,
+                    len,
+                },
+                out,
+            )
+            .await
+        })
+        .function("verify", async move |strand, args, out| {
+            unpack!(strand, args => password, hash);
+            one_shot_argon2_verify(strand, password, hash, out).await
         })
         .commit();
 

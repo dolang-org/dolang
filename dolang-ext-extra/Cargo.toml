@@ -33,6 +33,7 @@ gzip = ["async-compression?/gzip"]
 zstd = ["async-compression?/zstd"]
 xz = ["async-compression?/xz"]
 crypto = [
+  "dep:argon2",
   "dep:base64",
   "dep:core-foundation",
   "dep:crypto-bigint",
@@ -254,6 +255,13 @@ optional = true
 
 [dependencies.dolang-winterop]
 workspace = true
+optional = true
+
+
+[dependencies.argon2]
+version = "0.5"
+default-features = false
+features = ["alloc", "password-hash", "zeroize"]
 optional = true
 
 

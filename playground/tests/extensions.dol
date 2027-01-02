@@ -171,6 +171,17 @@ assert_eq (crypto.pbkdf2.sha384 "password" salt: "salt" iterations: 10)
 assert_eq (crypto.pbkdf2.sha512 "password" salt: "salt" iterations: 10 len: 100)
   (from_hex "ded5fd36ace28019108070acb5acc9db892eb04230f71ecda77c0dbf97e38a8dd7cd384c0b3a5a903fa8137516563d12c6666db019ef7781ef996b4fcd6b62caa1f61ea7c9b8a54e67973b30014c3a33d9f7a38c63bd268de6432eebc086b969b7051052")
 
+import crypto.argon2
+
+# Argon2id (derive, hash, verify)
+let argon2_key = crypto.argon2.derive "password" salt: "12345678" memory_kib: 64 iterations: 2 parallelism: 1 len: 32
+assert_eq $argon2_key.len 32
+assert_eq $argon2_key (crypto.argon2.derive b"password" salt: b"12345678" memory_kib: 64 iterations: 2 parallelism: 1)
+let argon2_phc = crypto.argon2.hash "secret" memory_kib: 64 iterations: 1
+assert (argon2_phc.starts_with r"$argon2id$v=19$m=64,t=1,p=1$")
+assert (crypto.argon2.verify "secret" argon2_phc)
+assert (!(crypto.argon2.verify "wrong" argon2_phc))
+
 # AES-GCM (NIST SP 800-38D test case 16 + round-trip + AuthError)
 let aes_k = from_hex "feffe9928665731c6d6a8f9467308308feffe9928665731c6d6a8f9467308308"
 let aes_n = from_hex "cafebabefacedbaddecaf888"

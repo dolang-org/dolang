@@ -3,7 +3,7 @@
 import
   io strand sys sys.windows time
   crypto: {constant_time_eq}
-  crypto.aes_gcm crypto.hkdf crypto.hmac crypto.p256 crypto.pbkdf2 crypto.rsa crypto.x25519
+  crypto.aes_gcm crypto.argon2 crypto.hkdf crypto.hmac crypto.p256 crypto.pbkdf2 crypto.rsa crypto.x25519
   crypto.ed25519: {PrivateKey}
   std: {CanceledError, ConflictError, DataError, TypeError, UnsupportedError, ValueError}
   test: {assert, assert_eq, assert_throws, test}
@@ -277,6 +277,17 @@ def offload_concurrent_conflict_and_progress()
     sum
   assert_eq $fast.join() 4950
   assert_eq $slow.join().len 32
+
+  # Concurrent Argon2id does not block another strand from making progress.
+  let slow_argon2 = strand.spawn do
+    crypto.argon2.derive "password" salt: "16-byte-salt-val"
+  let fast_argon2 = strand.spawn do
+    let sum = 0
+    for i = (0..100)
+      sum = (sum + i)
+    sum
+  assert_eq $fast_argon2.join() 4950
+  assert_eq $slow_argon2.join().len 32
 
 #[test]
 def offload_cancel_preserves_key()

@@ -1,0 +1,126 @@
+@check strict
+
+import
+  crypto.argon2
+  std: {DataError, MissingKeyError, TypeError, ValueError}
+  test: {assert, assert_eq, assert_throws, test}
+
+def from_hex s@Str -> Bin
+  let buf = BinBuf()
+  for i = (0..s.len).by 2
+    buf.push (int (s[i..(i + 2)]) base: 16)
+  buf.freeze()
+
+
+#[test]
+def argon2_vectors_and_defaults()
+  # Official PHC reference implementation Argon2id v19 test vector:
+  # password="password", salt="somesalt", m=65536, t=2, p=1, len=32.
+  let expected = from_hex "09316115d5cf24ed5a15a31a3ba326e5cf32edc24702987c02b6566f61913cf7"
+  assert_eq (crypto.argon2.derive "password" salt: "somesalt" memory_kib: 65536 iterations: 2 parallelism: 1 len: 32) $expected
+  assert_eq (crypto.argon2.derive b"password" salt: b"somesalt" memory_kib: 65536 iterations: 2 parallelism: 1) $expected
+
+  # Default parameters (OWASP: m=19456, t=2, p=1, len=32) match explicit values.
+  let default_key = crypto.argon2.derive "correct horse battery staple" salt: "16-byte-salt-val"
+  assert_eq $default_key.len 32
+  assert_eq $default_key (crypto.argon2.derive "correct horse battery staple" salt: "16-byte-salt-val" memory_kib: 19456 iterations: 2 parallelism: 1 len: 32)
+
+  # Empty password, embedded NUL bytes, parallelism > 1, and custom output lengths.
+  let empty_pw = crypto.argon2.derive b"" salt: b"01234567" memory_kib: 32 iterations: 1 parallelism: 1 len: 16
+  assert_eq $empty_pw.len 16
+  let nul_pw = crypto.argon2.derive b"pass\x00word" salt: b"salt\x00value" memory_kib: 64 iterations: 2 parallelism: 2 len: 64
+  assert_eq $nul_pw.len 64
+  let min_len = crypto.argon2.derive "pw" salt: "12345678" memory_kib: 8 iterations: 1 parallelism: 1 len: 4
+  assert_eq $min_len.len 4
+
+
+#[test]
+def argon2_hash_and_verify()
+  # Verify against the official PHC reference string.
+  let ref_phc = r"$argon2id$v=19$m=65536,t=2,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
+  assert (crypto.argon2.verify "password" ref_phc)
+  assert (crypto.argon2.verify b"password" ref_phc)
+  assert (!(crypto.argon2.verify "wrong" ref_phc))
+  assert (!(crypto.argon2.verify "" ref_phc))
+
+  # Default hash/verify round-trip and format check.
+  let h1 = crypto.argon2.hash "hunter2"
+  let h2 = crypto.argon2.hash "hunter2"
+  assert (h1.starts_with r"$argon2id$v=19$m=19456,t=2,p=1$")
+  assert (h1 != h2)
+  assert (crypto.argon2.verify "hunter2" h1)
+  assert (crypto.argon2.verify b"hunter2" h2)
+  assert (!(crypto.argon2.verify "hunter3" h1))
+
+  # Custom cost parameters and output length.
+  let custom = crypto.argon2.hash b"bin\x00secret" memory_kib: 64 iterations: 3 parallelism: 2 len: 48
+  assert (custom.starts_with r"$argon2id$v=19$m=64,t=3,p=2$")
+  assert (crypto.argon2.verify b"bin\x00secret" custom)
+  assert (!(crypto.argon2.verify b"bin\x00secreT" custom))
+
+
+#[test]
+def argon2_errors()
+  # Missing required salt keyword on derive.
+  assert_throws $MissingKeyError do
+    (crypto.argon2.derive !@ std.Unknown) "password"
+
+  # Salt too short (< 8 bytes).
+  assert_throws $ValueError do
+    crypto.argon2.derive "password" salt: "short" memory_kib: 8 iterations: 1
+  assert_throws $ValueError do
+    crypto.argon2.derive "password" salt: "" memory_kib: 8 iterations: 1
+
+  # Out-of-range cost and length parameters.
+  assert_throws $ValueError do
+    crypto.argon2.derive "password" salt: "12345678" memory_kib: 7 iterations: 1 parallelism: 1
+  assert_throws $ValueError do
+    crypto.argon2.derive "password" salt: "12345678" memory_kib: 15 iterations: 1 parallelism: 2
+  assert_throws $ValueError do
+    crypto.argon2.derive "password" salt: "12345678" memory_kib: 2097153 iterations: 1
+  assert_throws $ValueError do
+    crypto.argon2.derive "password" salt: "12345678" memory_kib: 8 iterations: 0
+  assert_throws $ValueError do
+    crypto.argon2.derive "password" salt: "12345678" memory_kib: 8 iterations: -1
+  assert_throws $ValueError do
+    crypto.argon2.derive "password" salt: "12345678" memory_kib: 8 parallelism: 0
+  assert_throws $ValueError do
+    crypto.argon2.derive "password" salt: "12345678" memory_kib: 8 len: 3
+  assert_throws $ValueError do
+    crypto.argon2.derive "password" salt: "12345678" memory_kib: 8 len: 536870912
+  assert_throws $ValueError do
+    crypto.argon2.hash "password" memory_kib: 8 len: 9
+  assert_throws $ValueError do
+    crypto.argon2.hash "password" memory_kib: 8 len: 65
+
+  # Malformed, wrong-algorithm, wrong-version, and over-limit PHC strings.
+  assert_throws $DataError do
+    crypto.argon2.verify "password" "not-a-phc-string"
+  assert_throws $DataError do
+    crypto.argon2.verify "password" r"$argon2i$v=19$m=64,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
+  assert_throws $DataError do
+    crypto.argon2.verify "password" r"$argon2d$v=19$m=64,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
+  assert_throws $DataError do
+    crypto.argon2.verify "password" r"$argon2id$v=16$m=64,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
+  assert_throws $DataError do
+    crypto.argon2.verify "password" r"$argon2id$m=64,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
+  assert_throws $DataError do
+    crypto.argon2.verify "password" r"$argon2id$v=19$m=64,t=1,p=1$c29tZXNhbHQ"
+  assert_throws $DataError do
+    crypto.argon2.verify "password" r"$argon2id$v=19$m=4000000,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
+
+  # Type errors.
+  assert_throws $TypeError do
+    crypto.argon2.derive (123 !@ std.Unknown) salt: "12345678"
+  assert_throws $TypeError do
+    crypto.argon2.derive "password" salt: (123 !@ std.Unknown)
+  assert_throws $TypeError do
+    crypto.argon2.derive "password" salt: "12345678" memory_kib: ("64" !@ std.Unknown)
+  assert_throws $TypeError do
+    crypto.argon2.derive "password" salt: "12345678" iterations: ("1" !@ std.Unknown)
+  assert_throws $TypeError do
+    crypto.argon2.derive "password" salt: "12345678" parallelism: ("1" !@ std.Unknown)
+  assert_throws $TypeError do
+    crypto.argon2.derive "password" salt: "12345678" len: ("32" !@ std.Unknown)
+  assert_throws $TypeError do
+    crypto.argon2.verify "password" (b"not-str" !@ std.Unknown)
