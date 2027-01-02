@@ -112,13 +112,8 @@ assert_eq (copy (Source text 19) sink) 9
 assert_eq $sink.buf.freeze() b"the quick"
 
 # One that is already full raises
-for dst = [Window (Cursor (BinBuf b"--")) (1..1), Sink 4 0]
-  let full = try
-    copy (Cursor text) $dst
-    false
-  catch error.RuntimeError: _
-    true
-  assert $full
+assert_throws $error.RuntimeError do copy (Cursor text) (Window (Cursor (BinBuf b"--")) (1..1))
+assert_throws $error.RuntimeError do copy (Cursor text) (Sink 4 0)
 
 # An exception from a stream's method arrives unchanged
 class Oops: error.RuntimeError
@@ -138,43 +133,19 @@ class Broken: Io
   pub def write_some _self _data
     throw Oops "write"
 
-let calls = $
-  do copy (Broken()) (Cursor (BinBuf()))
-  do copy (Broken()) (BinBuf())
-  do copy (Broken()) (Sink 1 1)
-  do copy (Cursor text) (Broken())
-  do copy (Source text 1) (Broken())
-for call = calls
-  let caught = try
-    call()
-    false
-  catch Oops: _
-    true
-  assert $caught
+assert_throws $Oops do copy (Broken()) (Cursor (BinBuf()))
+assert_throws $Oops do copy (Broken()) (BinBuf())
+assert_throws $Oops do copy (Broken()) (Sink 1 1)
+assert_throws $Oops do copy (Cursor text) (Broken())
+assert_throws $Oops do copy (Source text 1) (Broken())
 
 # The source must read and the destination write
-let calls = $
-  do copy (Sink 1 1) (BinBuf())
-  do copy (BinBuf()) (BinBuf())
-  do copy (Cursor text) (Source text 1)
-  do copy (Cursor text) (Cursor text)
-for call = calls
-  let refused = try
-    call()
-    false
-  catch error.ValueError: _
-    true
-  assert $refused
+assert_throws $error.ValueError do copy (Sink 1 1) (BinBuf())
+assert_throws $error.ValueError do copy (BinBuf()) (BinBuf())
+assert_throws $error.ValueError do copy (Cursor text) (Source text 1)
+assert_throws $error.ValueError do copy (Cursor text) (Cursor text)
 
 # Both must be streams
-let calls = $
-  do copy "text" (BinBuf())
-  do copy (Cursor text) 1
-  do copy (Cursor text) (BinBuf()) size: -1
-for call = calls
-  let refused = try
-    call()
-    false
-  catch error.TypeError: _
-    true
-  assert $refused
+assert_throws $error.TypeError do copy "text" (BinBuf())
+assert_throws $error.TypeError do copy (Cursor text) 1
+assert_throws $error.TypeError do copy (Cursor text) (BinBuf()) size: -1

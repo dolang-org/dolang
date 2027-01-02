@@ -104,7 +104,7 @@ class Failing: MemIo
 
 let failing = "state error: read failed"
 assert_throws $error.RuntimeError str: $failing do byte_read (Failing b"")
-let err = assert_throws $error.RuntimeError str: $failing do
+let err = assert_catch $error.RuntimeError str: $failing do
   Buffered(byte_stream(Failing(b""))).read()
 assert (!type(err, error.StateError))
 
