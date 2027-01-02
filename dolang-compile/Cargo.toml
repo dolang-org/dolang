@@ -69,3 +69,7 @@ optional = true
 [features]
 default = []
 debug = ["dolang-util/debug", "dolang-bytecode/debug", "dot-writer"]
+
+
+[lints]
+workspace = true

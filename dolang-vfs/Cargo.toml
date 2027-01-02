@@ -20,8 +20,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 test = true
 
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)", "cfg(web)"] }
+[lints]
+workspace = true
 
 
 [dependencies.bitflags]

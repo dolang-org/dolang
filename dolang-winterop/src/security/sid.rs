@@ -1,5 +1,6 @@
 use std::{error, fmt, str::FromStr};
 
+#[cfg(feature = "serde")]
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
     de::{self, SeqAccess, Visitor},
@@ -46,16 +47,19 @@ impl Sid {
     }
 
     /// Returns the SID revision.
+    #[must_use]
     pub const fn revision(&self) -> SidRevision {
         SidRevision::One
     }
 
-    /// Returns the identifier authority
+    /// Returns the identifier authority.
+    #[must_use]
     pub const fn identifier_authority(&self) -> SidIdentifierAuthority {
         self.identifier_authority
     }
 
     /// Returns the SID sub-authorities.
+    #[must_use]
     pub fn sub_authorities(&self) -> &[u32] {
         &self.sub_authorities
     }
@@ -90,6 +94,7 @@ impl Sid {
     }
 
     /// Converts this SID to the Windows-native SID packet.
+    #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = Vec::with_capacity(8 + self.sub_authorities.len() * 4);
         bytes.push(REVISION);
@@ -101,6 +106,7 @@ impl Sid {
         bytes
     }
 
+    #[cfg(feature = "serde")]
     fn identifier_authority_bytes(&self) -> [u8; 6] {
         u64::from(self.identifier_authority).to_be_bytes()[2..]
             .try_into()
@@ -140,6 +146,7 @@ pub enum SidRevision {
     One = 1,
 }
 
+#[cfg(feature = "serde")]
 impl Serialize for SidRevision {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -149,6 +156,7 @@ impl Serialize for SidRevision {
     }
 }
 
+#[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for SidRevision {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -233,6 +241,7 @@ impl From<SidIdentifierAuthority> for u64 {
     }
 }
 
+#[cfg(feature = "serde")]
 impl Serialize for SidIdentifierAuthority {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -242,6 +251,7 @@ impl Serialize for SidIdentifierAuthority {
     }
 }
 
+#[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for SidIdentifierAuthority {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -257,12 +267,7 @@ impl<'de> Deserialize<'de> for SidIdentifierAuthority {
 /// so converting one to a [`Sid`] never consults the environment. SIDs that
 /// are relative to a domain or a machine — `Domain Admins`
 /// (`S-1-5-21-<domain>-512`), the local `Administrator` account
-/// (`S-1-5-21-<machine>-500`) — are deliberately absent and belong to a name
-/// lookup instead. Keep it that way: the point of this enum is that it cannot
-/// fail.
-///
-/// This crate does not name these; text spellings belong to whatever exposes
-/// them.
+/// (`S-1-5-21-<machine>-500`) — are omitted because they require lookup.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum WellKnownSid {
@@ -450,6 +455,7 @@ impl FromStr for Sid {
     }
 }
 
+#[cfg(feature = "serde")]
 impl Serialize for Sid {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -466,6 +472,7 @@ impl Serialize for Sid {
     }
 }
 
+#[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for Sid {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -522,7 +529,8 @@ impl<'de> Deserialize<'de> for Sid {
 }
 
 /// Error returned when constructing or parsing a SID.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SidError {
     /// The SID uses a revision other than revision 1.
     Revision(u8),
@@ -689,6 +697,7 @@ mod tests {
         assert!(Sid::from_bytes(&[1, 1, 0, 0, 0, 0, 0, 5]).is_err());
     }
 
+    #[cfg(feature = "serde")]
     #[test]
     fn serde_is_structural() {
         let sid: Sid = "S-1-5-32-544".parse().unwrap();
@@ -712,11 +721,14 @@ mod tests {
             SidIdentifierAuthority::from(42),
             SidIdentifierAuthority::Unknown(42)
         );
-        assert_eq!(postcard::to_stdvec(&SidRevision::One).unwrap(), vec![1]);
-        assert!(postcard::from_bytes::<SidRevision>(&[2]).is_err());
-        assert_eq!(
-            postcard::to_stdvec(&SidIdentifierAuthority::Nt).unwrap(),
-            postcard::to_stdvec(&5u64).unwrap()
-        );
+        #[cfg(feature = "serde")]
+        {
+            assert_eq!(postcard::to_stdvec(&SidRevision::One).unwrap(), vec![1]);
+            assert!(postcard::from_bytes::<SidRevision>(&[2]).is_err());
+            assert_eq!(
+                postcard::to_stdvec(&SidIdentifierAuthority::Nt).unwrap(),
+                postcard::to_stdvec(&5u64).unwrap()
+            );
+        }
     }
 }

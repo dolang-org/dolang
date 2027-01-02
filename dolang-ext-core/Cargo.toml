@@ -90,3 +90,7 @@ optional = true
 version = "0.3"
 features = ["futures"]
 optional = true
+
+
+[lints]
+workspace = true

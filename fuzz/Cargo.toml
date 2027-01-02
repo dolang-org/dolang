@@ -50,3 +50,7 @@ path = "src/bin/gen-typelib-seeds.rs"
 test = false
 doc = false
 bench = false
+
+
+[lints]
+workspace = true

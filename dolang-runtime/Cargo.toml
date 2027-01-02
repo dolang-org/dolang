@@ -47,3 +47,7 @@ workspace = true
 [features]
 default = []
 debug = ["dolang-util/debug", "dolang-bytecode/debug"]
+
+
+[lints]
+workspace = true

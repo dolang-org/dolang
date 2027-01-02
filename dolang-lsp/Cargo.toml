@@ -9,8 +9,8 @@ repository.workspace = true
 rust-version.workspace = true
 
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(asan)"] }
+[lints]
+workspace = true
 
 
 [features]

@@ -1,6 +1,11 @@
-//! Win32 error code name/value lookup, generated from MS-ERREF.
+//! Win32 and `NTSTATUS` error code lookup and mapping, generated from MS-ERREF.
 //!
-//! The lookup table is static and works on non-Windows targets as well, which
+//! Covers bidirectional name/code lookup for both Win32 error codes and
+//! `NTSTATUS` values, as well as `NTSTATUS`→Win32 mapping matching
+//! `RtlNtStatusToDosError`. All codes are represented as unsigned `u32` values
+//! (including `NTSTATUS` values, rather than signed `i32`).
+//!
+//! The lookup tables are static and work on non-Windows targets as well, which
 //! is useful when decoding an error returned by a remote Windows peer.
 
 macro_rules! error_codes {
@@ -27,6 +32,7 @@ mod generated;
 /// `ERROR_FILE_NOT_FOUND` for `2`).
 ///
 /// The name is the Win32 symbolic constant, not a localized system message.
+#[must_use]
 pub fn win_error_name(code: u32) -> Option<&'static str> {
     generated::WIN_ERROR_BY_CODE.get(&code).copied()
 }
@@ -35,6 +41,7 @@ pub fn win_error_name(code: u32) -> Option<&'static str> {
 /// (e.g. `2` for `ERROR_FILE_NOT_FOUND`), including known aliases.
 ///
 /// Matching is exact and case-sensitive.
+#[must_use]
 pub fn win_error_code(name: &str) -> Option<u32> {
     generated::WIN_ERROR_BY_NAME.get(name).copied()
 }
@@ -43,6 +50,7 @@ pub fn win_error_code(name: &str) -> Option<u32> {
 /// `STATUS_AUTH_TAG_MISMATCH` for `0xC000_A002`).
 ///
 /// The name is the NT symbolic constant, not a localized system message.
+#[must_use]
 pub fn nt_status_name(status: u32) -> Option<&'static str> {
     generated::NT_STATUS_BY_CODE.get(&status).copied()
 }
@@ -51,12 +59,14 @@ pub fn nt_status_name(status: u32) -> Option<&'static str> {
 /// (e.g. `0xC000_A002` for `STATUS_AUTH_TAG_MISMATCH`), including known aliases.
 ///
 /// Matching is exact and case-sensitive.
+#[must_use]
 pub fn nt_status_code(name: &str) -> Option<u32> {
     generated::NT_STATUS_BY_NAME.get(name).copied()
 }
 
 /// Maps an `NTSTATUS` to the Win32 error code Windows reports for it
 /// (`RtlNtStatusToDosError`), on any host.
+#[must_use]
 pub fn nt_status_win_error(status: u32) -> Option<u32> {
     // FACILITY_NTWIN32 (0x7) statuses wrap a Win32 code in their low word.
     if status & 0x0FFF_0000 == 0x0007_0000 {
@@ -65,8 +75,12 @@ pub fn nt_status_win_error(status: u32) -> Option<u32> {
     generated::NT_STATUS_WIN_ERROR.get(&status).copied()
 }
 
+/// Iterates over every canonical Win32 error code in the generated table.
+pub fn win_error_codes() -> impl Iterator<Item = u32> {
+    generated::WIN_ERROR_BY_CODE.keys().copied()
+}
+
 /// Iterates over every canonical `NTSTATUS` value in the generated table.
-#[doc(hidden)]
 pub fn nt_status_codes() -> impl Iterator<Item = u32> {
     generated::NT_STATUS_BY_CODE.keys().copied()
 }
@@ -75,13 +89,14 @@ pub fn nt_status_codes() -> impl Iterator<Item = u32> {
 mod tests {
     use super::{
         nt_status_code, nt_status_codes, nt_status_name, nt_status_win_error, win_error_code,
-        win_error_name,
+        win_error_codes, win_error_name,
     };
 
     #[test]
     fn known_codes_round_trip() {
         assert_eq!(win_error_name(2), Some("ERROR_FILE_NOT_FOUND"));
         assert_eq!(win_error_code("ERROR_FILE_NOT_FOUND"), Some(2));
+        assert!(win_error_codes().any(|code| code == 2));
         assert_eq!(
             nt_status_name(0xC000_A002),
             Some("STATUS_AUTH_TAG_MISMATCH")

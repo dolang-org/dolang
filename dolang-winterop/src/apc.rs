@@ -16,12 +16,7 @@
 
 use std::{error, fmt, io};
 
-/// A future boxed for storage on the reactor thread. Deliberately not
-/// `Send`: it is only ever constructed and polled on the reactor thread
-/// itself (see [`Reactor::submit`]), never transported across a thread
-/// boundary — which also sidesteps `AsyncFnOnce`'s associated future type
-/// not being nameable as `Send` on stable Rust.
-#[cfg(all(windows, not(docsrs)))]
+#[cfg(windows)]
 mod imp {
     use super::*;
     pub(super) use futures::{
@@ -49,44 +44,16 @@ mod imp {
         System::Threading::{GetCurrentProcess, GetCurrentThread, INFINITE, QueueUserAPC, SleepEx},
     };
 
+    /// A future boxed for storage on the reactor thread. Deliberately not
+    /// `Send`: it is only ever constructed and polled on the reactor thread
+    /// itself (see [`Reactor::submit`]), never transported across a thread
+    /// boundary — which also sidesteps `AsyncFnOnce`'s associated future type
+    /// not being nameable as `Send` on stable Rust.
     pub(super) type BoxedTask = Pin<Box<dyn Future<Output = ()>>>;
 
     /// Uniquely identifies a task within a single [`Reactor`]'s registry.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub(super) struct TaskId(pub(super) u64);
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Closed;
-
-    impl fmt::Display for Closed {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("apc reactor is closed")
-        }
-    }
-
-    impl error::Error for Closed {}
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct TaskCanceled;
-
-    impl fmt::Display for TaskCanceled {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("apc task was cancelled")
-        }
-    }
-
-    impl error::Error for TaskCanceled {}
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Canceled;
-
-    impl fmt::Display for Canceled {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("apc task was cancelled inside a cancel_guard")
-        }
-    }
-
-    impl error::Error for Canceled {}
 
     /// A per-task registry slot. Only ever touched by the reactor thread.
     pub(super) struct TaskSlot {
@@ -281,27 +248,27 @@ mod imp {
     }
 
     #[derive(Clone)]
-    pub struct Reactor {
+    pub(super) struct ReactorImp {
         pub(super) inner: Arc<ReactorInner>,
     }
 
-    pub struct Control {
+    pub(super) struct ControlImp {
         pub(super) inner: Arc<ReactorInner>,
         pub(super) exit_rx: oneshot::Receiver<()>,
     }
 
-    pub struct Join {
+    pub(super) struct JoinImp {
         pub(super) inner: Option<Weak<ReactorInner>>,
         pub(super) exit_rx: oneshot::Receiver<()>,
         pub(super) _pin: std::marker::PhantomPinned,
     }
 
-    pub struct Context {
+    pub(super) struct ContextImp {
         pub(super) id: TaskId,
         pub(super) inner: Arc<ReactorInner>,
     }
 
-    pub struct Task<T> {
+    pub(super) struct TaskImp<T> {
         pub(super) id: Option<TaskId>,
         pub(super) rx: oneshot::Receiver<T>,
         pub(super) inner: Arc<ReactorInner>,
@@ -407,10 +374,8 @@ mod imp {
     }
 }
 
-#[cfg(docsrs)]
+#[cfg(all(docsrs, not(windows)))]
 mod imp {
-    use std::{error, fmt};
-
     struct ReceiverInner {
         _inner: std::cell::UnsafeCell<()>,
     }
@@ -425,35 +390,25 @@ mod imp {
     // be shared across threads, but is neither `UnwindSafe` nor
     // `RefUnwindSafe`.
 
-    /// A handle for submitting work to a reactor.
-    ///
-    /// Cloneable.  The reactor thread implicitly shuts down after
-    /// all clones are dropped and no work remains.
     #[derive(Clone)]
-    pub struct Reactor {
+    pub(super) struct ReactorImp {
         _dummy: (),
     }
 
-    /// Allows closing and awaiting exit of a [`Reactor`].
-    pub struct Control {
+    pub(super) struct ControlImp {
         _marker: ReceiverMarker,
     }
 
-    /// Future returned by [`Control::join`].
-    pub struct Join {
+    pub(super) struct JoinImp {
         _marker: ReceiverMarker,
         _pin: std::marker::PhantomPinned,
     }
 
-    /// Context handle provided to APC tasks.
-    pub struct Context {
+    pub(super) struct ContextImp {
         _dummy: (),
     }
 
-    /// A future result of a task.
-    ///
-    /// Dropping it before it resolves cancels the task.
-    pub struct Task<T> {
+    pub(super) struct TaskImp<T> {
         _value: std::marker::PhantomData<T>,
         _marker: ReceiverMarker,
         _pin: std::marker::PhantomPinned,
@@ -461,48 +416,111 @@ mod imp {
 
     // The real oneshot receiver is `Sync` when `T: Send`; `T` need not be
     // `Sync` because access to it is synchronized internally.
-    unsafe impl<T: Send> Sync for Task<T> {}
-
-    /// Error returned by [`Reactor::submit`] when the reactor is closed.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Closed;
-
-    impl fmt::Display for Closed {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("apc reactor is closed")
-        }
-    }
-
-    impl error::Error for Closed {}
-
-    /// Error returned when a reactor task is cancelled before producing a value.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct TaskCanceled;
-
-    impl fmt::Display for TaskCanceled {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("apc task was cancelled")
-        }
-    }
-
-    impl error::Error for TaskCanceled {}
-
-    /// Error returned when cancellation reaches [`Context::cancel_guard`].
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    pub struct Canceled;
-
-    impl fmt::Display for Canceled {
-        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("apc task was cancelled inside a cancel_guard")
-        }
-    }
-
-    impl error::Error for Canceled {}
+    unsafe impl<T: Send> Sync for TaskImp<T> {}
 }
 
 #[cfg(windows)]
 use imp::*;
-pub use imp::{Canceled, Closed, Context, Control, Join, Reactor, Task, TaskCanceled};
+use imp::{ContextImp, ControlImp, JoinImp, ReactorImp, TaskImp};
+
+/// A handle for submitting work to a reactor.
+///
+/// Cloneable. The reactor thread implicitly shuts down after all clones are
+/// dropped and no work remains.
+#[derive(Clone)]
+pub struct Reactor {
+    inner: ReactorImp,
+}
+
+impl fmt::Debug for Reactor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Reactor").finish_non_exhaustive()
+    }
+}
+
+/// Allows closing and awaiting exit of a [`Reactor`].
+pub struct Control {
+    inner: ControlImp,
+}
+
+impl fmt::Debug for Control {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Control").finish_non_exhaustive()
+    }
+}
+
+/// Future returned by [`Control::join`].
+#[must_use = "futures do nothing unless you `.await` or poll them"]
+pub struct Join {
+    inner: JoinImp,
+}
+
+impl fmt::Debug for Join {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Join").finish_non_exhaustive()
+    }
+}
+
+/// Context handle provided to APC tasks.
+pub struct Context {
+    inner: ContextImp,
+}
+
+impl fmt::Debug for Context {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Context").finish_non_exhaustive()
+    }
+}
+
+/// A future result of a task.
+///
+/// Dropping it before it resolves cancels the task.
+#[must_use = "dropping a Task cancels it"]
+pub struct Task<T> {
+    inner: TaskImp<T>,
+}
+
+impl<T> fmt::Debug for Task<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Task").finish_non_exhaustive()
+    }
+}
+
+/// Error returned by [`Reactor::submit`] when the reactor is closed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Closed;
+
+impl fmt::Display for Closed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("apc reactor is closed")
+    }
+}
+
+impl error::Error for Closed {}
+
+/// Error returned when a reactor task is cancelled before producing a value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TaskCanceled;
+
+impl fmt::Display for TaskCanceled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("apc task was cancelled")
+    }
+}
+
+impl error::Error for TaskCanceled {}
+
+/// Error returned when cancellation reaches [`Context::cancel_guard`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Canceled;
+
+impl fmt::Display for Canceled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("apc task was cancelled inside a cancel_guard")
+    }
+}
+
+impl error::Error for Canceled {}
 
 #[cfg(any(windows, docsrs))]
 const _: fn() = || {
@@ -620,9 +638,13 @@ impl Reactor {
 
             Ok((
                 Reactor {
-                    inner: inner.clone(),
+                    inner: ReactorImp {
+                        inner: inner.clone(),
+                    },
                 },
-                Control { inner, exit_rx },
+                Control {
+                    inner: ControlImp { inner, exit_rx },
+                },
             ))
         }
         #[cfg(all(docsrs, not(windows)))]
@@ -649,22 +671,24 @@ impl Reactor {
             // `closed` just before it's set) isn't a bug — its task-insertion
             // APC simply shows up during the reactor's flush-and-recheck (see
             // `run`), which correctly aborts the exit rather than dropping it.
-            if self.inner.state.lock().unwrap().closed {
+            if self.inner.inner.state.lock().unwrap().closed {
                 return Err(Closed);
             }
 
-            let id = TaskId(self.inner.next_id.fetch_add(1, Ordering::Relaxed));
+            let id = TaskId(self.inner.inner.next_id.fetch_add(1, Ordering::Relaxed));
             let (result_tx, result_rx) = oneshot::channel();
 
-            let task_inner = self.inner.clone();
-            let posted = post(&self.inner, move || {
+            let task_inner = self.inner.inner.clone();
+            let posted = post(&self.inner.inner, move || {
                 // Only construct (and box) the task's future once actually
                 // running on the reactor thread — see `BoxedTask`'s doc comment
                 // for why that matters.
                 let task: BoxedTask = Box::pin(async move {
                     let mut ctx = Context {
-                        id,
-                        inner: task_inner,
+                        inner: ContextImp {
+                            id,
+                            inner: task_inner,
+                        },
                     };
                     let value = f(&mut ctx).await;
                     let _ = result_tx.send(value);
@@ -683,10 +707,12 @@ impl Reactor {
 
             match posted {
                 Ok(()) => Ok(Task {
-                    id: Some(id),
-                    rx: result_rx,
-                    inner: self.inner.clone(),
-                    _pin: std::marker::PhantomPinned,
+                    inner: TaskImp {
+                        id: Some(id),
+                        rx: result_rx,
+                        inner: self.inner.inner.clone(),
+                        _pin: std::marker::PhantomPinned,
+                    },
                 }),
                 Err(_) => Err(Closed),
             }
@@ -713,7 +739,7 @@ impl Control {
             // looping, and go back to sleep with nothing left to ever wake it
             // again before this call's own post — permanently hanging a
             // reactor that had nothing else going on.
-            close_reactor(&self.inner);
+            close_reactor(&self.inner.inner);
         }
         #[cfg(all(docsrs, not(windows)))]
         unreachable!()
@@ -723,18 +749,20 @@ impl Control {
     ///
     /// The reactor thread will not exit until all work completes and no more can be submitted. This
     /// means that if [`close`](Self::close) is not called first, this function implicitly waits for
-    /// every `Reactor` clone to be dropped in addition to all work completing. [`Join::close`] on
+    /// every [`Reactor`] clone to be dropped in addition to all work completing. [`Join::close`] on
     /// the returned join handle can be used to make a late-binding decision to close the reactor.
     pub fn join(self) -> Join {
         #[cfg(windows)]
         {
-            let Control { inner, exit_rx } = self;
+            let ControlImp { inner, exit_rx } = self.inner;
             let weak_inner = Arc::downgrade(&inner);
             drop(inner);
             Join {
-                inner: Some(weak_inner),
-                exit_rx,
-                _pin: std::marker::PhantomPinned,
+                inner: JoinImp {
+                    inner: Some(weak_inner),
+                    exit_rx,
+                    _pin: std::marker::PhantomPinned,
+                },
             }
         }
         #[cfg(all(docsrs, not(windows)))]
@@ -750,7 +778,7 @@ impl Join {
             // SAFETY: `inner` is only mutated in place and is not structurally
             // pinned.
             let this = unsafe { self.get_unchecked_mut() };
-            if let Some(inner) = this.inner.take().and_then(|inner| inner.upgrade()) {
+            if let Some(inner) = this.inner.inner.take().and_then(|inner| inner.upgrade()) {
                 close_reactor(&inner);
             }
         }
@@ -767,7 +795,7 @@ impl Future for Join {
         // SAFETY: we do not move any field out of the pinned join future, and
         // `exit_rx` is `Unpin`.
         let this = unsafe { self.get_unchecked_mut() };
-        Pin::new(&mut this.exit_rx).poll(cx).map(|_| ())
+        Pin::new(&mut this.inner.exit_rx).poll(cx).map(|_| ())
     }
 }
 
@@ -789,15 +817,17 @@ impl Context {
     /// `Err(Canceled)`, with `f`'s future dropped instead of the task future.  The surrounding task
     /// can run async cleanup before finishing.
     ///
-    /// Only one `cancel_guard` may be active for a task at a time — calling this re-entrantly
-    /// panics.
+    /// # Panics
+    ///
+    /// Panics if another `cancel_guard` is already active for this task, or if
+    /// the task's registry slot is missing.
     pub async fn cancel_guard<T, F>(&mut self, f: F) -> Result<T, Canceled>
     where
         F: AsyncFnOnce(&mut Context) -> T,
     {
         #[cfg(windows)]
         {
-            let id = self.id;
+            let id = self.inner.id;
             let (tx, rx) = oneshot::channel::<()>();
 
             REGISTRY.with(|r| {
@@ -847,6 +877,10 @@ impl Context {
     /// Because APCs are queued in a FIFO manner, self-submitting and awaiting a
     /// task can be used to guarantee that all previously pending APCs, including
     /// those generated by Win32 APIs, have run.
+    ///
+    /// # Panics
+    ///
+    /// Panics if posting the task APC to the current reactor thread fails.
     pub fn submit<T, F>(&self, f: F) -> Task<T>
     where
         T: Send + 'static,
@@ -854,9 +888,9 @@ impl Context {
     {
         #[cfg(windows)]
         {
-            let id = TaskId(self.inner.next_id.fetch_add(1, Ordering::Relaxed));
+            let id = TaskId(self.inner.inner.next_id.fetch_add(1, Ordering::Relaxed));
             let (result_tx, result_rx) = oneshot::channel();
-            let task_inner = self.inner.clone();
+            let task_inner = self.inner.inner.clone();
 
             // SAFETY: `Context` methods only ever run from within a task's
             // poll, which only ever happens on the reactor thread — so
@@ -865,8 +899,10 @@ impl Context {
                 queue_apc(GetCurrentThread(), move || {
                     let task: BoxedTask = Box::pin(async move {
                         let mut ctx = Context {
-                            id,
-                            inner: task_inner,
+                            inner: ContextImp {
+                                id,
+                                inner: task_inner,
+                            },
                         };
                         let value = f(&mut ctx).await;
                         let _ = result_tx.send(value);
@@ -886,10 +922,12 @@ impl Context {
             result.expect("submitting to the live APC reactor thread should succeed");
 
             Task {
-                id: Some(id),
-                rx: result_rx,
-                inner: self.inner.clone(),
-                _pin: std::marker::PhantomPinned,
+                inner: TaskImp {
+                    id: Some(id),
+                    rx: result_rx,
+                    inner: self.inner.inner.clone(),
+                    _pin: std::marker::PhantomPinned,
+                },
             }
         }
         #[cfg(all(docsrs, not(windows)))]
@@ -908,10 +946,10 @@ impl<T> Future for Task<T> {
         // SAFETY: we do not move any field out of the pinned task. `rx` is
         // `Unpin`, and `id` is only mutated in place.
         let this = unsafe { self.get_unchecked_mut() };
-        match Pin::new(&mut this.rx).poll(cx) {
+        match Pin::new(&mut this.inner.rx).poll(cx) {
             Poll::Pending => Poll::Pending,
             Poll::Ready(result) => {
-                this.id = None;
+                this.inner.id = None;
                 Poll::Ready(result.map_err(|_| TaskCanceled))
             }
         }
@@ -944,12 +982,12 @@ impl<T> Task<T> {
             // SAFETY: cancellation only mutates `id`, which is not structurally
             // pinned.
             let this = unsafe { self.get_unchecked_mut() };
-            let Some(id) = this.id.take() else {
+            let Some(id) = this.inner.id.take() else {
                 return;
             };
             // Best effort: failure means the reactor thread (and thus the
             // task) has already gone away, so there is nothing to cancel.
-            let _ = post(&this.inner, move || {
+            let _ = post(&this.inner.inner, move || {
                 let removed = REGISTRY.with(|r| {
                     let mut reg = r.borrow_mut();
                     match reg.tasks.get_mut(&id) {

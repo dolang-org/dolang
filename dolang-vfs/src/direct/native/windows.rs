@@ -2080,20 +2080,19 @@ impl Direct {
             };
             let user = patch.user.map(&mut resolve).transpose()?;
             let group = patch.group.map(&mut resolve).transpose()?;
-            let mask = if user.is_some() {
-                SecInfo::OWNER
-            } else {
-                SecInfo::empty()
-            } | if group.is_some() {
-                SecInfo::GROUP
-            } else {
-                SecInfo::empty()
-            };
-            let descriptor = if mask.is_empty() {
+            let descriptor = if user.is_none() && group.is_none() {
                 None
             } else {
+                let mut update = dolang_winterop::security::SecDescUpdate::new();
+                if user.is_some() {
+                    update = update.owner(user);
+                }
+                if group.is_some() {
+                    update = update.group(group);
+                }
                 Some(
-                    SecDesc::new(mask, 0, SecDescControl::empty(), user, group, None, None)
+                    SecDesc::empty()
+                        .with(update)
                         .map_err(|error| Error::new(ErrorKind::InvalidData, error))?,
                 )
             };

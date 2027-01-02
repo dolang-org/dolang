@@ -13,8 +13,8 @@ categories = ["command-line-utilities", "development-tools"]
 autobins = false
 
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(asan)"] }
+[lints]
+workspace = true
 
 
 [lib]

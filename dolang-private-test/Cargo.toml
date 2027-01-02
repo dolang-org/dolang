@@ -30,3 +30,7 @@ workspace = true
 
 [dependencies.dolang-runtime]
 workspace = true
+
+
+[lints]
+workspace = true

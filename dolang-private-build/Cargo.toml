@@ -14,3 +14,7 @@ doctest = false
 
 # No dependencies - this crate is meant to be used in build.rs
 # without pulling in the full dolang dependency tree
+
+
+[lints]
+workspace = true

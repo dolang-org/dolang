@@ -1,13 +1,13 @@
 [package]
 name = "dolang-winterop"
 version = "0.1.1"
-description = "Portable Windows security-descriptor/SID/GUID primitives."
+description = "Portable Windows interoperability primitives: security descriptors, SIDs, GUIDs, error codes, command-line quoting, and an APC reactor."
 edition = "2024"
 license.workspace = true
 homepage.workspace = true
 repository.workspace = true
 rust-version.workspace = true
-keywords = ["windows", "security-descriptor", "sid", "acl", "guid"]
+keywords = ["windows", "security", "guid", "error-codes", "interop"]
 categories = ["os::windows-apis"]
 
 
@@ -16,8 +16,14 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
+[lints]
+workspace = true
+
+
+[features]
+default = ["serde", "rand"]
+serde = ["dep:serde", "bitflags/serde"]
+rand = ["dep:rand"]
 
 
 [lib]
@@ -26,7 +32,6 @@ test = true
 
 [dependencies.bitflags]
 workspace = true
-features = ["serde"]
 
 
 [dependencies.phf]
@@ -36,11 +41,13 @@ features = ["macros"]
 
 [dependencies.rand]
 workspace = true
+optional = true
 
 
 [dependencies.serde]
 workspace = true
 features = ["derive"]
+optional = true
 
 
 [target.'cfg(windows)'.dependencies.windows-sys]

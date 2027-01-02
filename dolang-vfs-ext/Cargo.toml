@@ -64,3 +64,7 @@ features = [
   "Win32_System_Registry",
   "Win32_System_Services",
 ]
+
+
+[lints]
+workspace = true

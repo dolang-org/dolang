@@ -15,8 +15,7 @@ use std::{
 use dolang_winterop::{
     process::join_arguments,
     security::{
-        AccessMask, AceBuf, AceBuildOptions, AclBuf, SecDesc, SecDescControl, SecInfo, Sid,
-        WellKnownSid,
+        AccessMask, AceBuf, AceBuildOptions, AclBuf, SecDesc, SecDescUpdate, Sid, WellKnownSid,
     },
 };
 use rand::{RngExt, distr::Alphanumeric};
@@ -219,16 +218,9 @@ fn pipe_security_descriptor(user_sid: &Sid) -> io::Result<SecDesc> {
         .collect::<Result<Vec<_>, _>>()
         .map_err(io::Error::other)?;
     let dacl = AclBuf::from_aces(aces, None).map_err(io::Error::other)?;
-    SecDesc::new(
-        SecInfo::DACL,
-        0,
-        SecDescControl::DACL_PRESENT | SecDescControl::DACL_PROTECTED,
-        None,
-        None,
-        Some(dacl),
-        None,
-    )
-    .map_err(io::Error::other)
+    SecDesc::empty()
+        .with(SecDescUpdate::new().dacl(Some(dacl)).dacl_protected(true))
+        .map_err(io::Error::other)
 }
 
 fn create_pipe(name: &OsStr) -> io::Result<NamedPipeServer> {
@@ -605,7 +597,8 @@ mod tests {
             copy
         };
 
-        let desc = SecDesc::from_bytes_with_mask(&bytes, SecInfo::DACL).unwrap();
+        let desc = SecDesc::from_bytes_with_mask(&bytes, dolang_winterop::security::SecInfo::DACL)
+            .unwrap();
         let dacl = desc.dacl().expect("pipe must have an explicit DACL");
         let sids: Vec<_> = dacl.aces().filter_map(|ace| ace.sid()).collect();
         let current_user = SecurityInfo::current()

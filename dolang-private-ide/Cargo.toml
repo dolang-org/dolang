@@ -26,3 +26,7 @@ workspace = true
 workspace = true
 features = ["derive"]
 optional = true
+
+
+[lints]
+workspace = true

@@ -5,6 +5,7 @@ use std::{
     ops::Deref,
 };
 
+#[cfg(feature = "serde")]
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
     de::{self, SeqAccess, Visitor},
@@ -17,7 +18,7 @@ use crate::guid::Guid;
 const REVISION: u8 = 1;
 
 /// A component of a Windows security descriptor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SecDescComponent {
     /// The owner SID.
     Owner,
@@ -41,7 +42,7 @@ impl fmt::Display for SecDescComponent {
 }
 
 /// A security descriptor's access-control-list component.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AclKind {
     /// The discretionary ACL.
     Dacl,
@@ -66,7 +67,8 @@ impl fmt::Display for AclKind {
 
 bitflags::bitflags! {
     /// Security-descriptor components selected by a query or represented by a [`SecDesc`].
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct SecInfo: u32 {
         /// Selects the owner SID.
         const OWNER = 0x0000_0001;
@@ -83,55 +85,91 @@ bitflags::bitflags! {
 
 bitflags::bitflags! {
     /// Flags describing the state and storage of a security descriptor.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct SecDescControl: u16 {
+        /// Owner SID was provided by a default mechanism.
         const OWNER_DEFAULTED = 0x0001;
+        /// Primary group SID was provided by a default mechanism.
         const GROUP_DEFAULTED = 0x0002;
+        /// Descriptor contains a DACL (which may still be null).
         const DACL_PRESENT = 0x0004;
+        /// DACL was provided by a default mechanism.
         const DACL_DEFAULTED = 0x0008;
+        /// Descriptor contains a SACL (which may still be null).
         const SACL_PRESENT = 0x0010;
+        /// SACL was provided by a default mechanism.
         const SACL_DEFAULTED = 0x0020;
+        /// Requests automatic inheritance computation for the DACL.
         const DACL_AUTO_INHERIT_REQUIRED = 0x0100;
+        /// Requests automatic inheritance computation for the SACL.
         const SACL_AUTO_INHERIT_REQUIRED = 0x0200;
+        /// DACL supports automatic propagation of inheritable ACEs.
         const DACL_AUTO_INHERITED = 0x0400;
+        /// SACL supports automatic propagation of inheritable ACEs.
         const SACL_AUTO_INHERITED = 0x0800;
+        /// Prevents inheritable ACEs from modifying the DACL.
         const DACL_PROTECTED = 0x1000;
+        /// Prevents inheritable ACEs from modifying the SACL.
         const SACL_PROTECTED = 0x2000;
+        /// Resource-manager control byte in the header is valid.
         const RM_CONTROL_VALID = 0x4000;
+        /// Serialized descriptor uses self-relative offsets.
         const SELF_RELATIVE = 0x8000;
     }
 }
 
 bitflags::bitflags! {
     /// Flags stored in an ACE header.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct AceFlags: u8 {
+        /// Non-container child objects inherit this ACE.
         const OBJECT_INHERIT = 0x01;
+        /// Child containers inherit this ACE.
         const CONTAINER_INHERIT = 0x02;
+        /// Clears inheritance flags when inherited by a child.
         const NO_PROPAGATE_INHERIT = 0x04;
+        /// Applies only to inheriting children, not the object itself.
         const INHERIT_ONLY = 0x08;
+        /// Marks an ACE inherited from a parent object.
         const INHERITED = 0x10;
+        /// Marks an ACE as critical in conditional access evaluation.
         const CRITICAL = 0x20;
+        /// Triggers an audit or alarm on successful access.
+        ///
+        /// Shares bit `0x40` with [`Self::TRUST_PROTECTED_FILTER`].
         const SUCCESSFUL_ACCESS = 0x40;
+        /// Marks a trust-protected filter on process-trust-label ACEs.
+        ///
+        /// Shares bit `0x40` with [`Self::SUCCESSFUL_ACCESS`].
         const TRUST_PROTECTED_FILTER = 0x40;
+        /// Triggers an audit or alarm on failed access.
         const FAILED_ACCESS = 0x80;
     }
 }
 
 bitflags::bitflags! {
     /// Object-specific fields present in an object ACE.
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
     pub struct ObjectAceFlags: u32 {
+        /// Indicates an object-type GUID is present.
         const OBJECT_TYPE_PRESENT = 0x1;
+        /// Indicates an inherited-object-type GUID is present.
         const INHERITED_OBJECT_TYPE_PRESENT = 0x2;
     }
 }
 
 /// Native ACL packet revision.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AclRevision {
+    /// Revision 2, supporting standard (non-object) ACEs.
     Basic,
+    /// Revision 4, supporting directory-service object ACEs.
     DirectoryService,
+    /// An unrecognized native ACL revision byte.
     Unknown(u8),
 }
 
@@ -155,12 +193,14 @@ impl From<AclRevision> for u8 {
     }
 }
 
+#[cfg(feature = "serde")]
 impl Serialize for AclRevision {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_u8((*self).into())
     }
 }
 
+#[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for AclRevision {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(u8::deserialize(deserializer)?.into())
@@ -179,6 +219,7 @@ pub enum SecDescRevision {
     One = 1,
 }
 
+#[cfg(feature = "serde")]
 impl Serialize for SecDescRevision {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -188,6 +229,7 @@ impl Serialize for SecDescRevision {
     }
 }
 
+#[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for SecDescRevision {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -199,8 +241,6 @@ impl<'de> Deserialize<'de> for SecDescRevision {
         }
     }
 }
-
-type Revision = SecDescRevision;
 
 /// An immutable borrowed native Windows access-control list (ACL).
 #[repr(transparent)]
@@ -234,11 +274,13 @@ impl Acl {
     }
 
     /// Returns the exact native ACL packet.
+    #[must_use]
     pub const fn as_bytes(&self) -> &[u8] {
         &self.0
     }
 
     /// Returns the ACL revision.
+    #[must_use]
     pub const fn revision(&self) -> AclRevision {
         match self.0[0] {
             2 => AclRevision::Basic,
@@ -248,16 +290,19 @@ impl Acl {
     }
 
     /// Returns the declared ACL size.
+    #[must_use]
     pub fn size(&self) -> u16 {
         u16::from_le_bytes(self.0[2..4].try_into().unwrap())
     }
 
     /// Returns the number of ACEs declared by the ACL.
+    #[must_use]
     pub fn ace_count(&self) -> u16 {
         u16::from_le_bytes(self.0[4..6].try_into().unwrap())
     }
 
     /// Iterates over the validated ACE packets.
+    #[must_use]
     pub fn aces(&self) -> Aces<'_> {
         Aces {
             bytes: &self.0,
@@ -290,6 +335,20 @@ impl Hash for Acl {
 impl AsRef<Acl> for Acl {
     fn as_ref(&self) -> &Acl {
         self
+    }
+}
+
+impl AsRef<[u8]> for Acl {
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
+    }
+}
+
+impl<'a> TryFrom<&'a [u8]> for &'a Acl {
+    type Error = AclError;
+
+    fn try_from(value: &'a [u8]) -> Result<Self, Self::Error> {
+        Acl::from_bytes(value)
     }
 }
 
@@ -439,12 +498,14 @@ impl From<AceType> for u8 {
     }
 }
 
+#[cfg(feature = "serde")]
 impl Serialize for AceType {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_u8((*self).into())
     }
 }
 
+#[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for AceType {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         Ok(u8::deserialize(deserializer)?.into())
@@ -489,41 +550,49 @@ impl Ace {
     }
 
     /// Returns the exact native ACE packet.
+    #[must_use]
     pub const fn as_bytes(&self) -> &[u8] {
         &self.0
     }
 
     /// Returns the native ACE type code.
+    #[must_use]
     pub const fn type_code(&self) -> u8 {
         self.0[0]
     }
 
     /// Returns the classified ACE type.
+    #[must_use]
     pub fn ace_type(&self) -> AceType {
         self.type_code().into()
     }
 
     /// Returns the native ACE flags byte.
+    #[must_use]
     pub const fn flags(&self) -> AceFlags {
         AceFlags::from_bits_retain(self.0[1])
     }
 
     /// Returns the declared ACE size.
+    #[must_use]
     pub fn size(&self) -> u16 {
         u16::from_le_bytes(self.0[2..4].try_into().unwrap())
     }
 
     /// Returns the access mask for ACE layouts that contain one.
+    #[must_use]
     pub fn mask(&self) -> Option<AccessMask> {
         self.body().map(|body| body.mask)
     }
 
     /// Returns the trustee SID for ACE layouts that contain one.
+    #[must_use]
     pub fn sid(&self) -> Option<Sid> {
         self.body().map(|body| body.sid)
     }
 
     /// Returns object-specific flags for object ACE layouts.
+    #[must_use]
     pub fn object_flags(&self) -> Option<ObjectAceFlags> {
         self.parse_object_body()
             .ok()
@@ -531,16 +600,19 @@ impl Ace {
     }
 
     /// Returns the optional object-type GUID for object ACE layouts.
+    #[must_use]
     pub fn object_type(&self) -> Option<Guid> {
         self.parse_object_body().ok()?.object_type
     }
 
     /// Returns the optional inherited-object-type GUID for object ACE layouts.
+    #[must_use]
     pub fn inherited_object_type(&self) -> Option<Guid> {
         self.parse_object_body().ok()?.inherited_object_type
     }
 
     /// Returns trailing application data for parsed SID-bearing layouts.
+    #[must_use]
     pub fn application_data(&self) -> Option<&[u8]> {
         self.body().map(|body| &self.0[body.application_data_at..])
     }
@@ -636,6 +708,20 @@ impl AsRef<Ace> for Ace {
     }
 }
 
+impl AsRef<[u8]> for Ace {
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
+    }
+}
+
+impl<'a> TryFrom<&'a [u8]> for &'a Ace {
+    type Error = AceError;
+
+    fn try_from(value: &'a [u8]) -> Result<Self, Self::Error> {
+        Ace::from_bytes(value)
+    }
+}
+
 /// Options shared by the supported ACE builders.
 ///
 /// Construct options with [`new`](Self::new) and its fluent setters. The
@@ -652,7 +738,7 @@ pub struct AceBuildOptions {
 
 impl AceBuildOptions {
     /// Creates options for a plain, non-callback ACE.
-    #[allow(clippy::new_without_default)]
+    #[must_use]
     pub const fn new() -> Self {
         Self {
             flags: AceFlags::empty(),
@@ -665,39 +751,51 @@ impl AceBuildOptions {
     }
 
     /// Replaces the native ACE flags.
+    #[must_use]
     pub fn flags(mut self, flags: AceFlags) -> Self {
         self.flags = flags;
         self
     }
 
     /// Adds an object-type GUID, selecting an object ACE layout.
+    #[must_use]
     pub fn object_type(mut self, object_type: Guid) -> Self {
         self.object_type = Some(object_type);
         self
     }
 
     /// Adds an inherited-object-type GUID, selecting an object ACE layout.
+    #[must_use]
     pub fn inherited_object_type(mut self, inherited_object_type: Guid) -> Self {
         self.inherited_object_type = Some(inherited_object_type);
         self
     }
 
     /// Selects an object ACE layout, even without object GUIDs.
+    #[must_use]
     pub fn object(mut self) -> Self {
         self.object = true;
         self
     }
 
     /// Selects a callback ACE layout.
+    #[must_use]
     pub fn callback(mut self) -> Self {
         self.callback = true;
         self
     }
 
     /// Appends opaque application data after the trustee SID.
+    #[must_use]
     pub fn application_data(mut self, application_data: impl Into<Vec<u8>>) -> Self {
         self.application_data = application_data.into();
         self
+    }
+}
+
+impl Default for AceBuildOptions {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -837,6 +935,7 @@ impl AceBuf {
     }
 
     /// Returns the owned packet bytes.
+    #[must_use]
     pub fn into_boxed_bytes(self) -> Box<[u8]> {
         self.0
     }
@@ -865,6 +964,20 @@ impl AsRef<Ace> for AceBuf {
     }
 }
 
+impl AsRef<[u8]> for AceBuf {
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
+    }
+}
+
+impl TryFrom<&[u8]> for AceBuf {
+    type Error = AceError;
+
+    fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
+        Self::try_from_bytes(value)
+    }
+}
+
 impl Borrow<Ace> for AceBuf {
     fn borrow(&self) -> &Ace {
         self
@@ -879,6 +992,7 @@ impl ToOwned for Ace {
     }
 }
 
+#[cfg(feature = "serde")]
 impl Serialize for AceBuf {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -888,6 +1002,7 @@ impl Serialize for AceBuf {
     }
 }
 
+#[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for AceBuf {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -912,12 +1027,9 @@ impl AclBuf {
 
     /// Takes ownership of an ACL packet without validating it.
     ///
-    /// # Safety
-    ///
-    /// `bytes` must contain a complete, structurally valid native ACL packet.
-    /// Violating this invariant can make methods that view it as an [`Acl`]
-    /// perform unchecked indexing.
-    pub unsafe fn from_bytes_unchecked(bytes: impl Into<Box<[u8]>>) -> Self {
+    /// Invalid packets can cause panics in [`Acl`] methods.
+    #[cfg(test)]
+    fn from_bytes_unchecked(bytes: impl Into<Box<[u8]>>) -> Self {
         Self(bytes.into())
     }
 
@@ -973,6 +1085,7 @@ impl AclBuf {
     }
 
     /// Returns the owned packet bytes.
+    #[must_use]
     pub fn into_boxed_bytes(self) -> Box<[u8]> {
         self.0
     }
@@ -993,6 +1106,20 @@ impl AsRef<Acl> for AclBuf {
     }
 }
 
+impl AsRef<[u8]> for AclBuf {
+    fn as_ref(&self) -> &[u8] {
+        self.as_bytes()
+    }
+}
+
+impl TryFrom<&[u8]> for AclBuf {
+    type Error = AclError;
+
+    fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
+        Self::try_from_bytes(value)
+    }
+}
+
 impl Borrow<Acl> for AclBuf {
     fn borrow(&self) -> &Acl {
         self
@@ -1007,6 +1134,7 @@ impl ToOwned for Acl {
     }
 }
 
+#[cfg(feature = "serde")]
 impl Serialize for AclBuf {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -1016,6 +1144,7 @@ impl Serialize for AclBuf {
     }
 }
 
+#[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for AclBuf {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -1027,7 +1156,8 @@ impl<'de> Deserialize<'de> for AclBuf {
 }
 
 /// Error returned when building an ACE.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AceBuildError {
     /// An audit ACE selected neither successful nor failed access.
     AuditOutcome,
@@ -1050,7 +1180,8 @@ impl fmt::Display for AceBuildError {
 impl error::Error for AceBuildError {}
 
 /// Error returned when building an ACL.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AclBuildError {
     /// The requested ACL revision is unsupported.
     Revision(u8),
@@ -1089,7 +1220,8 @@ fn parse_ace_sid(bytes: &[u8], offset: usize) -> Result<(Sid, usize), AceError> 
 }
 
 /// Error returned when parsing an ACL.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AclError {
     /// The packet is shorter than an ACL header or is not DWORD-aligned.
     Length(usize),
@@ -1118,10 +1250,18 @@ impl fmt::Display for AclError {
     }
 }
 
-impl error::Error for AclError {}
+impl error::Error for AclError {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        match self {
+            Self::Ace(_, error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 /// Error returned when parsing an ACE.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AceError {
     /// The packet is shorter than an ACE header.
     Length(usize),
@@ -1161,10 +1301,10 @@ impl error::Error for AceError {}
 /// [`mask`](Self::mask), so partial security queries can be carried without
 /// pretending that omitted components were absent on the target. Use
 /// [`SecDescUpdate`] with [`with`](Self::with) to make a checked update.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SecDesc {
     mask: SecInfo,
-    revision: Revision,
+    revision: SecDescRevision,
     rm_control: u8,
     control: SecDescControl,
     owner: Option<Sid>,
@@ -1176,9 +1316,8 @@ pub struct SecDesc {
 /// A builder for a functional update to a [`SecDesc`].
 ///
 /// Component and control-flag methods select the values to replace.
-/// Internally, control changes are stored as compact set/clear bitmasks;
 /// [`SecDesc::with`] rejects changes that do not apply to loaded components.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecDescUpdate {
     owner: Option<Option<Sid>>,
     group: Option<Option<Sid>>,
@@ -1191,7 +1330,7 @@ pub struct SecDescUpdate {
 
 impl SecDescUpdate {
     /// Creates an update with no changes.
-    #[allow(clippy::new_without_default)]
+    #[must_use]
     pub const fn new() -> Self {
         Self {
             owner: None,
@@ -1205,74 +1344,91 @@ impl SecDescUpdate {
     }
 
     /// Replaces the owner, or clears it with `None`.
+    #[must_use]
     pub fn owner(mut self, owner: Option<Sid>) -> Self {
         self.owner = Some(owner);
         self
     }
     /// Replaces the primary group, or clears it with `None`.
+    #[must_use]
     pub fn group(mut self, group: Option<Sid>) -> Self {
         self.group = Some(group);
         self
     }
     /// Replaces the DACL, or supplies a null DACL with `None`.
+    #[must_use]
     pub fn dacl(mut self, dacl: Option<AclBuf>) -> Self {
         self.dacl = Some(dacl);
         self
     }
     /// Replaces the SACL, or supplies a null SACL with `None`.
+    #[must_use]
     pub fn sacl(mut self, sacl: Option<AclBuf>) -> Self {
         self.sacl = Some(sacl);
         self
     }
     /// Sets the owner-defaulted control flag.
+    #[must_use]
     pub fn owner_defaulted(self, value: bool) -> Self {
         self.control_flag(SecDescControl::OWNER_DEFAULTED.bits(), value)
     }
     /// Sets the group-defaulted control flag.
+    #[must_use]
     pub fn group_defaulted(self, value: bool) -> Self {
         self.control_flag(SecDescControl::GROUP_DEFAULTED.bits(), value)
     }
     /// Sets whether a DACL is present.
+    #[must_use]
     pub fn dacl_present(self, value: bool) -> Self {
         self.control_flag(SecDescControl::DACL_PRESENT.bits(), value)
     }
     /// Sets the DACL-defaulted control flag.
+    #[must_use]
     pub fn dacl_defaulted(self, value: bool) -> Self {
         self.control_flag(SecDescControl::DACL_DEFAULTED.bits(), value)
     }
     /// Sets the DACL auto-inheritance-requested control flag.
+    #[must_use]
     pub fn dacl_auto_inherit_required(self, value: bool) -> Self {
         self.control_flag(SecDescControl::DACL_AUTO_INHERIT_REQUIRED.bits(), value)
     }
     /// Sets the DACL auto-inherited control flag.
+    #[must_use]
     pub fn dacl_auto_inherited(self, value: bool) -> Self {
         self.control_flag(SecDescControl::DACL_AUTO_INHERITED.bits(), value)
     }
     /// Sets the DACL-protected control flag.
+    #[must_use]
     pub fn dacl_protected(self, value: bool) -> Self {
         self.control_flag(SecDescControl::DACL_PROTECTED.bits(), value)
     }
     /// Sets whether a SACL is present.
+    #[must_use]
     pub fn sacl_present(self, value: bool) -> Self {
         self.control_flag(SecDescControl::SACL_PRESENT.bits(), value)
     }
     /// Sets the SACL-defaulted control flag.
+    #[must_use]
     pub fn sacl_defaulted(self, value: bool) -> Self {
         self.control_flag(SecDescControl::SACL_DEFAULTED.bits(), value)
     }
     /// Sets the SACL auto-inheritance-requested control flag.
+    #[must_use]
     pub fn sacl_auto_inherit_required(self, value: bool) -> Self {
         self.control_flag(SecDescControl::SACL_AUTO_INHERIT_REQUIRED.bits(), value)
     }
     /// Sets the SACL auto-inherited control flag.
+    #[must_use]
     pub fn sacl_auto_inherited(self, value: bool) -> Self {
         self.control_flag(SecDescControl::SACL_AUTO_INHERITED.bits(), value)
     }
     /// Sets the SACL-protected control flag.
+    #[must_use]
     pub fn sacl_protected(self, value: bool) -> Self {
         self.control_flag(SecDescControl::SACL_PROTECTED.bits(), value)
     }
     /// Sets the resource-manager control byte, or clears its validity with `None`.
+    #[must_use]
     pub fn rm_control(mut self, rm_control: Option<u8>) -> Self {
         self.rm_control = Some(rm_control);
         self
@@ -1291,10 +1447,34 @@ impl SecDescUpdate {
     }
 }
 
+impl Default for SecDescUpdate {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SecDesc {
-    /// Creates a security descriptor from its structural components.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
+    /// Creates an empty security descriptor with no loaded components.
+    ///
+    /// Populate components and flags with [`with`](Self::with) and
+    /// [`SecDescUpdate`].
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self {
+            mask: SecInfo::empty(),
+            revision: SecDescRevision::One,
+            rm_control: 0,
+            control: SecDescControl::empty(),
+            owner: None,
+            group: None,
+            dacl: None,
+            sacl: None,
+        }
+    }
+
+    /// Creates a security descriptor from raw components (preserving wire
+    /// `rm_control` bytes even when `RM_CONTROL_VALID` is clear).
+    fn from_parts_raw(
         mask: SecInfo,
         rm_control: u8,
         control: SecDescControl,
@@ -1324,7 +1504,7 @@ impl SecDesc {
 
         Ok(Self {
             mask,
-            revision: Revision::One,
+            revision: SecDescRevision::One,
             rm_control,
             control: control - SecDescControl::SELF_RELATIVE,
             owner,
@@ -1385,7 +1565,7 @@ impl SecDesc {
             .transpose()?
             .flatten();
 
-        Self::new(
+        Self::from_parts_raw(
             mask,
             rm_control,
             SecDescControl::from_bits_retain(control),
@@ -1397,6 +1577,7 @@ impl SecDesc {
     }
 
     /// Converts this descriptor to a canonical self-relative Windows packet.
+    #[must_use]
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut bytes = vec![0; SELF_RELATIVE_HEADER_LEN];
         bytes[0] = self.revision as u8;
@@ -1417,21 +1598,25 @@ impl SecDesc {
     }
 
     /// Returns the native SECURITY_INFORMATION mask associated with the descriptor.
+    #[must_use]
     pub const fn mask(&self) -> SecInfo {
         self.mask
     }
 
     /// Returns the security descriptor revision.
-    pub const fn revision(&self) -> Revision {
+    #[must_use]
+    pub const fn revision(&self) -> SecDescRevision {
         self.revision
     }
 
     /// Returns the security descriptor control mask.
+    #[must_use]
     pub const fn control(&self) -> SecDescControl {
         self.control
     }
 
     /// Returns the resource-manager control byte when it is valid.
+    #[must_use]
     pub const fn rm_control(&self) -> Option<u8> {
         if self.rm_control_valid() {
             Some(self.rm_control)
@@ -1441,108 +1626,129 @@ impl SecDesc {
     }
 
     /// Returns whether the resource-manager control byte is valid.
+    #[must_use]
     pub const fn rm_control_valid(&self) -> bool {
         self.control.contains(SecDescControl::RM_CONTROL_VALID)
     }
 
     /// Returns whether the owner component was loaded.
+    #[must_use]
     pub const fn owner_loaded(&self) -> bool {
         self.mask.contains(SecInfo::OWNER)
     }
 
     /// Returns the owner SID, if present.
+    #[must_use]
     pub const fn owner(&self) -> Option<&Sid> {
         self.owner.as_ref()
     }
 
     /// Returns whether the owner SID was supplied by a default mechanism.
+    #[must_use]
     pub const fn owner_defaulted(&self) -> bool {
         self.control.contains(SecDescControl::OWNER_DEFAULTED)
     }
 
     /// Returns whether the group component was loaded.
+    #[must_use]
     pub const fn group_loaded(&self) -> bool {
         self.mask.contains(SecInfo::GROUP)
     }
 
     /// Returns the primary group SID, if present.
+    #[must_use]
     pub const fn group(&self) -> Option<&Sid> {
         self.group.as_ref()
     }
 
     /// Returns whether the group SID was supplied by a default mechanism.
+    #[must_use]
     pub const fn group_defaulted(&self) -> bool {
         self.control.contains(SecDescControl::GROUP_DEFAULTED)
     }
 
     /// Returns whether the DACL component was loaded.
+    #[must_use]
     pub const fn dacl_loaded(&self) -> bool {
         self.mask.contains(SecInfo::DACL)
     }
 
     /// Returns the DACL, if it is non-null.
+    #[must_use]
     pub fn dacl(&self) -> Option<&Acl> {
         self.dacl.as_deref()
     }
 
     /// Returns whether the descriptor marks the DACL as present.
+    #[must_use]
     pub const fn dacl_present(&self) -> bool {
         self.control.contains(SecDescControl::DACL_PRESENT)
     }
 
     /// Returns whether the DACL was supplied by a default mechanism.
+    #[must_use]
     pub const fn dacl_defaulted(&self) -> bool {
         self.control.contains(SecDescControl::DACL_DEFAULTED)
     }
 
     /// Returns whether DACL inheritance computation was requested.
+    #[must_use]
     pub const fn dacl_auto_inherit_required(&self) -> bool {
         self.control
             .contains(SecDescControl::DACL_AUTO_INHERIT_REQUIRED)
     }
 
     /// Returns whether the DACL was produced through inheritance.
+    #[must_use]
     pub const fn dacl_auto_inherited(&self) -> bool {
         self.control.contains(SecDescControl::DACL_AUTO_INHERITED)
     }
 
     /// Returns whether the DACL is protected from inheritance.
+    #[must_use]
     pub const fn dacl_protected(&self) -> bool {
         self.control.contains(SecDescControl::DACL_PROTECTED)
     }
 
     /// Returns whether the SACL component was loaded.
+    #[must_use]
     pub const fn sacl_loaded(&self) -> bool {
         self.mask.contains(SecInfo::SACL)
     }
 
     /// Returns the SACL, if it is non-null.
+    #[must_use]
     pub fn sacl(&self) -> Option<&Acl> {
         self.sacl.as_deref()
     }
 
     /// Returns whether the descriptor marks the SACL as present.
+    #[must_use]
     pub const fn sacl_present(&self) -> bool {
         self.control.contains(SecDescControl::SACL_PRESENT)
     }
 
     /// Returns whether the SACL was supplied by a default mechanism.
+    #[must_use]
     pub const fn sacl_defaulted(&self) -> bool {
         self.control.contains(SecDescControl::SACL_DEFAULTED)
     }
 
     /// Returns whether SACL inheritance computation was requested.
+    #[must_use]
     pub const fn sacl_auto_inherit_required(&self) -> bool {
         self.control
             .contains(SecDescControl::SACL_AUTO_INHERIT_REQUIRED)
     }
 
     /// Returns whether the SACL was produced through inheritance.
+    #[must_use]
     pub const fn sacl_auto_inherited(&self) -> bool {
         self.control.contains(SecDescControl::SACL_AUTO_INHERITED)
     }
 
     /// Returns whether the SACL is protected from inheritance.
+    #[must_use]
     pub const fn sacl_protected(&self) -> bool {
         self.control.contains(SecDescControl::SACL_PROTECTED)
     }
@@ -1904,6 +2110,15 @@ fn validate_acl(
     Ok(())
 }
 
+impl TryFrom<&[u8]> for SecDesc {
+    type Error = SecDescError;
+
+    fn try_from(value: &[u8]) -> Result<Self, Self::Error> {
+        Self::from_bytes(value)
+    }
+}
+
+#[cfg(feature = "serde")]
 impl Serialize for SecDesc {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -1922,6 +2137,7 @@ impl Serialize for SecDesc {
     }
 }
 
+#[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for SecDesc {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -1951,7 +2167,7 @@ impl<'de> Deserialize<'de> for SecDesc {
                 let group = next(&mut seq, 5, &self)?;
                 let dacl = next(&mut seq, 6, &self)?;
                 let sacl = next(&mut seq, 7, &self)?;
-                SecDesc::new(mask, rm_control, control, owner, group, dacl, sacl)
+                SecDesc::from_parts_raw(mask, rm_control, control, owner, group, dacl, sacl)
                     .map_err(de::Error::custom)
             }
         }
@@ -1974,7 +2190,8 @@ impl<'de> Deserialize<'de> for SecDesc {
 }
 
 /// Error returned when constructing or deserializing a security descriptor.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SecDescError {
     /// The descriptor uses an unsupported revision.
     Revision(u8),
@@ -2041,7 +2258,14 @@ impl fmt::Display for SecDescError {
     }
 }
 
-impl error::Error for SecDescError {}
+impl error::Error for SecDescError {
+    fn source(&self) -> Option<&(dyn error::Error + 'static)> {
+        match self {
+            Self::Acl(_, error) => Some(error),
+            _ => None,
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -2183,20 +2407,11 @@ mod tests {
 
     #[test]
     fn represents_loaded_absent_null_and_non_null_components() {
-        let unloaded = SecDesc::new(
-            SecInfo::empty(),
-            0,
-            SecDescControl::empty(),
-            None,
-            None,
-            None,
-            None,
-        )
-        .unwrap();
+        let unloaded = SecDesc::empty();
         assert!(!unloaded.owner_loaded());
         assert!(!unloaded.dacl_loaded());
 
-        let absent = SecDesc::new(
+        let absent = SecDesc::from_parts_raw(
             SecInfo::OWNER | SecInfo::DACL,
             0,
             SecDescControl::empty(),
@@ -2211,37 +2426,23 @@ mod tests {
         assert!(absent.dacl_loaded());
         assert!(!absent.dacl_present());
 
-        let null = SecDesc::new(
-            SecInfo::DACL,
-            0,
-            SecDescControl::DACL_PRESENT,
-            None,
-            None,
-            None,
-            None,
-        )
-        .unwrap();
+        let null = SecDesc::empty()
+            .with(SecDescUpdate::new().dacl(None))
+            .unwrap();
         assert!(null.dacl_present());
         assert_eq!(null.dacl(), None);
 
         let bytes = valid_acl(8);
-        let present = SecDesc::new(
-            SecInfo::DACL,
-            0,
-            SecDescControl::DACL_PRESENT,
-            None,
-            None,
-            Some(bytes.clone()),
-            None,
-        )
-        .unwrap();
+        let present = SecDesc::empty()
+            .with(SecDescUpdate::new().dacl(Some(bytes.clone())))
+            .unwrap();
         assert_eq!(present.dacl().map(Acl::as_bytes), Some(bytes.as_bytes()));
     }
 
     #[test]
     fn rejects_inconsistent_components() {
         assert_eq!(
-            SecDesc::new(
+            SecDesc::from_parts_raw(
                 SecInfo::empty(),
                 0,
                 SecDescControl::empty(),
@@ -2253,7 +2454,7 @@ mod tests {
             Err(SecDescError::OwnerNotLoaded)
         );
         assert_eq!(
-            SecDesc::new(
+            SecDesc::from_parts_raw(
                 SecInfo::empty(),
                 0,
                 SecDescControl::empty(),
@@ -2265,7 +2466,7 @@ mod tests {
             Err(SecDescError::GroupNotLoaded)
         );
         assert_eq!(
-            SecDesc::new(
+            SecDesc::from_parts_raw(
                 SecInfo::empty(),
                 0,
                 SecDescControl::DACL_PRESENT,
@@ -2277,7 +2478,7 @@ mod tests {
             Err(SecDescError::AclNotLoaded(AclKind::Dacl))
         );
         assert_eq!(
-            SecDesc::new(
+            SecDesc::from_parts_raw(
                 SecInfo::DACL,
                 0,
                 SecDescControl::empty(),
@@ -2306,17 +2507,10 @@ mod tests {
 
         let mut opaque = acl(12);
         opaque[8..].copy_from_slice(&[0xff; 4]);
-        let opaque = unsafe { AclBuf::from_bytes_unchecked(opaque.into_boxed_slice()) };
-        let descriptor = SecDesc::new(
-            SecInfo::DACL,
-            0,
-            SecDescControl::DACL_PRESENT,
-            None,
-            None,
-            Some(opaque.clone()),
-            None,
-        )
-        .unwrap();
+        let opaque = AclBuf::from_bytes_unchecked(opaque.into_boxed_slice());
+        let descriptor = SecDesc::empty()
+            .with(SecDescUpdate::new().dacl(Some(opaque.clone())))
+            .unwrap();
         assert_eq!(
             descriptor.dacl().map(Acl::as_bytes),
             Some(opaque.as_bytes())
@@ -2337,7 +2531,7 @@ mod tests {
             | SecDescControl::SACL_PROTECTED.bits()
             | SecDescControl::RM_CONTROL_VALID.bits()
             | SecDescControl::SELF_RELATIVE.bits();
-        let descriptor = SecDesc::new(
+        let descriptor = SecDesc::from_parts_raw(
             SecInfo::empty(),
             0x5a,
             SecDescControl::from_bits_retain(control),
@@ -2360,7 +2554,7 @@ mod tests {
         assert!(descriptor.sacl_protected());
         assert!(!descriptor.control().contains(SecDescControl::SELF_RELATIVE));
 
-        let descriptor = SecDesc::new(
+        let descriptor = SecDesc::from_parts_raw(
             SecInfo::empty(),
             0x5a,
             SecDescControl::empty(),
@@ -2373,20 +2567,19 @@ mod tests {
         assert_eq!(descriptor.rm_control(), None);
     }
 
+    #[cfg(feature = "serde")]
     #[test]
     fn serde_is_structural_and_validated() {
         let owner = sid("S-1-5-18");
         let dacl = valid_acl(8);
-        let descriptor = SecDesc::new(
-            SecInfo::OWNER | SecInfo::DACL,
-            0x42,
-            SecDescControl::DACL_PRESENT | SecDescControl::RM_CONTROL_VALID,
-            Some(owner.clone()),
-            None,
-            Some(dacl.clone()),
-            None,
-        )
-        .unwrap();
+        let descriptor = SecDesc::empty()
+            .with(
+                SecDescUpdate::new()
+                    .owner(Some(owner.clone()))
+                    .dacl(Some(dacl.clone()))
+                    .rm_control(Some(0x42)),
+            )
+            .unwrap();
         let encoded = postcard::to_stdvec(&descriptor).unwrap();
         let expected = postcard::to_stdvec(&(
             (SecInfo::OWNER | SecInfo::DACL).bits(),
@@ -2419,6 +2612,7 @@ mod tests {
         assert!(postcard::from_bytes::<SecDesc>(&malformed).is_err());
     }
 
+    #[cfg(feature = "serde")]
     #[test]
     fn flag_and_revision_serde_preserve_native_values() {
         let info = SecInfo::OWNER | SecInfo::DACL;
@@ -2431,8 +2625,11 @@ mod tests {
             postcard::to_stdvec(&control).unwrap(),
             postcard::to_stdvec(&control.bits()).unwrap()
         );
-        assert_eq!(postcard::to_stdvec(&Revision::One).unwrap(), vec![REVISION]);
-        assert!(postcard::from_bytes::<Revision>(&[2]).is_err());
+        assert_eq!(
+            postcard::to_stdvec(&SecDescRevision::One).unwrap(),
+            vec![REVISION]
+        );
+        assert!(postcard::from_bytes::<SecDescRevision>(&[2]).is_err());
 
         for flags in [
             AceFlags::OBJECT_INHERIT | AceFlags::FAILED_ACCESS,
@@ -2491,16 +2688,16 @@ mod tests {
 
     #[test]
     fn self_relative_parser_tracks_selected_components() {
-        let descriptor = SecDesc::new(
-            SecInfo::ALL,
-            0,
-            SecDescControl::DACL_PRESENT | SecDescControl::DACL_PROTECTED,
-            Some(sid("S-1-5-18")),
-            Some(sid("S-1-5-32-544")),
-            Some(valid_acl(8)),
-            None,
-        )
-        .unwrap();
+        let descriptor = SecDesc::empty()
+            .with(
+                SecDescUpdate::new()
+                    .owner(Some(sid("S-1-5-18")))
+                    .group(Some(sid("S-1-5-32-544")))
+                    .dacl(Some(valid_acl(8)))
+                    .dacl_protected(true)
+                    .sacl(None),
+            )
+            .unwrap();
         let packet = descriptor.to_bytes();
 
         let selected = SecDesc::from_bytes_with_mask(&packet, SecInfo::DACL).unwrap();
@@ -2518,7 +2715,9 @@ mod tests {
         assert_eq!(empty.mask(), SecInfo::empty());
         assert_eq!(
             empty.control(),
-            SecDescControl::DACL_PRESENT | SecDescControl::DACL_PROTECTED
+            SecDescControl::DACL_PRESENT
+                | SecDescControl::DACL_PROTECTED
+                | SecDescControl::SACL_PRESENT
         );
         assert_eq!(empty.owner(), None);
         assert_eq!(empty.dacl(), None);
@@ -2526,16 +2725,15 @@ mod tests {
 
     #[test]
     fn self_relative_packet_writer_uses_canonical_component_order() {
-        let descriptor = SecDesc::new(
-            SecInfo::ALL,
-            0,
-            SecDescControl::DACL_PRESENT,
-            Some(sid("S-1-5-18")),
-            Some(sid("S-1-5-32-544")),
-            Some(valid_acl(8)),
-            None,
-        )
-        .unwrap();
+        let descriptor = SecDesc::empty()
+            .with(
+                SecDescUpdate::new()
+                    .owner(Some(sid("S-1-5-18")))
+                    .group(Some(sid("S-1-5-32-544")))
+                    .dacl(Some(valid_acl(8)))
+                    .sacl(None),
+            )
+            .unwrap();
         let packet = descriptor.to_bytes();
         assert_eq!(u32::from_le_bytes(packet[4..8].try_into().unwrap()), 20);
         assert_eq!(u32::from_le_bytes(packet[8..12].try_into().unwrap()), 32);
@@ -2678,33 +2876,87 @@ mod tests {
         let ace = AceBuf::allow(
             &trustee,
             AccessMask::from_specific_rights(1),
-            AceBuildOptions::new(),
+            AceBuildOptions::default(),
         )
         .unwrap();
-        let encoded = postcard::to_stdvec(&ace).unwrap();
-        assert_eq!(postcard::from_bytes::<AceBuf>(&encoded).unwrap(), ace);
+        #[cfg(feature = "serde")]
+        {
+            let encoded = postcard::to_stdvec(&ace).unwrap();
+            assert_eq!(postcard::from_bytes::<AceBuf>(&encoded).unwrap(), ace);
+        }
         assert!(AceBuf::try_from_bytes(vec![0, 0, 4, 0].into_boxed_slice()).is_err());
 
         let acl = AclBuf::from_aces([&*ace], None).unwrap();
-        let encoded = postcard::to_stdvec(&acl).unwrap();
-        assert_eq!(postcard::from_bytes::<AclBuf>(&encoded).unwrap(), acl);
+        #[cfg(feature = "serde")]
+        {
+            let encoded = postcard::to_stdvec(&acl).unwrap();
+            assert_eq!(postcard::from_bytes::<AclBuf>(&encoded).unwrap(), acl);
+        }
         let mut malformed = acl.as_bytes().to_vec();
         malformed[2] = 0;
         assert!(AclBuf::try_from_bytes(malformed.into_boxed_slice()).is_err());
     }
 
     #[test]
-    fn functional_updates_cover_component_states_and_controls() {
-        let descriptor = SecDesc::new(
-            SecInfo::empty(),
-            0,
-            SecDescControl::empty(),
-            None,
-            None,
-            None,
-            None,
+    fn byte_conversions_and_traits_work() {
+        let trustee = sid("S-1-1-0");
+        let ace = AceBuf::allow(
+            &trustee,
+            AccessMask::from_specific_rights(1),
+            AceBuildOptions::default(),
         )
         .unwrap();
+        let ace_bytes: &[u8] = ace.as_ref();
+        assert_eq!(<&Ace>::try_from(ace_bytes).unwrap(), &*ace);
+        assert_eq!(AceBuf::try_from(ace_bytes).unwrap(), ace);
+        let borrowed_ace_bytes: &[u8] = (*ace).as_ref();
+        assert_eq!(borrowed_ace_bytes, ace_bytes);
+
+        let acl = AclBuf::from_aces([&*ace], None).unwrap();
+        let acl_bytes: &[u8] = acl.as_ref();
+        assert_eq!(<&Acl>::try_from(acl_bytes).unwrap(), &*acl);
+        assert_eq!(AclBuf::try_from(acl_bytes).unwrap(), acl);
+        let borrowed_acl_bytes: &[u8] = (*acl).as_ref();
+        assert_eq!(borrowed_acl_bytes, acl_bytes);
+
+        let desc = SecDesc::empty()
+            .with(
+                SecDescUpdate::default()
+                    .owner(None)
+                    .group(None)
+                    .dacl(Some(acl))
+                    .sacl(None),
+            )
+            .unwrap();
+        let packet = desc.to_bytes();
+        assert_eq!(SecDesc::try_from(packet.as_slice()).unwrap(), desc);
+
+        assert_eq!(SecDescUpdate::default(), SecDescUpdate::new());
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        desc.hash(&mut hasher);
+        SecDescComponent::Owner.hash(&mut hasher);
+        AclKind::Dacl.hash(&mut hasher);
+    }
+
+    #[test]
+    fn error_sources_are_chained() {
+        use std::error::Error as _;
+
+        let ace_err = AceError::Sid;
+        let acl_err = AclError::Ace(0, ace_err);
+        let copied_acl_err = acl_err;
+        assert!(copied_acl_err.source().is_some());
+        assert!(AclError::Length(0).source().is_none());
+
+        let sd_err = SecDescError::Acl(AclKind::Dacl, acl_err);
+        let copied_sd_err = sd_err;
+        assert!(copied_sd_err.source().is_some());
+        assert!(SecDescError::PacketLength.source().is_none());
+    }
+
+    #[test]
+    fn functional_updates_cover_component_states_and_controls() {
+        let descriptor = SecDesc::empty();
         let concrete = AclBuf::from_aces(std::iter::empty::<&Ace>(), None).unwrap();
         let updated = descriptor
             .with(
@@ -2738,7 +2990,7 @@ mod tests {
             descriptor.with(SecDescUpdate::new().dacl_present(true)),
             Err(SecDescError::AclPresenceRequiresValue(AclKind::Dacl))
         );
-        let unloaded_present = SecDesc::new(
+        let unloaded_present = SecDesc::from_parts_raw(
             SecInfo::empty(),
             0,
             SecDescControl::DACL_PRESENT,
