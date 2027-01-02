@@ -618,88 +618,64 @@ impl UnixFsMetadataPlatform {
     }
 }
 
-/// Portable filesystem attribute flags.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct AttrFlags(u64);
-impl AttrFlags {
-    /// Read-only.
-    pub const READONLY: Self = Self(1 << 0);
-    /// Hidden from ordinary directory listings.
-    pub const HIDDEN: Self = Self(1 << 1);
-    /// Used by the operating system.
-    pub const SYSTEM: Self = Self(1 << 2);
-    /// Marked for archival.
-    pub const ARCHIVE: Self = Self(1 << 3);
-    /// Stored in compressed form.
-    pub const COMPRESSED: Self = Self(1 << 4);
-    /// Intended for temporary storage.
-    pub const TEMPORARY: Self = Self(1 << 5);
-    /// Data is not immediately available.
-    pub const OFFLINE: Self = Self(1 << 6);
-    /// Excluded from content indexing.
-    pub const NOT_CONTENT_INDEXED: Self = Self(1 << 7);
-    /// Cannot be modified.
-    pub const IMMUTABLE: Self = Self(1 << 8);
-    /// May only be appended to.
-    pub const APPEND_ONLY: Self = Self(1 << 9);
-    /// Excluded from dump-style backups.
-    pub const NO_DUMP: Self = Self(1 << 10);
-    /// Does not update access time.
-    pub const NO_ATIME: Self = Self(1 << 11);
-    /// Disables copy-on-write behavior.
-    pub const NO_COPY_ON_WRITE: Self = Self(1 << 12);
-    /// Directory changes are written synchronously.
-    pub const DIR_SYNC: Self = Self(1 << 13);
-    /// Directory uses case-insensitive lookup.
-    pub const CASEFOLD: Self = Self(1 << 14);
-    /// File data is journaled.
-    pub const DATA_JOURNALING: Self = Self(1 << 15);
-    /// File must not be compressed.
-    pub const NO_COMPRESS: Self = Self(1 << 16);
-    /// New children inherit the project ID.
-    pub const PROJECT_INHERIT: Self = Self(1 << 17);
-    /// Requests secure deletion.
-    pub const SECURE_DELETE: Self = Self(1 << 18);
-    /// Changes are written synchronously.
-    pub const SYNC: Self = Self(1 << 19);
-    /// Disables tail merging.
-    pub const NO_TAIL_MERGE: Self = Self(1 << 20);
-    /// Directory is the top of a hierarchy.
-    pub const TOP_DIR: Self = Self(1 << 21);
-    /// File can be recovered after deletion.
-    pub const UNDELETE: Self = Self(1 << 22);
-    /// Supports direct-access storage.
-    pub const DIRECT_ACCESS: Self = Self(1 << 23);
-    /// Uses extent-based storage.
-    pub const EXTENT_FORMAT: Self = Self(1 << 24);
-    /// Directory is opaque to union mounts.
-    pub const OPAQUE: Self = Self(1 << 25);
-    /// File uses sparse allocation.
-    pub const SPARSE: Self = Self(1 << 26);
-    /// Returns an empty set of flags.
-    pub const fn empty() -> Self {
-        Self(0)
-    }
-    /// Returns whether all bits in `flag` are set.
-    pub const fn contains(self, flag: Self) -> bool {
-        self.0 & flag.0 != 0
-    }
-    /// Returns whether any bits in `other` are set.
-    pub const fn intersects(self, other: Self) -> bool {
-        self.0 & other.0 != 0
-    }
-    /// Returns the union of two flag sets.
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-    /// Returns these flags with the bits in `other` removed.
-    pub const fn difference(self, other: Self) -> Self {
-        Self(self.0 & !other.0)
-    }
-    /// Returns whether no flags are set.
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
+bitflags::bitflags! {
+    /// Portable filesystem attribute flags.
+    #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    pub struct AttrFlags: u64 {
+        /// Read-only.
+        const READONLY = 1 << 0;
+        /// Hidden from ordinary directory listings.
+        const HIDDEN = 1 << 1;
+        /// Used by the operating system.
+        const SYSTEM = 1 << 2;
+        /// Marked for archival.
+        const ARCHIVE = 1 << 3;
+        /// Stored in compressed form.
+        const COMPRESSED = 1 << 4;
+        /// Intended for temporary storage.
+        const TEMPORARY = 1 << 5;
+        /// Data is not immediately available.
+        const OFFLINE = 1 << 6;
+        /// Excluded from content indexing.
+        const NOT_CONTENT_INDEXED = 1 << 7;
+        /// Cannot be modified.
+        const IMMUTABLE = 1 << 8;
+        /// May only be appended to.
+        const APPEND_ONLY = 1 << 9;
+        /// Excluded from dump-style backups.
+        const NO_DUMP = 1 << 10;
+        /// Does not update access time.
+        const NO_ATIME = 1 << 11;
+        /// Disables copy-on-write behavior.
+        const NO_COPY_ON_WRITE = 1 << 12;
+        /// Directory changes are written synchronously.
+        const DIR_SYNC = 1 << 13;
+        /// Directory uses case-insensitive lookup.
+        const CASEFOLD = 1 << 14;
+        /// File data is journaled.
+        const DATA_JOURNALING = 1 << 15;
+        /// File must not be compressed.
+        const NO_COMPRESS = 1 << 16;
+        /// New children inherit the project ID.
+        const PROJECT_INHERIT = 1 << 17;
+        /// Requests secure deletion.
+        const SECURE_DELETE = 1 << 18;
+        /// Changes are written synchronously.
+        const SYNC = 1 << 19;
+        /// Disables tail merging.
+        const NO_TAIL_MERGE = 1 << 20;
+        /// Directory is the top of a hierarchy.
+        const TOP_DIR = 1 << 21;
+        /// File can be recovered after deletion.
+        const UNDELETE = 1 << 22;
+        /// Supports direct-access storage.
+        const DIRECT_ACCESS = 1 << 23;
+        /// Uses extent-based storage.
+        const EXTENT_FORMAT = 1 << 24;
+        /// Directory is opaque to union mounts.
+        const OPAQUE = 1 << 25;
+        /// File uses sparse allocation.
+        const SPARSE = 1 << 26;
     }
 }
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1029,5 +1005,21 @@ mod tests {
         patch.attribute(AttrFlags::READONLY, Some(false));
         assert!(!patch.attrs.set.contains(AttrFlags::READONLY));
         assert!(patch.attrs.clear.contains(AttrFlags::READONLY));
+    }
+
+    #[test]
+    fn attr_flags_contains_requires_all_bits() {
+        let both = AttrFlags::READONLY | AttrFlags::HIDDEN;
+        let single = AttrFlags::READONLY;
+        let overlapping = AttrFlags::HIDDEN | AttrFlags::SYSTEM;
+
+        assert!(both.contains(single));
+        assert!(both.contains(both));
+        assert!(both.contains(AttrFlags::empty()));
+        assert!(!single.contains(both));
+        assert!(!overlapping.contains(both));
+        assert!(overlapping.intersects(both));
+        assert!(!AttrFlags::SYSTEM.contains(single));
+        assert!(AttrFlags::empty().contains(AttrFlags::empty()));
     }
 }
