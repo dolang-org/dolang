@@ -2,10 +2,10 @@
 
 import
   base64 digest
-  crypto.ed25519: {PublicKey: Ed25519PublicKey}
-  crypto.p256: {PublicKey: P256PublicKey}
-  crypto.rsa: {PublicKey: RsaPublicKey}
-  crypto.x509: {Certificate, KeyUsage, Name, SubjectAltNames}
+  crypto.ed25519: {PrivateKey: Ed25519PrivateKey, PublicKey: Ed25519PublicKey}
+  crypto.p256: {PrivateKey: P256PrivateKey, PublicKey: P256PublicKey}
+  crypto.rsa: {PrivateKey: RsaPrivateKey, PublicKey: RsaPublicKey}
+  crypto.x509: {Certificate, Csr, KeyUsage, Name, SubjectAltNames}
   std: {DataError, TypeError, UnsupportedError, ValueError}
   time: {DateTime}
   test: {assert, assert_eq, assert_ne, assert_throws, assert_type, test}
@@ -274,3 +274,325 @@ def error_cases()
     cert.fingerprint hash: (:MD5: !@ std.Unknown)
   assert_throws $TypeError do
     cert_ctor "not bin"
+
+#[test]
+def name_and_sans_constructors()
+  # Keyword constructor emits standard order C, ST, L, O, OU, CN
+  let n = Name
+    common_name: "api.example.com"
+    organization: "Acme Corp"
+    organizational_unit: "Platform"
+    country: "US"
+    locality: "San Francisco"
+    state: "California"
+  assert_eq $n.common_name "api.example.com"
+  assert_eq $n.organization "Acme Corp"
+  assert_eq $n.organizational_unit "Platform"
+  assert_eq $n.country "US"
+  assert_eq $n.locality "San Francisco"
+  assert_eq $n.state "California"
+  assert_eq $n.attributes.len 6
+  assert ((str n).contains "CN=api.example.com")
+
+  # Empty Name
+  let empty = Name()
+  assert_eq $empty.attributes.len 0
+  assert_eq $empty.common_name nil
+  assert_eq (str empty) ""
+
+  # Dict constructor with repeated keys and custom OID
+  let multi = Name {
+    C: "US",
+    O: "Acme Corp",
+    OU: "Security",
+    OU: "PKI",
+    "1.2.3.4.5": "custom-val",
+    CN: "Acme Root CA",
+  }
+  assert_eq $multi.attributes.len 6
+  assert_eq (multi.attributes.get "OU" 0) "Security"
+  assert_eq (multi.attributes.get "OU" 1) "PKI"
+  assert_eq $multi.attributes["1.2.3.4.5"] "custom-val"
+  # Round-trip from existing Name.attributes Map
+  assert_eq (Name multi.attributes) $multi
+
+  # Validation errors on Name
+  assert_throws $ValueError do
+    Name country: "U@A"
+  assert_throws $ValueError do
+    Name {NOT_AN_OID: "val"}
+  assert_throws $ValueError do
+    Name {EMAIL: "non-ascii-\u{00e9}@example.com"}
+
+  # SubjectAltNames constructor and IPv6 canonicalization
+  let sans = SubjectAltNames
+    dns: ["api.example.com", "*.example.com"]
+    ip: ["127.0.0.1", "2001:0db8:0000:0000:0000:0000:0000:0001"]
+    uri: ["spiffe://cluster.local/ns/default/sa/web"]
+    email: ["ops@example.com"]
+  assert_eq [...sans.dns] ["api.example.com", "*.example.com"]
+  assert_eq [...sans.ip] ["127.0.0.1", "2001:db8::1"]
+  assert_eq [...sans.uri] ["spiffe://cluster.local/ns/default/sa/web"]
+  assert_eq [...sans.email] ["ops@example.com"]
+
+  # Validation errors on SubjectAltNames
+  assert_throws $ValueError do
+    SubjectAltNames ip: ["not-an-ip"]
+  assert_throws $ValueError do
+    SubjectAltNames dns: [""]
+  assert_throws $ValueError do
+    SubjectAltNames dns: ["bad-\u{00e9}.example.com"]
+  assert_throws $ValueError do
+    SubjectAltNames uri: [""]
+  assert_throws $ValueError do
+    SubjectAltNames email: ["bad-\u{00e9}@example.com"]
+
+#[test]
+def self_signed_ed25519_p256_rsa()
+  let nb = DateTime.parse_rfc "2026-01-01T00:00:00Z"
+  let na_gen = DateTime.parse_rfc "2055-06-15T12:00:00Z"
+
+  # Ed25519 self-signed CA with GeneralizedTime (>= 2050) and explicit serial
+  let ed_key = Ed25519PrivateKey.generate()
+  let ed_subj = Name common_name: "Ed25519 Root CA" organization: "Acme"
+  let ed_cert = Certificate.self_signed $ed_key
+    subject: $ed_subj
+    not_before: $nb
+    not_after: $na_gen
+    serial: b"\x01\x02\x03\x04"
+    is_ca: true
+    path_len: 1
+  assert_eq $ed_cert.version 3
+  assert_eq $ed_cert.serial b"\x01\x02\x03\x04"
+  assert_eq $ed_cert.not_before $nb
+  assert_eq $ed_cert.not_after $na_gen
+  assert $ed_cert.is_ca
+  assert_eq $ed_cert.path_len 1
+  assert $ed_cert.is_self_issued
+  assert_eq $ed_cert.subject $ed_subj
+  assert_eq $ed_cert.issuer $ed_subj
+  assert_eq $ed_cert.key_usage (KeyUsage :KEY_CERT_SIGN: :CRL_SIGN:)
+  assert_eq $ed_cert.signature_algorithm "1.3.101.112"
+  assert_eq $ed_cert.public_key_algorithm "1.3.101.112"
+  assert_ne $ed_cert.subject_key_id nil
+  assert_eq $ed_cert.subject_key_id $ed_cert.authority_key_id
+  assert (ed_cert.verify_signature ed_cert)
+  assert (ed_cert.verify_signature (ed_key.public_key()))
+  assert_eq (ed_cert.public_key()) (ed_key.public_key())
+
+  # PEM & DER round-trip
+  let pem = ed_cert.export format: :PEM:
+  assert (pem.starts_with "-----BEGIN CERTIFICATE-----\n")
+  assert_eq (Certificate pem format: :PEM:) $ed_cert
+  assert_eq (Certificate (ed_cert.export())) $ed_cert
+
+  # Tampered signature fails verify_signature
+  let bad_buf = BinBuf (ed_cert.export())
+  bad_buf[bad_buf.len - 1] = (bad_buf[bad_buf.len - 1] ^ 0xff)
+  let bad_cert = Certificate (bad_buf.freeze())
+  assert (!(bad_cert.verify_signature ed_cert))
+
+  # P-256 self-signed leaf with SAN-only empty subject, Duration validity, EKU, CSPRNG serials
+  let p256_key = P256PrivateKey.generate()
+  let sans = SubjectAltNames dns: ["svc.local"] ip: ["127.0.0.1"]
+  let thirty_days = ((DateTime.parse_rfc "2026-01-31T00:00:00Z") - nb)
+  let p256_cert1 = Certificate.self_signed $p256_key
+    subject: (Name())
+    not_before: $nb
+    validity: $thirty_days
+    sans: $sans
+    extended_key_usage: [:SERVER_AUTH:, :CLIENT_AUTH:, "1.3.6.1.4.1.99999.7"]
+  let p256_cert2 = Certificate.self_signed $p256_key
+    subject: (Name())
+    not_before: $nb
+    validity: 86400
+  assert_ne $p256_cert1.serial $p256_cert2.serial
+  assert_eq $p256_cert1.serial.len 16
+  assert_eq $p256_cert1.not_after (DateTime.parse_rfc "2026-01-31T00:00:00Z")
+  assert_eq $p256_cert2.not_after (DateTime.parse_rfc "2026-01-02T00:00:00Z")
+  assert (!p256_cert1.is_ca)
+  assert_eq $p256_cert1.sans $sans
+  assert_eq $p256_cert1.key_usage (KeyUsage :DIGITAL_SIGNATURE:)
+  assert_eq [...p256_cert1.extended_key_usage] [:SERVER_AUTH:, :CLIENT_AUTH:, "1.3.6.1.4.1.99999.7"]
+  assert_eq $p256_cert1.signature_algorithm "1.2.840.10045.4.3.2"
+  assert (p256_cert1.verify_signature p256_cert1)
+  assert (!(p256_cert1.verify_signature ed_cert))
+
+  # RSA self-signed leaf with default KeyUsage (DIGITAL_SIGNATURE | KEY_ENCIPHERMENT) and explicit empty KeyUsage
+  let rsa_key = RsaPrivateKey.generate bits: 2048
+  let rsa_cert = Certificate.self_signed $rsa_key
+    subject: (Name common_name: "rsa.example.com")
+  assert_eq $rsa_cert.signature_algorithm "1.2.840.113549.1.1.11"
+  assert_eq $rsa_cert.key_usage (KeyUsage :DIGITAL_SIGNATURE: :KEY_ENCIPHERMENT:)
+  assert (rsa_cert.verify_signature rsa_cert)
+  assert (rsa_cert.verify_signature (rsa_key.public_key()))
+
+  let no_ku = Certificate.self_signed $rsa_key
+    subject: (Name common_name: "no-ku.example.com")
+    key_usage: (KeyUsage())
+  assert_eq $no_ku.key_usage (KeyUsage())
+
+#[test]
+def ca_issuance_hierarchy()
+  let root_key = Ed25519PrivateKey.generate()
+  let root = Certificate.self_signed $root_key
+    subject: (Name common_name: "Test Root CA" organization: "Acme")
+    is_ca: true
+    path_len: 1
+
+  # Issue intermediate CA directly from PublicKey (path_len omitted -> inherits issuer path_len - 1 = 0)
+  let inter_key = P256PrivateKey.generate()
+  let inter = root.sign $root_key (inter_key.public_key())
+    subject: (Name common_name: "Test Intermediate CA" organization: "Acme")
+    is_ca: true
+    validity: (180 * 86400)
+  assert $inter.is_ca
+  assert_eq $inter.path_len 0
+  assert (!inter.is_self_issued)
+  assert_eq $inter.issuer $root.subject
+  assert_eq $inter.authority_key_id $root.subject_key_id
+  assert_ne $inter.subject_key_id $root.subject_key_id
+  assert (inter.verify_signature root)
+  assert (!(inter.verify_signature inter))
+
+  # Issue RSA leaf from intermediate CA via PublicKey
+  let leaf_key = RsaPrivateKey.generate bits: 2048
+  let leaf_sans = SubjectAltNames dns: ["app.internal"] ip: ["10.0.0.5"]
+  let leaf = inter.sign $inter_key (leaf_key.public_key())
+    subject: (Name common_name: "app.internal")
+    sans: $leaf_sans
+    extended_key_usage: [:SERVER_AUTH:]
+    validity: (30 * 86400)
+  assert (!leaf.is_ca)
+  assert_eq $leaf.path_len nil
+  assert_eq $leaf.issuer $inter.subject
+  assert_eq $leaf.authority_key_id $inter.subject_key_id
+  assert_eq $leaf.sans $leaf_sans
+  assert_eq $leaf.key_usage (KeyUsage :DIGITAL_SIGNATURE: :KEY_ENCIPHERMENT:)
+  assert (leaf.verify_signature inter)
+  assert (!(leaf.verify_signature root))
+
+#[test]
+def csr_lifecycle_and_signing()
+  let ca_key = Ed25519PrivateKey.generate()
+  let ca = Certificate.self_signed $ca_key
+    subject: (Name common_name: "CSR Test CA")
+    is_ca: true
+
+  # Ed25519, P-256, and RSA CSR creation, inspection, verify, and PEM/DER round-trip
+  let p256_key = P256PrivateKey.generate()
+  let subj = Name common_name: "web.example.com" organization: "Acme"
+  let req_sans = SubjectAltNames dns: ["web.example.com", "www.example.com"]
+  let csr = Csr.create $p256_key
+    subject: $subj
+    sans: $req_sans
+    key_usage: (KeyUsage :DIGITAL_SIGNATURE:)
+    extended_key_usage: [:SERVER_AUTH:]
+    is_ca: true
+    path_len: 0
+  assert_type $Csr $csr
+  assert_eq $csr.subject $subj
+  assert_eq $csr.sans $req_sans
+  assert_eq $csr.key_usage (KeyUsage :DIGITAL_SIGNATURE:)
+  assert_eq [...csr.extended_key_usage] [:SERVER_AUTH:]
+  assert $csr.is_ca
+  assert_eq $csr.path_len 0
+  assert_eq $csr.signature_algorithm "1.2.840.10045.4.3.2"
+  assert_eq $csr.public_key_algorithm "1.2.840.10045.2.1"
+  assert_eq (csr.public_key()) (p256_key.public_key())
+  assert_eq (csr.spki_der()) ((p256_key.public_key()).export format: :DER:)
+  assert (csr.verify())
+
+  # PEM & DER round-trip (including legacy NEW CERTIFICATE REQUEST label)
+  let csr_pem = csr.export format: :PEM:
+  assert (csr_pem.starts_with "-----BEGIN CERTIFICATE REQUEST-----\n")
+  assert_eq (Csr csr_pem format: :PEM:) $csr
+  assert_eq (Csr (csr.export())) $csr
+  let legacy_pem = (csr_pem.replace "CERTIFICATE REQUEST" "NEW CERTIFICATE REQUEST")
+  assert_eq (Csr legacy_pem format: :PEM:) $csr
+
+  # Ed25519 and RSA CSRs verify cleanly
+  let ed_csr = Csr.create (Ed25519PrivateKey.generate()) subject: (Name common_name: "ed.local")
+  assert (ed_csr.verify())
+  let rsa_csr = Csr.create (RsaPrivateKey.generate bits: 2048) subject: (Name common_name: "rsa.local")
+  assert (rsa_csr.verify())
+
+  # CA signs CSR: inherits csr.subject by default, does NOT implicitly copy is_ca or sans!
+  let issued = ca.sign $ca_key $csr
+  assert_eq $issued.subject $subj
+  assert_eq $issued.issuer $ca.subject
+  assert (!issued.is_ca)
+  assert_eq $issued.path_len nil
+  assert_eq $issued.sans.dns.len 0
+  assert_eq (issued.public_key()) (p256_key.public_key())
+  assert (issued.verify_signature ca)
+
+  # CA can explicitly override subject and honor csr.sans
+  let override_subj = Name common_name: "approved.example.com"
+  let issued2 = ca.sign $ca_key $csr subject: $override_subj sans: $csr.sans
+  assert_eq $issued2.subject $override_subj
+  assert_eq $issued2.sans $req_sans
+
+  # Tampered CSR fails verify() and is rejected by ca.sign()
+  let bad_csr_buf = BinBuf (csr.export())
+  bad_csr_buf[bad_csr_buf.len - 1] = (bad_csr_buf[bad_csr_buf.len - 1] ^ 0xff)
+  let bad_csr = Csr (bad_csr_buf.freeze())
+  assert (!(bad_csr.verify()))
+  assert_throws $DataError do
+    ca.sign $ca_key $bad_csr
+
+#[test]
+def generation_error_cases()
+  let key = Ed25519PrivateKey.generate()
+  let other_key = Ed25519PrivateKey.generate()
+  let subj = Name common_name: "err.example.com"
+  let nb = DateTime.parse_rfc "2026-01-01T00:00:00Z"
+
+  # Mutually exclusive not_after and validity
+  assert_throws $ValueError do
+    Certificate.self_signed $key
+      subject: $subj
+      not_before: $nb
+      not_after: (DateTime.parse_rfc "2026-02-01T00:00:00Z")
+      validity: (30 * 86400)
+
+  # not_after <= not_before
+  assert_throws $ValueError do
+    Certificate.self_signed $key subject: $subj not_before: $nb not_after: $nb
+
+  # Invalid serials: empty, all-zero, 20 bytes with MSB set (21 DER octets)
+  assert_throws $ValueError do
+    Certificate.self_signed $key subject: $subj serial: b""
+  assert_throws $ValueError do
+    Certificate.self_signed $key subject: $subj serial: b"\x00\x00"
+  assert_throws $ValueError do
+    Certificate.self_signed $key subject: $subj serial: (b"\x80".repeat 20)
+
+  # path_len without is_ca: true
+  assert_throws $ValueError do
+    Certificate.self_signed $key subject: $subj path_len: 0
+
+  # CA constraint violations on sign()
+  let non_ca = Certificate.self_signed $key subject: $subj
+  assert_throws $ValueError do
+    non_ca.sign $key (other_key.public_key()) subject: $subj
+
+  let ca_no_sign_ku = Certificate.self_signed $key
+    subject: $subj
+    is_ca: true
+    key_usage: (KeyUsage :CRL_SIGN:)
+  assert_throws $ValueError do
+    ca_no_sign_ku.sign $key (other_key.public_key()) subject: $subj
+
+  let ca_pl0 = Certificate.self_signed $key subject: $subj is_ca: true path_len: 0
+  # Mismatched CA private key
+  assert_throws $ValueError do
+    ca_pl0.sign $other_key (other_key.public_key()) subject: $subj
+  # path_len: 0 cannot issue a sub-CA
+  assert_throws $ValueError do
+    ca_pl0.sign $key (other_key.public_key()) subject: $subj is_ca: true
+
+  let ca_pl1 = Certificate.self_signed $key subject: $subj is_ca: true path_len: 1
+  # child path_len >= issuer path_len rejected
+  assert_throws $ValueError do
+    ca_pl1.sign $key (other_key.public_key()) subject: $subj is_ca: true path_len: 1

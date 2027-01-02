@@ -42,9 +42,11 @@ Operations are grouped into four tiers on native targets:
    dispatch overhead would dominate — `p256`/`ed25519`/`x25519` key generation,
    import, and `shared_secret`; `rsa` public key import, `bits`, unencrypted
    `export`, and `public_key`; internal `aes_cbc` (PKCS#8 DER only);
-   `aes_gcm.Key.generate`; `x509.Certificate` parsing, metadata inspection,
-   `export`, and `fingerprint` (which remains `async` for `SubtleCrypto`
-   hashing on Wasm); and `constant_time_eq`.
+   `aes_gcm.Key.generate`; `x509.Certificate` and `x509.Csr` parsing, metadata
+   inspection, `export`, `fingerprint`, DER construction, signature
+   verification, and Ed25519/P-256 signing (RSA certificate and CSR signing
+   offload via `crypto.rsa`; all `x509` signing/hashing/verification entry
+   points remain `async` for `SubtleCrypto` on Wasm); and `constant_time_eq`.
 
 ## Key Ownership, `Send` Invariants, and `ConflictError`
 

@@ -145,11 +145,30 @@ impl InnerPublicKey {
         signature: [u8; P256_SIG_LEN],
     ) -> Result<'v, 's, bool> {
         let msg = message_to_u8_array(strand, message)?;
+        self.verify_u8_array(strand, &msg, signature).await
+    }
+
+    pub(crate) async fn verify_bytes<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+        message: &[u8],
+        signature: [u8; P256_SIG_LEN],
+    ) -> Result<'v, 's, bool> {
+        let msg = Uint8Array::from(message);
+        self.verify_u8_array(strand, &msg, signature).await
+    }
+
+    async fn verify_u8_array<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+        msg: &Uint8Array,
+        signature: [u8; P256_SIG_LEN],
+    ) -> Result<'v, 's, bool> {
         let subtle = subtle_crypto(strand)?;
         let params = ecdsa_sign_params(strand)?;
         let sig = Uint8Array::from(signature.as_slice());
         let promise = subtle
-            .verify_with_object_and_js_u8_array_and_js_u8_array(&params, &self.key, &sig, &msg)
+            .verify_with_object_and_js_u8_array_and_js_u8_array(&params, &self.key, &sig, msg)
             .map_err(|e| js_err(strand, e, "failed to verify P-256 signature"))?;
         let valid = JsFuture::from(promise)
             .await
@@ -277,11 +296,28 @@ impl InnerPrivateKey {
         strand: &mut Strand<'v, 's>,
         message: &Value<'v>,
     ) -> Result<'v, 's, [u8; P256_SIG_LEN]> {
+        let msg = message_to_u8_array(strand, message)?;
+        self.sign_u8_array(strand, &msg).await
+    }
+
+    pub(crate) async fn sign_bytes<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+        message: &[u8],
+    ) -> Result<'v, 's, [u8; P256_SIG_LEN]> {
+        let msg = Uint8Array::from(message);
+        self.sign_u8_array(strand, &msg).await
+    }
+
+    async fn sign_u8_array<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+        msg: &Uint8Array,
+    ) -> Result<'v, 's, [u8; P256_SIG_LEN]> {
         let subtle = subtle_crypto(strand)?;
         let params = ecdsa_sign_params(strand)?;
-        let msg = message_to_u8_array(strand, message)?;
         let promise = subtle
-            .sign_with_object_and_js_u8_array(&params, &self.private_key, &msg)
+            .sign_with_object_and_js_u8_array(&params, &self.private_key, msg)
             .map_err(|e| js_err(strand, e, "failed to sign message"))?;
         let sig_buf = JsFuture::from(promise)
             .await

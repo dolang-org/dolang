@@ -158,6 +158,78 @@ pub(crate) async fn create_public_key_from_spki<'v, 'a, 's>(
     Ok(())
 }
 
+pub(crate) fn private_spki_der<'v, 's>(
+    inst: Instance<'v, '_, PrivateKey>,
+    strand: &mut Strand<'v, 's>,
+) -> Result<'v, 's, Vec<u8>> {
+    let pub_bytes = inst
+        .borrow(strand)?
+        .inner
+        .try_with(strand, |k| k.public_key_bytes())?;
+    Ok(encode_ed25519_spki(&pub_bytes))
+}
+
+pub(crate) fn public_spki_der<'v, 's>(
+    inst: Instance<'v, '_, PublicKey>,
+    strand: &mut Strand<'v, 's>,
+) -> Result<'v, 's, Vec<u8>> {
+    let pub_bytes = inst
+        .borrow(strand)?
+        .inner
+        .try_with(strand, |k| *k.as_bytes())?;
+    Ok(encode_ed25519_spki(&pub_bytes))
+}
+
+pub(crate) async fn sign_tbs_bytes<'v, 'a, 's>(
+    inst: Instance<'v, 'a, PrivateKey>,
+    strand: &'a mut Strand<'v, 's>,
+    tbs: &[u8],
+) -> Result<'v, 's, Vec<u8>> {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let sig = {
+        let guard = inst.borrow(strand)?;
+        guard
+            .inner
+            .try_with(strand, |k| k.sign_bytes(tbs))?
+            .map_err(|e| e.into_error(strand))?
+    };
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    let sig = {
+        let guard = inst.borrow(strand)?;
+        guard.inner.get().sign_bytes(strand, tbs).await?
+    };
+    Ok(sig.to_vec())
+}
+
+pub(crate) async fn verify_spki_signature<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    spki_der: &[u8],
+    tbs: &[u8],
+    sig: &[u8],
+) -> Result<'v, 's, bool> {
+    let Ok(pub_bytes) = decode_ed25519_spki(spki_der) else {
+        return Ok(false);
+    };
+    let Ok(sig_arr): std::result::Result<[u8; 64], _> = sig.try_into() else {
+        return Ok(false);
+    };
+    if is_non_canonical_or_small_order(&pub_bytes)
+        || is_non_canonical_or_small_order(&sig_arr[..32])
+    {
+        return Ok(false);
+    }
+    let key = InnerPublicKey::from_bytes(strand, pub_bytes).await?;
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        key.verify_bytes(tbs, sig_arr)
+            .map_err(|e| e.into_error(strand))
+    }
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        key.verify_bytes(strand, tbs, sig_arr).await
+    }
+}
+
 fn create_private_key<'v, 'a>(
     global: State<'v, Global<'v>>,
     strand: &mut Strand<'v, '_>,

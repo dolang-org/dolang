@@ -602,6 +602,8 @@ pub(crate) const PEM_LABEL_PUBLIC: &str = "PUBLIC KEY";
 pub(crate) const PEM_LABEL_PRIVATE: &str = "PRIVATE KEY";
 pub(crate) const PEM_LABEL_ENCRYPTED_PRIVATE: &str = "ENCRYPTED PRIVATE KEY";
 pub(crate) const PEM_LABEL_CERTIFICATE: &str = "CERTIFICATE";
+pub(crate) const PEM_LABEL_CSR: &str = "CERTIFICATE REQUEST";
+pub(crate) const PEM_LABEL_NEW_CSR: &str = "NEW CERTIFICATE REQUEST";
 const PEM_LABEL_OPENSSH_PRIVATE: &str = "OPENSSH PRIVATE KEY";
 
 pub(crate) fn encode_pem(label: &str, der: &[u8], line_len: usize) -> String {

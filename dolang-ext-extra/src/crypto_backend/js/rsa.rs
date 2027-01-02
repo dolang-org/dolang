@@ -165,16 +165,41 @@ impl InnerPublicKey {
         scheme: SignatureScheme,
         hash: HashAlgorithm,
     ) -> Result<'v, 's, bool> {
+        let msg = message_to_u8_array(strand, message)?;
+        self.verify_u8_array(strand, &msg, signature, scheme, hash)
+            .await
+    }
+
+    pub(crate) async fn verify_bytes<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+        message: &[u8],
+        signature: &[u8],
+        scheme: SignatureScheme,
+        hash: HashAlgorithm,
+    ) -> Result<'v, 's, bool> {
+        let msg = Uint8Array::from(message);
+        self.verify_u8_array(strand, &msg, signature, scheme, hash)
+            .await
+    }
+
+    async fn verify_u8_array<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+        msg: &Uint8Array,
+        signature: &[u8],
+        scheme: SignatureScheme,
+        hash: HashAlgorithm,
+    ) -> Result<'v, 's, bool> {
         if cmp_unsigned_be(signature, &self.n) != std::cmp::Ordering::Less {
             return Ok(false);
         }
         let subtle = subtle_crypto(strand)?;
         let key = import_public_key(strand, &subtle, &self.spki_der, scheme, hash).await?;
         let params = rsa_sign_params(strand, scheme, hash)?;
-        let msg = message_to_u8_array(strand, message)?;
         let sig = Uint8Array::from(signature);
         let promise = subtle
-            .verify_with_object_and_js_u8_array_and_js_u8_array(&params, &key, &sig, &msg)
+            .verify_with_object_and_js_u8_array_and_js_u8_array(&params, &key, &sig, msg)
             .map_err(|e| js_err(strand, e, "failed to verify RSA signature"))?;
         let valid = JsFuture::from(promise)
             .await
@@ -329,12 +354,33 @@ impl InnerPrivateKey {
         scheme: SignatureScheme,
         hash: HashAlgorithm,
     ) -> Result<'v, 's, Vec<u8>> {
+        let msg = message_to_u8_array(strand, message)?;
+        self.sign_u8_array(strand, &msg, scheme, hash).await
+    }
+
+    pub(crate) async fn sign_bytes<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+        message: &[u8],
+        scheme: SignatureScheme,
+        hash: HashAlgorithm,
+    ) -> Result<'v, 's, Vec<u8>> {
+        let msg = Uint8Array::from(message);
+        self.sign_u8_array(strand, &msg, scheme, hash).await
+    }
+
+    async fn sign_u8_array<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+        msg: &Uint8Array,
+        scheme: SignatureScheme,
+        hash: HashAlgorithm,
+    ) -> Result<'v, 's, Vec<u8>> {
         let subtle = subtle_crypto(strand)?;
         let key = import_private_key(strand, &subtle, &self.pkcs8_der, scheme, hash).await?;
         let params = rsa_sign_params(strand, scheme, hash)?;
-        let msg = message_to_u8_array(strand, message)?;
         let promise = subtle
-            .sign_with_object_and_js_u8_array(&params, &key, &msg)
+            .sign_with_object_and_js_u8_array(&params, &key, msg)
             .map_err(|e| js_err(strand, e, "failed to sign RSA message"))?;
         let sig_buf = JsFuture::from(promise)
             .await

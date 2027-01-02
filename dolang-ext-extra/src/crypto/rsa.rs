@@ -185,6 +185,82 @@ pub(crate) async fn create_public_key_from_spki<'v, 'a, 's>(
     Ok(())
 }
 
+pub(crate) fn private_spki_der<'v, 's>(
+    inst: Instance<'v, '_, PrivateKey>,
+    strand: &mut Strand<'v, 's>,
+) -> Result<'v, 's, Vec<u8>> {
+    inst.borrow(strand)?
+        .inner
+        .try_with(strand, |k| k.spki_der().to_vec())
+}
+
+pub(crate) fn public_spki_der<'v, 's>(
+    inst: Instance<'v, '_, PublicKey>,
+    strand: &mut Strand<'v, 's>,
+) -> Result<'v, 's, Vec<u8>> {
+    inst.borrow(strand)?
+        .inner
+        .try_with(strand, |k| k.spki_der().to_vec())
+}
+
+pub(crate) async fn sign_tbs_bytes<'v, 'a, 's>(
+    inst: Instance<'v, 'a, PrivateKey>,
+    strand: &'a mut Strand<'v, 's>,
+    tbs: Vec<u8>,
+) -> Result<'v, 's, Vec<u8>> {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        let guard = inst.borrow_mut(strand)?;
+        guard
+            .inner
+            .offload(strand, move |k| {
+                k.sign_bytes(&tbs, SignatureScheme::Pkcs1V15, HashAlgorithm::Sha256)
+            })
+            .await
+    }
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        let guard = inst.borrow(strand)?;
+        guard
+            .inner
+            .get()
+            .sign_bytes(
+                strand,
+                &tbs,
+                SignatureScheme::Pkcs1V15,
+                HashAlgorithm::Sha256,
+            )
+            .await
+    }
+}
+
+pub(crate) async fn verify_spki_signature<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    spki_der: &[u8],
+    tbs: &[u8],
+    sig: &[u8],
+    hash: HashAlgorithm,
+) -> Result<'v, 's, bool> {
+    let Ok(components) = decode_rsa_spki(spki_der) else {
+        return Ok(false);
+    };
+    let key = InnerPublicKey::from_components(strand, components).await?;
+    let expected_len = key.bits().div_ceil(8) as usize;
+    if sig.len() != expected_len {
+        return Ok(false);
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        key.verify_bytes(tbs, sig, SignatureScheme::Pkcs1V15, hash)
+            .map_err(|e| e.into_error(strand))
+    }
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        key.verify_bytes(strand, tbs, sig, SignatureScheme::Pkcs1V15, hash)
+            .await
+    }
+}
+
 fn create_private_key<'v, 'a>(
     global: State<'v, Global<'v>>,
     strand: &mut Strand<'v, '_>,
