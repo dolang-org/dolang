@@ -332,6 +332,12 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, local: LocalKey<'v, L
                         "`user_name` needs a user identity, which this target lacks",
                     ));
                 }
+                _ => {
+                    return Err(Error::unsupported(
+                        strand,
+                        "`user_name` is not supported on this target",
+                    ));
+                }
             };
             strand.store(out, name.as_str());
             Ok(())

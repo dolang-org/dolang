@@ -25,7 +25,7 @@ pub use components::{Component, Components, WindowsPrefix};
 pub use stream::{StreamSpec, StreamSpecBuf};
 
 /// A standard location resolved by a VFS target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum WellKnownPath {
     /// User's home directory.
@@ -188,6 +188,7 @@ impl<'a> Path<'a> {
     }
 
     /// Creates an empty path with the given syntax.
+    #[must_use]
     pub fn empty(kind: Kind) -> Self {
         match kind {
             Kind::Unix => Self(Utf8TypedPath::Unix(Utf8UnixPath::new(""))),
@@ -209,6 +210,7 @@ impl<'a> Path<'a> {
     }
 
     /// Converts this path into an owned path.
+    #[must_use]
     pub fn to_path_buf(&self) -> PathBuf {
         PathBuf(self.0.to_path_buf())
     }
@@ -333,6 +335,7 @@ impl<'a> Path<'a> {
     }
 
     /// Returns the path without its final component.
+    #[must_use]
     pub fn parent(&self) -> Option<Self> {
         match self.0 {
             Utf8TypedPath::Unix(path) => path.parent().map(Utf8TypedPath::Unix),
@@ -427,6 +430,7 @@ impl<'a> Path<'a> {
     }
 
     /// Returns this path with any alternate data stream specifier removed.
+    #[must_use]
     pub fn without_stream(&self) -> PathBuf {
         let (Some(base), Some(_)) = self.split_stream() else {
             return self.to_path_buf();
@@ -560,6 +564,7 @@ impl<'a> Path<'a> {
     ///
     /// This is a purely textual operation: no symlink is resolved and the
     /// target is never consulted.
+    #[must_use]
     pub fn normalize(&self) -> PathBuf {
         let has_root = self.has_root();
         let mut components = Vec::new();
@@ -686,6 +691,7 @@ impl PathBuf {
     }
 
     /// Creates an empty path with the given syntax.
+    #[must_use]
     pub fn empty(kind: Kind) -> Self {
         Path::empty(kind).to_path_buf()
     }
@@ -696,15 +702,16 @@ impl PathBuf {
     ///
     /// Fails if the path is not valid UTF-8 or fails validation for the host
     /// path syntax.
-    pub fn from_native(path: std::path::PathBuf) -> Result<Self> {
+    pub fn from_native(path: impl AsRef<std::path::Path>) -> Result<Self> {
         let path = path
-            .into_os_string()
-            .into_string()
-            .map_err(|_| Error::new(ErrorKind::InvalidData, "path is not valid UTF-8"))?;
+            .as_ref()
+            .to_str()
+            .ok_or_else(|| Error::new(ErrorKind::InvalidData, "path is not valid UTF-8"))?;
         Self::new(path, Kind::native())
     }
 
     /// Borrows this path.
+    #[must_use]
     pub fn to_path(&self) -> Path<'_> {
         Path(self.0.to_path())
     }
@@ -825,6 +832,7 @@ impl PathBuf {
     }
 
     /// Returns the path without its final component.
+    #[must_use]
     pub fn parent(&self) -> Option<Path<'_>> {
         self.0.parent().map(Path)
     }
@@ -858,7 +866,15 @@ impl PathBuf {
         self.to_path().stream()
     }
 
+    /// Returns this path with its alternate data stream specifier replaced.
+    ///
+    /// Has no effect on a Unix path.
+    pub fn with_stream(&self, spec: Option<StreamSpec<'_>>) -> Result<Self> {
+        self.to_path().with_stream(spec)
+    }
+
     /// Returns this path with any alternate data stream specifier removed.
+    #[must_use]
     pub fn without_stream(&self) -> Self {
         self.to_path().without_stream()
     }
@@ -902,6 +918,12 @@ impl PathBuf {
         self.to_path().with_file_name(file_name)
     }
 
+    /// Returns this path with its final component replaced verbatim, dropping
+    /// any alternate data stream suffix along with the name it was attached to.
+    pub fn with_file_name_raw(&self, file_name: impl AsRef<str>) -> Result<Self> {
+        self.to_path().with_file_name_raw(file_name)
+    }
+
     /// Returns this path with the extension of its final component replaced,
     /// keeping any alternate data stream suffix.
     pub fn with_extension(&self, extension: impl AsRef<str>) -> Result<Self> {
@@ -910,6 +932,7 @@ impl PathBuf {
 
     /// Returns this path with `.` components removed and `..` components
     /// resolved lexically.
+    #[must_use]
     pub fn normalize(&self) -> Self {
         self.to_path().normalize()
     }

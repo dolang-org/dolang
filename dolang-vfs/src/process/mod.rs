@@ -1,3 +1,5 @@
+//! Process spawning, stdio piping, termination policies, and process inspection.
+
 use std::{
     fmt,
     io::{self, IoSlice},
@@ -31,9 +33,11 @@ pub(crate) use foreign::ProcessFamily;
 pub use foreign::{Process, ProcessExit, ProcessInfo, Processes, StartTime};
 
 /// Terminal status of a spawned process.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum ProcessStatus {
+    /// The process exited normally with the given exit code.
     Exited(i32),
+    /// The process was terminated by the given native signal number.
     Signaled(i32),
 }
 
@@ -78,7 +82,8 @@ impl ProcessStatus {
 }
 
 /// Whether a spawned process is attached to the foreground process group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum ProcessControl {
     /// Run in the foreground process group.
     Foreground,
@@ -87,44 +92,80 @@ pub enum ProcessControl {
 }
 
 /// A Unix process signal.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum Signal {
+    /// Hangup (`SIGHUP`).
     Hup,
+    /// Interrupt (`SIGINT`).
     Int,
+    /// Quit (`SIGQUIT`).
     Quit,
+    /// Illegal instruction (`SIGILL`).
     Ill,
+    /// Trace/breakpoint trap (`SIGTRAP`).
     Trap,
+    /// Abort (`SIGABRT`).
     Abrt,
+    /// Emulator trap (`SIGEMT`, BSD/macOS).
     Emt,
+    /// Floating-point exception (`SIGFPE`).
     Fpe,
+    /// Kill (`SIGKILL`, cannot be caught or ignored).
     Kill,
+    /// Bus error (`SIGBUS`).
     Bus,
+    /// Segmentation fault (`SIGSEGV`).
     Segv,
+    /// Bad system call (`SIGSYS`).
     Sys,
+    /// Broken pipe (`SIGPIPE`).
     Pipe,
+    /// Alarm clock (`SIGALRM`).
     Alrm,
+    /// Termination (`SIGTERM`).
     Term,
+    /// Urgent socket condition (`SIGURG`).
     Urg,
+    /// Stop executing (`SIGSTOP`, cannot be caught or ignored).
     Stop,
+    /// Terminal stop (`SIGTSTP`).
     Tstp,
+    /// Continue executing (`SIGCONT`).
     Cont,
+    /// Child process status change (`SIGCHLD`).
     Chld,
+    /// Background read from controlling terminal (`SIGTTIN`).
     Ttin,
+    /// Background write to controlling terminal (`SIGTTOU`).
     Ttou,
+    /// I/O possible (`SIGIO`).
     Io,
+    /// CPU time limit exceeded (`SIGXCPU`).
     Xcpu,
+    /// File size limit exceeded (`SIGXFSZ`).
     Xfsz,
+    /// Virtual timer expired (`SIGVTALRM`).
     Vtalrm,
+    /// Profiling timer expired (`SIGPROF`).
     Prof,
+    /// Window size change (`SIGWINCH`).
     Winch,
+    /// Information request (`SIGINFO`, BSD/macOS).
     Info,
+    /// User-defined signal 1 (`SIGUSR1`).
     Usr1,
+    /// User-defined signal 2 (`SIGUSR2`).
     Usr2,
+    /// Stack fault (`SIGSTKFLT`, Linux).
     Stkflt,
+    /// Power failure (`SIGPWR`, Linux).
     Pwr,
+    /// Thread library signal (`SIGTHR`, FreeBSD).
     Thr,
+    /// Real-time signal (`SIGLIBRT`, FreeBSD).
     Librt,
+    /// Platform-specific numeric signal value.
     Number(i32),
 }
 
@@ -147,6 +188,7 @@ enum CommandInner<'a> {
 }
 
 /// What a child reads as its standard input.
+#[non_exhaustive]
 pub enum ChildIn {
     /// The read end of a pipe.
     Pipe(PipeRecv),
@@ -165,6 +207,7 @@ pub enum ChildIn {
 }
 
 /// Where a child writes its standard output or standard error.
+#[non_exhaustive]
 pub enum ChildOut {
     /// The write end of a pipe.
     Pipe(PipeSend),
@@ -262,6 +305,16 @@ pub struct Command<'a> {
     stdin: Option<ChildIn>,
     stdout: Option<ChildOut>,
     stderr: Option<ChildOut>,
+}
+
+impl fmt::Debug for Command<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Command")
+            .field("stdin", &self.stdin)
+            .field("stdout", &self.stdout)
+            .field("stderr", &self.stderr)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> Command<'a> {
@@ -398,6 +451,12 @@ impl Drop for ActiveRelays {
 pub struct Child {
     inner: ChildInner,
     relays: ActiveRelays,
+}
+
+impl fmt::Debug for Child {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Child").finish_non_exhaustive()
+    }
 }
 
 impl Child {
@@ -593,15 +652,15 @@ impl<'a> Command<'a> {
     }
 
     /// Sets the child's standard input.
-    pub fn stdin(&mut self, stdio: impl Into<ChildIn>) -> Result<&mut Self> {
+    pub fn stdin(&mut self, stdio: impl Into<ChildIn>) -> &mut Self {
         self.stdin = Some(stdio.into());
-        Ok(self)
+        self
     }
 
     /// Sets the child's standard output.
-    pub fn stdout(&mut self, stdio: impl Into<ChildOut>) -> Result<&mut Self> {
+    pub fn stdout(&mut self, stdio: impl Into<ChildOut>) -> &mut Self {
         self.stdout = Some(stdio.into());
-        Ok(self)
+        self
     }
 
     /// Inherit the host process's standard input.
@@ -680,9 +739,9 @@ impl<'a> Command<'a> {
     }
 
     /// Sets the child's standard error.
-    pub fn stderr(&mut self, stdio: impl Into<ChildOut>) -> Result<&mut Self> {
+    pub fn stderr(&mut self, stdio: impl Into<ChildOut>) -> &mut Self {
         self.stderr = Some(stdio.into());
-        Ok(self)
+        self
     }
 
     /// Sets the child's standard input to a native handle, used as is.
@@ -857,7 +916,7 @@ impl<'a> Command<'a> {
 }
 
 /// Policy used to terminate a spawned process.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TerminationPolicy {
     /// Signal sent to request graceful termination.
     pub(crate) signal: Signal,

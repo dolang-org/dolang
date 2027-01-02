@@ -1,4 +1,4 @@
-//! One-shot acceptance for [`Listener`](crate::Listener).
+//! One-shot acceptance for [`Listener`](crate::server::Listener).
 //!
 //! The listener binds a socket that something other than the intended peer may
 //! reach, and wants exactly one authenticated session from it.

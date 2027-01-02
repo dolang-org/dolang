@@ -48,9 +48,11 @@ impl AsyncWrite for Broken {
 }
 
 async fn start_server(socket_path: &Path) -> JoinHandle<()> {
-    let server = crate::server::Server::bind(socket_path).await.unwrap();
+    let server = crate::server::ServerListener::bind(socket_path)
+        .await
+        .unwrap();
     tokio::spawn(async move {
-        let _ = server.accept().await;
+        let _ = server.run().await;
     })
 }
 
@@ -65,10 +67,10 @@ async fn run(
     let mut command = vfs.command(crate::path::Path::unix("sh").unwrap());
     command.arg("-c").arg(script);
     if let Some(stdin) = stdin {
-        command.stdin(stdin).unwrap();
+        command.stdin(stdin);
     }
     if let Some(stdout) = stdout {
-        command.stdout(stdout).unwrap();
+        command.stdout(stdout);
     }
     let mut child = command.spawn().await.unwrap();
     let status = child.wait().await.unwrap();

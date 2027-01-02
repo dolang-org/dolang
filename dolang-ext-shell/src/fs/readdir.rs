@@ -45,7 +45,7 @@ pub(crate) fn create_dir_entry<'v, 's>(
     global: State<'v, FsGlobal<'v>>,
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
-    let name = entry.file_name().to_string_lossy().into_owned();
+    let name = entry.file_name().to_owned();
     let annex = DirEntryAnnex {
         global,
         name,
@@ -69,6 +69,12 @@ pub(crate) fn create_dir_entry<'v, 's>(
             );
         }
         OperatingSystemFamily::Web => {
+            global
+                .types
+                .dir_entry
+                .create_with_annex(strand, DirEntry, annex, out);
+        }
+        _ => {
             global
                 .types
                 .dir_entry

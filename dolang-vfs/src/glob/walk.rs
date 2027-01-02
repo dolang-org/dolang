@@ -14,7 +14,7 @@
 use std::{cmp::Ordering, sync::Arc};
 
 use super::{Glob, Options, PatternError, Patterns, Positions, Resolved};
-use crate::{GlobOptions, file::FileId};
+use crate::{file::FileId, glob::WalkOptions};
 
 /// What a walk matches: the paths `include` matches, but for those `exclude`
 /// matches and what is beneath them.
@@ -253,8 +253,8 @@ pub(crate) fn plan<'a>(matcher: &'a Matcher, item: &Item) -> Probe<'a> {
 /// that its matches come in order as they are found. Otherwise a [`Fanout`]
 /// finds them. `eager` says that all of them are wanted before any is used,
 /// which leaves sorting them to the end.
-pub(crate) fn in_order(options: GlobOptions, eager: bool) -> bool {
-    !options.unordered && (!eager || options.limit.is_some())
+pub(crate) fn in_order(options: WalkOptions, eager: bool) -> bool {
+    !options.unordered() && (!eager || options.limit().is_some())
 }
 
 /// The directory a walk reads first, if it reads any.

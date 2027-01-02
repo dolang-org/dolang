@@ -85,7 +85,7 @@ pub enum Nfs4AceQualifier {
 }
 
 /// A portable NFSv4 ACL entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Nfs4Ace {
     /// Whether this entry allows, denies, audits, or alarms.
     pub(crate) ace_type: Nfs4AceType,
@@ -112,7 +112,7 @@ impl Nfs4Ace {
             flags,
         }
     }
-    /// Returns whether this entry allows or denies access.
+    /// Returns whether this entry allows, denies, audits, or alarms.
     pub const fn ace_type(self) -> Nfs4AceType {
         self.ace_type
     }

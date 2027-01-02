@@ -129,6 +129,6 @@ impl<'v> Object<'v> for Glob {
 /// Compiles a pattern for matching strings, which needn't be file names, so
 /// wildcards match a leading `.`.
 fn compile<'v, 's>(pattern: &str, strand: &mut Strand<'v, 's>) -> Result<'v, 's, Compiled> {
-    Compiled::new(&[pattern], Options { hidden: true })
+    Compiled::new(&[pattern], Options::new().with_hidden(true))
         .map_err(|e| Error::value(strand, e.to_string()))
 }

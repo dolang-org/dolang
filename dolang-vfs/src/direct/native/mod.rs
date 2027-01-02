@@ -20,10 +20,11 @@ use std::os::windows::io::AsHandle;
 use tokio::{fs, process::Command as TokioCommand, sync::Mutex};
 
 use crate::{
-    GlobOptions, Vfs, directory,
+    Vfs, directory,
     error::{Error, ErrorKind, Result},
     file::{self, AccessFlags, FileId, FileLockRequest, StreamEntry},
     file::{XattrEntry, XattrNamespace},
+    glob::WalkOptions,
     metadata::{FsMetadata, Metadata, MetadataPatch, Mode, Resolve, Stop},
     path::{self, WellKnownPath},
     process::{
@@ -1463,7 +1464,7 @@ impl Direct {
         path: path::Path<'_>,
         key: Option<&[u8]>,
         selinux_context: Option<&str>,
-    ) -> Result<crate::Listener> {
+    ) -> Result<crate::server::Listener> {
         #[cfg(unix)]
         {
             let key = key
@@ -1474,7 +1475,7 @@ impl Direct {
             let listener = crate::listener::bind_unix(&path, selinux_context)?;
             listener.set_nonblocking(true)?;
             let listener = tokio::net::UnixListener::from_std(listener)?;
-            Ok(crate::Listener::local(
+            Ok(crate::server::Listener::local(
                 listener,
                 key,
                 crate::listener::Unlink::Local(path),
@@ -1928,12 +1929,12 @@ impl Direct {
 
     pub(crate) async fn update_metadata(
         &self,
-        paths: &[path::PathBuf],
+        paths: &[path::Path<'_>],
         patch: MetadataPatch,
     ) -> Result<()> {
         let paths = paths
             .iter()
-            .map(|path| path.to_path().to_native())
+            .map(path::Path::to_native)
             .collect::<Result<Vec<_>>>()?;
         self.impl_update_metadata(&paths, patch).await
     }
@@ -1997,7 +1998,7 @@ impl Direct {
         &self,
         patterns: crate::glob::Patterns,
         root: path::Path<'_>,
-        options: GlobOptions,
+        options: WalkOptions,
     ) -> Result<Vec<path::PathBuf>> {
         let root = root.to_native()?;
         if !crate::glob::walk::in_order(options, true) {
@@ -2018,7 +2019,7 @@ impl Direct {
         &self,
         patterns: &crate::glob::Patterns,
         root: path::Path<'_>,
-        options: GlobOptions,
+        options: WalkOptions,
         eager: bool,
     ) -> Result<GlobStream> {
         let root = root.to_native()?;

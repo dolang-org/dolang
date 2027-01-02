@@ -30,7 +30,8 @@ pub use cursor::Cursor;
 pub(crate) use cursor::WriteOp;
 
 /// Selects an extended-attribute namespace when listing attributes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum XattrNamespace<'a> {
     /// The target's default namespace.
     Default,
@@ -41,7 +42,7 @@ pub enum XattrNamespace<'a> {
 }
 
 /// Describes one extended attribute without reading its value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct XattrEntry {
     /// Attribute name within its namespace.
     pub(crate) name: String,
@@ -73,7 +74,7 @@ impl XattrEntry {
 }
 
 /// Describes one alternate data stream associated with a file.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct StreamEntry {
     /// Stream name.
     pub(crate) name: String,
@@ -106,7 +107,7 @@ impl StreamEntry {
 
 bitflags::bitflags! {
     /// Permissions checked by [`Vfs::access`](crate::Vfs::access).
-    #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
     pub struct AccessFlags: i32 {
         /// Checks execute permission.
         const X_OK = 1;
@@ -122,7 +123,7 @@ bitflags::bitflags! {
 bitflags::bitflags! {
     /// What other opens of a file may do while it is open. Only Windows
     /// enforces this; elsewhere only [`ShareMode::all`] is accepted.
-    #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+    #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
     pub struct ShareMode: u8 {
         /// Other opens may read.
         const READ = 1 << 0;
@@ -166,7 +167,7 @@ pub(crate) struct OpenExtra {
 /// What a file opened with some [`OpenOptions`] can do, judged from the
 /// rights requested. The target may still refuse an operation the handle
 /// turns out not to allow.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct OpenCaps {
     /// Reads are possible.
     pub read: bool,
@@ -198,7 +199,7 @@ impl OpenCaps {
 }
 
 /// Lock access requested for a byte range of a file.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum FileLockMode {
     /// Prevents other exclusive or shared locks from overlapping this range.
     Exclusive,
@@ -207,7 +208,7 @@ pub enum FileLockMode {
 }
 
 /// Whether acquiring a file lock may wait.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub enum FileLockBehavior {
     /// Waits until the lock can be acquired.
     Blocking,
@@ -216,7 +217,7 @@ pub enum FileLockBehavior {
 }
 
 /// A half-open byte range used for a file lock.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub struct FileLockRange {
     /// Inclusive byte offset at which the range starts.
     pub(crate) start: u64,
@@ -347,7 +348,8 @@ impl std::fmt::Debug for FileLock {
 /// The distinction is not observable in the byte content either way, which is
 /// why it needs asking for explicitly: a caller copying for deduplication has
 /// no other way to learn whether it got sharing or a full duplicate.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CopyMode {
     /// Share blocks when the platform and both files allow it, and copy the
     /// data outright when they do not.
@@ -364,7 +366,8 @@ pub enum CopyMode {
 /// backends refuse a positional write on one, and the position is chosen by
 /// the platform at write time — yet copying to the current position of such a
 /// handle is perfectly meaningful.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum CopyDest {
     /// At an absolute offset.
     At(u64),
@@ -376,7 +379,7 @@ pub enum CopyDest {
 }
 
 /// Result of one bounded [`File::copy_data`] operation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CopyDataResult {
     /// Number of logical bytes copied, including preserved holes.
     pub count: u64,
@@ -392,7 +395,8 @@ pub(crate) enum FileInner {
 
 /// An asynchronous file handle backed by either a remote VFS client or the local process.
 ///
-/// File handles implement Tokio's asynchronous read, write, and seek traits.
+/// File handles implement [`futures::io::AsyncRead`],
+/// [`futures::io::AsyncWrite`], and [`futures::io::AsyncSeek`].
 ///
 /// Clones share one open file, as duplicated descriptors do: one cursor
 /// position, one set of locks, and one closed state. Closing or handing off
@@ -519,7 +523,7 @@ impl File {
         }
     }
 
-    /// Reads into the possibly uninitialized `buf``, returning how
+    /// Reads into the possibly uninitialized `buf`, returning how
     /// many bytes at its front were filled.
     pub fn read_at_into<'b>(
         &self,
@@ -666,19 +670,24 @@ impl File {
         match_file!(self, file => file.set_size(size).await)
     }
 
-    /// Flushes the file's written data to durable storage, returning once the
-    /// device reports it committed.
+    /// Flushes all written data and file metadata to durable storage
+    /// (`fsync`), returning once the device reports it committed.
     ///
-    /// `data` selects a data-only flush (`fdatasync`), which may skip metadata
-    /// the caller does not need — notably the modification time — and so can
-    /// avoid a second write to the inode. Size changes are still flushed,
-    /// since a reader could not find the data without them.
+    /// This durably places the *contents* and metadata of the file. It says
+    /// nothing about the directory entry naming the file, which is a separate
+    /// inode and needs its own flush to survive a crash.
+    pub async fn sync_all(&self) -> Result<()> {
+        match_file!(self, file => file.sync(false).await)
+    }
+
+    /// Flushes written data to durable storage (`fdatasync`), returning once
+    /// the device reports it committed.
     ///
-    /// This durably places the *contents*. It says nothing about the
-    /// directory entry naming the file, which is a separate inode and needs
-    /// its own flush to survive a crash.
-    pub async fn sync(&self, data: bool) -> Result<()> {
-        match_file!(self, file => file.sync(data).await)
+    /// Unlike [`sync_all`](Self::sync_all), this may skip metadata that is not
+    /// required to retrieve the data (such as the modification time). Size
+    /// changes are still flushed.
+    pub async fn sync_data(&self) -> Result<()> {
+        match_file!(self, file => file.sync(true).await)
     }
 
     /// Returns metadata for the open file.
@@ -693,14 +702,15 @@ impl File {
 
     /// Returns the ACL of the requested `kind`. For a POSIX ACL, `default`
     /// selects the directory's default ACL rather than its access ACL; it
-    /// must be `false` for `AclKind::Nfs4`.
+    /// must be `false` for `AclKind::Nfs4` and `AclKind::Macos`.
     pub async fn acl(&self, kind: AclKind, default: bool) -> Result<Option<Acl>> {
         match_file!(self, file => file.acl(kind, default).await)
     }
 
     /// Sets or removes the ACL of `kind`. `acl`, if present, must match
     /// `kind`. `default` selects the POSIX default ACL, as in
-    /// [`acl`](Self::acl); it must be `false` for `AclKind::Nfs4`.
+    /// [`acl`](Self::acl); it must be `false` for `AclKind::Nfs4` and
+    /// `AclKind::Macos`.
     pub async fn set_acl(&self, kind: AclKind, acl: Option<&Acl>, default: bool) -> Result<()> {
         match_file!(self, file => file.set_acl(kind, acl, default).await)
     }
@@ -787,14 +797,22 @@ impl File {
     }
 }
 
-/// Configures and opens a file on one [`Vfs`] backend.
 enum OpenOptionsInner<'a> {
     Client(client::OpenOptions<'a>),
     Direct(direct::OpenOptions),
 }
 
+/// Configures and opens a file on one [`Vfs`](crate::Vfs) backend.
 pub struct OpenOptions<'a> {
     inner: OpenOptionsInner<'a>,
+}
+
+impl std::fmt::Debug for OpenOptions<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OpenOptions")
+            .field("caps", &self.caps())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<'a> OpenOptions<'a> {

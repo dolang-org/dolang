@@ -228,7 +228,7 @@ mod platform {
         if path.is_empty() {
             return None;
         }
-        path::PathBuf::from_native(path.into()).ok()
+        path::PathBuf::from_native(path).ok()
     }
 
     /// Reads one process's working directory.
@@ -266,7 +266,7 @@ mod platform {
         }
         let path = c_string(&kinfo.kf_path);
         (!path.is_empty())
-            .then(|| path::PathBuf::from_native(path.into()).ok())
+            .then(|| path::PathBuf::from_native(path).ok())
             .flatten()
     }
 
@@ -549,7 +549,7 @@ mod platform {
         }
         buffer.truncate(len as usize);
         let path = String::from_utf8(buffer).ok()?;
-        path::PathBuf::from_native(path.into()).ok()
+        path::PathBuf::from_native(path).ok()
     }
 
     pub(super) fn cwd(pid: u32) -> Option<path::PathBuf> {
@@ -573,7 +573,7 @@ mod platform {
         let path = info.pvi_cdir.vip_path.as_flattened();
         let path = c_string(path);
         (!path.is_empty())
-            .then(|| path::PathBuf::from_native(path.into()).ok())
+            .then(|| path::PathBuf::from_native(path).ok())
             .flatten()
     }
 

@@ -1,7 +1,7 @@
 [package]
 name = "dolang-vfs"
 version = "0.1.1"
-description = "Virtual filesystem library and extension interface for Do language integrations."
+description = "Asynchronous virtual filesystem library and extension interface for local and remote targets."
 edition = "2024"
 license.workspace = true
 homepage.workspace = true

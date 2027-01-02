@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use criterion::{BenchmarkId, Criterion, SamplingMode};
-use dolang_vfs::{GlobOptions, Vfs, path};
+use dolang_vfs::{Vfs, glob::WalkOptions, path};
 use tokio::runtime::Builder;
 
 // The allocator `dolang` and the `dolang-vfs` agent run with
@@ -51,19 +51,10 @@ fn bench_glob(criterion: &mut Criterion) {
         // A sorted walk with a limit reads one directory at a time
         (
             "sequential",
-            GlobOptions {
-                limit: Some(usize::MAX),
-                ..GlobOptions::default()
-            },
+            WalkOptions::new().with_limit(Some(usize::MAX)),
         ),
-        ("parallel", GlobOptions::default()),
-        (
-            "unordered",
-            GlobOptions {
-                unordered: true,
-                ..GlobOptions::default()
-            },
-        ),
+        ("parallel", WalkOptions::new()),
+        ("unordered", WalkOptions::new().with_unordered(true)),
     ];
     for pattern in ["**/*", "**/*.x"] {
         let mut group = criterion.benchmark_group(format!("glob {pattern}"));

@@ -13,13 +13,13 @@ use serde::{
 };
 
 use crate::{
-    GlobOptions,
     directory::DirEntry,
     error::Error,
     extension::ExtensionSet,
     extension::{self, ErasedExtension},
     file::{CopyDataResult, CopyDest, CopyMode, FileLockRequest, OpenExtra, StreamEntry},
     file::{XattrEntry, XattrNamespace},
+    glob::WalkOptions,
     metadata::{FsMetadata, Metadata, MetadataPatch, Resolve, Stop},
     path::{self, WellKnownPath},
     process::{
@@ -468,7 +468,7 @@ pub(crate) struct AccessRequest {
 pub(crate) struct GlobRequest {
     pub(crate) patterns: crate::glob::Patterns,
     pub(crate) root: path::PathBuf,
-    pub(crate) options: GlobOptions,
+    pub(crate) options: WalkOptions,
     /// Every match is wanted before any is used, so the walk may leave
     /// sorting to the end.
     pub(crate) eager: bool,

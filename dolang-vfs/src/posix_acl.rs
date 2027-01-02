@@ -21,7 +21,7 @@ pub enum PosixAclQualifier {
 }
 
 /// A portable POSIX.1e ACL entry.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PosixAce {
     /// Principal or class controlled by this entry.
     pub(crate) qualifier: PosixAclQualifier,

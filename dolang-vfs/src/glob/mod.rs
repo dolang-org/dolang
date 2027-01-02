@@ -35,10 +35,154 @@ use std::{
 };
 
 /// Options for compiling a [`Glob`].
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Options {
+    hidden: bool,
+}
+
+impl Options {
+    /// Creates default compile options.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self { hidden: false }
+    }
+
     /// Lets wildcards match a name that starts with `.`.
-    pub hidden: bool,
+    #[must_use]
+    pub const fn with_hidden(mut self, hidden: bool) -> Self {
+        self.hidden = hidden;
+        self
+    }
+
+    /// Returns whether wildcards match a name that starts with `.`.
+    pub const fn hidden(self) -> bool {
+        self.hidden
+    }
+}
+
+/// How [`Vfs::glob`](crate::Vfs::glob) walks the tree.
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub struct WalkOptions {
+    stop: Option<crate::metadata::Stop>,
+    follow: bool,
+    max_depth: Option<usize>,
+    ignore: bool,
+    hidden: bool,
+    limit: Option<usize>,
+    #[serde(default)]
+    unordered: bool,
+}
+
+impl WalkOptions {
+    /// Creates default glob walk options.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            stop: None,
+            follow: false,
+            max_depth: None,
+            ignore: false,
+            hidden: false,
+            limit: None,
+            unordered: false,
+        }
+    }
+
+    /// Sets the crossing points the walk stops at, or `None` for none of them.
+    /// An entry there can match, but nothing below it is read.
+    #[must_use]
+    pub const fn with_stop(mut self, stop: Option<crate::metadata::Stop>) -> Self {
+        self.stop = stop;
+        self
+    }
+
+    /// Follows symbolic links rather than matching them as themselves. A link
+    /// that leads nowhere still matches as itself.
+    #[must_use]
+    pub const fn with_follow(mut self, follow: bool) -> Self {
+        self.follow = follow;
+        self
+    }
+
+    /// Sets the maximum number of components a match can have below the root
+    /// of the walk.
+    #[must_use]
+    pub const fn with_max_depth(mut self, max_depth: Option<usize>) -> Self {
+        self.max_depth = max_depth;
+        self
+    }
+
+    /// Treats what can't be read as empty: a directory that can't be read
+    /// matches but holds nothing, and a link that can't be followed, or leads
+    /// back to a directory the walk is inside, matches as itself.
+    #[must_use]
+    pub const fn with_ignore(mut self, ignore: bool) -> Self {
+        self.ignore = ignore;
+        self
+    }
+
+    /// Lets wildcards match hidden entries: a name that starts with `.` and,
+    /// on Windows, an entry with the hidden attribute.
+    #[must_use]
+    pub const fn with_hidden(mut self, hidden: bool) -> Self {
+        self.hidden = hidden;
+        self
+    }
+
+    /// Sets the maximum number of matches to find. The walk ends once it has
+    /// them, so they are the first in order, unless [`unordered`](Self::unordered)
+    /// is set.
+    #[must_use]
+    pub const fn with_limit(mut self, limit: Option<usize>) -> Self {
+        self.limit = limit;
+        self
+    }
+
+    /// Gives the matches in whatever order the walk finds them, which lets it
+    /// read several directories at once and spares sorting. The walk then ends
+    /// with whichever error it meets first.
+    #[must_use]
+    pub const fn with_unordered(mut self, unordered: bool) -> Self {
+        self.unordered = unordered;
+        self
+    }
+
+    /// Returns the crossing points the walk stops at, if any.
+    pub const fn stop(self) -> Option<crate::metadata::Stop> {
+        self.stop
+    }
+
+    /// Returns whether symbolic links are followed.
+    pub const fn follow(self) -> bool {
+        self.follow
+    }
+
+    /// Returns the maximum component depth below the walk root, if set.
+    pub const fn max_depth(self) -> Option<usize> {
+        self.max_depth
+    }
+
+    /// Returns whether unreadable entries are treated as empty.
+    pub const fn ignore(self) -> bool {
+        self.ignore
+    }
+
+    /// Returns whether wildcards match hidden entries.
+    pub const fn hidden(self) -> bool {
+        self.hidden
+    }
+
+    /// Returns the maximum number of matches to find, if set.
+    pub const fn limit(self) -> Option<usize> {
+        self.limit
+    }
+
+    /// Returns whether matches may be yielded in arbitrary order.
+    pub const fn unordered(self) -> bool {
+        self.unordered
+    }
 }
 
 /// What a glob searches for: a path matches when it matches any pattern in
@@ -49,7 +193,9 @@ pub struct Options {
 /// hidden entries, whatever [`Options::hidden`] is.
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Patterns {
+    /// Patterns a path must match at least one of.
     pub include: Vec<String>,
+    /// Patterns that exclude matching paths and their descendants.
     pub exclude: Vec<String>,
 }
 
@@ -69,32 +215,46 @@ impl From<String> for Patterns {
 }
 
 /// Why a pattern was rejected.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+#[non_exhaustive]
 pub enum PatternErrorKind {
+    /// The pattern string is empty.
     #[error("pattern is empty")]
     Empty,
+    /// The pattern contains an empty path component (e.g. `a//b`).
     #[error("empty path component")]
     EmptyComponent,
+    /// `**` appeared alongside other characters in a component.
     #[error("`**` must be a whole path component")]
     Globstar,
+    /// A `{` brace group has no matching `}`.
     #[error("unmatched `{{`")]
     UnmatchedOpen,
+    /// A `}` has no matching `{`.
     #[error("unmatched `}}`")]
     UnmatchedClose,
+    /// A `[` character class has no matching `]`.
     #[error("unclosed `[`")]
     UnclosedClass,
+    /// A character class range has a start greater than its end.
     #[error("character range is out of order")]
     InvalidRange,
+    /// A `/` separator appeared inside a character class.
     #[error("`/` in a character class")]
     SeparatorInClass,
+    /// A `/` separator was preceded by a backslash escape.
     #[error("`/` can't be escaped")]
     EscapedSeparator,
+    /// A trailing `\` has no character to escape.
     #[error("`\\` at the end of the pattern")]
     TrailingEscape,
+    /// Nested or repeated brace groups exceeded the expansion limit.
     #[error("brace groups expand to too many patterns")]
     TooManyAlternatives,
+    /// A pattern set mixed rooted (`/`) and relative patterns.
     #[error("patterns in a set must all be rooted or all be relative")]
     MixedRoots,
+    /// The compiled pattern exceeded regex size limits.
     #[error("pattern is too large")]
     TooLarge,
 }
@@ -109,6 +269,7 @@ pub struct PatternError {
     pub index: usize,
     /// Byte offset of the problem in the pattern.
     pub offset: usize,
+    /// Specific reason the pattern was rejected.
     pub kind: PatternErrorKind,
 }
 
@@ -158,7 +319,7 @@ impl Positions {
 }
 
 /// The result of [`Glob::step`].
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Step {
     /// A pattern matches the path that ends at this name.
     pub matched: bool,
@@ -220,6 +381,16 @@ pub struct Glob {
     rooted: bool,
     hidden: bool,
     scans: Mutex<HashMap<Positions, Arc<Scan>>>,
+}
+
+impl std::fmt::Debug for Glob {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Glob")
+            .field("nodes", &self.nodes.len())
+            .field("rooted", &self.rooted)
+            .field("hidden", &self.hidden)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Glob {

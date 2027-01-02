@@ -1,20 +1,43 @@
-#![deny(warnings)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 // The web backend opens nothing yet, so much of the shared machinery is never
 // constructed there.
 #![cfg_attr(web, allow(dead_code))]
-//! Filesystem and process operations over either a local or remote target.
+//! Asynchronous filesystem and process operations over either a local or remote
+//! target.
 //!
-//! [`Vfs`] performs operations in either the current process's environment
-//! or through a `dolang-vfs` agent.
+//! [`Vfs`] performs operations in either the current process's environment or
+//! through a remote `dolang-vfs` agent connected over a byte stream, Unix
+//! domain socket, or Windows named pipe.
 //!
-//! Paths passed through [`Vfs`] are [`path::Path`] values. Their syntax
-//! belongs to the target VFS rather than necessarily to the host running this
-//! code, which lets a Unix host describe Windows paths and vice versa.
+//! Paths passed through [`Vfs`] are [`path::Path`] values. Their syntax belongs
+//! to the target VFS rather than necessarily to the host running this code,
+//! which lets a Unix host describe Windows paths and vice versa.
+//!
+//! # Module Overview
+//!
+//! - [`directory`] — asynchronous directory iteration.
+//! - [`error`] — portable error kinds and native OS error codes.
+//! - [`extension`](mod@extension) — typed, versioned VFS extensions (off-web).
+//! - [`file`](mod@file) — open files, locks, extended attributes, and streams.
+//! - [`glob`] — glob pattern compilation and tree walking.
+//! - [`metadata`] — file and filesystem metadata and patches.
+//! - [`path`] — target-syntax paths and alternate data stream specifiers.
+//! - [`process`] — spawning, stdio pipes, termination policies, and process
+//!   inspection.
+//! - [`security`] — ownership identities, ACLs, and Windows security
+//!   descriptors.
+//! - [`server`] — RPC server sessions, Unix listeners, and reverse-connection
+//!   [`server::Listener`].
+//! - [`target`] — target operating-system and architecture descriptions.
 
 #[cfg(all(test, not(web)))]
 mod test_temp;
 
+mod auth;
+#[cfg(windows)]
+use std::os::windows::io::OwnedHandle;
+#[cfg(all(docsrs, not(windows)))]
+struct OwnedHandle;
 use dolang_winterop::security::{SecDesc, Sid};
 #[cfg(not(web))]
 use extension::Extension;
@@ -30,13 +53,10 @@ mod client;
 mod client;
 /// Local-process VFS implementation.
 mod direct;
-/// Directory iteration types.
 pub mod directory;
-/// Error types returned by VFS operations.
 pub mod error;
 pub mod extension;
 pub mod file;
-/// Glob pattern compilation and matching.
 pub mod glob;
 mod listener;
 mod macos_acl;
@@ -46,20 +66,17 @@ mod negotiate;
 mod nfs4_acl;
 pub mod path;
 mod posix_acl;
-/// Process status, control, and standard-I/O types.
 pub mod process;
 #[cfg(not(web))]
 mod protocol;
 pub mod security;
-/// RPC server implementation.
-#[cfg(not(web))]
 pub mod server;
 mod session;
 pub mod target;
 #[cfg(windows)]
 mod windows;
 
-pub use listener::Listener;
+pub use auth::AuthKey;
 
 /// The process's file mode creation mask, as [`init_umask`] read it.
 #[cfg(unix)]
@@ -102,32 +119,251 @@ fn local_umask() -> Option<metadata::Mode> {
     None
 }
 
-/// How [`Vfs::glob`] walks the tree.
-#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct GlobOptions {
-    /// The crossing points the walk stops at, or `None` for none of them.
-    /// An entry there can match, but nothing below it is read.
-    pub stop: Option<metadata::Stop>,
-    /// Follows symbolic links rather than matching them as themselves. A
-    /// link that leads nowhere still matches as itself.
-    pub follow: bool,
-    /// The most components a match can have below the root of the walk.
-    pub max_depth: Option<usize>,
-    /// Treats what can't be read as empty: a directory that can't be read
-    /// matches but holds nothing, and a link that can't be followed, or
-    /// leads back to a directory the walk is inside, matches as itself.
-    pub ignore: bool,
-    /// Lets wildcards match hidden entries: a name that starts with `.`
-    /// and, on Windows, an entry with the hidden attribute.
-    pub hidden: bool,
-    /// The most matches to find. The walk ends once it has them, so they
-    /// are the first in order, unless [`unordered`](Self::unordered) is set.
-    pub limit: Option<usize>,
-    /// Gives the matches in whatever order the walk finds them, which lets
-    /// it read several directories at once and spares sorting. The walk
-    /// then ends with whichever error it meets first.
-    #[serde(default)]
-    pub unordered: bool,
+/// Options for [`Vfs::remove`].
+///
+/// Always carries a [`metadata::Stop`] boundary (defaulting to
+/// [`metadata::Stop::Cross`]) so recursive removal cannot traverse mount or
+/// reparse points unboundedly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct RemoveOptions {
+    all: bool,
+    ignore: bool,
+    stop: metadata::Stop,
+}
+
+impl Default for RemoveOptions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl RemoveOptions {
+    /// Creates default removal options (non-recursive, errors on missing path,
+    /// stops at [`metadata::Stop::Cross`]).
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            all: false,
+            ignore: false,
+            stop: metadata::Stop::Cross,
+        }
+    }
+
+    /// Removes a directory and everything below it when `true`.
+    #[must_use]
+    pub const fn with_all(mut self, all: bool) -> Self {
+        self.all = all;
+        self
+    }
+
+    /// Ignores missing-path errors when `true`.
+    #[must_use]
+    pub const fn with_ignore(mut self, ignore: bool) -> Self {
+        self.ignore = ignore;
+        self
+    }
+
+    /// Sets where recursive removal stops descending.
+    #[must_use]
+    pub const fn with_stop(mut self, stop: metadata::Stop) -> Self {
+        self.stop = stop;
+        self
+    }
+
+    /// Returns whether removal is recursive.
+    pub const fn all(self) -> bool {
+        self.all
+    }
+
+    /// Returns whether missing-path errors are ignored.
+    pub const fn ignore(self) -> bool {
+        self.ignore
+    }
+
+    /// Returns where recursive removal stops descending.
+    pub const fn stop(self) -> metadata::Stop {
+        self.stop
+    }
+}
+
+/// Options for [`Vfs::remove_dir`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct RemoveDirOptions {
+    all: bool,
+    ignore: bool,
+}
+
+impl RemoveDirOptions {
+    /// Creates default directory-removal options.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            all: false,
+            ignore: false,
+        }
+    }
+
+    /// Removes empty parent directories as well when `true`.
+    #[must_use]
+    pub const fn with_all(mut self, all: bool) -> Self {
+        self.all = all;
+        self
+    }
+
+    /// Ignores missing-directory errors when `true`.
+    #[must_use]
+    pub const fn with_ignore(mut self, ignore: bool) -> Self {
+        self.ignore = ignore;
+        self
+    }
+
+    /// Returns whether empty parent directories are removed.
+    pub const fn all(self) -> bool {
+        self.all
+    }
+
+    /// Returns whether missing-directory errors are ignored.
+    pub const fn ignore(self) -> bool {
+        self.ignore
+    }
+}
+
+/// Options for [`Vfs::copy`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct CopyOptions {
+    all: bool,
+    stop: Option<metadata::Stop>,
+    follow: bool,
+    merge: bool,
+}
+
+impl CopyOptions {
+    /// Creates default copy options.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            all: false,
+            stop: None,
+            follow: false,
+            merge: false,
+        }
+    }
+
+    /// Copies a directory and everything below it when `true`.
+    #[must_use]
+    pub const fn with_all(mut self, all: bool) -> Self {
+        self.all = all;
+        self
+    }
+
+    /// Sets the crossing points recursion stops at, or `None` to descend into
+    /// all of them.
+    #[must_use]
+    pub const fn with_stop(mut self, stop: Option<metadata::Stop>) -> Self {
+        self.stop = stop;
+        self
+    }
+
+    /// Follows symbolic links instead of copying them as links when `true`.
+    #[must_use]
+    pub const fn with_follow(mut self, follow: bool) -> Self {
+        self.follow = follow;
+        self
+    }
+
+    /// Merges directories into existing destination directories when `true`.
+    #[must_use]
+    pub const fn with_merge(mut self, merge: bool) -> Self {
+        self.merge = merge;
+        self
+    }
+
+    /// Returns whether copying is recursive.
+    pub const fn all(self) -> bool {
+        self.all
+    }
+
+    /// Returns the crossing points recursion stops at, if any.
+    pub const fn stop(self) -> Option<metadata::Stop> {
+        self.stop
+    }
+
+    /// Returns whether symbolic links are followed.
+    pub const fn follow(self) -> bool {
+        self.follow
+    }
+
+    /// Returns whether directories are merged into existing destinations.
+    pub const fn merge(self) -> bool {
+        self.merge
+    }
+}
+
+/// Options for [`Vfs::move_path`].
+///
+/// Always carries a [`metadata::Stop`] boundary (defaulting to
+/// [`metadata::Stop::Cross`]) for cross-device copy-and-remove, so removal
+/// cannot traverse mount or reparse points unboundedly.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MoveOptions {
+    all: bool,
+    stop: metadata::Stop,
+    merge: bool,
+}
+
+impl Default for MoveOptions {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MoveOptions {
+    /// Creates default move options (non-recursive, stops at
+    /// [`metadata::Stop::Cross`], no merge).
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            all: false,
+            stop: metadata::Stop::Cross,
+            merge: false,
+        }
+    }
+
+    /// Moves a directory and everything below it when `true`.
+    #[must_use]
+    pub const fn with_all(mut self, all: bool) -> Self {
+        self.all = all;
+        self
+    }
+
+    /// Sets where cross-device removal stops descending.
+    #[must_use]
+    pub const fn with_stop(mut self, stop: metadata::Stop) -> Self {
+        self.stop = stop;
+        self
+    }
+
+    /// Merges directories into existing destination directories when `true`.
+    #[must_use]
+    pub const fn with_merge(mut self, merge: bool) -> Self {
+        self.merge = merge;
+        self
+    }
+
+    /// Returns whether moving is recursive.
+    pub const fn all(self) -> bool {
+        self.all
+    }
+
+    /// Returns where cross-device removal stops descending.
+    pub const fn stop(self) -> metadata::Stop {
+        self.stop
+    }
+
+    /// Returns whether directories are merged into existing destinations.
+    pub const fn merge(self) -> bool {
+        self.merge
+    }
 }
 
 /// Buffer size used when pumping bulk byte streams (stdio relays, file and
@@ -163,20 +399,30 @@ pub(crate) enum SessionMode {
     Remote,
 }
 
-/// A filesystem and process-execution backend backed by either a remote client
-/// or the local process.
-///
-/// Path arguments always use the target's syntax; consult [`Vfs::target`] when
-/// selecting one for a remote VFS.
 #[derive(Clone)]
 enum VfsInner {
     Client(client::Client),
     Direct(direct::Direct),
 }
 
+/// A filesystem and process-execution backend backed by either a remote client
+/// or the local process.
+///
+/// Path arguments always use the target's syntax; consult [`Vfs::target`] when
+/// selecting one for a remote VFS.
 #[derive(Clone)]
 pub struct Vfs {
     inner: VfsInner,
+}
+
+impl std::fmt::Debug for Vfs {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Vfs")
+            .field("direct", &self.is_direct())
+            .field("session", &self.session())
+            .field("os", &self.target().os())
+            .finish_non_exhaustive()
+    }
 }
 
 /// Compares by identity: two values are equal when they are clones of one
@@ -244,6 +490,7 @@ impl Vfs {
     ///
     /// This transport supports native file-descriptor transfer.
     #[cfg(unix)]
+    #[cfg_attr(docsrs, doc(cfg(unix)))]
     pub async fn connect(path: impl AsRef<std::path::Path>) -> error::Result<Self> {
         client::Client::connect(path).await.map(Self::from_client)
     }
@@ -255,11 +502,12 @@ impl Vfs {
     /// credentials alone, so `key` distinguishes the intended agent and
     /// client. Both ends must agree on the key.
     #[cfg(unix)]
+    #[cfg_attr(docsrs, doc(cfg(unix)))]
     pub async fn connect_with_key(
         path: impl AsRef<std::path::Path>,
-        key: Option<dolang_rpc::auth::AuthKey>,
+        key: Option<&AuthKey>,
     ) -> error::Result<Self> {
-        client::Client::connect_with_key(path, key)
+        client::Client::connect_with_key(path, key.map(AuthKey::rpc_key))
             .await
             .map(Self::from_client)
     }
@@ -268,6 +516,7 @@ impl Vfs {
     ///
     /// This transport supports native file-descriptor transfer.
     #[cfg(unix)]
+    #[cfg_attr(docsrs, doc(cfg(unix)))]
     pub async fn from_stream(stream: tokio::net::UnixStream) -> error::Result<Self> {
         client::Client::from_stream(stream)
             .await
@@ -279,6 +528,7 @@ impl Vfs {
     ///
     /// This transport supports native file-descriptor transfer.
     #[cfg(unix)]
+    #[cfg_attr(docsrs, doc(cfg(unix)))]
     pub async fn from_owned_fd(value: std::os::fd::OwnedFd) -> error::Result<Self> {
         client::Client::from_owned_fd(value)
             .await
@@ -288,11 +538,12 @@ impl Vfs {
     /// Starts a VFS on an already-connected Unix-domain socket file
     /// descriptor, proving knowledge of a pre-shared key.
     #[cfg(unix)]
+    #[cfg_attr(docsrs, doc(cfg(unix)))]
     pub async fn from_owned_fd_with_key(
         value: std::os::fd::OwnedFd,
-        key: Option<dolang_rpc::auth::AuthKey>,
+        key: Option<&AuthKey>,
     ) -> error::Result<Self> {
-        client::Client::from_owned_fd_with_key(value, key)
+        client::Client::from_owned_fd_with_key(value, key.map(AuthKey::rpc_key))
             .await
             .map(Self::from_client)
     }
@@ -306,14 +557,24 @@ impl Vfs {
     ///   completion port (such as Tokio's reactor).
     /// - `server_process` must identify the trusted process at the other end of
     ///   the pipe. That process can transfer handles which this process adopts.
-    #[cfg(windows)]
+    #[cfg(any(windows, docsrs))]
+    #[cfg_attr(docsrs, doc(cfg(windows)))]
+    #[cfg_attr(all(docsrs, not(windows)), allow(private_interfaces))]
     pub async unsafe fn from_named_pipe_server(
-        pipe: std::os::windows::io::OwnedHandle,
-        server_process: std::os::windows::io::OwnedHandle,
+        pipe: OwnedHandle,
+        server_process: OwnedHandle,
     ) -> error::Result<Self> {
-        unsafe { client::Client::from_named_pipe_server(pipe, server_process) }
-            .await
-            .map(Self::from_client)
+        #[cfg(windows)]
+        {
+            unsafe { client::Client::from_named_pipe_server(pipe, server_process) }
+                .await
+                .map(Self::from_client)
+        }
+        #[cfg(all(docsrs, not(windows)))]
+        {
+            let _ = (pipe, server_process);
+            unreachable!()
+        }
     }
 
     /// Returns whether this VFS accesses the local process directly.
@@ -365,6 +626,7 @@ impl Vfs {
     /// Calls a registered VFS extension, dispatching directly in-process or
     /// over RPC depending on which backend this `Vfs` wraps.
     #[cfg(not(web))]
+    #[cfg_attr(docsrs, doc(cfg(not(web))))]
     pub async fn call_extension<T: Extension>(
         &self,
         request: T::Request,
@@ -431,7 +693,7 @@ impl Vfs {
 
     /// Returns the process ID of the target process itself.
     ///
-    /// The process serving this VFS — the local interpreter for a direct
+    /// The process serving this VFS — the local process for a direct
     /// target, the remote agent for a client — and for a chained target, the
     /// one at the far end that actually performs the work. Like any other PID
     /// from this target, it is only meaningful against
@@ -558,8 +820,9 @@ impl Vfs {
     pub async fn unix_socket(
         &self,
         path: path::Path<'_>,
-        key: Option<&[u8]>,
+        key: Option<&AuthKey>,
     ) -> error::Result<Vfs> {
+        let key = key.map(AuthKey::as_bytes);
         match &self.inner {
             VfsInner::Client(client) => client.unix_socket(path, key).await,
             VfsInner::Direct(direct) => direct
@@ -584,9 +847,10 @@ impl Vfs {
     pub async fn listen_unix(
         &self,
         path: path::Path<'_>,
-        key: Option<&[u8]>,
+        key: Option<&AuthKey>,
         selinux_context: Option<&str>,
-    ) -> error::Result<Listener> {
+    ) -> error::Result<server::Listener> {
+        let key = key.map(AuthKey::as_bytes);
         match &self.inner {
             VfsInner::Client(client) => client.listen_unix(path, key, selinux_context).await,
             VfsInner::Direct(direct) => direct
@@ -819,21 +1083,19 @@ impl Vfs {
         }
     }
 
-    /// Removes a file or link, or with `all`, a directory and everything
-    /// below it. Recursion stops at `stop`: an entry there is removed as
-    /// itself, without descending into it. Removal never follows symbolic
-    /// links.
-    pub async fn remove(
-        &self,
-        path: path::Path<'_>,
-        all: bool,
-        ignore: bool,
-        stop: metadata::Stop,
-    ) -> error::Result<()> {
+    /// Removes a file or link, or with [`RemoveOptions::all`], a directory and
+    /// everything below it. Recursion stops at [`RemoveOptions::stop`]: an
+    /// entry there is removed as itself, without descending into it. Removal
+    /// never follows symbolic links.
+    pub async fn remove(&self, path: path::Path<'_>, options: RemoveOptions) -> error::Result<()> {
         match &self.inner {
-            VfsInner::Client(client) => client.remove(path, all, ignore, stop).await,
+            VfsInner::Client(client) => {
+                client
+                    .remove(path, options.all, options.ignore, options.stop)
+                    .await
+            }
             VfsInner::Direct(direct) => direct
-                .remove(path, all, ignore, stop)
+                .remove(path, options.all, options.ignore, options.stop)
                 .await
                 .map_err(|error| error.with_path(path)),
         }
@@ -965,49 +1227,63 @@ impl Vfs {
     pub async fn remove_dir(
         &self,
         path: path::Path<'_>,
-        all: bool,
-        ignore: bool,
+        options: RemoveDirOptions,
     ) -> error::Result<()> {
         match &self.inner {
-            VfsInner::Client(client) => client.remove_dir(path, all, ignore).await,
+            VfsInner::Client(client) => client.remove_dir(path, options.all, options.ignore).await,
             VfsInner::Direct(direct) => direct
-                .remove_dir(path, all, ignore)
+                .remove_dir(path, options.all, options.ignore)
                 .await
                 .map_err(|error| error.with_path(path)),
         }
     }
 
-    /// Copies a path, or with `all`, a directory and everything below it.
-    /// Recursion stops at `stop`, or at nothing when it is `None`: an entry
-    /// there is copied as itself. Symbolic links are copied as links, unless
-    /// `follow` is set: then links, `from` included, are followed, and what
-    /// they lead to is copied.
+    /// Copies a path, or with [`CopyOptions::all`], a directory and everything
+    /// below it. Recursion stops at [`CopyOptions::stop`], or at nothing when
+    /// it is `None`: an entry there is copied as itself. Symbolic links are
+    /// copied as links, unless [`CopyOptions::follow`] is set: then links,
+    /// `from` included, are followed, and what they lead to is copied.
     ///
     /// The copy keeps metadata as `cp -a` does, skipping what it can't keep:
     /// on Unix the mode, owner, times, xattrs and ACLs, but not the SELinux
     /// label; on Windows the attributes, streams, EAs, times, owner, DACL and,
     /// with privilege, SACL. Files linked to each other within the tree are
     /// linked to each other in the copy. FIFOs, sockets and device nodes are
-    /// made anew; a device node needs privilege, and raises without it.
+    /// made anew; a device node needs privilege, and fails without it.
     ///
-    /// With `merge`, a directory the copy would make that exists is copied
-    /// into and given the source's metadata. Anything else in the way is
-    /// removed first. A directory and a non-directory in the same place
-    /// raise, and so does a symbolic link where the source has a directory:
-    /// links in the destination are never followed.
+    /// With [`CopyOptions::merge`], a directory the copy would make that
+    /// exists is copied into and given the source's metadata. Anything else in
+    /// the way is removed first. A directory and a non-directory in the same
+    /// place fail, and so does a symbolic link where the source has a
+    /// directory: links in the destination are never followed.
     pub async fn copy(
         &self,
         from: path::Path<'_>,
         to: path::Path<'_>,
-        all: bool,
-        stop: Option<metadata::Stop>,
-        follow: bool,
-        merge: bool,
+        options: CopyOptions,
     ) -> error::Result<()> {
         match &self.inner {
-            VfsInner::Client(client) => client.copy(from, to, all, stop, follow, merge).await,
+            VfsInner::Client(client) => {
+                client
+                    .copy(
+                        from,
+                        to,
+                        options.all,
+                        options.stop,
+                        options.follow,
+                        options.merge,
+                    )
+                    .await
+            }
             VfsInner::Direct(direct) => direct
-                .copy(from, to, all, stop, follow, merge)
+                .copy(
+                    from,
+                    to,
+                    options.all,
+                    options.stop,
+                    options.follow,
+                    options.merge,
+                )
                 .await
                 .map_err(|error| error.with_paths(from, to)),
         }
@@ -1029,26 +1305,29 @@ impl Vfs {
         }
     }
 
-    /// Moves a path, or with `all`, a directory and everything below it. A
-    /// rename moves anything; across devices, the move copies and then
-    /// removes, stopping at `stop` as [`remove`](Self::remove) does, and
-    /// checks first that the removal can succeed. The copy keeps metadata and
-    /// links as [`copy`](Self::copy) does.
+    /// Moves a path, or with [`MoveOptions::all`], a directory and everything
+    /// below it. A rename moves anything; across devices, the move copies and
+    /// then removes, stopping at [`MoveOptions::stop`] as
+    /// [`remove`](Self::remove) does, and checks first that the removal can
+    /// succeed. The copy keeps metadata and links as [`copy`](Self::copy) does.
     ///
-    /// With `merge`, a directory moved onto a directory merges into it as
-    /// [`copy`](Self::copy) does, renaming each entry into place where it can.
-    pub async fn move_(
+    /// With [`MoveOptions::merge`], a directory moved onto a directory merges
+    /// into it as [`copy`](Self::copy) does, renaming each entry into place
+    /// where it can.
+    pub async fn move_path(
         &self,
         from: path::Path<'_>,
         to: path::Path<'_>,
-        all: bool,
-        stop: metadata::Stop,
-        merge: bool,
+        options: MoveOptions,
     ) -> error::Result<()> {
         match &self.inner {
-            VfsInner::Client(client) => client.move_(from, to, all, stop, merge).await,
+            VfsInner::Client(client) => {
+                client
+                    .move_(from, to, options.all, options.stop, options.merge)
+                    .await
+            }
             VfsInner::Direct(direct) => direct
-                .move_(from, to, all, stop, merge)
+                .move_(from, to, options.all, options.stop, options.merge)
                 .await
                 .map_err(|error| error.with_paths(from, to)),
         }
@@ -1118,7 +1397,7 @@ impl Vfs {
     /// Applies a metadata patch to every path.
     pub async fn update_metadata(
         &self,
-        paths: &[path::PathBuf],
+        paths: &[path::Path<'_>],
         patch: metadata::MetadataPatch,
     ) -> error::Result<()> {
         match &self.inner {
@@ -1218,26 +1497,26 @@ impl Vfs {
     /// Patterns that start from different places, a drive, the root of the
     /// filesystem or `root`, are walked one place after another, in that
     /// order. The matches from each place are sorted, unless
-    /// [`GlobOptions::unordered`] is set.
+    /// [`glob::WalkOptions::unordered`] is set.
     ///
     /// The walk reads several directories at once, unless the matches are
-    /// to be sorted and [`GlobOptions::limit`] is set.
+    /// to be sorted and [`glob::WalkOptions::limit`] is set.
     ///
     /// What [`Patterns::exclude`](glob::Patterns::exclude) matches is left
     /// out, and a directory it matches isn't read.
     ///
     /// `root`, and what the pattern's leading literal components name, are
     /// followed when they are links and are never stopped at. Below them the
-    /// walk follows [`GlobOptions`].
+    /// walk follows [`glob::WalkOptions`].
     ///
     /// A directory that is missing, or isn't one, holds nothing. Other
-    /// errors reading the tree are raised, unless [`GlobOptions::ignore`] is
+    /// errors reading the tree fail, unless [`glob::WalkOptions::ignore`] is
     /// set.
     pub async fn glob(
         &self,
         patterns: impl Into<glob::Patterns>,
         root: path::Path<'_>,
-        options: GlobOptions,
+        options: glob::WalkOptions,
     ) -> error::Result<Vec<path::PathBuf>> {
         let patterns = patterns.into();
 
@@ -1254,7 +1533,7 @@ impl Vfs {
     /// from the result, so a caller that stops early doesn't pay for the
     /// rest of the walk. The walk can be some way ahead of the matches
     /// taken. It reads one directory at a time, unless
-    /// [`GlobOptions::unordered`] is set. An invalid pattern is an error
+    /// [`glob::WalkOptions::unordered`] is set. An invalid pattern is an error
     /// here; an error reading the
     /// tree comes from the stream. A remote target sends the matches a page
     /// at a time and keeps the walk until the stream is closed or dropped.
@@ -1262,7 +1541,7 @@ impl Vfs {
         &self,
         patterns: impl Into<glob::Patterns>,
         root: path::Path<'_>,
-        options: GlobOptions,
+        options: glob::WalkOptions,
     ) -> error::Result<glob::Stream> {
         self.glob_open(patterns.into(), root, options, false).await
     }
@@ -1274,7 +1553,7 @@ impl Vfs {
         &self,
         patterns: glob::Patterns,
         root: path::Path<'_>,
-        options: GlobOptions,
+        options: glob::WalkOptions,
         eager: bool,
     ) -> error::Result<glob::Stream> {
         match &self.inner {

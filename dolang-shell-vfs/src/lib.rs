@@ -12,6 +12,8 @@ use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt 
 use base64::{Engine, engine::general_purpose::STANDARD};
 
 use dolang_vfs::server::Server;
+#[cfg(unix)]
+use dolang_vfs::{AuthKey, server::ServerListener};
 
 mod probe;
 
@@ -471,7 +473,7 @@ async fn unix_interrupt_signal() -> io::Result<()> {
 /// goes on to spawn. What is read here is consumed, and afterwards there is
 /// nothing left to recover.
 #[cfg(unix)]
-fn read_key_from_stdin() -> io::Result<dolang_rpc::auth::AuthKey> {
+fn read_key_from_stdin() -> io::Result<AuthKey> {
     use std::io::Read;
 
     let mut stdin = io::stdin().lock();
@@ -483,8 +485,7 @@ fn read_key_from_stdin() -> io::Result<dolang_rpc::auth::AuthKey> {
     stdin
         .read_exact(&mut key)
         .map_err(|error| io::Error::other(format!("--key-stdin: reading key: {error}")))?;
-    dolang_rpc::auth::AuthKey::new(&key)
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
+    AuthKey::new(&key).map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))
 }
 
 /// Opens `parent` without following symlinks and verifies that it is a
@@ -531,8 +532,8 @@ fn open_verified_socket_dir(parent: &Path) -> io::Result<std::os::fd::OwnedFd> {
 #[cfg(unix)]
 async fn create_server(
     socket_path: &Path,
-    key: Option<dolang_rpc::auth::AuthKey>,
-) -> Result<Server, io::Error> {
+    key: Option<&AuthKey>,
+) -> Result<ServerListener, io::Error> {
     use nix::{
         fcntl::{AtFlags, renameat},
         sys::stat::{FchmodatFlags, Mode, SFlag, fchmodat, fstatat},
@@ -555,7 +556,7 @@ async fn create_server(
     // Bind under a temporary name and rename into place, so that the socket
     // appearing at `socket_path` is proof it is ready: that is the only signal
     // `--listen` gives, and clients find it by polling for the path.
-    let server = Server::bind_with_key(&tmp_path, key).await?;
+    let server = ServerListener::bind_with_key(&tmp_path, key).await?;
 
     let stat = fstatat(&dirfd, tmp_name, AtFlags::AT_SYMLINK_NOFOLLOW).map_err(io::Error::from)?;
     if SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT != SFlag::S_IFSOCK {
@@ -584,14 +585,14 @@ fn socket_parent(socket_path: &Path) -> Result<&Path, io::Error> {
 }
 
 #[cfg(unix)]
-async fn accept_loop(server: Server) -> Result<(), io::Error> {
+async fn accept_loop(server: ServerListener) -> Result<(), io::Error> {
     use tokio::signal::unix::{SignalKind, signal};
 
     let mut sigint = signal(SignalKind::interrupt())?;
     let mut sigterm = signal(SignalKind::terminate())?;
 
     tokio::select! {
-        res = server.accept() => Ok(res?),
+        res = server.run() => Ok(res?),
         _ = sigint.recv() => Ok(()),
         _ = sigterm.recv() => Ok(()),
     }
@@ -612,14 +613,14 @@ async fn accept_loop(server: Server) -> Result<(), io::Error> {
 /// Returns `Ok(())` on successful socket bind and server start.
 /// Returns an error if the socket cannot be bound.
 #[cfg(unix)]
-fn foreground(socket_path: &Path, key: Option<dolang_rpc::auth::AuthKey>) -> io::Result<()> {
+fn foreground(socket_path: &Path, key: Option<AuthKey>) -> io::Result<()> {
     // Single-threaded: every used configuration serves a single client, and
     // a multi-thread runtime measurably hurts single-stream pipe throughput
     // (see dolang-rpc's benches/pipe_trailer.rs and benches/pipe_raw.rs).
     let rt = Builder::new_current_thread().enable_all().build()?;
 
     rt.block_on(async move {
-        let server = create_server(socket_path, key).await?;
+        let server = create_server(socket_path, key.as_ref()).await?;
         let res = accept_loop(server).await;
         if socket_path.exists() {
             let _ = std::fs::remove_file(socket_path);
@@ -634,10 +635,7 @@ fn foreground(socket_path: &Path, key: Option<dolang_rpc::auth::AuthKey>) -> io:
 /// we are ready. A key, when given, is proved in both directions exactly as
 /// for an accepted connection.
 #[cfg(unix)]
-fn serve_unix_connect(
-    socket_path: &Path,
-    key: Option<dolang_rpc::auth::AuthKey>,
-) -> io::Result<()> {
+fn serve_unix_connect(socket_path: &Path, key: Option<AuthKey>) -> io::Result<()> {
     let rt = Builder::new_current_thread().enable_all().build()?;
 
     Ok(rt.block_on(async move {
@@ -646,7 +644,7 @@ fn serve_unix_connect(
         let mut sigterm = signal(SignalKind::terminate())?;
 
         let stream = tokio::net::UnixStream::connect(socket_path).await?;
-        let server = Server::from_unix_stream(stream, key).await?;
+        let server = Server::from_unix_stream(stream, key.as_ref()).await?;
         tokio::select! {
             res = server.serve() => res,
             _ = sigint.recv() => Ok(()),

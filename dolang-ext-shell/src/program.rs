@@ -407,23 +407,23 @@ async fn connect_stdin<'v, 's>(
         return Ok(Link::Wired);
     }
     if let Some(file) = command_file(strand, input).await? {
-        command.stdin(file).into_sys(strand)?;
+        command.stdin(file);
         return Ok(Link::Wired);
     }
     if !pipe_channel::is_receiver(strand, input)
         && let Some(reader) = forward_input(strand, input)?
     {
-        command.stdin(reader).into_sys(strand)?;
+        command.stdin(reader);
         return Ok(Link::Wired);
     }
     make_iter(strand, input).await?;
     if let Some(guard) = pipe_channel::negotiate_recv(input, strand).await? {
         let pipe = guard.recv_pipe().await.into_sys(strand)?;
-        command.stdin(pipe).into_sys(strand)?;
+        command.stdin(pipe);
         return Ok(Link::Negotiated(guard));
     }
     let (parent, child) = vfs.pipe(None).await.into_sys(strand)?;
-    command.stdin(child).into_sys(strand)?;
+    command.stdin(child);
     Ok(Link::Pipe(parent))
 }
 
@@ -441,7 +441,7 @@ async fn connect_stdout<'v, 's>(
 ) -> Result<'v, 's, OutLink> {
     if to_console {
         let (child, parent) = vfs.pipe(None).await.into_sys(strand)?;
-        command.stdout(child).into_sys(strand)?;
+        command.stdout(child);
         return Ok(Link::Pipe((parent, OutTarget::Console)));
     }
     if is_null(strand, output)? {
@@ -457,23 +457,23 @@ async fn connect_stdout<'v, 's>(
         return Ok(Link::Wired);
     }
     if let Some(file) = command_file(strand, output).await? {
-        command.stdout(file).into_sys(strand)?;
+        command.stdout(file);
         return Ok(Link::Wired);
     }
     if !pipe_channel::is_sender(strand, output)
         && let Some(writer) = forward_output(strand, output, "stdout must be writable")?
     {
-        command.stdout(writer).into_sys(strand)?;
+        command.stdout(writer);
         return Ok(Link::Wired);
     }
     make_sink(strand, output).await?;
     if let Some(guard) = pipe_channel::negotiate_send(output, strand).await? {
         let pipe = guard.send_pipe().await.into_sys(strand)?;
-        command.stdout(pipe).into_sys(strand)?;
+        command.stdout(pipe);
         return Ok(Link::Negotiated(guard));
     }
     let (child, parent) = vfs.pipe(None).await.into_sys(strand)?;
-    command.stdout(child).into_sys(strand)?;
+    command.stdout(child);
     Ok(Link::Pipe((parent, OutTarget::Sink)))
 }
 
@@ -499,23 +499,23 @@ async fn connect_stderr<'v, 's>(
         return Ok(Link::Wired);
     }
     if let Some(file) = command_file(strand, stderr).await? {
-        command.stderr(file).into_sys(strand)?;
+        command.stderr(file);
         return Ok(Link::Wired);
     }
     if !pipe_channel::is_sender(strand, stderr)
         && let Some(writer) = forward_output(strand, stderr, "stderr must be writable")?
     {
-        command.stderr(writer).into_sys(strand)?;
+        command.stderr(writer);
         return Ok(Link::Wired);
     }
     make_sink(strand, stderr).await?;
     if let Some(guard) = pipe_channel::negotiate_send(stderr, strand).await? {
         let pipe = guard.send_pipe().await.into_sys(strand)?;
-        command.stderr(pipe).into_sys(strand)?;
+        command.stderr(pipe);
         return Ok(Link::Negotiated(guard));
     }
     let (child, parent) = vfs.pipe(None).await.into_sys(strand)?;
-    command.stderr(child).into_sys(strand)?;
+    command.stderr(child);
     Ok(Link::Pipe((parent, OutTarget::Sink)))
 }
 
@@ -847,7 +847,7 @@ async fn run<'v, 's>(
         connect_stderr(strand, &vfs, &mut command, &mut stderr).await?
     } else if stderr_to_console {
         let (child, parent) = vfs.pipe(None).await.into_sys(strand)?;
-        command.stderr(child).into_sys(strand)?;
+        command.stderr(child);
         Link::Pipe((parent, OutTarget::Console))
     } else {
         command.stderr_inherit().into_sys(strand)?;

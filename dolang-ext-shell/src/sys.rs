@@ -109,6 +109,12 @@ pub(crate) fn configure_vm<'v>(
                 OperatingSystemFamily::Unix => unix,
                 OperatingSystemFamily::Windows => windows,
                 OperatingSystemFamily::Web => web,
+                _ => {
+                    return Err(Error::unsupported(
+                        strand,
+                        "unsupported operating system family",
+                    ));
+                }
             };
             global.types.os_info.create_with_annex(
                 strand,

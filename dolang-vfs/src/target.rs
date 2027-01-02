@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Operating system that produced a target description or native error code.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum OperatingSystem {
     /// FreeBSD.
@@ -51,7 +51,7 @@ impl OperatingSystem {
 }
 
 /// CPU architecture reported by a VFS target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum Architecture {
     /// 64-bit x86.
@@ -63,7 +63,8 @@ pub enum Architecture {
 }
 
 /// Broad operating-system family used for platform-specific behavior.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum OperatingSystemFamily {
     /// Unix-like operating systems.
     Unix,
@@ -75,7 +76,7 @@ pub enum OperatingSystemFamily {
 }
 
 /// Target operating-system and processor information.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct TargetInfo {
     /// Target operating system.
     pub(crate) os: OperatingSystem,

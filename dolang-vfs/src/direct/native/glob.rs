@@ -18,9 +18,9 @@ use super::{
     walk::{self, Bounds, Kind, WalkDir},
 };
 use crate::{
-    GlobOptions,
     error::{Error, ErrorKind, Result},
     file::FileId,
+    glob::WalkOptions,
     glob::{
         Patterns,
         walk::{self as engine, Entry, Expanded, Fanout, Filter, Item, Matcher, Next, Probe, Walk},
@@ -158,8 +158,8 @@ fn filesystem_root(path: &Path) -> PathBuf {
 
 /// Compiles `patterns` for a walk from `root`, into the places they start
 /// from in the order of their results.
-fn places(patterns: &Patterns, root: &Path, options: GlobOptions) -> Result<Vec<Place>> {
-    let parts = engine::compile(patterns, options.hidden, split_drive)
+fn places(patterns: &Patterns, root: &Path, options: WalkOptions) -> Result<Vec<Place>> {
+    let parts = engine::compile(patterns, options.hidden(), split_drive)
         .map_err(|err| Error::new(ErrorKind::InvalidInput, err.to_string()))?;
     let places = parts.into_iter().map(|part| {
         let (base, prefix) = if !part.prefix.is_empty() {
@@ -179,14 +179,14 @@ fn places(patterns: &Patterns, root: &Path, options: GlobOptions) -> Result<Vec<
     Ok(places.collect())
 }
 
-fn reader(options: GlobOptions) -> Reader {
+fn reader(options: WalkOptions) -> Reader {
     Reader {
         bounds: Bounds {
-            stop: options.stop,
-            follow: options.follow,
+            stop: options.stop(),
+            follow: options.follow(),
         },
-        ignore: options.ignore,
-        hidden: options.hidden,
+        ignore: options.ignore(),
+        hidden: options.hidden(),
     }
 }
 
@@ -209,18 +209,18 @@ pub(super) struct GlobWalk {
 }
 
 impl GlobWalk {
-    pub(super) fn new(patterns: &Patterns, root: &Path, options: GlobOptions) -> Result<Self> {
+    pub(super) fn new(patterns: &Patterns, root: &Path, options: WalkOptions) -> Result<Self> {
         let parts = places(patterns, root, options)?
             .into_iter()
             .map(|place| Part {
                 root: place.matcher.matches_root(),
-                walk: Walk::new(place.matcher.clone(), options.max_depth),
+                walk: Walk::new(place.matcher.clone(), options.max_depth()),
                 place,
             });
         Ok(Self {
             parts: parts.collect(),
             reader: reader(options),
-            remaining: options.limit.unwrap_or(usize::MAX),
+            remaining: options.limit().unwrap_or(usize::MAX),
         })
     }
 
@@ -360,13 +360,13 @@ pub(super) struct SpreadWalk {
 }
 
 impl SpreadWalk {
-    pub(super) fn new(patterns: &Patterns, root: &Path, options: GlobOptions) -> Result<Self> {
-        let ordered = !options.unordered;
+    pub(super) fn new(patterns: &Patterns, root: &Path, options: WalkOptions) -> Result<Self> {
+        let ordered = !options.unordered();
         let parts = places(patterns, root, options)?
             .into_iter()
             .map(|place| Spread {
                 root: place.matcher.matches_root(),
-                fanout: Fanout::new(place.matcher.clone(), options.max_depth, ordered),
+                fanout: Fanout::new(place.matcher.clone(), options.max_depth(), ordered),
                 place,
                 held: Vec::new(),
             });
@@ -375,7 +375,7 @@ impl SpreadWalk {
             pool: Pool::new(pool::default_limit()),
             reader: reader(options),
             ordered,
-            remaining: options.limit.unwrap_or(usize::MAX),
+            remaining: options.limit().unwrap_or(usize::MAX),
         })
     }
 
