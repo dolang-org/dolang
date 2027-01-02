@@ -112,6 +112,14 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
         .commit();
 
     builder
+        .module("crypto.x509")
+        .value("Certificate", global.types.x509_certificate)
+        .value("Name", global.types.x509_name)
+        .value("SubjectAltNames", global.types.x509_sans)
+        .value("KeyUsage", global.types.x509_key_usage)
+        .commit();
+
+    builder
         .module("crypto.hmac")
         .value("State", global.types.hmac_state)
         .value("Sha1", global.types.hmac_sha1)

@@ -1,5 +1,6 @@
 use dolang::runtime::{
     Sym, Type,
+    object::{FlagLikeExt, Flags},
     vm::{Register, StateTag},
 };
 
@@ -9,7 +10,7 @@ use crate::crypto::{
     error::AuthError,
     hkdf::HkdfPrk,
     hmac::{HmacInstance, HmacState},
-    p256, rsa, x25519,
+    p256, rsa, x509, x25519,
 };
 
 pub(crate) struct Types<'v> {
@@ -23,6 +24,10 @@ pub(crate) struct Types<'v> {
     pub(crate) rsa_private_key: Type<'v, rsa::PrivateKey>,
     pub(crate) x25519_public_key: Type<'v, x25519::PublicKey>,
     pub(crate) x25519_private_key: Type<'v, x25519::PrivateKey>,
+    pub(crate) x509_certificate: Type<'v, x509::Certificate>,
+    pub(crate) x509_name: Type<'v, x509::Name>,
+    pub(crate) x509_sans: Type<'v, x509::SubjectAltNames>,
+    pub(crate) x509_key_usage: Type<'v, Flags<x509::KeyUsage>>,
     pub(crate) hmac_state: Type<'v, HmacState>,
     pub(crate) hmac_sha1: Type<'v, HmacInstance>,
     pub(crate) hmac_sha256: Type<'v, HmacInstance>,
@@ -55,6 +60,12 @@ pub(crate) struct Syms<'v> {
     pub(crate) sha256: Sym<'v, 'v>,
     pub(crate) sha384: Sym<'v, 'v>,
     pub(crate) sha512: Sym<'v, 'v>,
+    pub(crate) server_auth: Sym<'v, 'v>,
+    pub(crate) client_auth: Sym<'v, 'v>,
+    pub(crate) code_signing: Sym<'v, 'v>,
+    pub(crate) email_protection: Sym<'v, 'v>,
+    pub(crate) time_stamping: Sym<'v, 'v>,
+    pub(crate) ocsp_signing: Sym<'v, 'v>,
 }
 
 pub(crate) struct Global<'v> {
@@ -111,6 +122,7 @@ impl<'v> Global<'v> {
             crate::crypto::hkdf::HkdfHash::Sha512,
         );
         let auth_error = builder.register_type();
+        let x509_key_usage = x509::KeyUsage::register_type(builder);
         Self {
             types: Types {
                 auth_error,
@@ -123,6 +135,10 @@ impl<'v> Global<'v> {
                 rsa_private_key: builder.register_type(),
                 x25519_public_key: builder.register_type(),
                 x25519_private_key: builder.register_type(),
+                x509_certificate: builder.register_type(),
+                x509_name: builder.register_type(),
+                x509_sans: builder.register_type(),
+                x509_key_usage,
                 hmac_state,
                 hmac_sha1,
                 hmac_sha256,
@@ -154,6 +170,12 @@ impl<'v> Global<'v> {
                 sha256: builder.sym("SHA256"),
                 sha384: builder.sym("SHA384"),
                 sha512: builder.sym("SHA512"),
+                server_auth: builder.sym("SERVER_AUTH"),
+                client_auth: builder.sym("CLIENT_AUTH"),
+                code_signing: builder.sym("CODE_SIGNING"),
+                email_protection: builder.sym("EMAIL_PROTECTION"),
+                time_stamping: builder.sym("TIME_STAMPING"),
+                ocsp_signing: builder.sym("OCSP_SIGNING"),
             },
         }
     }

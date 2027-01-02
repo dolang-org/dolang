@@ -601,6 +601,7 @@ pub(crate) fn decode_x25519_pkcs8(
 pub(crate) const PEM_LABEL_PUBLIC: &str = "PUBLIC KEY";
 pub(crate) const PEM_LABEL_PRIVATE: &str = "PRIVATE KEY";
 pub(crate) const PEM_LABEL_ENCRYPTED_PRIVATE: &str = "ENCRYPTED PRIVATE KEY";
+pub(crate) const PEM_LABEL_CERTIFICATE: &str = "CERTIFICATE";
 const PEM_LABEL_OPENSSH_PRIVATE: &str = "OPENSSH PRIVATE KEY";
 
 pub(crate) fn encode_pem(label: &str, der: &[u8], line_len: usize) -> String {
@@ -703,6 +704,56 @@ pub(crate) fn decode_pem(
 ) -> std::result::Result<Zeroizing<Vec<u8>>, KeyDecodeError> {
     let (_, der) = decode_pem_any(text, &[expected_label], expected_label == PEM_LABEL_PRIVATE)?;
     Ok(der)
+}
+
+/// Decodes a multi-block PEM bundle (such as a certificate chain or CA bundle).
+///
+/// Leading, trailing, and inter-block non-PEM comment lines are ignored (as in
+/// RFC 7468 / OpenSSL certificate bundles). Every PEM block present must have
+/// `expected_label` and valid base64, and at least one block must be present.
+pub(crate) fn decode_pem_bundle(
+    text: &str,
+    expected_label: &'static str,
+) -> std::result::Result<Vec<Vec<u8>>, KeyDecodeError> {
+    let mut blocks = Vec::new();
+    let mut rest = text;
+    while let Some(begin_pos) = rest.find("-----BEGIN ") {
+        // Ensure the BEGIN marker starts at the beginning of a line.
+        if begin_pos > 0 && !rest[..begin_pos].ends_with('\n') {
+            return Err(KeyDecodeError::Data(
+                "PEM BEGIN marker must start on its own line".into(),
+            ));
+        }
+        let from_begin = &rest[begin_pos..];
+        let Some(end_rel) = from_begin.find("-----END ") else {
+            return Err(KeyDecodeError::Data("missing PEM END marker".into()));
+        };
+        let after_end_prefix = &from_begin[end_rel + "-----END ".len()..];
+        let Some(end_close) = after_end_prefix.find("-----") else {
+            return Err(KeyDecodeError::Data("malformed PEM END marker".into()));
+        };
+        let block_end = end_rel + "-----END ".len() + end_close + "-----".len();
+        let trailing = &from_begin[block_end..];
+        let advance = if trailing.starts_with("\r\n") {
+            block_end + 2
+        } else if trailing.starts_with('\n') {
+            block_end + 1
+        } else if trailing.is_empty() {
+            block_end
+        } else {
+            return Err(KeyDecodeError::Data(
+                "expected newline after PEM END marker".into(),
+            ));
+        };
+        let block = &from_begin[..block_end];
+        let der = decode_pem(block, expected_label)?;
+        blocks.push(der.to_vec());
+        rest = &from_begin[advance..];
+    }
+    if blocks.is_empty() {
+        return Err(KeyDecodeError::Data("no PEM blocks found".into()));
+    }
+    Ok(blocks)
 }
 
 // ---------------------------------------------------------------------------

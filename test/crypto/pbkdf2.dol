@@ -1,0 +1,75 @@
+@check strict
+
+import
+  crypto.pbkdf2
+  std: {MissingKeyError, TypeError, ValueError}
+  test: {assert_eq, assert_throws, test}
+
+def from_hex s@Str -> Bin
+  let buf = BinBuf()
+  for i = (0..s.len).by 2
+    buf.push (int (s[i..(i + 2)]) base: 16)
+  buf.freeze()
+
+
+#[test]
+def pbkdf2_vectors_and_defaults()
+  # RFC 7914 §11 / OpenSSL / Python hashlib.pbkdf2_hmac vectors for SHA-256.
+  assert_eq (crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 1)
+    (from_hex "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b")
+  assert_eq (crypto.pbkdf2.sha256 b"password" salt: b"salt" iterations: 2)
+    (from_hex "ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43")
+  assert_eq (crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 4096)
+    (from_hex "c5e478d59288c841aa530db6845c4c8d962893a001ce4e11a4963873aa98134a")
+  assert_eq (crypto.pbkdf2.sha256 "passwordPASSWORDpassword" salt: "saltSALTsaltSALTsaltSALTsaltSALTsalt" iterations: 4096 len: 40)
+    (from_hex "348c89dbcbd32b2f32d814b8116e84cf2b17347ebc1800181c4e2a1fb8dd53e1c635518c7dac47e9")
+  assert_eq (crypto.pbkdf2.sha256 b"pass\x00word" salt: b"sa\x00lt" iterations: 4096 len: 16)
+    (from_hex "89b69d0516f829893c696226650a8687")
+
+  # Empty password and/or empty salt.
+  assert_eq (crypto.pbkdf2.sha256 b"" salt: b"salt" iterations: 2)
+    (from_hex "62384466264daadc4144018c6bd864648272b34da8980d31521ffcce92ae003b")
+  assert_eq (crypto.pbkdf2.sha256 b"password" salt: b"" iterations: 2)
+    (from_hex "8bc2f9167a81cdcfad1235cd9047f1136271c1f978fcfcb35e22dbeafa4634f6")
+  assert_eq (crypto.pbkdf2.sha256 b"" salt: b"" iterations: 1 len: 20)
+    (from_hex "f7ce0b653d2d72a4108cf5abe912ffdd777616db")
+
+  # Multi-block output lengths and SHA-384 / SHA-512 defaults.
+  assert_eq (crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 10 len: 64)
+    (from_hex "653cc888d937efe22810a5cbdb25a5bd82e2ebb27a800f85cfa360a6d925198e8badf3162ba1be51a87aac0b1484b0bdfe9187c48a677b228f42645e978d1591")
+  assert_eq $(crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 1).len 32
+  assert_eq (crypto.pbkdf2.sha384 "password" salt: "salt" iterations: 10)
+    (from_hex "e03f8ca570b98475a9bcd7f73442f3990c3ec87f8815478954ceb62ac2f3d709891aadcb5f5c9485c13e79e20a46a146")
+  assert_eq (crypto.pbkdf2.sha384 "password" salt: "salt" iterations: 10 len: 70)
+    (from_hex "e03f8ca570b98475a9bcd7f73442f3990c3ec87f8815478954ceb62ac2f3d709891aadcb5f5c9485c13e79e20a46a146715b0231c7053a060af9a52a85dee7b54cba7254a44c")
+  assert_eq (crypto.pbkdf2.sha512 "password" salt: "salt" iterations: 10)
+    (from_hex "ded5fd36ace28019108070acb5acc9db892eb04230f71ecda77c0dbf97e38a8dd7cd384c0b3a5a903fa8137516563d12c6666db019ef7781ef996b4fcd6b62ca")
+  assert_eq (crypto.pbkdf2.sha512 "password" salt: "salt" iterations: 10 len: 100)
+    (from_hex "ded5fd36ace28019108070acb5acc9db892eb04230f71ecda77c0dbf97e38a8dd7cd384c0b3a5a903fa8137516563d12c6666db019ef7781ef996b4fcd6b62caa1f61ea7c9b8a54e67973b30014c3a33d9f7a38c63bd268de6432eebc086b969b7051052")
+
+#[test]
+def pbkdf2_errors()
+  assert_throws $MissingKeyError do
+    (crypto.pbkdf2.sha256 !@ std.Unknown) "password" iterations: 1
+  assert_throws $MissingKeyError do
+    (crypto.pbkdf2.sha256 !@ std.Unknown) "password" salt: "salt"
+  assert_throws $ValueError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 0
+  assert_throws $ValueError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: -1
+  assert_throws $ValueError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 2147483648
+  assert_throws $ValueError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 1 len: 0
+  assert_throws $ValueError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 1 len: -1
+  assert_throws $ValueError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 1 len: 536870912
+  assert_throws $TypeError do
+    crypto.pbkdf2.sha256 (123 !@ std.Unknown) salt: "salt" iterations: 1
+  assert_throws $TypeError do
+    crypto.pbkdf2.sha256 "password" salt: (123 !@ std.Unknown) iterations: 1
+  assert_throws $TypeError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: ("1" !@ std.Unknown)
+  assert_throws $TypeError do
+    crypto.pbkdf2.sha256 "password" salt: "salt" iterations: 1 len: ("32" !@ std.Unknown)

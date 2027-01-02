@@ -23,6 +23,8 @@ pub(crate) mod digest;
 #[cfg(feature = "crypto")]
 pub(crate) mod ed25519;
 #[cfg(feature = "crypto")]
+pub(crate) mod hash;
+#[cfg(feature = "crypto")]
 pub(crate) mod hkdf;
 #[cfg(feature = "crypto")]
 pub(crate) mod hmac;

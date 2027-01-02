@@ -38,6 +38,8 @@ crypto = [
   "dep:crypto-bigint",
   "dep:cryptokit-rs",
   "dep:der",
+  "dep:dolang-ext-core",
+  "dolang-ext-core/time",
   "dep:dolang-ext-shell",
   "dep:dolang-vfs",
   "dep:dolang-winterop",
@@ -58,6 +60,7 @@ crypto = [
   "dep:web-sys",
   "dep:windows-sys",
   "dep:x25519-dalek",
+  "dep:x509-cert",
   "dep:zeroize",
 ]
 csv = ["dep:csv-core", "dep:futures"]
@@ -474,6 +477,13 @@ optional = true
 
 [dependencies.web-time]
 version = "1.1"
+optional = true
+
+
+[dependencies.x509-cert]
+version = "0.2"
+default-features = false
+features = ["std"]
 optional = true
 
 

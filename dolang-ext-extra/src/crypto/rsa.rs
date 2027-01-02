@@ -114,7 +114,7 @@ fn parse_scheme<'v, 's>(
     }
 }
 
-fn parse_hash<'v, 's>(
+pub(crate) fn parse_hash<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, Global<'v>>,
     hash: Option<&Value<'v>>,
@@ -171,6 +171,18 @@ fn create_public_key<'v, 'a>(
         PublicKeyAnnex { global },
         out,
     );
+}
+
+pub(crate) async fn create_public_key_from_spki<'v, 'a, 's>(
+    global: State<'v, Global<'v>>,
+    strand: &'a mut Strand<'v, 's>,
+    spki_der: &[u8],
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    let components = decode_rsa_spki(spki_der).map_err(|e| e.into_error(strand))?;
+    let inner = InnerPublicKey::from_components(strand, components).await?;
+    create_public_key(global, strand, inner, out);
+    Ok(())
 }
 
 fn create_private_key<'v, 'a>(

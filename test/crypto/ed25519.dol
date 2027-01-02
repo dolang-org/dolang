@@ -1,0 +1,372 @@
+@check strict
+
+import
+  _shell base64 io
+  crypto.ed25519: {PrivateKey, PublicKey}
+  std: {DataError, TypeError, UnsupportedError, ValueError}
+  test: {assert, assert_eq, assert_throws, test}
+
+def from_hex s@Str -> Bin
+  let buf = BinBuf()
+  for i = (0..s.len).by 2
+    buf.push (int (s[i..(i + 2)]) base: 16)
+  buf.freeze()
+
+
+#[test]
+def ed25519_rfc8032_test1()
+  let seed = from_hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+  let expected_pk = from_hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+  let expected_sig = from_hex "e5564300c360ac729086e2cc806e828a84877f1eb8e5d974d873e065224901555fb8821590a33bacc61e39701cf9b46bd25bf5f0595bbe24655141438e7a100b"
+
+  let sk = PrivateKey $seed
+  let pk = sk.public_key()
+  assert_eq $pk.export() $expected_pk
+  assert_eq $sk.export() $seed
+
+  let sig = sk.sign b""
+  assert_eq $sig.len 64
+  assert (pk.verify b"" sig)
+  assert (pk.verify b"" expected_sig)
+  assert (pk.verify "" sig)
+  assert (!(pk.verify "x" sig))
+
+  let pk2 = PublicKey $expected_pk
+  assert_eq $pk2 $pk
+  assert (pk2.verify b"" expected_sig)
+
+#[test]
+def ed25519_rfc8032_test2()
+  let seed = from_hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"
+  let expected_pk = from_hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+  let expected_sig = from_hex "92a009a9f0d4cab8720e820b5f642540a2b27b5416503f8fb3762223ebdb69da085ac1e43e15996e458f3613d0f11d8c387b2eaeb4302aeeb00d291612bb0c00"
+
+  let sk = PrivateKey $seed
+  assert_eq $sk.public_key().export() $expected_pk
+  let sig = sk.sign b"\x72"
+  assert_eq $sig.len 64
+  assert (sk.public_key().verify b"\x72" sig)
+  assert (sk.public_key().verify b"\x72" expected_sig)
+  assert (!(sk.public_key().verify b"\x73" sig))
+
+#[test]
+def ed25519_rfc8032_test3()
+  let seed = from_hex "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7"
+  let expected_pk = from_hex "fc51cd8e6218a1a38da47ed00230f0580816ed13ba3303ac5deb911548908025"
+  let expected_sig = from_hex "6291d657deec24024827e69c3abe01a30ce548a284743a445e3680d7db5ac3ac18ff9b538d16f290ae67f760984dc6594a7c15e9716ed28dc027beceea1ec40a"
+
+  let sk = PrivateKey $seed
+  assert_eq $sk.public_key().export() $expected_pk
+  let sig = sk.sign b"\xaf\x82"
+  assert_eq $sig.len 64
+  assert (sk.public_key().verify b"\xaf\x82" sig)
+  assert (sk.public_key().verify b"\xaf\x82" expected_sig)
+
+#[test]
+def ed25519_generate_and_round_trip()
+  let sk1 = PrivateKey.generate()
+  let sk2 = PrivateKey.generate()
+  assert (sk1 != sk2)
+  assert (sk1.public_key() != sk2.public_key())
+
+  let msg = "release-v0.1.1\nsha256:abcdef\n"
+  let sig = sk1.sign $msg
+  assert_eq $sig.len 64
+  assert (sk1.public_key().verify msg sig)
+  assert (!(sk2.public_key().verify msg sig))
+  assert (!(sk1.public_key().verify "tampered" sig))
+
+  # Tamper with one byte of signature.
+  let buf = BinBuf $sig
+  buf[0] = (buf[0] ^ 0xff)
+  let bad_sig = buf.freeze()
+  assert (!(sk1.public_key().verify msg bad_sig))
+
+  # Round-trip raw bytes and explicit format: :RAW:.
+  let sk1_copy = PrivateKey $sk1.export(format: :RAW:) format: :RAW:
+  assert_eq $sk1_copy $sk1
+  let pk1_copy = PublicKey $sk1.public_key().export(format: :RAW:) format: :RAW:
+  assert_eq $pk1_copy $sk1.public_key()
+
+#[test]
+def ed25519_strict_small_order_rejected()
+  # Small-order public key (identity point) with R = identity, S = 0.
+  # Standard non-strict verification accepts this; verify_strict rejects it.
+  let small_order_pk = from_hex "0100000000000000000000000000000000000000000000000000000000000000"
+  let small_order_sig = from_hex "01000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+  let pk = PublicKey $small_order_pk
+  assert (!(pk.verify b"anything" small_order_sig))
+
+  # Order-2 point (0, -1) with matching R and S = 0.
+  let order2_pk = from_hex "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f"
+  let order2_sig = from_hex "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f0000000000000000000000000000000000000000000000000000000000000000"
+  let pk2 = PublicKey $order2_pk
+  assert (!(pk2.verify b"anything" order2_sig))
+
+#[test]
+def ed25519_hashing_and_redaction()
+  let seed = from_hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+  let sk1 = PrivateKey $seed
+  let sk2 = PrivateKey $seed
+  let pk1 = sk1.public_key()
+  let pk2 = sk2.public_key()
+
+  # Equal keys work as dict keys with consistent hashes.
+  let pub_map = {(pk1): "trusted"}
+  assert_eq $pub_map[pk2] "trusted"
+
+  let priv_map = {(sk1): "signer"}
+  assert_eq $priv_map[sk2] "signer"
+
+  # PrivateKey string formatting is redacted and never contains the seed hex.
+  assert_eq (str sk1) "<crypto.ed25519.PrivateKey>"
+  assert_eq "${sk1:?}" "<crypto.ed25519.PrivateKey>"
+  assert (!((str sk1).contains "9d61b19d"))
+
+  # PublicKey string formatting shows the hex public key.
+  assert ((str pk1).contains "d75a980182b10ab7")
+
+#[test]
+def ed25519_errors()
+  # Invalid public key length.
+  assert_throws $DataError do
+    PublicKey b""
+  assert_throws $DataError do
+    PublicKey b"short"
+
+  # Invalid private key length.
+  assert_throws $DataError do
+    PrivateKey b""
+  assert_throws $DataError do
+    PrivateKey b"short"
+
+  # Invalid signature length.
+  let pk = PrivateKey.generate().public_key()
+  assert_throws $DataError do
+    pk.verify "msg" b""
+  assert_throws $DataError do
+    pk.verify "msg" b"short"
+
+  # Invalid format symbol.
+  let seed = from_hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+  assert_throws $ValueError do
+    (PrivateKey !@ std.Unknown) $seed format: :JWK:
+  assert_throws $ValueError do
+    (PublicKey !@ std.Unknown) $pk.export() format: :JWK:
+  assert_throws $ValueError do
+    let sk = PrivateKey $seed
+    (sk.export !@ std.Unknown) format: :JWK:
+  assert_throws $ValueError do
+    (pk.export !@ std.Unknown) format: :JWK:
+
+  # Type errors.
+  assert_throws $TypeError do
+    PublicKey ("not bin" !@ std.Unknown)
+  assert_throws $TypeError do
+    PrivateKey ("not bin" !@ std.Unknown)
+  assert_throws $TypeError do
+    pk.verify (123 !@ std.Unknown) $pk.export()
+  assert_throws $TypeError do
+    pk.verify "msg" ("not bin" !@ std.Unknown)
+  assert_throws $TypeError do
+    (PublicKey !@ std.Unknown) $pk.export() format: "RAW"
+  assert_throws $TypeError do
+    (pk.export !@ std.Unknown) format: "RAW"
+  assert_throws $TypeError do
+    let sk = PrivateKey $seed
+    (sk.export !@ std.Unknown) format: "RAW"
+
+#[test]
+def ed25519_der_and_pem_formats()
+  let seed = from_hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+  let expected_pk = from_hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+  let expected_spki = from_hex "302a300506032b6570032100d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+  let expected_pkcs8 = from_hex "302e020100300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+  let expected_pem_priv = "-----BEGIN PRIVATE KEY-----\nMC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g\n-----END PRIVATE KEY-----\n"
+  let expected_pem_pub = "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n-----END PUBLIC KEY-----\n"
+
+  let sk = PrivateKey $seed
+  let pk = sk.public_key()
+
+  # DER round-trip (RFC 8410 byte-for-byte match with OpenSSL output).
+  assert_eq $pk.export(format: :DER:) $expected_spki
+  assert_eq $sk.export(format: :DER:) $expected_pkcs8
+  assert_eq (PublicKey expected_spki format: :DER:) $pk
+  assert_eq (PrivateKey expected_pkcs8 format: :DER:) $sk
+
+  # PEM round-trip via Str and Bin (with CRLF and surrounding whitespace).
+  let pem_pub = pk.export format: :PEM:
+  let pem_priv = sk.export format: :PEM:
+  assert_eq $pem_pub $expected_pem_pub
+  assert_eq $pem_priv $expected_pem_priv
+  assert_eq (PublicKey pem_pub format: :PEM:) $pk
+  assert_eq (PrivateKey pem_priv format: :PEM:) $sk
+  assert_eq (PublicKey (Bin pem_pub) format: :PEM:) $pk
+  assert_eq (PrivateKey (Bin pem_priv) format: :PEM:) $sk
+
+  let crlf_pub_body = pem_pub.replace "\n" "\r\n"
+  let crlf_pub = "  \r\n${crlf_pub_body}\r\n"
+  assert_eq (PublicKey crlf_pub format: :PEM:) $pk
+  let crlf_priv_body = pem_priv.replace "\n" "\r\n"
+  let crlf_priv = "\n${crlf_priv_body}  "
+  assert_eq (PrivateKey crlf_priv format: :PEM:) $sk
+
+  # PKCS#8 v2 (OneAsymmetricKey) with matching [1] public key.
+  let pkcs8_v2 = from_hex "3051020101300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60812100d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+  assert_eq (PrivateKey pkcs8_v2 format: :DER:) $sk
+
+  # PKCS#8 v2 with mismatched [1] public key is rejected.
+  let pkcs8_v2_bad = from_hex "3051020101300506032b6570042204209d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f608121003d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+  assert_throws $DataError do
+    PrivateKey $pkcs8_v2_bad format: :DER:
+
+  # Ensure DER export stays 32-byte raw compatible.
+  assert_eq $pk.export() $expected_pk
+
+#[test]
+def ed25519_openssh_format()
+  # Cross-tool fixture generated by `ssh-keygen -t ed25519 -N "" -C "test@dolang"`.
+  let ssh_pub = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL55vKnrBGOGk1MKkM0aAKyOs3yH0yodCAuFNQXfGVhy test@dolang\n"
+  let ssh_priv = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACC+ebyp6wRjhpNTCpDNGgCsjrN8h9MqHQgLhTUF3xlYcgAAAJCSHeTpkh3k\n6QAAAAtzc2gtZWQyNTUxOQAAACC+ebyp6wRjhpNTCpDNGgCsjrN8h9MqHQgLhTUF3xlYcg\nAAAECOI8xqexfc9BP2UOia/+cuvDfzxI2bGU6M1CjAS4Z97b55vKnrBGOGk1MKkM0aAKyO\ns3yH0yodCAuFNQXfGVhyAAAAC3Rlc3RAZG9sYW5nAQI=\n-----END OPENSSH PRIVATE KEY-----\n"
+
+  let pk = PublicKey $ssh_pub format: :OPENSSH:
+  let sk = PrivateKey $ssh_priv format: :OPENSSH:
+  assert_eq $sk.public_key() $pk
+
+  # Export omits trailing newline and supports optional :comment.
+  let exported_pub = pk.export format: :OPENSSH:
+  assert (!(exported_pub.ends_with "\n"))
+  assert_eq $exported_pub "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL55vKnrBGOGk1MKkM0aAKyOs3yH0yodCAuFNQXfGVhy"
+  assert_eq (pk.export format: :OPENSSH: comment: "test@dolang") "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL55vKnrBGOGk1MKkM0aAKyOs3yH0yodCAuFNQXfGVhy test@dolang"
+  assert_eq (pk.export format: :OPENSSH: comment: "") $exported_pub
+
+  # Bin input works for OpenSSH formats too.
+  assert_eq (PublicKey (Bin ssh_pub) format: :OPENSSH:) $pk
+  assert_eq (PrivateKey (Bin ssh_priv) format: :OPENSSH:) $sk
+
+  # Exported OpenSSH private key round-trips and signs/verifies identically.
+  let exported_priv = sk.export format: :OPENSSH: comment: "roundtrip@dolang"
+  let sk2 = PrivateKey $exported_priv format: :OPENSSH:
+  assert_eq $sk2 $sk
+  let sig = sk2.sign "openssh-roundtrip"
+  assert (pk.verify "openssh-roundtrip" sig)
+
+  # CRLF line endings accepted on OpenSSH private keys.
+  assert_eq (PrivateKey (ssh_priv.replace "\n" "\r\n") format: :OPENSSH:) $sk
+
+#[test]
+def ed25519_format_errors()
+  let seed = from_hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"
+  let sk = PrivateKey $seed
+  let pk = sk.public_key()
+
+  # Str rejected for binary formats.
+  assert_throws $TypeError do
+    PublicKey ("not bin" !@ std.Unknown) format: :DER:
+  assert_throws $TypeError do
+    PrivateKey ("not bin" !@ std.Unknown) format: :DER:
+
+  # Invalid UTF-8 Bin rejected for text formats.
+  assert_throws $DataError do
+    PublicKey b"\xff\xfe" format: :PEM:
+  assert_throws $DataError do
+    PrivateKey b"\xff\xfe" format: :OPENSSH:
+
+  # Wrong PEM labels.
+  assert_throws $DataError do
+    PrivateKey (pk.export format: :PEM:) format: :PEM:
+  assert_throws $DataError do
+    PublicKey (sk.export format: :PEM:) format: :PEM:
+  assert_throws $DataError do
+    PublicKey "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=\n-----END PRIVATE KEY-----\n" format: :PEM:
+  assert_throws $DataError do
+    PublicKey "-----BEGIN PUBLIC KEY-----\nnot-base64!!!\n-----END PUBLIC KEY-----\n" format: :PEM:
+  assert_throws $DataError do
+    PublicKey "-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=-----END PUBLIC KEY-----\n" format: :PEM:
+
+  # Encrypted PKCS#8 without password raises DataError; encrypted OpenSSH raises UnsupportedError.
+  let enc_pem = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIGjMF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBC8ZPnUi8J/M55btRLH\nUzE+AgIIADAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQZ0GNOsUW2PoQtVDC\njvXB+ARAjP6keZ5MBzBjxNOlb0BaxchtuRPDmVbK/ix7EVRLR19sPEcZ++RPzEcg\nfRqGbmRZ0eQ9Kfyyg0go98Uzp1cXpQ==\n-----END ENCRYPTED PRIVATE KEY-----\n"
+  assert_throws $DataError do
+    PrivateKey $enc_pem format: :PEM:
+  let enc_ssh = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABAngk4OM4\nWxe0kCETLm0myvAAAAIAAAAAEAAAAzAAAAC3NzaC1lZDI1NTE5AAAAIKyYj1WSmu84wxT2\nPD4qbe1jlwgBn6MY7qUtJqnX7uoMAAAAkDYI1E3kEChqTZYVph58382b6HBEqJQBp24fe+\nsjpDkMK7DxRQ8ZM9pkOYTj5fSLENbFWrZ2Wpf79tgDxNL0QfjXk7LBefrwgGHDtuuAf6Yb\nf7hVkb8ZUyOb8abLdNZVMNKG7bi/6YQKQvdFjjWR8kfc+HbaSb12ONJDgXvUKxbGzLfr4Y\n3sf/PjXvS37PW2nQ==\n-----END OPENSSH PRIVATE KEY-----\n"
+  assert_throws $UnsupportedError do
+    PrivateKey $enc_ssh format: :OPENSSH:
+
+  # Malformed DER: trailing bytes, wrong OID, non-minimal length, unexpected NULL parameter.
+  let pk_der_trailing = BinBuf (pk.export format: :DER:)
+  pk_der_trailing.push 0
+  let pk_der_trailing = pk_der_trailing.freeze()
+  assert_throws $DataError do
+    PublicKey $pk_der_trailing format: :DER:
+  let sk_der_trailing = BinBuf (sk.export format: :DER:)
+  sk_der_trailing.push 0
+  let sk_der_trailing = sk_der_trailing.freeze()
+  assert_throws $DataError do
+    PrivateKey $sk_der_trailing format: :DER:
+  # OID changed from 1.3.101.112 (Ed25519) to 1.3.101.110 (X25519).
+  assert_throws $DataError do
+    PublicKey (from_hex "302a300506032b656e032100d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a") format: :DER:
+  # Non-minimal length byte (0x81 0x2a instead of 0x2a).
+  assert_throws $DataError do
+    PublicKey (from_hex "30812a300506032b6570032100d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a") format: :DER:
+  # Unexpected NULL parameter in Ed25519 AlgorithmIdentifier.
+  assert_throws $DataError do
+    PublicKey (from_hex "302c300706032b65700500032100d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a") format: :DER:
+
+  # Malformed OpenSSH public keys.
+  assert_throws $DataError do
+    PublicKey "" format: :OPENSSH:
+  assert_throws $DataError do
+    PublicKey "ssh-rsa AAAAB3NzaC1yc2E=" format: :OPENSSH:
+  assert_throws $DataError do
+    PublicKey "from=\"1.2.3.4\" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL55vKnrBGOGk1MKkM0aAKyOs3yH0yodCAuFNQXfGVhy" format: :OPENSSH:
+  assert_throws $DataError do
+    PublicKey "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL55vKnrBGOGk1MKkM0aAKyOs3yH0yodCAuFNQXfGVhy\nssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIL55vKnrBGOGk1MKkM0aAKyOs3yH0yodCAuFNQXfGVhy" format: :OPENSSH:
+  assert_throws $DataError do
+    PublicKey "ssh-ed25519 !!!invalid!!!" format: :OPENSSH:
+  assert_throws $DataError do
+    PublicKey "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5" format: :OPENSSH:
+
+  # OpenSSH private key checkint mismatch and bad padding.
+  let bad_checkint = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACC+ebyp6wRjhpNTCpDNGgCsjrN8h9MqHQgLhTUF3xlYcgAAAJCSHeTpkh3k\n6gAAAAtzc2gtZWQyNTUxOQAAACC+ebyp6wRjhpNTCpDNGgCsjrN8h9MqHQgLhTUF3xlYcg\nAAAECOI8xqexfc9BP2UOia/+cuvDfzxI2bGU6M1CjAS4Z97b55vKnrBGOGk1MKkM0aAKyO\ns3yH0yodCAuFNQXfGVhyAAAAC3Rlc3RAZG9sYW5nAQI=\n-----END OPENSSH PRIVATE KEY-----\n"
+  assert_throws $DataError do
+    PrivateKey $bad_checkint format: :OPENSSH:
+  let bad_pad = "-----BEGIN OPENSSH PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW\nQyNTUxOQAAACC+ebyp6wRjhpNTCpDNGgCsjrN8h9MqHQgLhTUF3xlYcgAAAJCSHeTpkh3k\n6QAAAAtzc2gtZWQyNTUxOQAAACC+ebyp6wRjhpNTCpDNGgCsjrN8h9MqHQgLhTUF3xlYcg\nAAAECOI8xqexfc9BP2UOia/+cuvDfzxI2bGU6M1CjAS4Z97b55vKnrBGOGk1MKkM0aAKyO\ns3yH0yodCAuFNQXfGVhyAAAAC3Rlc3RAZG9sYW5nAQM=\n-----END OPENSSH PRIVATE KEY-----\n"
+  assert_throws $DataError do
+    PrivateKey $bad_pad format: :OPENSSH:
+
+  # :comment validation on export.
+  assert_throws $ValueError do
+    pk.export format: :OPENSSH: comment: "bad\ncomment"
+  assert_throws $ValueError do
+    pk.export format: (:PEM: !@ std.Unknown) comment: "nope"
+  assert_throws $ValueError do
+    sk.export format: (:DER: !@ std.Unknown) comment: "nope"
+
+#[test]
+def embedded_verify_key_resource_is_valid()
+  let io.Io(stream) = _shell.resource dolang-shell-modules verify-key-1
+  else throw std.RuntimeError "missing embedded resource dolang-shell-modules/verify-key-1"
+  let pk = PublicKey (base64.decode io.Buffered(stream).read_str().trim())
+  assert_eq $pk.export().len 32
+
+
+#[test]
+def ed25519_non_canonical_small_order_rejected()
+  let sk = PrivateKey.generate()
+  let pk = sk.public_key()
+  let zero_s = b"\x00".repeat 32
+  # Non-canonical y = p, y = p + 1 (both sign bits), and negative-zero encodings of (0, +/-1).
+  let bad_rs = [
+    from_hex "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    from_hex "edffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    from_hex "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff7f",
+    from_hex "eeffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    from_hex "0100000000000000000000000000000000000000000000000000000000000080",
+    from_hex "ecffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+  ]
+  for r = bad_rs
+    let sig_buf = BinBuf()
+    sig_buf.extend $r
+    sig_buf.extend $zero_s
+    assert (!(pk.verify "msg" (sig_buf.freeze())))

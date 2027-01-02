@@ -1,0 +1,276 @@
+@check strict
+
+import
+  base64 digest
+  crypto.ed25519: {PublicKey: Ed25519PublicKey}
+  crypto.p256: {PublicKey: P256PublicKey}
+  crypto.rsa: {PublicKey: RsaPublicKey}
+  crypto.x509: {Certificate, KeyUsage, Name, SubjectAltNames}
+  std: {DataError, TypeError, UnsupportedError, ValueError}
+  time: {DateTime}
+  test: {assert, assert_eq, assert_ne, assert_throws, assert_type, test}
+
+let CA_PEM = |-
+  -----BEGIN CERTIFICATE-----
+  MIIB7DCCAZ6gAwIBAgIIAQIDBAUGBwgwBQYDK2VwMIGGMQswCQYDVQQGEwJVUzET
+  MBEGA1UECAwKQ2FsaWZvcm5pYTEWMBQGA1UEBwwNU2FuIEZyYW5jaXNjbzESMBAG
+  A1UECgwJQWNtZSBDb3JwMREwDwYDVQQLDAhTZWN1cml0eTEMMAoGA1UECwwDUEtJ
+  MRUwEwYDVQQDDAxBY21lIFJvb3QgQ0EwIBcNMjUwMTAxMDAwMDAwWhgPOTk5OTEy
+  MzEyMzU5NTlaMIGGMQswCQYDVQQGEwJVUzETMBEGA1UECAwKQ2FsaWZvcm5pYTEW
+  MBQGA1UEBwwNU2FuIEZyYW5jaXNjbzESMBAGA1UECgwJQWNtZSBDb3JwMREwDwYD
+  VQQLDAhTZWN1cml0eTEMMAoGA1UECwwDUEtJMRUwEwYDVQQDDAxBY21lIFJvb3Qg
+  Q0EwKjAFBgMrZXADIQATtt8hktbAP1Z5AQHYbZsVJED3KYA6vLW6cA5MnTbzSaMm
+  MCQwEgYDVR0TAQH/BAgwBgEB/wIBATAOBgNVHQ8BAf8EBAMCAQYwBQYDK2VwA0EA
+  B3zUlaTsjLII21ezTdx1+DqsOtGmi/seFSRgWFYLSaIZ5DYVgmE4XkafdtKsbYTg
+  oE5pUEA9CaAqq6wUC8A3Dw==
+  -----END CERTIFICATE-----
+
+let LEAF_PEM = |-
+  -----BEGIN CERTIFICATE-----
+  MIICXTCCAg+gAwIBAgIBKjAFBgMrZXAwgYYxCzAJBgNVBAYTAlVTMRMwEQYDVQQI
+  DApDYWxpZm9ybmlhMRYwFAYDVQQHDA1TYW4gRnJhbmNpc2NvMRIwEAYDVQQKDAlB
+  Y21lIENvcnAxETAPBgNVBAsMCFNlY3VyaXR5MQwwCgYDVQQLDANQS0kxFTATBgNV
+  BAMMDEFjbWUgUm9vdCBDQTAeFw0yNjAxMDEwMDAwMDBaFw0yNzAxMDEwMDAwMDBa
+  MC4xEjAQBgNVBAoMCUFjbWUgQ29ycDEYMBYGA1UEAwwPYXBpLmV4YW1wbGUuY29t
+  MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEHgIGO0m4BG+FR2/eJYO6AILyCJtr
+  Vdy4cNAdeExk9CCCmgu0ngXy9Ov127I3mU9rGm61McZ2iBCDQQFiGk/GDKOByTCB
+  xjAMBgNVHRMBAf8EAjAAMA4GA1UdDwEB/wQEAwIFoDAoBgNVHSUEITAfBggrBgEF
+  BQcDAQYIKwYBBQUHAwIGCSsGAQQBho0fATB8BgNVHREEdTBzgg9hcGkuZXhhbXBs
+  ZS5jb22CDSouZXhhbXBsZS5jb22HBH8AAAGHEAAAAAAAAAAAAAAAAAAAAAGGKHNw
+  aWZmZTovL2NsdXN0ZXIubG9jYWwvbnMvZGVmYXVsdC9zYS93ZWKBD29wc0BleGFt
+  cGxlLmNvbTAFBgMrZXADQQCS+dQLJS3bDLKIhQepTNcDotYVrOd1H8msZIoqf703
+  Pk5cxEXmW4dN1iNeKBtJns0VPHG7B+sUAsG39ELPaCEF
+  -----END CERTIFICATE-----
+
+let RSA_PEM = |-
+  -----BEGIN CERTIFICATE-----
+  MIICrTCCAZWgAwIBAgIBfzANBgkqhkiG9w0BAQsFADAaMRgwFgYDVQQDDA9yc2Eu
+  ZXhhbXBsZS5jb20wHhcNMjcwMTAxMjM1NTE1WhcNMjgwMTAxMjM1NTE1WjAaMRgw
+  FgYDVQQDDA9yc2EuZXhhbXBsZS5jb20wggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAw
+  ggEKAoIBAQDRBW47T4LWBRnCdIxZyayr+3V21efyYgsPyMUJiZtM6CmH9ifkbxhu
+  jX51AZo+VW8txE1v6xPWfaLhtIzgBtK46Utox3IvXIJ+j32np0gZSFf3mxImuBnH
+  1+5JVtWLLZPq4YMMcXKaIJfcI7EfMhMEwhUEoK10A4XaFXVIiU9tKzNCe+3U15Dc
+  maeci6S1Dd6CFZHiL0FK6J3pii3nOGPcS5naezTwABIf0Ch6ICxWum2AAeeUxBXO
+  G3SHGMUFfRjiybjLhQWscyBOeI6ZWOw4Z0yzs0HPAz7KO8Y7A8Rxb/PjzFbVA1i3
+  9pRMekVVqU2hivzXAG+D7wJwfjGB/x15AgMBAAEwDQYJKoZIhvcNAQELBQADggEB
+  AGi2lrT0HLbwO1vRf/2dckbVablekpedrMK1FWLgNDyWWMbwbqxCDMX4dCpYfx4Z
+  PdYvO04mBgoN8vf/PsMPyzMiwb+WRqMiEqEd/N39gRlcSf2g+k0VlQzkpVymb3dc
+  WR20oCtQHZqrNqSf6SZYrbXCjwy3QcJBPQEq93TkQ06yiHzrLaZ8ALPumkuwSlIk
+  5gBrSdzryHx3IPcePJy8yirWWih7J1hJBZjRDKhjfh8v4mF42iwZL2QetYdWQptK
+  NzU3oCtOhApUYK2JeEoOCcftV6BbCzEtRhVjlLlNkJlJhrwXkJ6WL7mXj8ztjxwk
+  FQUckQ+FlPquOQ7VLsooJ+Q=
+  -----END CERTIFICATE-----
+
+let P384_PEM = |-
+  -----BEGIN CERTIFICATE-----
+  MIIBlDCCARqgAwIBAgIBATAKBggqhkjOPQQDAjAbMRkwFwYDVQQDDBBwMzg0LmV4
+  YW1wbGUuY29tMB4XDTI3MDEwMTIzNTUxNVoXDTI4MDEwMTIzNTUxNVowGzEZMBcG
+  A1UEAwwQcDM4NC5leGFtcGxlLmNvbTB2MBAGByqGSM49AgEGBSuBBAAiA2IABIAi
+  yJy9Y9SfKULpVF5j2fONDF2H/atLog9Oi9zNmKPHbHLuwmSC7Y0tw7aKdwWto3jz
+  j4iqVLh/xfVSM57yiOZ8/dCTWuR7ZSeDSwONabEvfleVFpIrzGhCSsoXq/jMUqMy
+  MDAwHQYDVR0OBBYEFI1K35TClX5b6nuH4Rg09PF+SOiyMA8GA1UdEwEB/wQFMAMB
+  Af8wCgYIKoZIzj0EAwIDaAAwZQIwJ6SOdvUX5ab7JFG9w0ltfZlCZH+kcifR3fvA
+  tn6j0+7r57lfknglxp46S2r4UCeqAjEApAAGCJ3RW9lgyMzXr/VRBH8t5uyQvX1M
+  YKBFn6yoOGvTqobDpnTJQaYkYa3sVwCN
+  -----END CERTIFICATE-----
+
+let CA_SIG_B64 = "qQkdyo/GIVq7YGMBVDLW8NDATN3x099Ff2urREag4+XynMexkk2hoUpiQe0MK6fmkqc171jVow2e6ecDJWPMCw=="
+let LEAF_SIG_B64 = "MEQCIG89Ni+lRtGuQzXbUxefz7uInh2rRE6SOPNPJzMkB0v5AiAL/pzrqWNRNR0yZBgXlYvMvXcWzjNdF644cQBD0rZcXQ=="
+let RSA_SIG_B64 = "mb5poN3XK6MU6wCz0BgSuG64u/BplM3nBdpuD8suABM0fFTrvjtDupBWxRjkWklWdlBue2/80nuASZsxbaoSVW/eZNldv5wf+fd+ea95y5f6PJ08urzHhhnEuR9xBypFna9kUny04swwoidsDZ5DdUZ4i4Z48KRv/gQFR70YTJcklH1x5psrP/9VsWTF+SxXSZOXFY6LUcTwqTL+ZLe+JRwLt2A0mEwYrNNBYZxRplVm696j/MU9Q6DdGVD1GI+BoYKqRcJn7ejNjGITQN9XPq9dyyeKBlyZOvVo02mAAWotnljs0svWh6hWcv40DxLRu3aAAr9E6ZTmvmhYJqw5wA=="
+
+#[test]
+def parse_and_export_roundtrip()
+  let cert = Certificate $CA_PEM format: :PEM:
+  let der = cert.export()
+  let der_explicit = cert.export format: :DER:
+  assert_eq $der $der_explicit
+  let from_der = Certificate $der
+  assert_eq $from_der $cert
+  let from_pem_bin = Certificate (Bin CA_PEM) format: :PEM:
+  assert_eq $from_pem_bin $cert
+  let re_pem = from_der.export format: :PEM:
+  assert_eq (Certificate re_pem format: :PEM:) $cert
+
+#[test]
+def ca_metadata_and_name()
+  let cert = Certificate $CA_PEM format: :PEM:
+  assert_eq $cert.version 3
+  assert_eq $cert.serial b"\x01\x02\x03\x04\x05\x06\x07\x08"
+  assert_eq $cert.not_before (DateTime.parse_rfc "2025-01-01T00:00:00Z")
+  # 9999-12-31T23:59:59Z (RFC 5280 GeneralizedTime "no well-defined expiration date")
+  assert_eq $cert.not_after (DateTime.from_unix 253402300799)
+  assert $cert.is_ca
+  assert_eq $cert.path_len 1
+  assert $cert.is_self_issued
+  assert_eq $cert.subject $cert.issuer
+  assert_type $Name $cert.subject
+
+  let subj = cert.subject
+  assert_eq $subj.common_name "Acme Root CA"
+  assert_eq $subj.organization "Acme Corp"
+  assert_eq $subj.organizational_unit "Security"
+  assert_eq $subj.country "US"
+  assert_eq $subj.locality "San Francisco"
+  assert_eq $subj.state "California"
+
+  # Repeated OU attributes preserved in DictLike Map view
+  let attrs = subj.attributes
+  assert_eq $attrs["CN"] "Acme Root CA"
+  assert_eq $attrs["O"] "Acme Corp"
+  assert_eq (attrs.get "OU" 0) "Security"
+  assert_eq (attrs.get "OU" 1) "PKI"
+  assert_eq (attrs.get "OU") "PKI"
+  assert_eq (attrs.get "NONEXISTENT") nil
+  assert_eq $attrs.len 7
+
+  # RFC 4514 string formatting
+  assert ((str subj).contains "CN=Acme Root CA")
+  assert ((str subj).contains "O=Acme Corp")
+
+  # KeyUsage flags
+  let ku = cert.key_usage
+  assert_type $KeyUsage $ku
+  assert (ku.contains :KEY_CERT_SIGN:)
+  assert (ku.contains :CRL_SIGN:)
+  assert (!(ku.contains :DIGITAL_SIGNATURE:))
+  assert_eq $ku (KeyUsage :KEY_CERT_SIGN: :CRL_SIGN:)
+
+  # Empty SANs and EKU
+  assert_type $SubjectAltNames $cert.sans
+  assert_eq $cert.sans.dns.len 0
+  assert_eq $cert.sans.ip.len 0
+  assert_eq $cert.sans.uri.len 0
+  assert_eq $cert.sans.email.len 0
+  assert_eq $cert.extended_key_usage.len 0
+
+  # Algorithm OIDs
+  assert_eq $cert.signature_algorithm "1.3.101.112"
+  assert_eq $cert.public_key_algorithm "1.3.101.112"
+
+#[test]
+def leaf_sans_eku_and_issuer()
+  let ca = Certificate $CA_PEM format: :PEM:
+  let leaf = Certificate $LEAF_PEM format: :PEM:
+  assert_eq $leaf.version 3
+  assert_eq $leaf.serial b"\x2a"
+  assert_eq $leaf.not_before (DateTime.parse_rfc "2026-01-01T00:00:00Z")
+  assert_eq $leaf.not_after (DateTime.parse_rfc "2027-01-01T00:00:00Z")
+  assert (!leaf.is_ca)
+  assert_eq $leaf.path_len nil
+  assert (!leaf.is_self_issued)
+  assert_eq $leaf.issuer $ca.subject
+  assert_ne $leaf.subject $ca.subject
+  assert_eq $leaf.subject.common_name "api.example.com"
+  assert_eq $leaf.subject.organization "Acme Corp"
+  assert_eq $leaf.subject.country nil
+
+  # SubjectAltNames (read-only Seq[Str] views)
+  assert_eq [...leaf.sans.dns] ["api.example.com", "*.example.com"]
+  assert_eq [...leaf.sans.ip] ["127.0.0.1", "::1"]
+  assert_eq [...leaf.sans.uri] ["spiffe://cluster.local/ns/default/sa/web"]
+  assert_eq [...leaf.sans.email] ["ops@example.com"]
+  assert_eq $leaf.sans $leaf.sans
+  assert_ne $leaf.sans $ca.sans
+
+  # KeyUsage & ExtendedKeyUsage
+  assert (leaf.key_usage.contains :DIGITAL_SIGNATURE:)
+  assert (leaf.key_usage.contains :KEY_ENCIPHERMENT:)
+  assert (!(leaf.key_usage.contains :KEY_CERT_SIGN:))
+  assert_eq [...leaf.extended_key_usage] [:SERVER_AUTH:, :CLIENT_AUTH:, "1.3.6.1.4.1.99999.1"]
+
+#[test]
+def parse_pem_bundle()
+  let bundle = |
+    # Root CA certificate
+    $CA_PEM
+    # Leaf certificate
+    $LEAF_PEM
+  let certs = Certificate.parse_pem_bundle $bundle
+  assert_eq $certs.len 2
+  assert_eq $certs[0] (Certificate CA_PEM format: :PEM:)
+  assert_eq $certs[1] (Certificate LEAF_PEM format: :PEM:)
+
+#[test]
+def fingerprints_match_digest()
+  let cert = Certificate $LEAF_PEM format: :PEM:
+  let der = cert.export()
+  assert_eq (cert.fingerprint()) (digest.sha256 der)
+  assert_eq (cert.fingerprint hash: :SHA256:) (digest.sha256 der)
+  assert_eq (cert.fingerprint hash: :SHA512:) (digest.sha512 der)
+  let fp384 = cert.fingerprint hash: :SHA384:
+  assert_eq $fp384.len 48
+
+#[test]
+def public_key_extraction_and_verify()
+  let ca = Certificate $CA_PEM format: :PEM:
+  let ca_pk = (ca.public_key() !@ Ed25519PublicKey)
+  assert_type $Ed25519PublicKey $ca_pk
+  assert_eq (ca.spki_der()) (ca_pk.export format: :DER:)
+  let ca_sig = base64.decode $CA_SIG_B64
+  assert (ca_pk.verify "hello x509" ca_sig)
+  assert (!(ca_pk.verify "wrong" ca_sig))
+
+  let leaf = Certificate $LEAF_PEM format: :PEM:
+  let leaf_pk = (leaf.public_key() !@ P256PublicKey)
+  assert_type $P256PublicKey $leaf_pk
+  assert_eq (leaf.spki_der()) (leaf_pk.export format: :DER:)
+  let leaf_sig = base64.decode $LEAF_SIG_B64
+  assert (leaf_pk.verify "hello x509" leaf_sig format: :DER:)
+  assert (!(leaf_pk.verify "wrong" leaf_sig format: :DER:))
+
+  let rsa = Certificate $RSA_PEM format: :PEM:
+  let rsa_pk = (rsa.public_key() !@ RsaPublicKey)
+  assert_type $RsaPublicKey $rsa_pk
+  assert_eq $rsa_pk.bits() 2048
+  assert_eq (rsa.spki_der()) (rsa_pk.export format: :DER:)
+  let rsa_sig = base64.decode $RSA_SIG_B64
+  assert (rsa_pk.verify "hello x509" rsa_sig)
+  assert (!(rsa_pk.verify "wrong" rsa_sig))
+
+  # P-384 parses cleanly and exposes spki_der(), but public_key() throws UnsupportedError
+  let p384 = Certificate $P384_PEM format: :PEM:
+  assert_eq $p384.subject.common_name "p384.example.com"
+  assert ((p384.spki_der()).len > 0)
+  assert_throws $UnsupportedError do
+    p384.public_key()
+
+#[test]
+def error_cases()
+  # Malformed DER
+  assert_throws $DataError do
+    Certificate b"\x30\x00"
+  # Trailing bytes after valid DER
+  let der = (Certificate CA_PEM format: :PEM:).export()
+  let trailing = BinBuf $der
+  trailing.push 0
+  assert_throws $DataError do
+    Certificate (trailing.freeze())
+  # Wrong PEM label
+  let bad_pem = |
+    -----BEGIN PUBLIC KEY-----
+    AAAA
+    -----END PUBLIC KEY-----
+  assert_throws $DataError do
+    Certificate $bad_pem format: :PEM:
+  # Invalid UTF-8 for PEM
+  assert_throws $DataError do
+    Certificate b"\xff\xfe" format: :PEM:
+  # Empty PEM bundle
+  assert_throws $DataError do
+    Certificate.parse_pem_bundle |
+      just a comment
+  # Non-certificate block in bundle
+  let mixed_bundle = |
+    $CA_PEM
+    $bad_pem
+  assert_throws $DataError do
+    Certificate.parse_pem_bundle $mixed_bundle
+  # Invalid format / hash symbols
+  let cert_ctor = (Certificate !@ std.Unknown)
+  assert_throws $ValueError do
+    cert_ctor b"abc" format: :RAW:
+  assert_throws $ValueError do
+    let cert = Certificate $CA_PEM format: :PEM:
+    cert.fingerprint hash: (:MD5: !@ std.Unknown)
+  assert_throws $TypeError do
+    cert_ctor "not bin"

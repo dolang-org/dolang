@@ -146,6 +146,18 @@ fn create_public_key<'v, 'a>(
     );
 }
 
+pub(crate) async fn create_public_key_from_spki<'v, 'a, 's>(
+    global: State<'v, Global<'v>>,
+    strand: &'a mut Strand<'v, 's>,
+    spki_der: &[u8],
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    let arr = decode_ed25519_spki(spki_der).map_err(|e| e.into_error(strand))?;
+    let inner = InnerPublicKey::from_bytes(strand, arr).await?;
+    create_public_key(global, strand, inner, out);
+    Ok(())
+}
+
 fn create_private_key<'v, 'a>(
     global: State<'v, Global<'v>>,
     strand: &mut Strand<'v, '_>,

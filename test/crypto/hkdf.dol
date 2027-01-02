@@ -1,0 +1,86 @@
+@check strict
+
+import
+  crypto.hkdf
+  std: {DataError, TypeError, ValueError}
+  test: {assert_eq, assert_throws, test}
+
+def from_hex s@Str -> Bin
+  let buf = BinBuf()
+  for i = (0..s.len).by 2
+    buf.push (int (s[i..(i + 2)]) base: 16)
+  buf.freeze()
+
+
+
+#[test]
+def hkdf_rfc5869_sha256_vectors()
+  # Test Case 1
+  let ikm = b"\x0b".repeat 22
+  let salt = from_hex "000102030405060708090a0b0c"
+  let info = from_hex "f0f1f2f3f4f5f6f7f8f9"
+  let expected_prk = from_hex "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"
+  let expected_okm = from_hex "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
+
+  assert_eq (crypto.hkdf.sha256 ikm salt: salt info: info len: 42) $expected_okm
+  let prk = crypto.hkdf.Sha256.extract $ikm salt: $salt
+  assert_eq $prk.bin $expected_prk
+  assert_eq (prk.expand info: info len: 42) $expected_okm
+  assert_eq (crypto.hkdf.Sha256 expected_prk) $prk
+  assert_eq (str prk) "<crypto.hkdf.Sha256>"
+  assert_eq "${prk:?}" "<crypto.hkdf.Sha256>"
+
+  # Test Case 3 (omitted and empty salt/info)
+  let expected_prk3 = from_hex "19ef24a32c717b167f33a91d6f648bdf96596776afdb6377ac434c1c293ccb04"
+  let expected_okm3 = from_hex "8da4e775a563c18f715f802a063c5a31b8a11f5c5ee1879ec3454e5f3c738d2d9d201395faa4b61a96c8"
+  assert_eq (crypto.hkdf.sha256 ikm len: 42) $expected_okm3
+  assert_eq (crypto.hkdf.sha256 ikm salt: b"" info: b"" len: 42) $expected_okm3
+  let prk3 = crypto.hkdf.Sha256.extract $ikm
+  assert_eq $prk3.bin $expected_prk3
+  assert_eq (prk3.expand len: 42) $expected_okm3
+
+#[test]
+def hkdf_sha384_sha512_and_defaults()
+  let ikm = b"shared-secret"
+  assert_eq $(crypto.hkdf.sha256 ikm).len 32
+  assert_eq $(crypto.hkdf.sha384 ikm).len 48
+  assert_eq $(crypto.hkdf.sha512 ikm).len 64
+
+  let prk384 = crypto.hkdf.Sha384.extract $ikm salt: "s"
+  assert_eq $prk384.bin.len 48
+  assert_eq (prk384.expand info: "i" len: 64)
+    (crypto.hkdf.sha384 ikm salt: "s" info: "i" len: 64)
+
+  let prk512 = crypto.hkdf.Sha512.extract $ikm salt: "s"
+  assert_eq $prk512.bin.len 64
+  assert_eq (prk512.expand info: "i" len: 96)
+    (crypto.hkdf.sha512 ikm salt: "s" info: "i" len: 96)
+
+  # Empty IKM works consistently.
+  assert_eq $(crypto.hkdf.sha256 b"" len: 16).len 16
+
+  # Maximum RFC 5869 output length (255 * HashLen).
+  assert_eq $(crypto.hkdf.sha256 ikm len: 8160).len 8160
+
+#[test]
+def hkdf_errors()
+  assert_throws $ValueError do
+    crypto.hkdf.sha256 b"ikm" len: 0
+  assert_throws $ValueError do
+    crypto.hkdf.sha256 b"ikm" len: -1
+  assert_throws $ValueError do
+    crypto.hkdf.sha256 b"ikm" len: 8161
+  assert_throws $ValueError do
+    crypto.hkdf.sha384 b"ikm" len: 12241
+  assert_throws $ValueError do
+    crypto.hkdf.sha512 b"ikm" len: 16321
+  assert_throws $DataError do
+    crypto.hkdf.Sha256 b"short"
+  assert_throws $DataError do
+    crypto.hkdf.Sha384 (b"\x01".repeat 32)
+  assert_throws $DataError do
+    crypto.hkdf.Sha512 (b"\x01".repeat 48)
+  assert_throws $TypeError do
+    crypto.hkdf.sha256 (123 !@ std.Unknown)
+  assert_throws $TypeError do
+    crypto.hkdf.sha256 b"ikm" len: ("32" !@ std.Unknown)
