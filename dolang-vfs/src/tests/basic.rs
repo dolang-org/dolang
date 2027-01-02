@@ -214,7 +214,7 @@ async fn copy_directory_requires_all() {
         .await
         .unwrap_err();
 
-    assert!(err.kind() == std::io::ErrorKind::IsADirectory || err.raw_os_error().is_some());
+    assert!(err.kind() == std::io::ErrorKind::IsADirectory || err.system_code().is_some());
 
     server_task.abort();
     let _ = server_task.await;
@@ -315,7 +315,7 @@ async fn remove_dir_rejects_files_without_ignore() {
         .await
         .unwrap_err();
 
-    assert!(err.kind() == std::io::ErrorKind::DirectoryNotEmpty || err.raw_os_error().is_some());
+    assert!(err.kind() == std::io::ErrorKind::DirectoryNotEmpty || err.system_code().is_some());
     assert!(root.exists());
 
     server_task.abort();

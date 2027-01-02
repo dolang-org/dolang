@@ -13,7 +13,7 @@ use windows_sys::Win32::{
 };
 use zeroize::{Zeroize, Zeroizing};
 
-use super::{AlgInfo, KeyGuard, format_bcrypt_err};
+use super::{AlgInfo, KeyGuard, bcrypt_message, format_bcrypt_err};
 use crate::{
     crypto::aes_gcm::{NONCE_LEN, TAG_LEN},
     crypto_backend::offload::{BackendError, BackendResult, offload, should_offload_bytes},
@@ -94,7 +94,7 @@ fn aes_gcm_provider() -> std::result::Result<&'static AlgInfo, i32> {
 
 fn import_key_sync(key: &[u8]) -> BackendResult<KeyGuard> {
     let alg = aes_gcm_provider().map_err(|s| {
-        BackendError::runtime(format_bcrypt_err(s, "failed to open CNG AES-GCM provider"))
+        BackendError::ntstatus(bcrypt_message(s, "failed to open CNG AES-GCM provider"), s)
     })?;
     let mut key_object = vec![0u8; alg.object_len];
     let mut handle: BCRYPT_KEY_HANDLE = ptr::null_mut();
@@ -113,10 +113,10 @@ fn import_key_sync(key: &[u8]) -> BackendResult<KeyGuard> {
     };
     if status < 0 {
         key_object.zeroize();
-        return Err(BackendError::runtime(format_bcrypt_err(
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to import AES-GCM key"),
             status,
-            "failed to import AES-GCM key",
-        )));
+        ));
     }
     Ok(KeyGuard { handle, key_object })
 }
@@ -185,10 +185,10 @@ fn encrypt_sync(
             )
         };
         if status < 0 {
-            return Err(BackendError::runtime(format_bcrypt_err(
+            return Err(BackendError::ntstatus(
+                bcrypt_message(status, "failed to encrypt AES-GCM plaintext"),
                 status,
-                "failed to encrypt AES-GCM plaintext",
-            )));
+            ));
         }
         info.pbAuthData = ptr::null_mut();
         info.cbAuthData = 0;
@@ -215,10 +215,10 @@ fn encrypt_sync(
         )
     };
     if status < 0 {
-        return Err(BackendError::runtime(format_bcrypt_err(
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to encrypt AES-GCM plaintext"),
             status,
-            "failed to encrypt AES-GCM plaintext",
-        )));
+        ));
     }
     let ct_len = result_len as usize;
     if ct_len != plaintext.len() {
@@ -273,10 +273,10 @@ fn decrypt_sync(key: &[u8], aad: &[u8], sealed: &[u8]) -> BackendResult<Zeroizin
         ));
     }
     if status < 0 {
-        return Err(BackendError::runtime(format_bcrypt_err(
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to decrypt AES-GCM ciphertext"),
             status,
-            "failed to decrypt AES-GCM ciphertext",
-        )));
+        ));
     }
     if result_len as usize != ciphertext.len() {
         return Err(BackendError::runtime(

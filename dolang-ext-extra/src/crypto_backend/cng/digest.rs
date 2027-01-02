@@ -6,8 +6,8 @@ use windows_sys::Win32::Security::Cryptography::{
     BCryptFinishHash, BCryptHashData,
 };
 
-use super::{AlgInfo, format_bcrypt_err, open_provider};
-use crate::digest::module::{Algorithm, DigestBytes, HashAlgorithm};
+use super::{AlgInfo, bcrypt_message, open_provider};
+use crate::digest::module::{Algorithm, DigestBytes, DigestError, DigestResult, HashAlgorithm};
 
 fn provider_for(alg: HashAlgorithm) -> std::result::Result<&'static AlgInfo, i32> {
     static MD5: OnceLock<std::result::Result<AlgInfo, i32>> = OnceLock::new();
@@ -48,7 +48,7 @@ impl Drop for CngHasher {
 }
 
 impl CngHasher {
-    fn duplicate_raw(&self) -> std::result::Result<Self, String> {
+    fn duplicate_raw(&self) -> DigestResult<Self> {
         let mut hash_object = vec![0u8; self.alg.object_len];
         let mut handle: BCRYPT_HASH_HANDLE = ptr::null_mut();
         let status = unsafe {
@@ -61,7 +61,10 @@ impl CngHasher {
             )
         };
         if status < 0 {
-            return Err(format_bcrypt_err(status, "failed to duplicate digest"));
+            return Err(DigestError::ntstatus(
+                bcrypt_message(status, "failed to duplicate digest"),
+                status,
+            ));
         }
         Ok(Self {
             handle,
@@ -71,46 +74,53 @@ impl CngHasher {
         })
     }
 
-    fn finish_raw(self) -> std::result::Result<DigestBytes, String> {
+    fn finish_raw(self) -> DigestResult<DigestBytes> {
         let mut buf = [0u8; 64];
         let status =
             unsafe { BCryptFinishHash(self.handle, buf.as_mut_ptr(), self.out_len as u32, 0) };
         if status < 0 {
-            return Err(format_bcrypt_err(status, "failed to finalize digest"));
+            return Err(DigestError::ntstatus(
+                bcrypt_message(status, "failed to finalize digest"),
+                status,
+            ));
         }
         Ok(DigestBytes::new(&buf[..self.out_len]))
     }
 }
 
 impl Algorithm for CngHasher {
-    fn absorb(&mut self, bytes: &[u8]) -> std::result::Result<(), String> {
+    fn absorb(&mut self, bytes: &[u8]) -> DigestResult<()> {
         for chunk in bytes.chunks(u32::MAX as usize) {
             let status =
                 unsafe { BCryptHashData(self.handle, chunk.as_ptr(), chunk.len() as u32, 0) };
             if status < 0 {
-                return Err(format_bcrypt_err(status, "failed to update digest"));
+                return Err(DigestError::ntstatus(
+                    bcrypt_message(status, "failed to update digest"),
+                    status,
+                ));
             }
         }
         Ok(())
     }
 
-    fn duplicate(&self) -> std::result::Result<Box<dyn Algorithm>, String> {
+    fn duplicate(&self) -> DigestResult<Box<dyn Algorithm>> {
         self.duplicate_raw()
             .map(|h| Box::new(h) as Box<dyn Algorithm>)
     }
 
-    fn finish(&self) -> std::result::Result<DigestBytes, String> {
+    fn finish(&self) -> DigestResult<DigestBytes> {
         self.duplicate_raw()?.finish_raw()
     }
 
-    fn finish_consuming(self: Box<Self>) -> std::result::Result<DigestBytes, String> {
+    fn finish_consuming(self: Box<Self>) -> DigestResult<DigestBytes> {
         self.finish_raw()
     }
 }
 
-pub(crate) fn make(alg: HashAlgorithm) -> std::result::Result<Box<dyn Algorithm>, String> {
-    let info = provider_for(alg)
-        .map_err(|s| format_bcrypt_err(s, "failed to open CNG digest provider"))?;
+pub(crate) fn make(alg: HashAlgorithm) -> DigestResult<Box<dyn Algorithm>> {
+    let info = provider_for(alg).map_err(|s| {
+        DigestError::ntstatus(bcrypt_message(s, "failed to open CNG digest provider"), s)
+    })?;
     let mut hash_object = vec![0u8; info.object_len];
     let mut handle: BCRYPT_HASH_HANDLE = ptr::null_mut();
     let status = unsafe {
@@ -125,7 +135,10 @@ pub(crate) fn make(alg: HashAlgorithm) -> std::result::Result<Box<dyn Algorithm>
         )
     };
     if status < 0 {
-        return Err(format_bcrypt_err(status, "failed to initialize digest"));
+        return Err(DigestError::ntstatus(
+            bcrypt_message(status, "failed to initialize digest"),
+            status,
+        ));
     }
     Ok(Box::new(CngHasher {
         handle,

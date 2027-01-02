@@ -1,16 +1,15 @@
-use dolang::runtime::{
-    Sym, Type,
-    vm::{Register, StateTag},
-};
-use dolang_ext_shell::{SysErrorObject, register_sys_error};
-
 use crate::net::{
     addr::{Ip4Addr, Ip6Addr, IpAddr},
     base::BaseStream,
+    error::ResolveError,
     sock_addr::SockAddr,
     tcp::Tcp,
     unix::Unix,
     windows::Windows,
+};
+use dolang::runtime::{
+    Sym, Type,
+    vm::{Register, StateTag},
 };
 
 pub(crate) struct Types<'v> {
@@ -19,7 +18,7 @@ pub(crate) struct Types<'v> {
     pub(crate) ip6: Type<'v, Ip6Addr>,
     pub(crate) sock: Type<'v, SockAddr>,
     pub(crate) stream: Type<'v, BaseStream>,
-    pub(crate) resolve_error: Type<'v, SysErrorObject>,
+    pub(crate) resolve_error: Type<'v, ResolveError>,
 }
 
 pub(crate) struct Syms<'v> {
@@ -57,7 +56,7 @@ impl<'v> Global<'v> {
                     .build(),
                 sock: builder.register_type(),
                 stream,
-                resolve_error: register_sys_error(builder, "net", "ResolveError"),
+                resolve_error: builder.register_type(),
             },
             syms: Syms {
                 scope: builder.sym("scope"),

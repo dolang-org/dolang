@@ -27,7 +27,7 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroize;
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-use crate::crypto_backend::offload::{offload, should_offload_bytes};
+use crate::crypto_backend::offload::{BackendError, BackendResult, offload, should_offload_bytes};
 use crate::{crypto::module::as_secret_bytes, crypto_backend::hmac::InnerHmac};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,8 +156,7 @@ mod writer {
         }
     }
 
-    type Task =
-        Pin<Box<dyn Future<Output = (InnerHmac, Buffer, std::result::Result<(), String>)> + Send>>;
+    type Task = Pin<Box<dyn Future<Output = (InnerHmac, Buffer, BackendResult<()>)> + Send>>;
 
     enum Stage {
         Idle(InnerHmac),
@@ -199,7 +198,7 @@ mod writer {
             }
         }
 
-        fn poll_idle(&mut self, cx: &mut Context<'_>) -> Poll<std::result::Result<(), String>> {
+        fn poll_idle(&mut self, cx: &mut Context<'_>) -> Poll<BackendResult<()>> {
             if let Stage::Busy(task) = &mut self.stage {
                 let (inner, mut buf, res) = ready!(task.as_mut().poll(cx));
                 buf.len = 0;
@@ -210,10 +209,7 @@ mod writer {
             Poll::Ready(Ok(()))
         }
 
-        pub(super) fn poll_room(
-            &mut self,
-            cx: &mut Context<'_>,
-        ) -> Poll<std::result::Result<(), String>> {
+        pub(super) fn poll_room(&mut self, cx: &mut Context<'_>) -> Poll<BackendResult<()>> {
             if !self.buf.is_full() {
                 return Poll::Ready(Ok(()));
             }
@@ -239,11 +235,7 @@ mod writer {
             }
         }
 
-        fn poll_push(
-            &mut self,
-            cx: &mut Context<'_>,
-            bytes: &[u8],
-        ) -> Poll<std::result::Result<usize, String>> {
+        fn poll_push(&mut self, cx: &mut Context<'_>, bytes: &[u8]) -> Poll<BackendResult<usize>> {
             if bytes.is_empty() {
                 return Poll::Ready(Ok(0));
             }
@@ -260,7 +252,7 @@ mod writer {
             Poll::Ready(Ok(n))
         }
 
-        pub(super) async fn push(&mut self, mut bytes: &[u8]) -> std::result::Result<(), String> {
+        pub(super) async fn push(&mut self, mut bytes: &[u8]) -> BackendResult<()> {
             while !bytes.is_empty() {
                 let n = poll_fn(|cx| self.poll_push(cx, bytes)).await?;
                 bytes = &bytes[n..];
@@ -268,7 +260,7 @@ mod writer {
             Ok(())
         }
 
-        pub(super) async fn into_inner(mut self) -> std::result::Result<InnerHmac, String> {
+        pub(super) async fn into_inner(mut self) -> BackendResult<InnerHmac> {
             poll_fn(|cx| self.poll_idle(cx)).await?;
             let Stage::Idle(mut inner) = mem::replace(&mut self.stage, Stage::Empty) else {
                 unreachable!("HMAC state is idle");
@@ -289,7 +281,7 @@ mod writer {
         ) -> Poll<std_io::Result<usize>> {
             self.get_mut()
                 .poll_push(cx, buf)
-                .map(|res| res.map_err(std_io::Error::other))
+                .map(|res| res.map_err(BackendError::into_io_error))
         }
 
         fn poll_flush(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<std_io::Result<()>> {
@@ -389,7 +381,7 @@ impl HmacInstance {
             for piece in pieces {
                 w.push(piece.bytes())
                     .await
-                    .map_err(|msg| Error::runtime(strand, msg))?;
+                    .map_err(|e| e.into_error(strand))?;
             }
             Ok(total)
         }
@@ -441,10 +433,7 @@ impl HmacInstance {
             .ok_or_else(|| Self::already_finalized(strand))?;
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         {
-            closed
-                .into_inner()
-                .await
-                .map_err(|msg| Error::runtime(strand, msg))
+            closed.into_inner().await.map_err(|e| e.into_error(strand))
         }
         #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         {
@@ -611,9 +600,12 @@ async fn compute_one_shot<'v, 's>(
                 (inner, res)
             })
             .await;
-            res.map_err(|msg| Error::runtime(strand, msg))?;
+            res.map_err(|e| e.into_error(strand))?;
             return Ok(inner);
         }
+        #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+        inner.update_raw(bytes).map_err(|e| e.into_error(strand))?;
+        #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
         inner
             .update_raw(bytes)
             .map_err(|msg| Error::runtime(strand, msg))?;
@@ -639,7 +631,7 @@ async fn compute_one_shot<'v, 's>(
         loop {
             poll_fn(|cx| w.poll_room(cx))
                 .await
-                .map_err(|msg| Error::runtime(strand, msg))?;
+                .map_err(|e| e.into_error(strand))?;
             let space = w.buf.space(BYTE_STREAM_CHUNK_SIZE);
             let read = reader.read(space).await.into_do_io(strand)?;
             if read == 0 {
@@ -647,9 +639,7 @@ async fn compute_one_shot<'v, 's>(
             }
             w.buf.len += read;
         }
-        w.into_inner()
-            .await
-            .map_err(|msg| Error::runtime(strand, msg))
+        w.into_inner().await.map_err(|e| e.into_error(strand))
     }
     #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
     {

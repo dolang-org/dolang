@@ -3,7 +3,10 @@ use std::{ffi::c_void, ptr};
 use dolang::runtime::{Result, Strand};
 use zeroize::{Zeroize, Zeroizing};
 
-use crate::crypto::hmac::{HmacHash, MacBytes, ct_eq_mac};
+use crate::{
+    crypto::hmac::{HmacHash, MacBytes, ct_eq_mac},
+    crypto_backend::offload::BackendResult,
+};
 
 /// `<CommonCrypto/CommonHMAC.h>` algorithm constants.
 const K_CC_HMAC_ALG_SHA1: u32 = 0;
@@ -35,7 +38,7 @@ fn cc_alg(hash: HmacHash) -> u32 {
 }
 
 pub(crate) struct InnerHmac {
-    ctx: CcHmacContext,
+    ctx: Box<CcHmacContext>,
     hash: HmacHash,
 }
 
@@ -51,24 +54,28 @@ impl InnerHmac {
         hash: HmacHash,
         key: &[u8],
     ) -> Result<'v, 's, Self> {
-        let mut ctx = CcHmacContext {
+        let mut ctx = Box::new(CcHmacContext {
             ctx: [0u32; CC_HMAC_CONTEXT_SIZE],
-        };
+        });
         let key_ptr = if key.is_empty() {
             ptr::null()
         } else {
             key.as_ptr().cast::<c_void>()
         };
         unsafe {
-            CCHmacInit(&mut ctx, cc_alg(hash), key_ptr, key.len());
+            CCHmacInit(ctx.as_mut(), cc_alg(hash), key_ptr, key.len());
         }
         Ok(Self { ctx, hash })
     }
 
-    pub(crate) fn update_raw(&mut self, data: &[u8]) -> std::result::Result<(), String> {
+    pub(crate) fn update_raw(&mut self, data: &[u8]) -> BackendResult<()> {
         if !data.is_empty() {
             unsafe {
-                CCHmacUpdate(&mut self.ctx, data.as_ptr().cast::<c_void>(), data.len());
+                CCHmacUpdate(
+                    self.ctx.as_mut(),
+                    data.as_ptr().cast::<c_void>(),
+                    data.len(),
+                );
             }
         }
         Ok(())
@@ -81,7 +88,7 @@ impl InnerHmac {
         let mut buf = Zeroizing::new([0u8; 64]);
         let out_len = self.hash.output_len();
         unsafe {
-            CCHmacFinal(&mut self.ctx, buf.as_mut_ptr().cast::<c_void>());
+            CCHmacFinal(self.ctx.as_mut(), buf.as_mut_ptr().cast::<c_void>());
         }
         Ok(MacBytes::new(&buf[..out_len]))
     }

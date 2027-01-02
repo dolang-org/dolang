@@ -6,7 +6,7 @@ use dolang::runtime::value::fmt::Format;
 
 use dolang::runtime::object::fmt;
 use dolang_vfs::{
-    error::{Error as VfsError, ErrorKind},
+    error::{Error as VfsError, ErrorKind, SystemCode},
     path::PathBuf,
     target::OperatingSystem,
 };
@@ -32,11 +32,11 @@ use crate::{
 
 /// An instance of `sys.Error` or one of its native subclasses.
 #[derive(Default)]
-pub struct SysErrorObject;
+pub(crate) struct SysErrorObject;
 
 pub struct SysErrorAnnex {
     pub(crate) message: String,
-    pub(crate) system_code: Option<(OperatingSystem, i32)>,
+    pub(crate) system_code: Option<SystemCode>,
     /// The paths the error happened at: none, one, or the source and then
     /// the destination.
     pub(crate) paths: Vec<PathBuf>,
@@ -46,9 +46,7 @@ impl SysErrorAnnex {
     fn from_error(error: &VfsError) -> Self {
         Self {
             message: error.message().to_owned(),
-            system_code: error
-                .system_code()
-                .map(|code| (code.operating_system(), code.raw())),
+            system_code: error.system_code(),
             paths: error.paths().to_vec(),
         }
     }
@@ -60,8 +58,8 @@ impl SysErrorAnnex {
             [source, destination, ..] => format!("{source} -> {destination}: "),
         };
         message.push_str(&self.message);
-        if let Some((operating_system, code)) = self.system_code
-            && let Some(name) = error_code::system_code_name(operating_system, code)
+        if let Some(code) = self.system_code
+            && let Some(name) = code.name()
         {
             message.push_str(&format!(" ({name})"));
         }
@@ -78,11 +76,10 @@ struct SysIoError<'a> {
 impl IntoIoError for SysIoError<'_> {
     fn io_error(&mut self) -> io::Error {
         let message = self.annex.message.clone();
+        let error = VfsError::new(self.kind, message);
         let error = match self.annex.system_code {
-            Some((operating_system, code)) => {
-                VfsError::from_system_code(self.kind, message, operating_system, code)
-            }
-            None => VfsError::new(self.kind, message),
+            Some(code) => error.with_system_code(code),
+            None => error,
         };
         match self.annex.paths.as_slice() {
             [] => error,
@@ -139,8 +136,8 @@ impl<'v> Object<'v> for SysErrorObject {
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         builder
             .get("code", |this, strand, out| {
-                if let Some((operating_system, code)) = this.annex().system_code {
-                    error_code::create_system_code(strand, operating_system, code, out);
+                if let Some(code) = this.annex().system_code {
+                    error_code::create_system_code(strand, code, out);
                 }
                 Ok(())
             })
@@ -223,63 +220,110 @@ fn create_sys_error<'v, 's>(
     Error::object_with_annex(strand, ty, SysErrorObject, annex)
 }
 
-/// Registers another module's direct subclass of `sys.Error`.
-///
-/// In a VM without the shell extension, which has no `sys.Error`, the class
-/// inherits from `std.RuntimeError` instead.
-pub fn register_sys_error<'v>(
-    builder: &mut Register<'v>,
-    module: &'v str,
-    name: &'v str,
-) -> Type<'v, SysErrorObject> {
-    if builder.try_state::<Tag>().is_none() {
-        return builder
-            .build_type::<SysErrorObject>((), ErrorKind::Other)
-            .module(module)
-            .name(name)
-            .nominal_supertype(TypeObject::RuntimeError)
-            .build();
-    }
-    let sys_error = builder.force_state::<ErrorTag>().types.sys_error;
-    builder
-        .build_type::<SysErrorObject>((), ErrorKind::Other)
-        .module(module)
-        .name(name)
-        .nominal_supertype(sys_error)
-        .build()
+/// Identifies a `sys.Error` class, for [`sys_error_type`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SysErrorType {
+    Error,
+    InvalidInput,
+    NotFound,
+    PermissionDenied,
+    AlreadyExists,
+    TimedOut,
+    Unsupported,
+    ConnectionRefused,
+    ConnectionReset,
+    HostUnreachable,
+    NetworkUnreachable,
+    ConnectionAborted,
+    NotConnected,
+    AddrInUse,
+    AddrNotAvailable,
+    NetworkDown,
+    BrokenPipe,
+    WouldBlock,
+    NotADirectory,
+    IsADirectory,
+    DirectoryNotEmpty,
+    ReadOnlyFilesystem,
+    StaleNetworkFileHandle,
+    WriteZero,
+    StorageFull,
+    NotSeekable,
+    QuotaExceeded,
+    FileTooLarge,
+    ResourceBusy,
+    ExecutableFileBusy,
+    Deadlock,
+    CrossesDevices,
+    TooManyLinks,
+    InvalidFilename,
+    ArgumentListTooLong,
+    InvalidData,
+    Interrupted,
+    UnexpectedEof,
+    OutOfMemory,
 }
 
-/// Returns the `sys.InvalidDataError` type object for nominal inheritance,
-/// or `None` if the shell extension is not loaded.
-pub fn invalid_data_error_type<'v>(
+/// Returns a `sys.Error` class for nominal inheritance, or `None` if the shell
+/// extension is not loaded.
+pub fn sys_error_type<'v>(
     builder: &mut Register<'v>,
+    which: SysErrorType,
 ) -> Option<impl dolang::runtime::value::Input<'v> + use<'v>> {
     builder.try_state::<Tag>()?;
-    Some(builder.force_state::<ErrorTag>().types.invalid_data)
+    let types = &builder.force_state::<ErrorTag>().types;
+    Some(match which {
+        SysErrorType::Error => types.sys_error,
+        SysErrorType::InvalidInput => types.invalid_input,
+        SysErrorType::NotFound => types.not_found,
+        SysErrorType::PermissionDenied => types.permission_denied,
+        SysErrorType::AlreadyExists => types.already_exists,
+        SysErrorType::TimedOut => types.timed_out,
+        SysErrorType::Unsupported => types.unsupported,
+        SysErrorType::ConnectionRefused => types.connection_refused,
+        SysErrorType::ConnectionReset => types.connection_reset,
+        SysErrorType::HostUnreachable => types.host_unreachable,
+        SysErrorType::NetworkUnreachable => types.network_unreachable,
+        SysErrorType::ConnectionAborted => types.connection_aborted,
+        SysErrorType::NotConnected => types.not_connected,
+        SysErrorType::AddrInUse => types.addr_in_use,
+        SysErrorType::AddrNotAvailable => types.addr_not_available,
+        SysErrorType::NetworkDown => types.network_down,
+        SysErrorType::BrokenPipe => types.broken_pipe,
+        SysErrorType::WouldBlock => types.would_block,
+        SysErrorType::NotADirectory => types.not_adirectory,
+        SysErrorType::IsADirectory => types.is_adirectory,
+        SysErrorType::DirectoryNotEmpty => types.directory_not_empty,
+        SysErrorType::ReadOnlyFilesystem => types.read_only_filesystem,
+        SysErrorType::StaleNetworkFileHandle => types.stale_network_file_handle,
+        SysErrorType::WriteZero => types.write_zero,
+        SysErrorType::StorageFull => types.storage_full,
+        SysErrorType::NotSeekable => types.not_seekable,
+        SysErrorType::QuotaExceeded => types.quota_exceeded,
+        SysErrorType::FileTooLarge => types.file_too_large,
+        SysErrorType::ResourceBusy => types.resource_busy,
+        SysErrorType::ExecutableFileBusy => types.executable_file_busy,
+        SysErrorType::Deadlock => types.deadlock,
+        SysErrorType::CrossesDevices => types.crosses_devices,
+        SysErrorType::TooManyLinks => types.too_many_links,
+        SysErrorType::InvalidFilename => types.invalid_filename,
+        SysErrorType::ArgumentListTooLong => types.argument_list_too_long,
+        SysErrorType::InvalidData => types.invalid_data,
+        SysErrorType::Interrupted => types.interrupted,
+        SysErrorType::UnexpectedEof => types.unexpected_eof,
+        SysErrorType::OutOfMemory => types.out_of_memory,
+    })
 }
 
 /// Stores a tagged native OS error code as a `sys.ErrorCode`
-/// (`Errno` on Unix, `WinError` on Windows).
+/// (`Errno` on Unix, `WinError` or `NtStatus` on Windows).
 pub fn store_system_code<'v, 's>(
     strand: &mut Strand<'v, 's>,
-    code: dolang_vfs::error::SystemCode,
+    code: SystemCode,
     out: impl dolang::runtime::Output<'v>,
 ) {
-    error_code::create_system_code(strand, code.operating_system(), code.raw(), out);
-}
-
-/// Raises `error` as the `sys` class for its kind, or as `fallback` when no
-/// class is more specific than `sys.Error`.
-pub fn sys_error_or<'v, 's>(
-    strand: &mut Strand<'v, 's>,
-    error: io::Error,
-    fallback: Type<'v, SysErrorObject>,
-) -> Error<'v, 's> {
-    let error = VfsError::from(error);
-    if error.kind() != ErrorKind::Other {
-        return sys_error(strand, error);
-    }
-    create_sys_error(strand, fallback, SysErrorAnnex::from_error(&error))
+    error_code::create_system_code(strand, code, out);
 }
 
 pub(crate) struct ProcError;

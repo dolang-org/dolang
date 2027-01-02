@@ -26,3 +26,32 @@ pub class WinError: sys.ErrorCode
     name @ Sym
   do -> WinError
     ...
+
+# [`sys.ErrorCode`](sys.ErrorCode) containing a Windows `NTSTATUS` value.
+pub class NtStatus: sys.ErrorCode
+  # Creates a Windows `NTSTATUS` error code.
+  pub def (init)
+    self
+    # Unsigned 32-bit `NTSTATUS` value.
+    value @ Int
+  do
+    ...
+
+  # Looks up a known code by name, as in `NtStatus[:STATUS_AUTH_TAG_MISMATCH:]`.
+  #
+  # ## Errors
+  #
+  # Throws [`IndexError`](std.IndexError) if the name is not a known code.
+  #[class]
+  pub def (index)
+    self
+    # Symbolic name of the code.
+    name @ Sym
+  do -> NtStatus
+    ...
+
+  # Maps this status to the corresponding [`WinError`](sys.windows.WinError),
+  # matching `RtlNtStatusToDosError`, or returns `nil` when there is no
+  # mapping.
+  pub def win_error self -> (WinError | nil)
+    ...

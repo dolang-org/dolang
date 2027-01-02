@@ -1,6 +1,6 @@
 use std::{ptr, sync::OnceLock};
 
-use dolang::runtime::{Error, Result, Strand, Value};
+use dolang::runtime::{Result, Strand, Value};
 use windows_sys::Win32::{
     Foundation::STATUS_INVALID_SIGNATURE,
     Security::Cryptography::{
@@ -16,8 +16,8 @@ use windows_sys::core::PCWSTR;
 use zeroize::Zeroizing;
 
 use super::{
-    AlgInfo, AsymAlg, AsymKeyGuard, bcrypt_err, format_bcrypt_err, hash_bytes_sync, hash_message,
-    open_asym_provider, open_provider, sha256_provider,
+    AlgInfo, AsymAlg, AsymKeyGuard, bcrypt_data_err, bcrypt_err, bcrypt_message, hash_bytes_sync,
+    hash_message, open_asym_provider, open_provider, sha256_provider,
 };
 use crate::{
     crypto::{
@@ -68,13 +68,13 @@ fn hash_alg_id(hash: HashAlgorithm) -> PCWSTR {
 fn compute_digest_sync(message: &[u8], hash: HashAlgorithm) -> BackendResult<Vec<u8>> {
     let alg = match hash {
         HashAlgorithm::Sha256 => sha256_provider().map_err(|s| {
-            BackendError::runtime(format_bcrypt_err(s, "failed to open CNG SHA-256"))
+            BackendError::ntstatus(bcrypt_message(s, "failed to open CNG SHA-256"), s)
         })?,
         HashAlgorithm::Sha384 => sha384_provider().map_err(|s| {
-            BackendError::runtime(format_bcrypt_err(s, "failed to open CNG SHA-384"))
+            BackendError::ntstatus(bcrypt_message(s, "failed to open CNG SHA-384"), s)
         })?,
         HashAlgorithm::Sha512 => sha512_provider().map_err(|s| {
-            BackendError::runtime(format_bcrypt_err(s, "failed to open CNG SHA-512"))
+            BackendError::ntstatus(bcrypt_message(s, "failed to open CNG SHA-512"), s)
         })?,
     };
     let mut digest = vec![0u8; hash.digest_len()];
@@ -164,10 +164,7 @@ fn import_public_blob<'v, 's>(
         )
     };
     if status < 0 {
-        return Err(Error::data(
-            strand,
-            format!("invalid RSA public key: NTSTATUS {status:#010x}"),
-        ));
+        return Err(bcrypt_data_err(strand, status, "invalid RSA public key"));
     }
     Ok(AsymKeyGuard(handle))
 }
@@ -186,10 +183,10 @@ fn export_full_private_sync(key: &AsymKeyGuard) -> BackendResult<RsaPrivateCompo
         )
     };
     if status < 0 {
-        return Err(BackendError::runtime(format_bcrypt_err(
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to query RSA private key blob size"),
             status,
-            "failed to query RSA private key blob size",
-        )));
+        ));
     }
     if (needed as usize) < RSA_BLOB_HEADER_LEN {
         return Err(BackendError::runtime(
@@ -210,10 +207,10 @@ fn export_full_private_sync(key: &AsymKeyGuard) -> BackendResult<RsaPrivateCompo
         )
     };
     if status < 0 {
-        return Err(BackendError::runtime(format_bcrypt_err(
+        return Err(BackendError::ntstatus(
+            bcrypt_message(status, "failed to export RSA private key"),
             status,
-            "failed to export RSA private key",
-        )));
+        ));
     }
     if (written as usize) > blob.len() {
         return Err(BackendError::runtime(
@@ -423,10 +420,10 @@ impl InnerPublicKey {
             return Ok(false);
         }
         if status < 0 {
-            return Err(BackendError::runtime(format_bcrypt_err(
+            return Err(BackendError::ntstatus(
+                bcrypt_message(status, "failed to verify RSA signature"),
                 status,
-                "failed to verify RSA signature",
-            )));
+            ));
         }
         Ok(true)
     }
@@ -488,7 +485,7 @@ impl InnerPrivateKey {
         push_padded_be_sync(&mut blob[off..off + n_len], &comp.d, "private exponent")?;
 
         let alg = rsa_provider().map_err(|s| {
-            BackendError::runtime(format_bcrypt_err(s, "failed to open CNG RSA provider"))
+            BackendError::ntstatus(bcrypt_message(s, "failed to open CNG RSA provider"), s)
         })?;
         let mut handle: BCRYPT_KEY_HANDLE = ptr::null_mut();
         let status = unsafe {
@@ -503,9 +500,10 @@ impl InnerPrivateKey {
             )
         };
         if status < 0 {
-            return Err(BackendError::data(format!(
-                "invalid RSA private key: NTSTATUS {status:#010x}"
-            )));
+            return Err(BackendError::data_ntstatus(
+                bcrypt_message(status, "invalid RSA private key"),
+                status,
+            ));
         }
         let key = AsymKeyGuard(handle);
         let spki_der = encode_rsa_spki(&comp.n, &comp.e);
@@ -526,23 +524,23 @@ impl InnerPrivateKey {
     ) -> Result<'v, 's, Self> {
         offload(move || {
             let alg = rsa_provider().map_err(|s| {
-                BackendError::runtime(format_bcrypt_err(s, "failed to open CNG RSA provider"))
+                BackendError::ntstatus(bcrypt_message(s, "failed to open CNG RSA provider"), s)
             })?;
             let mut handle: BCRYPT_KEY_HANDLE = ptr::null_mut();
             let status = unsafe { BCryptGenerateKeyPair(alg.0, &mut handle, bits, 0) };
             if status < 0 {
-                return Err(BackendError::runtime(format_bcrypt_err(
+                return Err(BackendError::ntstatus(
+                    bcrypt_message(status, "failed to generate RSA key"),
                     status,
-                    "failed to generate RSA key",
-                )));
+                ));
             }
             let key = AsymKeyGuard(handle);
             let status = unsafe { BCryptFinalizeKeyPair(key.0, 0) };
             if status < 0 {
-                return Err(BackendError::runtime(format_bcrypt_err(
+                return Err(BackendError::ntstatus(
+                    bcrypt_message(status, "failed to finalize RSA key"),
                     status,
-                    "failed to finalize RSA key",
-                )));
+                ));
             }
             let comp = export_full_private_sync(&key)?;
             let bits = validate_rsa_public(&comp.n, &comp.e)?;
@@ -687,10 +685,10 @@ impl InnerPrivateKey {
             }
         };
         if status < 0 {
-            return Err(BackendError::runtime(format_bcrypt_err(
+            return Err(BackendError::ntstatus(
+                bcrypt_message(status, "failed to sign RSA message"),
                 status,
-                "failed to sign RSA message",
-            )));
+            ));
         }
         if result_len as usize != sig_len {
             return Err(BackendError::runtime(

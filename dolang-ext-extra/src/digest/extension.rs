@@ -36,6 +36,7 @@ impl Extension for DigestExt {
     const NAME: &str = "dolang-digest";
     const VERSION: Version = dolang::package_version!();
     const DESCRIPTION: &str = "Do Digest Extension";
+    const DEPENDS: &'static [&'static str] = &[<dolang_ext_shell::Shell as Extension>::NAME];
 
     fn apply_compiler(&self, _config: &mut Config) -> Result<(), Infallible> {
         Ok(())

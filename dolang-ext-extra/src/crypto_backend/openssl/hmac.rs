@@ -3,7 +3,10 @@ use openssl::{md::Md, md_ctx::MdCtx, pkey::PKey};
 use zeroize::Zeroizing;
 
 use super::openssl_err;
-use crate::crypto::hmac::{HmacHash, MacBytes, ct_eq_mac};
+use crate::{
+    crypto::hmac::{HmacHash, MacBytes, ct_eq_mac},
+    crypto_backend::offload::{BackendError, BackendResult},
+};
 
 fn md_for(hash: HmacHash) -> &'static openssl::md::MdRef {
     match hash {
@@ -40,10 +43,10 @@ impl InnerHmac {
         Ok(Self { ctx, hash })
     }
 
-    pub(crate) fn update_raw(&mut self, data: &[u8]) -> std::result::Result<(), String> {
+    pub(crate) fn update_raw(&mut self, data: &[u8]) -> BackendResult<()> {
         self.ctx
             .digest_sign_update(data)
-            .map_err(|e| format!("failed to update HMAC: {e}"))
+            .map_err(|e| BackendError::runtime(format!("failed to update HMAC: {e}")))
     }
 
     pub(crate) async fn finalize<'v, 's>(

@@ -102,13 +102,33 @@ def platform_error_codes_are_indexable_and_constructible()
   assert_eq $windows.value 2
   assert_eq $(sys.windows.WinError(2)).value $windows.value
 
+  let nt = sys.windows.NtStatus[:STATUS_AUTH_TAG_MISMATCH:]
+  assert_type $sys.windows.NtStatus $nt
+  assert_type $ErrorCode $nt
+  assert_eq $nt.value 0xC000A002
+  assert_eq (str nt) STATUS_AUTH_TAG_MISMATCH
+  assert_eq $(sys.windows.NtStatus(0xC000A002)).value $nt.value
+  assert_eq $sys.windows.NtStatus[:STATUS_WAIT_0:].value 0
+
+  let wrapped = sys.windows.NtStatus 0xC0070005
+  let wrapped_win = assert_some (wrapped.win_error())
+  assert_type $sys.windows.WinError $wrapped_win
+  assert_eq $wrapped_win.value $sys.windows.WinError[:ERROR_ACCESS_DENIED:].value
+  let mapped = assert_some (sys.windows.NtStatus[:STATUS_ACCESS_DENIED:].win_error())
+  assert_type $sys.windows.WinError $mapped
+  assert_eq $mapped.value $sys.windows.WinError[:ERROR_ACCESS_DENIED:].value
+  assert_eq $(sys.windows.NtStatus(0xFFFFFFFF).win_error()) nil
+
   assert_throws $IndexError do sys.linux.Errno[:NOT_A_REAL_ERRNO:]
+  assert_throws $IndexError do sys.windows.NtStatus[:NOT_A_REAL_NT_STATUS:]
   assert_throws $TypeError do sys.linux.Errno[("EAGAIN" !@ std.Unknown)]
   let abstract = (sys.unix.Errno !@ std.Unknown)
   assert_throws $TypeError do abstract[:EAGAIN:]
   assert_throws $TypeError str: "type error: sys.unix.Errno is abstract" do (sys.unix.Errno !@ std.Unknown) 1
   assert_throws $TypeError str: "type error: sys.ErrorCode is abstract" do (ErrorCode !@ std.Unknown) 1
   assert_throws $ValueError do sys.windows.WinError -1
+  assert_throws $ValueError do sys.windows.NtStatus -1
+  assert_throws $ValueError do sys.windows.NtStatus 0x100000000
 
 #[test]
 def system_errors_are_constructible_and_subclassable()
@@ -179,6 +199,10 @@ def system_errors_are_constructible_and_subclassable()
   assert_eq (str custom) "library failed (ERROR_ACCESS_DENIED)"
   assert_throws $LibraryError do
     throw custom
+
+  let nt_err = Error "tag failed" code: $sys.windows.NtStatus[:STATUS_AUTH_TAG_MISMATCH:]
+  assert_eq $assert_some(nt_err.code).value 0xC000A002
+  assert_eq (str nt_err) "tag failed (STATUS_AUTH_TAG_MISMATCH)"
 
 #[test]
 def system_errors_carry_paths()

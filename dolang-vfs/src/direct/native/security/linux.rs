@@ -4,7 +4,7 @@ use std::fs::File;
 
 use crate::{
     direct::{Direct, native::unix::UnixXattrTarget},
-    error::{Error, ErrorKind, Result},
+    error::{Error, ErrorKind, Result, SystemCode},
     security::{Acl, AclKind, Permission, PosixAce, PosixAcl, PosixAclQualifier},
 };
 
@@ -18,7 +18,7 @@ fn xattr_name(default: bool) -> &'static CStr {
 }
 
 fn missing_xattr(error: &Error) -> bool {
-    error.raw_os_error() == Some(libc::ENODATA)
+    error.system_code() == Some(SystemCode::host(libc::ENODATA))
 }
 
 fn decode(bytes: &[u8]) -> Result<PosixAcl> {

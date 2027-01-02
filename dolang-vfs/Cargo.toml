@@ -37,6 +37,11 @@ workspace = true
 workspace = true
 
 
+[dependencies.phf]
+workspace = true
+features = ["macros"]
+
+
 [dependencies.tokio]
 workspace = true
 features = ["io-util", "sync", "rt", "macros", "time"]

@@ -27,11 +27,14 @@ import
     - ValueError
   strand
   sys
+  sys.windows
   time
   test:
     - assert
     - assert_eq
+    - assert_some
     - assert_throws
+    - assert_type
     - test
 
 def from_hex s@Str -> Bin
@@ -754,9 +757,14 @@ def aes_gcm_auth_and_validation_errors()
   match caught
     nil => assert false
     err@AuthError
-      match err.code
-        nil => nil
-        code@sys.ErrorCode => assert (code == code)
+      if (sys.os_info().family == :WINDOWS:)
+        let code = assert_some $err.code
+        assert_type $sys.windows.NtStatus $code
+        assert_eq (str code) STATUS_AUTH_TAG_MISMATCH
+      else
+        match err.code
+          nil => nil
+          code@sys.ErrorCode => assert (code == code)
 
   # Extra AAD when encrypted without AAD also fails authentication.
   let no_aad = key.encrypt "hello"

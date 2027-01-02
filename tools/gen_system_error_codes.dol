@@ -7,7 +7,7 @@ import regex: {Regex}
 
 let DEFINE = Regex r"(?m)^\s*#\s*define\s+(E[A-Z0-9_]+)\s+([^\s/]+)"
 let NUMBER = Regex r"^\(?([0-9]+)\)?$"
-let WIN32 = Regex r"^(0x[0-9A-Fa-f]{8})([A-Z][A-Z0-9_]+)$"
+let HEX_CODE = Regex r"^(0x[0-9A-Fa-f]{8})([A-Z][A-Z0-9_]+)$"
 let WORD_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 
 # Keep this array ordered: provenance follows the source order.
@@ -110,45 +110,7 @@ def word_text element
         parts.push $node.children[0]
   "".join $parts
 
-def parse_windows path
-  let root = zip.open $path do |archive|
-    archive.open word/document.xml do |file|
-      (xml.parse(str(file.read()))).root
-  let body = root.children.find default: nil do |node| word_node $node body
-  if !(type body xml.Element)
-    throw std.ValueError "MS-ERREF DOCX has no document body"
-  let active = false
-  let result = {}
-  let names = {}
-  for element = body
-    if !(type element xml.Element)
-      continue
-    if word_node $element p
-      let text = word_text $element
-      if (text == "Win32 Error Codes")
-        active = true
-        continue
-      if (text == "NTSTATUS")
-        active = false
-    if (!active || !word_node(element, "tbl"))
-      continue
-    for row = element.traverse()
-      if !(type row xml.Element)
-        continue
-      if !word_node(row, "tr")
-        continue
-      let cell = row.children.find default: nil do |node| word_node $node tc
-      if (cell == nil)
-        continue
-      if let caps = WIN32.match (word_text cell)
-        let value = int (str caps[1])
-        let name = str $caps[2]
-        if !result.contains(value)
-          result[value] = name
-        if !names.contains(name)
-          names[name] = value
-  if !result.len
-    throw std.ValueError "no Win32 codes found in MS-ERREF DOCX"
+def finalize_table result names
   let canonical = []
   for value name = result
     canonical.push (value, name)
@@ -160,13 +122,109 @@ def parse_windows path
   aliases.sort key: (do |pair| pair[0])
   (canonical, aliases)
 
-def rust_table name values aliases value_type
+def require_anchor result names symbol expected
+  if (names.get(symbol, default: nil) != expected)
+    throw std.ValueError "MS-ERREF anchor mismatch for $symbol: expected $expected, got $(names.get(symbol, default: nil))"
+  if !result.contains(expected)
+    throw std.ValueError "MS-ERREF missing canonical entry for $symbol ($expected)"
+
+def parse_windows path
+  let root = zip.open $path do |archive|
+    archive.open word/document.xml do |file|
+      (xml.parse(str(file.read()))).root
+  let body = root.children.find default: nil do |node| word_node $node body
+  if !(type body xml.Element)
+    throw std.ValueError "MS-ERREF DOCX has no document body"
+  let section = nil
+  let results = {WIN32: {}, NTSTATUS: {}}
+  let names_map = {WIN32: {}, NTSTATUS: {}}
+  for element = body
+    if !(type element xml.Element)
+      continue
+    if word_node $element p
+      let text = word_text $element
+      if (section == nil && text == "Win32 Error Codes")
+        section = :WIN32:
+        continue
+      if (section == :WIN32: && text == "NTSTATUS")
+        section = :NTSTATUS:
+        continue
+      if (section == :NTSTATUS: && text == "LDAP Error to Win32 Error Mapping")
+        section = nil
+        continue
+    if (section == nil || !word_node(element, "tbl"))
+      continue
+    let target_result = results[section]
+    let target_names = names_map[section]
+    for row = element.traverse()
+      if !(type row xml.Element)
+        continue
+      if !word_node(row, "tr")
+        continue
+      let cell = row.children.find default: nil do |node| word_node $node tc
+      if (cell == nil)
+        continue
+      if let caps = HEX_CODE.match (word_text cell)
+        let value = int (str caps[1])
+        let name = str $caps[2]
+        if !target_result.contains(value)
+          target_result[value] = name
+        if !target_names.contains(name)
+          target_names[name] = value
+  let win32_result = results[:WIN32:]
+  let win32_names = names_map[:WIN32:]
+  let nt_result = results[:NTSTATUS:]
+  let nt_names = names_map[:NTSTATUS:]
+  if !win32_result.len
+    throw std.ValueError "no Win32 codes found in MS-ERREF DOCX"
+  if !nt_result.len
+    throw std.ValueError "no NTSTATUS codes found in MS-ERREF DOCX"
+  require_anchor $win32_result $win32_names ERROR_SUCCESS 0
+  require_anchor $nt_result $nt_names STATUS_SUCCESS 0
+  require_anchor $nt_result $nt_names STATUS_AUTH_TAG_MISMATCH 0xC000A002
+  let win32 = finalize_table $win32_result $win32_names
+  let nt_status = finalize_table $nt_result $nt_names
+  (win32, nt_status, nt_result)
+
+def parse_nt_status_map path valid_statuses
+  let ERROR_MR_MID_NOT_FOUND = 317
+  let rows = {}
+  let text = str (path.read())
+  for line = text.split("\n")
+    let trimmed = line.trim()
+    if (!trimmed.len || trimmed.starts_with("#"))
+      continue
+    let parts = [...trimmed.split("\t")]
+    if (parts.len != 2)
+      throw std.ValueError "$path: expected two tab-separated columns, got: $trimmed"
+    let status = int $parts[0]
+    let win_error = int $parts[1]
+    if !valid_statuses.contains(status)
+      throw std.ValueError "$path: unknown NTSTATUS $(parts[0])"
+    if (win_error == ERROR_MR_MID_NOT_FOUND && valid_statuses[status] != "STATUS_MESSAGE_NOT_FOUND")
+      continue
+    rows[status] = win_error
+  let pairs = []
+  for status win_error = rows
+    pairs.push (status, win_error)
+  pairs.sort key: (do |pair| pair[0])
+  pairs
+
+def format_code value hex
+  if hex
+    "0x$("${value:08x}".upper())"
+  else
+    "$value"
+
+def rust_table name values aliases value_type :hex = false
   let rows = []
   for value symbol = values
-    rows.push "        $value$value_type => \"$symbol\","
+    let lit = format_code $value $hex
+    rows.push "        $lit$value_type => \"$symbol\","
   let alias_rows = []
   for symbol value = aliases
-    alias_rows.push "        \"$symbol\" => $value$value_type,"
+    let lit = format_code $value $hex
+    alias_rows.push "        \"$symbol\" => $lit$value_type,"
   return |
     #[rustfmt::skip]
     error_codes!($(name)_BY_CODE, $(name)_BY_NAME, $value_type, {
@@ -175,6 +233,22 @@ def rust_table name values aliases value_type
     $("\n".join(alias_rows))
         });
 
+def rust_u32_map name pairs
+  let rows = []
+  for key value = pairs
+    let k = format_code $key true
+    let v = format_code $value true
+    rows.push "        ${k}u32 => ${v}u32,"
+  if !rows.len
+    return |
+      #[rustfmt::skip]
+      pub(crate) static $name: phf::Map<u32, u32> = phf::phf_map! {};
+  return |
+    #[rustfmt::skip]
+    pub(crate) static $name: phf::Map<u32, u32> = phf::phf_map! {
+    $("\n".join(rows))
+    };
+
 def provenance indices
   let lines = []
   for index = indices
@@ -182,13 +256,16 @@ def provenance indices
     lines.push "// $name: $url sha256:$hash"
   "\n".join $lines
 
-def generate paths
+def generate paths nt_status_map_path
   for index = (0..5)
     verify_source $SOURCES[index] $paths[index]
   let linux linux_aliases = parse_errno $paths[0..2]
   let freebsd freebsd_aliases = parse_errno [paths[2]]
   let macos macos_aliases = parse_errno [paths[3]]
-  let windows windows_aliases = parse_windows $paths[4]
+  let win_pair nt_pair nt_result = parse_windows $paths[4]
+  let windows windows_aliases = win_pair
+  let nt_status nt_status_aliases = nt_pair
+  let nt_status_win_error = parse_nt_status_map $nt_status_map_path $nt_result
   let header = "// @generated by tools/gen_system_error_codes.dol; do not edit.\n"
   let errno = "".join [
     header, provenance([0, 1, 2, 3]), "\n\n",
@@ -198,7 +275,11 @@ def generate paths
   ]
   let win = "".join [
     header, "// MS-ERREF revision 23.0 (2024-11-19).\n",
-    provenance([4]), "\n\n", rust_table("WIN_ERROR", windows, windows_aliases, "u32"),
+    provenance([4]), "\n",
+    "// ntstatus-win32.tsv: $nt_status_map_path\n\n",
+    rust_table("WIN_ERROR", windows, windows_aliases, "u32"), "\n",
+    rust_table("NT_STATUS", nt_status, nt_status_aliases, "u32", hex: true), "\n",
+    rust_u32_map("NT_STATUS_WIN_ERROR", nt_status_win_error),
   ]
   (errno, win)
 
@@ -226,6 +307,10 @@ args.with
   windows_output:
     kind: :OPT:
     parse: $fs.Path
+  nt_status_map:
+    kind: :OPT:
+    parse: $fs.Path
+    default: (fs.Path "tools/data/ntstatus-win32.tsv")
   check:
     kind: :FLAG:
   do |options|
@@ -238,7 +323,7 @@ args.with
         [...options.linux, ...options.freebsd, ...options.macos, options.windows]
       else
         download_sources $directory
-      let errno windows = generate $paths
+      let errno windows = generate $paths $options.nt_status_map
       let outputs = [(options.output, errno), (options.windows_output, windows)]
       if options.check
         let stale = false

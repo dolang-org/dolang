@@ -15,11 +15,9 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use super::{
-    TcpFamily,
-    resolve::{Endpoint, resolve_error},
-};
+use super::{TcpFamily, resolve::Endpoint};
 use crate::net::{
+    error::resolve_error,
     global::{Global, Tag},
     require_network,
     stream::{self, Stream},

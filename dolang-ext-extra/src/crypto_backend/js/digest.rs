@@ -4,25 +4,25 @@
 //! lacks MD5, so `wasm32-unknown-unknown` retains `md-5`, `sha1`, and `sha2`
 //! for O(1)-memory streaming and synchronous `copy()`/`digest()`.
 
-use crate::digest::module::{Algorithm, DigestBytes, HashAlgorithm};
+use crate::digest::module::{Algorithm, DigestBytes, DigestResult, HashAlgorithm};
 
 macro_rules! algorithm {
     ($ty:ty) => {
         impl Algorithm for $ty {
-            fn absorb(&mut self, bytes: &[u8]) -> std::result::Result<(), String> {
+            fn absorb(&mut self, bytes: &[u8]) -> DigestResult<()> {
                 digest::Digest::update(self, bytes);
                 Ok(())
             }
 
-            fn duplicate(&self) -> std::result::Result<Box<dyn Algorithm>, String> {
+            fn duplicate(&self) -> DigestResult<Box<dyn Algorithm>> {
                 Ok(Box::new(self.clone()))
             }
 
-            fn finish(&self) -> std::result::Result<DigestBytes, String> {
+            fn finish(&self) -> DigestResult<DigestBytes> {
                 Ok(DigestBytes::new(&digest::Digest::finalize(self.clone())))
             }
 
-            fn finish_consuming(self: Box<Self>) -> std::result::Result<DigestBytes, String> {
+            fn finish_consuming(self: Box<Self>) -> DigestResult<DigestBytes> {
                 Ok(DigestBytes::new(&digest::Digest::finalize(*self)))
             }
         }
@@ -34,7 +34,7 @@ algorithm!(sha1::Sha1);
 algorithm!(sha2::Sha256);
 algorithm!(sha2::Sha512);
 
-pub(crate) fn make(alg: HashAlgorithm) -> std::result::Result<Box<dyn Algorithm>, String> {
+pub(crate) fn make(alg: HashAlgorithm) -> DigestResult<Box<dyn Algorithm>> {
     let hasher: Box<dyn Algorithm> = match alg {
         HashAlgorithm::Md5 => Box::new(md5::Md5::default()),
         HashAlgorithm::Sha1 => Box::new(sha1::Sha1::default()),

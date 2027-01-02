@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{
     directory::{DirEntry, DirEntryFamily},
-    error::{Error, ErrorKind, Result},
+    error::{Error, ErrorKind, Result, SystemCode},
     file::{AccessFlags, FileId, ShareMode, StreamEntry},
     file::{XattrEntry, XattrNamespace},
     metadata::{
@@ -45,9 +45,8 @@ use windows_sys::{
             ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_FUNCTION, ERROR_INVALID_PARAMETER,
             ERROR_INVALID_REPARSE_DATA, ERROR_MORE_DATA, ERROR_NONE_MAPPED,
             ERROR_NOT_A_REPARSE_POINT, ERROR_NOT_SUPPORTED, GENERIC_READ, GENERIC_WRITE,
-            GetLastError, INVALID_HANDLE_VALUE, LocalFree, MAX_PATH, RtlNtStatusToDosError, S_OK,
-            STATUS_BUFFER_OVERFLOW, STATUS_BUFFER_TOO_SMALL, STATUS_NO_EAS_ON_FILE,
-            STATUS_NO_MORE_EAS, STATUS_SUCCESS,
+            GetLastError, INVALID_HANDLE_VALUE, LocalFree, MAX_PATH, S_OK, STATUS_BUFFER_OVERFLOW,
+            STATUS_BUFFER_TOO_SMALL, STATUS_NO_EAS_ON_FILE, STATUS_NO_MORE_EAS, STATUS_SUCCESS,
         },
         Security::{
             ACL,
@@ -256,11 +255,14 @@ impl Direct {
 
         match Self::set_rename_information(handle.as_raw_handle(), to, true, true) {
             Err(error)
-                if error.raw_os_error().is_some_and(|code| {
-                    code == ERROR_NOT_SUPPORTED as i32
-                        || code == ERROR_INVALID_FUNCTION as i32
-                        || code == ERROR_INVALID_PARAMETER as i32
-                }) =>
+                if error
+                    .system_code()
+                    .and_then(SystemCode::win_error)
+                    .is_some_and(|code| {
+                        code == ERROR_NOT_SUPPORTED
+                            || code == ERROR_INVALID_FUNCTION
+                            || code == ERROR_INVALID_PARAMETER
+                    }) =>
             {
                 Self::set_rename_information(handle.as_raw_handle(), to, true, false)
             }
@@ -455,7 +457,9 @@ impl Direct {
         let reparse = Self::opens_reparse_point(path, resolve);
         match open(reparse) {
             Err(err)
-                if !reparse && err.raw_os_error() == Some(ERROR_CANT_ACCESS_FILE.cast_signed()) =>
+                if !reparse
+                    && err.system_code().and_then(SystemCode::win_error)
+                        == Some(ERROR_CANT_ACCESS_FILE) =>
             {
                 open(true)
             }
@@ -522,7 +526,7 @@ impl Direct {
             )
         };
         if error != 0 {
-            return Err(Error::from_raw_os_error(error as i32));
+            return Err(Error::from_system_code(SystemCode::WinError(error)));
         }
         struct LocalDescriptor(*mut std::ffi::c_void);
         impl Drop for LocalDescriptor {
@@ -600,7 +604,7 @@ impl Direct {
             if error == 0 {
                 Ok(())
             } else {
-                Err(Error::from_raw_os_error(error as i32))
+                Err(Error::from_system_code(SystemCode::WinError(error)))
             }
         };
         if mask.contains(SecInfo::SACL) {
@@ -687,13 +691,9 @@ impl Direct {
     }
 
     fn lookup_error(error: Error) -> Error {
-        if error.raw_os_error() == Some(ERROR_NONE_MAPPED as i32) {
-            Error::from_system_code(
-                ErrorKind::NotFound,
-                error.to_string(),
-                crate::target::OperatingSystem::Windows,
-                ERROR_NONE_MAPPED as i32,
-            )
+        if error.system_code().and_then(SystemCode::win_error) == Some(ERROR_NONE_MAPPED) {
+            Error::new(ErrorKind::NotFound, error.to_string())
+                .with_system_code(SystemCode::WinError(ERROR_NONE_MAPPED))
         } else {
             error
         }
@@ -725,7 +725,7 @@ impl Direct {
             );
         }
         let error = Error::last_os_error();
-        if error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32) {
+        if error.system_code().and_then(SystemCode::win_error) != Some(ERROR_INSUFFICIENT_BUFFER) {
             return Err(Self::lookup_error(error));
         }
         let mut name = vec![0u16; usize::try_from(name_len).unwrap()];
@@ -772,7 +772,7 @@ impl Direct {
             );
         }
         let error = Error::last_os_error();
-        if error.raw_os_error() != Some(ERROR_INSUFFICIENT_BUFFER as i32) {
+        if error.system_code().and_then(SystemCode::win_error) != Some(ERROR_INSUFFICIENT_BUFFER) {
             return Err(error);
         }
         let word_size = mem::size_of::<usize>();
@@ -816,7 +816,7 @@ impl Direct {
     }
 
     pub(super) fn program_not_found_error() -> Error {
-        Error::from_raw_os_error(ERROR_FILE_NOT_FOUND as i32)
+        Error::from_system_code(SystemCode::WinError(ERROR_FILE_NOT_FOUND))
     }
 
     pub(super) fn directory_requires_all_error() -> Error {
@@ -1182,7 +1182,7 @@ impl Direct {
                 Ok(out)
             } else {
                 CoTaskMemFree(path.cast());
-                Err(Error::from_raw_os_error(result))
+                Err(Error::from_system_code(SystemCode::WinError(result as u32)))
             }
         }
     }
@@ -1271,7 +1271,7 @@ impl Direct {
     }
 
     fn nt_error(status: windows_sys::Win32::Foundation::NTSTATUS) -> Error {
-        Error::from_raw_os_error(unsafe { RtlNtStatusToDosError(status) } as i32)
+        Error::from_system_code(SystemCode::NtStatus(status as u32))
     }
 
     pub(super) fn windows_xattr_name(name: &str, namespace: Option<&str>) -> Result<Vec<u8>> {
@@ -1600,11 +1600,11 @@ impl Direct {
                 return Self::windows_parse_streams(&buf);
             }
             let err = Error::last_os_error();
-            if err.raw_os_error() == Some(ERROR_MORE_DATA as i32) {
+            if err.system_code().and_then(SystemCode::win_error) == Some(ERROR_MORE_DATA) {
                 len = len.saturating_mul(2);
                 continue;
             }
-            if err.raw_os_error() == Some(ERROR_HANDLE_EOF as i32) {
+            if err.system_code().and_then(SystemCode::win_error) == Some(ERROR_HANDLE_EOF) {
                 return Ok(Vec::new());
             }
             return Err(err);
@@ -1741,7 +1741,10 @@ impl Direct {
     ) -> Result<(u32, Vec<u8>)> {
         let wrong = || Error::new(ErrorKind::InvalidInput, mismatch);
         let buffer = match Self::reparse_data(handle) {
-            Err(err) if err.raw_os_error() == Some(ERROR_NOT_A_REPARSE_POINT.cast_signed()) => {
+            Err(err)
+                if err.system_code().and_then(SystemCode::win_error)
+                    == Some(ERROR_NOT_A_REPARSE_POINT) =>
+            {
                 return Err(wrong());
             }
             result => result?,
@@ -1833,8 +1836,8 @@ impl Direct {
                     };
                     match delete(REPARSE_HEADER_LEN) {
                         Err(err)
-                            if err.raw_os_error()
-                                == Some(ERROR_INVALID_REPARSE_DATA.cast_signed()) =>
+                            if err.system_code().and_then(SystemCode::win_error)
+                                == Some(ERROR_INVALID_REPARSE_DATA) =>
                         {
                             delete(REPARSE_GUID_HEADER_LEN)?;
                         }

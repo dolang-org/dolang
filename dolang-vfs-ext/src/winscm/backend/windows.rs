@@ -9,7 +9,7 @@ use std::{
     sync::{Arc, Mutex, Weak},
 };
 
-use dolang_vfs::error::{Error, ErrorKind};
+use dolang_vfs::error::{Error, ErrorKind, SystemCode};
 use dolang_vfs::extension::{ExtContext, ExtGuard, InvalidHandle};
 use dolang_winterop::{
     apc::{Canceled, Context, Reactor},
@@ -123,7 +123,10 @@ fn optional_ptr(value: Option<&Vec<u16>>) -> *const u16 {
 }
 
 fn from_win32(operation: &str, code: u32) -> Error {
-    Error::from_raw_os_error_with_message(code as i32, format!("{operation}: SCM error {code}"))
+    Error::from_system_code_with_message(
+        SystemCode::WinError(code),
+        format!("{operation}: SCM error {code}"),
+    )
 }
 
 fn last_error(operation: &str) -> Error {
@@ -204,11 +207,14 @@ unsafe fn open_service(
         let handle = unsafe { OpenServiceW(manager, name.as_ptr(), access.0.bits()) };
         if handle.is_null() {
             let code = unsafe { GetLastError() };
+            let sys_code = SystemCode::WinError(code);
             return Err(match code {
-                ERROR_SERVICE_DOES_NOT_EXIST => {
-                    Error::from_raw_os_error_with_kind(code as i32, ErrorKind::NotFound)
-                }
-                _ => Error::from_raw_os_error(code as i32),
+                ERROR_SERVICE_DOES_NOT_EXIST => Error::new(
+                    ErrorKind::NotFound,
+                    io::Error::from_raw_os_error(code as i32),
+                )
+                .with_system_code(sys_code),
+                _ => Error::from_system_code(sys_code),
             });
         }
         Ok(handle)

@@ -4,6 +4,26 @@ use serde::{Deserialize, Serialize};
 
 use crate::{path::PathBuf, target::OperatingSystem};
 
+macro_rules! error_codes {
+    (
+        $by_code:ident,
+        $by_name:ident,
+        $ty:ty,
+        { $($value:literal => $name:literal,)* },
+        { $($alias:literal => $alias_value:literal,)* }
+    ) => {
+        pub(crate) static $by_code: phf::Map<$ty, &'static str> = phf::phf_map! {
+            $($value => $name,)*
+        };
+        pub(crate) static $by_name: phf::Map<&'static str, $ty> = phf::phf_map! {
+            $($name => $value,)*
+            $($alias => $alias_value,)*
+        };
+    };
+}
+
+mod generated;
+
 /// Portable classification of an I/O or VFS error.
 ///
 /// Most variants correspond directly to [`io::ErrorKind`].
@@ -157,30 +177,140 @@ impl PartialEq<ErrorKind> for io::ErrorKind {
     }
 }
 
-/// A native operating-system error number tagged with its source platform.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SystemCode {
-    operating_system: OperatingSystem,
-    raw: i32,
+/// A native error code, tagged with the exact numbering scheme it belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
+pub enum SystemCode {
+    /// A Linux `errno` value.
+    LinuxErrno(i32),
+    /// A FreeBSD `errno` value.
+    FreeBsdErrno(i32),
+    /// A macOS `errno` value.
+    MacosErrno(i32),
+    /// A Win32 error code (`GetLastError`).
+    WinError(u32),
+    /// A Windows `NTSTATUS` value.
+    NtStatus(u32),
 }
 
 impl SystemCode {
-    /// Creates a tagged native error number.
-    pub const fn new(operating_system: OperatingSystem, raw: i32) -> Self {
-        Self {
-            operating_system,
-            raw,
+    /// The system whose numbering scheme this code uses.
+    pub const fn operating_system(self) -> OperatingSystem {
+        match self {
+            Self::LinuxErrno(_) => OperatingSystem::Linux,
+            Self::FreeBsdErrno(_) => OperatingSystem::FreeBsd,
+            Self::MacosErrno(_) => OperatingSystem::Macos,
+            Self::WinError(_) | Self::NtStatus(_) => OperatingSystem::Windows,
         }
     }
 
-    /// Returns the platform whose numbering scheme produced this value.
-    pub const fn operating_system(self) -> OperatingSystem {
-        self.operating_system
+    /// Tags a raw `errno` (Unix) or Win32 code (Windows) from the current host.
+    #[cfg(any(unix, windows))]
+    pub const fn host(raw: i32) -> Self {
+        #[cfg(target_os = "linux")]
+        return Self::LinuxErrno(raw);
+        #[cfg(target_os = "freebsd")]
+        return Self::FreeBsdErrno(raw);
+        #[cfg(target_os = "macos")]
+        return Self::MacosErrno(raw);
+        #[cfg(windows)]
+        return Self::WinError(raw as u32);
     }
 
-    /// Returns the native error number.
-    pub const fn raw(self) -> i32 {
-        self.raw
+    /// The Win32 error code: the code itself, or an `NTSTATUS` mapped the way
+    /// `RtlNtStatusToDosError` would, on any host.
+    pub fn win_error(self) -> Option<u32> {
+        match self {
+            Self::WinError(code) => Some(code),
+            Self::NtStatus(status) => dolang_winterop::error::nt_status_win_error(status),
+            Self::LinuxErrno(_) | Self::FreeBsdErrno(_) | Self::MacosErrno(_) => None,
+        }
+    }
+
+    /// Symbolic name (`ENOENT`, `ERROR_FILE_NOT_FOUND`,
+    /// `STATUS_AUTH_TAG_MISMATCH`) when known.
+    pub fn name(self) -> Option<&'static str> {
+        match self {
+            Self::LinuxErrno(code) => generated::LINUX_ERRNO_BY_CODE.get(&code).copied(),
+            Self::FreeBsdErrno(code) => generated::FREEBSD_ERRNO_BY_CODE.get(&code).copied(),
+            Self::MacosErrno(code) => generated::MACOS_ERRNO_BY_CODE.get(&code).copied(),
+            Self::WinError(code) => dolang_winterop::error::win_error_name(code),
+            Self::NtStatus(status) => dolang_winterop::error::nt_status_name(status),
+        }
+    }
+
+    /// Looks up a Linux `errno` by its exact symbolic name.
+    pub fn from_linux_name(name: &str) -> Option<Self> {
+        generated::LINUX_ERRNO_BY_NAME
+            .get(name)
+            .copied()
+            .map(Self::LinuxErrno)
+    }
+
+    /// Looks up a FreeBSD `errno` by its exact symbolic name.
+    pub fn from_freebsd_name(name: &str) -> Option<Self> {
+        generated::FREEBSD_ERRNO_BY_NAME
+            .get(name)
+            .copied()
+            .map(Self::FreeBsdErrno)
+    }
+
+    /// Looks up a macOS `errno` by its exact symbolic name.
+    pub fn from_macos_name(name: &str) -> Option<Self> {
+        generated::MACOS_ERRNO_BY_NAME
+            .get(name)
+            .copied()
+            .map(Self::MacosErrno)
+    }
+
+    /// Looks up a Win32 error code by its exact symbolic name.
+    pub fn from_win_error_name(name: &str) -> Option<Self> {
+        dolang_winterop::error::win_error_code(name).map(Self::WinError)
+    }
+
+    /// Looks up an `NTSTATUS` code by its exact symbolic name.
+    pub fn from_nt_status_name(name: &str) -> Option<Self> {
+        dolang_winterop::error::nt_status_code(name).map(Self::NtStatus)
+    }
+}
+
+fn host_io_error_for_code(code: SystemCode) -> Option<io::Error> {
+    #[cfg(target_os = "linux")]
+    if let SystemCode::LinuxErrno(raw) = code {
+        return Some(io::Error::from_raw_os_error(raw));
+    }
+    #[cfg(target_os = "freebsd")]
+    if let SystemCode::FreeBsdErrno(raw) = code {
+        return Some(io::Error::from_raw_os_error(raw));
+    }
+    #[cfg(target_os = "macos")]
+    if let SystemCode::MacosErrno(raw) = code {
+        return Some(io::Error::from_raw_os_error(raw));
+    }
+    #[cfg(windows)]
+    match code {
+        SystemCode::WinError(raw) => return Some(io::Error::from_raw_os_error(raw as i32)),
+        SystemCode::NtStatus(_) => {
+            return code
+                .win_error()
+                .map(|raw| io::Error::from_raw_os_error(raw as i32));
+        }
+        _ => {}
+    }
+    let _ = code;
+    None
+}
+
+fn fallback_code_message(code: SystemCode) -> String {
+    if let Some(name) = code.name() {
+        return name.to_string();
+    }
+    match code {
+        SystemCode::LinuxErrno(raw) => format!("Linux errno {raw}"),
+        SystemCode::FreeBsdErrno(raw) => format!("FreeBSD errno {raw}"),
+        SystemCode::MacosErrno(raw) => format!("macOS errno {raw}"),
+        SystemCode::WinError(raw) => format!("WinError {raw}"),
+        SystemCode::NtStatus(status) => format!("NTSTATUS 0x{status:08X}"),
     }
 }
 
@@ -213,44 +343,52 @@ impl Error {
         Self::new(ErrorKind::Other, error.to_string())
     }
 
-    /// Creates an error with a native error number and its source platform.
-    pub fn from_system_code(
-        kind: ErrorKind,
-        message: impl Into<String>,
-        operating_system: OperatingSystem,
-        raw: i32,
-    ) -> Self {
+    /// Classifies and describes `code`.
+    ///
+    /// Uses the host's facilities when the code's system matches the host, or
+    /// the code's [`SystemCode::win_error`] on Windows for `NtStatus`.
+    /// Otherwise the kind is [`ErrorKind::Other`] and the message is the
+    /// symbolic name (or a formatted fallback when unnamed).
+    pub fn from_system_code(code: SystemCode) -> Self {
+        match host_io_error_for_code(code) {
+            Some(error) => Self {
+                kind: error.kind().into(),
+                message: error.to_string(),
+                system_code: Some(code),
+                paths: Vec::new(),
+            },
+            None => Self {
+                kind: ErrorKind::Other,
+                message: fallback_code_message(code),
+                system_code: Some(code),
+                paths: Vec::new(),
+            },
+        }
+    }
+
+    /// Classifies `code` like [`Self::from_system_code`], keeping a
+    /// caller-supplied message.
+    pub fn from_system_code_with_message(code: SystemCode, message: impl Into<String>) -> Self {
+        let kind =
+            host_io_error_for_code(code).map_or(ErrorKind::Other, |error| error.kind().into());
         Self {
             kind,
             message: message.into(),
-            system_code: Some(SystemCode::new(operating_system, raw)),
+            system_code: Some(code),
             paths: Vec::new(),
         }
     }
 
-    /// Converts a native error number from the current host.
-    pub fn from_raw_os_error(raw: i32) -> Self {
-        let error = io::Error::from_raw_os_error(raw);
-        Self::from_raw_os_error_with_message(raw, error.to_string())
+    /// Attaches a native code, keeping this error's kind and message.
+    #[must_use]
+    pub fn with_system_code(mut self, code: SystemCode) -> Self {
+        self.system_code = Some(code);
+        self
     }
 
     /// Captures the calling thread's last operating-system error.
     pub fn last_os_error() -> Self {
         io::Error::last_os_error().into()
-    }
-
-    /// Converts a native error number from the current host while preserving
-    /// a caller-supplied message.
-    pub fn from_raw_os_error_with_message(raw: i32, message: impl Into<String>) -> Self {
-        let kind = io::Error::from_raw_os_error(raw).kind().into();
-        Self::from_system_code(kind, message, OperatingSystem::current(), raw)
-    }
-
-    /// Converts a native error number from the current host while preserving
-    /// a caller-supplied kind.
-    pub fn from_raw_os_error_with_kind(raw: i32, kind: ErrorKind) -> Self {
-        let error = io::Error::from_raw_os_error(raw);
-        Self::from_system_code(kind, error.to_string(), OperatingSystem::current(), raw)
     }
 
     /// Returns this error's portable classification.
@@ -266,14 +404,6 @@ impl Error {
     /// Returns the tagged native error number, if one was supplied.
     pub const fn system_code(&self) -> Option<SystemCode> {
         self.system_code
-    }
-
-    /// Returns the untagged native error number, if one was supplied.
-    pub const fn raw_os_error(&self) -> Option<i32> {
-        match self.system_code {
-            Some(code) => Some(code.raw()),
-            None => None,
-        }
     }
 
     /// Returns the paths the failing operation acted on: none, the one path, or
@@ -313,6 +443,12 @@ impl Error {
     }
 }
 
+impl From<SystemCode> for Error {
+    fn from(code: SystemCode) -> Self {
+        Self::from_system_code(code)
+    }
+}
+
 impl From<io::Error> for Error {
     fn from(error: io::Error) -> Self {
         // An error that crossed an `io` interface, such as the cursor traits,
@@ -323,10 +459,12 @@ impl From<io::Error> for Error {
         };
         let kind = error.kind().into();
         let message = error.to_string();
-        match error.raw_os_error() {
-            Some(raw) => Self::from_system_code(kind, message, OperatingSystem::current(), raw),
-            None => Self::new(kind, message),
+        let err = Self::new(kind, message);
+        #[cfg(any(unix, windows))]
+        if let Some(raw) = error.raw_os_error() {
+            return err.with_system_code(SystemCode::host(raw));
         }
+        err
     }
 }
 
@@ -355,7 +493,7 @@ impl From<std::ffi::NulError> for Error {
 #[cfg(unix)]
 impl From<nix::errno::Errno> for Error {
     fn from(error: nix::errno::Errno) -> Self {
-        Self::from_raw_os_error(error as i32)
+        Self::from_system_code(SystemCode::host(error as i32))
     }
 }
 
@@ -383,10 +521,66 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 #[cfg(test)]
 mod tests {
-    use super::{Error, ErrorKind, OperatingSystem};
+    use super::{Error, ErrorKind, OperatingSystem, SystemCode};
     use crate::path::PathBuf;
     #[cfg(not(web))]
     use std::io;
+
+    #[test]
+    fn system_code_projects_operating_system() {
+        assert_eq!(
+            SystemCode::LinuxErrno(2).operating_system(),
+            OperatingSystem::Linux
+        );
+        assert_eq!(
+            SystemCode::FreeBsdErrno(2).operating_system(),
+            OperatingSystem::FreeBsd
+        );
+        assert_eq!(
+            SystemCode::MacosErrno(2).operating_system(),
+            OperatingSystem::Macos
+        );
+        assert_eq!(
+            SystemCode::WinError(5).operating_system(),
+            OperatingSystem::Windows
+        );
+        assert_eq!(
+            SystemCode::NtStatus(0xC000_A002).operating_system(),
+            OperatingSystem::Windows
+        );
+    }
+
+    #[test]
+    fn system_code_win_error_and_names() {
+        assert_eq!(SystemCode::WinError(5).win_error(), Some(5));
+        assert_eq!(SystemCode::NtStatus(0xC007_0005).win_error(), Some(5));
+        assert_eq!(SystemCode::LinuxErrno(2).win_error(), None);
+        assert_eq!(SystemCode::LinuxErrno(2).name(), Some("ENOENT"));
+        assert_eq!(SystemCode::WinError(2).name(), Some("ERROR_FILE_NOT_FOUND"));
+        assert_eq!(
+            SystemCode::NtStatus(0xC000_A002).name(),
+            Some("STATUS_AUTH_TAG_MISMATCH")
+        );
+        assert_eq!(
+            SystemCode::from_nt_status_name("STATUS_AUTH_TAG_MISMATCH"),
+            Some(SystemCode::NtStatus(0xC000_A002))
+        );
+    }
+
+    #[test]
+    fn system_code_postcard_round_trip() {
+        for code in [
+            SystemCode::LinuxErrno(2),
+            SystemCode::FreeBsdErrno(2),
+            SystemCode::MacosErrno(2),
+            SystemCode::WinError(5),
+            SystemCode::NtStatus(0xC000_A002),
+        ] {
+            let bytes = postcard::to_stdvec(&code).unwrap();
+            let decoded: SystemCode = postcard::from_bytes(&bytes).unwrap();
+            assert_eq!(decoded, code);
+        }
+    }
 
     #[test]
     fn paths_render_before_the_message() {
@@ -438,39 +632,45 @@ mod tests {
         let error = Error::from(io_error);
         assert_eq!(error.kind(), ErrorKind::NotFound);
         assert_eq!(error.message(), message);
-        let code = error.system_code().unwrap();
-        assert_eq!(code.operating_system(), OperatingSystem::current());
-        assert_eq!(code.raw(), raw);
+        assert_eq!(error.system_code(), Some(SystemCode::host(raw)));
     }
 
     #[test]
     fn foreign_system_code_keeps_supplied_message() {
-        let error = Error::from_system_code(
-            ErrorKind::PermissionDenied,
-            "access is denied",
-            OperatingSystem::Windows,
-            5,
-        );
+        let error = Error::new(ErrorKind::PermissionDenied, "access is denied")
+            .with_system_code(SystemCode::WinError(5));
         assert_eq!(error.message(), "access is denied");
-        assert_eq!(
-            error.system_code().unwrap().operating_system(),
-            OperatingSystem::Windows
-        );
+        assert_eq!(error.system_code(), Some(SystemCode::WinError(5)));
     }
 
     #[test]
     #[cfg(not(web))]
-    fn raw_os_error_with_message_derives_kind_and_preserves_details() {
+    fn nt_status_error_displays_symbolic_name_when_unmapped() {
+        let error = Error::from_system_code(SystemCode::NtStatus(0xC000_042E));
+        assert_eq!(error.system_code(), Some(SystemCode::NtStatus(0xC000_042E)));
+        assert_eq!(error.to_string(), "STATUS_PKU2U_CERT_FAILURE");
+    }
+
+    #[test]
+    #[cfg(not(any(web, windows)))]
+    fn nt_status_error_displays_symbolic_name_on_foreign_host() {
+        let error = Error::from_system_code(SystemCode::NtStatus(0xC000_A002));
+        assert_eq!(error.system_code(), Some(SystemCode::NtStatus(0xC000_A002)));
+        assert_eq!(error.to_string(), "STATUS_AUTH_TAG_MISMATCH");
+    }
+
+    #[test]
+    #[cfg(not(web))]
+    fn system_code_with_message_derives_kind_and_preserves_details() {
         #[cfg(unix)]
         let raw = libc::ENOENT;
         #[cfg(windows)]
         let raw = windows_sys::Win32::Foundation::ERROR_FILE_NOT_FOUND as i32;
 
-        let error = Error::from_raw_os_error_with_message(raw, "custom message");
+        let code = SystemCode::host(raw);
+        let error = Error::from_system_code_with_message(code, "custom message");
         assert_eq!(error.kind(), ErrorKind::NotFound);
         assert_eq!(error.message(), "custom message");
-        let code = error.system_code().unwrap();
-        assert_eq!(code.operating_system(), OperatingSystem::current());
-        assert_eq!(code.raw(), raw);
+        assert_eq!(error.system_code(), Some(code));
     }
 }
