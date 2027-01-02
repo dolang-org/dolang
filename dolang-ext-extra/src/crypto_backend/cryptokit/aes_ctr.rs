@@ -55,10 +55,7 @@ impl Drop for CryptorGuard {
     }
 }
 
-fn apply_sync(key: &[u8], iv: &[u8; 16], input: &[u8]) -> BackendResult<Zeroizing<Vec<u8>>> {
-    if input.is_empty() {
-        return Ok(Zeroizing::new(Vec::new()));
-    }
+fn apply_chunk(key: &[u8], iv: &[u8; 16], input: &[u8], out: &mut [u8]) -> BackendResult<()> {
     let mut cryptor: CCCryptorRef = ptr::null_mut();
     let status = unsafe {
         CCCryptorCreateWithMode(
@@ -83,7 +80,6 @@ fn apply_sync(key: &[u8], iv: &[u8; 16], input: &[u8]) -> BackendResult<Zeroizin
     }
     let guard = CryptorGuard(cryptor);
 
-    let mut out = Zeroizing::new(vec![0u8; input.len()]);
     let mut moved: usize = 0;
     let status = unsafe {
         CCCryptorUpdate(
@@ -104,6 +100,36 @@ fn apply_sync(key: &[u8], iv: &[u8; 16], input: &[u8]) -> BackendResult<Zeroizin
         return Err(BackendError::runtime(
             "CommonCrypto AES-CTR returned unexpected output length",
         ));
+    }
+    Ok(())
+}
+
+fn apply_sync(key: &[u8], iv: &[u8; 16], input: &[u8]) -> BackendResult<Zeroizing<Vec<u8>>> {
+    if input.is_empty() {
+        return Ok(Zeroizing::new(Vec::new()));
+    }
+    let mut out = Zeroizing::new(vec![0u8; input.len()]);
+    let mut ctr = u128::from_be_bytes(*iv);
+    let mut offset = 0;
+
+    // CommonCrypto's `kCCModeCTR` only increments the low 64 bits of the IV
+    // without carrying into the upper 64 bits. Split at any 64-bit wrap
+    // boundary so counter semantics match full 128-bit big-endian CTR across
+    // all backends.
+    while offset < input.len() {
+        let cur_iv = ctr.to_be_bytes();
+        let low64 = u64::from_be_bytes(cur_iv[8..16].try_into().expect("8-byte slice"));
+        let blocks_before_wrap = u128::from(u64::MAX - low64) + 1;
+        let remaining = input.len() - offset;
+        let chunk_len = blocks_before_wrap.saturating_mul(16).min(remaining as u128) as usize;
+        apply_chunk(
+            key,
+            &cur_iv,
+            &input[offset..offset + chunk_len],
+            &mut out[offset..offset + chunk_len],
+        )?;
+        offset += chunk_len;
+        ctr = ctr.wrapping_add(chunk_len.div_ceil(16) as u128);
     }
     Ok(out)
 }

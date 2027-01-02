@@ -405,7 +405,8 @@ pub class Csr
   pub def public_key self -> PublicKey
     ...
 
-  # Returns the raw DER-encoded `SubjectPublicKeyInfo` bytes.
+  # Raw DER-encoded `SubjectPublicKeyInfo` bytes.
+  #[getter]
   pub def spki_der self -> Bin
     ...
 
@@ -746,7 +747,8 @@ pub class Certificate
   pub def public_key self -> PublicKey
     ...
 
-  # Returns the raw DER-encoded `SubjectPublicKeyInfo` bytes.
+  # Raw DER-encoded `SubjectPublicKeyInfo` bytes.
+  #[getter]
   pub def spki_der self -> Bin
     ...
 

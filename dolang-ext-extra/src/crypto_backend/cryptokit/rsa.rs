@@ -110,8 +110,8 @@ pub(crate) struct InnerPublicKey {
     bits: u32,
 }
 
-// SAFETY: Apple `SecKeyRef` is an immutable CoreFoundation object with no
-// thread affinity; exclusive access is enforced by `KeySlot<T>`.
+// SAFETY: Apple `SecKeyRef` is an immutable, thread-safe CoreFoundation object
+// with no thread affinity, so sharing/cloning `SecKey` across threads is sound.
 unsafe impl Send for InnerPublicKey {}
 
 pub(crate) struct InnerPrivateKey {

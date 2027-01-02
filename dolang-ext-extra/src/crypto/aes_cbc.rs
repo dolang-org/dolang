@@ -244,6 +244,11 @@ impl<'v> Object<'v> for AesCbcKey {
                 strand.store(out, state.key.as_slice());
                 Ok(())
             })
+            .get("bits", |this, strand, out| {
+                let state = this.borrow(strand)?;
+                strand.store(out, (state.key.len() * 8) as i64);
+                Ok(())
+            })
             .method("encrypt", async move |this, strand, args, out| {
                 let global = strand.state::<Tag>();
                 let iv_sym = global.syms.iv;

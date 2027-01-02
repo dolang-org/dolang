@@ -26,6 +26,8 @@ def aes_gcm_nist_vectors()
   let n0 = b"\x00".repeat 12
   let tc1 = from_hex "00000000000000000000000058e2fccefa7e3061367f1d57a4e7455a"
   let key1 = crypto.aes_gcm.Key $k128_0
+  assert_eq $key1.bits 128
+  assert_eq (crypto.aes_gcm.Key.generate().bits) 256
   assert_eq (key1.encrypt b"" nonce: n0) $tc1
   assert_eq (crypto.aes_gcm.encrypt k128_0 b"" nonce: n0) $tc1
   assert_eq (key1.decrypt tc1) b""

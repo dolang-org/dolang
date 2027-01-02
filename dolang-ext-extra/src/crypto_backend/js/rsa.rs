@@ -9,7 +9,7 @@ use super::{ZeroizingJsBytes, js_err, key_usages, message_to_u8_array, subtle_cr
 use crate::crypto::{
     key_format::{
         DecodedRsaOpenSshPrivate, RsaPrivateComponents, RsaPublicComponents, cmp_unsigned_be,
-        compute_rsa_crt_exponent, decode_rsa_spki, encode_rsa_pkcs8, encode_rsa_spki,
+        compute_rsa_crt_exponent, decode_rsa_pkcs8, encode_rsa_pkcs8, encode_rsa_spki,
         validate_rsa_private_math, validate_rsa_public,
     },
     rsa::{HashAlgorithm, SignatureScheme},
@@ -246,15 +246,6 @@ impl InnerPrivateKey {
             .map_err(|e| js_err(strand, e, "failed to generate RSA key"))?
             .unchecked_into::<CryptoKeyPair>();
 
-        let pub_promise = subtle
-            .export_key("spki", &pair.get_public_key())
-            .map_err(|e| js_err(strand, e, "failed to export RSA public key"))?;
-        let pub_buf = JsFuture::from(pub_promise)
-            .await
-            .map_err(|e| js_err(strand, e, "failed to export RSA public key"))?;
-        let pub_js = Uint8Array::new(&pub_buf);
-        let spki_der = pub_js.to_vec();
-
         let priv_promise = subtle
             .export_key("pkcs8", &pair.get_private_key())
             .map_err(|e| js_err(strand, e, "failed to export RSA private key"))?;
@@ -262,16 +253,19 @@ impl InnerPrivateKey {
             .await
             .map_err(|e| js_err(strand, e, "failed to export RSA private key"))?;
         let priv_js = ZeroizingJsBytes::from_buffer(&priv_buf);
-        let mut pkcs8_der = Zeroizing::new(vec![0u8; priv_js.length() as usize]);
-        priv_js.copy_to(&mut pkcs8_der);
+        let mut raw_pkcs8 = Zeroizing::new(vec![0u8; priv_js.length() as usize]);
+        priv_js.copy_to(&mut raw_pkcs8);
 
-        let pub_comp = decode_rsa_spki(&spki_der).map_err(|e| e.into_error(strand))?;
+        let priv_comp = decode_rsa_pkcs8(&raw_pkcs8).map_err(|e| e.into_error(strand))?;
         let actual_bits =
-            validate_rsa_public(&pub_comp.n, &pub_comp.e).map_err(|e| e.into_error(strand))?;
+            validate_rsa_public(&priv_comp.n, &priv_comp.e).map_err(|e| e.into_error(strand))?;
+        let spki_der = encode_rsa_spki(&priv_comp.n, &priv_comp.e);
+        let pkcs8_der = encode_rsa_pkcs8(&priv_comp);
+
         Ok(Self {
             pkcs8_der,
             spki_der,
-            n: pub_comp.n,
+            n: priv_comp.n.to_vec(),
             bits: actual_bits,
         })
     }

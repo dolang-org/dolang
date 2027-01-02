@@ -109,11 +109,11 @@ def x25519_der_pem_and_encrypted()
   assert_eq (crypto.x25519.PrivateKey (Bin priv_pem) format: :PEM:) $sk
 
   # Encrypted PKCS#8 DER & PEM round-trip.
-  let enc_der = sk.export format: :DER: password: "x25519-pw"
-  assert_eq (crypto.x25519.PrivateKey enc_der format: :DER: password: "x25519-pw") $sk
-  let enc_pem = sk.export format: :PEM: password: "x25519-pw"
+  let enc_der = sk.export format: :DER: passphrase: "x25519-pw"
+  assert_eq (crypto.x25519.PrivateKey enc_der format: :DER: passphrase: "x25519-pw") $sk
+  let enc_pem = sk.export format: :PEM: passphrase: "x25519-pw"
   assert (enc_pem.starts_with "-----BEGIN ENCRYPTED PRIVATE KEY-----\n")
-  assert_eq (crypto.x25519.PrivateKey enc_pem format: :PEM: password: "x25519-pw") $sk
+  assert_eq (crypto.x25519.PrivateKey enc_pem format: :PEM: passphrase: "x25519-pw") $sk
 
   # Encrypted key error handling.
   assert_throws $DataError do
@@ -121,11 +121,11 @@ def x25519_der_pem_and_encrypted()
   assert_throws $DataError do
     crypto.x25519.PrivateKey $enc_pem format: :PEM:
   assert_throws $DataError do
-    crypto.x25519.PrivateKey $enc_der format: :DER: password: "wrong"
+    crypto.x25519.PrivateKey $enc_der format: :DER: passphrase: "wrong"
   assert_throws $DataError do
-    crypto.x25519.PrivateKey $priv_der format: :DER: password: "x25519-pw"
+    crypto.x25519.PrivateKey $priv_der format: :DER: passphrase: "x25519-pw"
   assert_throws $DataError do
-    crypto.x25519.PrivateKey $priv_pem format: :PEM: password: "x25519-pw"
+    crypto.x25519.PrivateKey $priv_pem format: :PEM: passphrase: "x25519-pw"
 
   # Reject Ed25519 OIDs and unsupported :OPENSSH: format.
   let ed_sk = PrivateKey.generate()

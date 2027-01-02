@@ -1,6 +1,7 @@
 mod build;
 
 use std::{
+    collections::HashSet,
     hash::{Hash, Hasher},
     net::{IpAddr, Ipv4Addr, Ipv6Addr},
     ops::{BitAnd, BitOr, BitXor, Not},
@@ -466,17 +467,68 @@ struct ParsedExtensions {
     authority_key_id: Option<Vec<u8>>,
 }
 
+/// Maximum DER size accepted for a single X.509 certificate or CSR (1 MiB).
+const MAX_X509_DER_BYTES: usize = 1024 * 1024;
+
+/// Maximum number of certificates accepted in a single PEM bundle.
+const MAX_PEM_BUNDLE_CERTS: usize = 1024;
+
+fn validate_sig_alg_params<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    alg: &x509_cert::spki::AlgorithmIdentifierOwned,
+) -> Result<'v, 's, ()> {
+    if alg.oid == OID_ED25519 || alg.oid == OID_ECDSA_WITH_SHA256 {
+        if alg.parameters.is_some() {
+            return Err(Error::data(
+                strand,
+                format!(
+                    "signature algorithm {} must have absent parameters",
+                    alg.oid
+                ),
+            ));
+        }
+    } else if alg.oid == OID_SHA256_WITH_RSA
+        || alg.oid == OID_SHA384_WITH_RSA
+        || alg.oid == OID_SHA512_WITH_RSA
+    {
+        let is_null = alg
+            .parameters
+            .as_ref()
+            .is_some_and(|p| p.tag() == Tag::Null && p.value().is_empty());
+        if !is_null {
+            return Err(Error::data(
+                strand,
+                format!("signature algorithm {} must have NULL parameters", alg.oid),
+            ));
+        }
+    }
+    Ok(())
+}
+
 fn parse_extensions<'v, 's>(
     strand: &mut Strand<'v, 's>,
     extensions: &[Extension],
 ) -> Result<'v, 's, ParsedExtensions> {
     let mut parsed = ParsedExtensions::default();
+    let mut seen_oids = HashSet::with_capacity(extensions.len());
     for ext in extensions {
+        if !seen_oids.insert(ext.extn_id) {
+            return Err(Error::data(
+                strand,
+                format!("duplicate X.509 extension OID: {}", ext.extn_id),
+            ));
+        }
         let ext_bytes = ext.extn_value.as_bytes();
         if ext.extn_id == OID_EXT_BASIC_CONSTRAINTS {
             let bc = BasicConstraints::from_der(ext_bytes).map_err(|e| {
                 Error::data(strand, format!("invalid BasicConstraints extension: {e}"))
             })?;
+            if !bc.ca && bc.path_len_constraint.is_some() {
+                return Err(Error::data(
+                    strand,
+                    "invalid BasicConstraints extension: pathLenConstraint requires cA = true",
+                ));
+            }
             parsed.is_ca = bc.ca;
             parsed.path_len = bc.path_len_constraint.map(i64::from);
         } else if ext.extn_id == OID_EXT_KEY_USAGE {
@@ -941,7 +993,7 @@ impl<'v> Object<'v> for Name {
                         _ => {
                             return Err(Error::type_error(
                                 strand,
-                                "Name attributes keys must be Str",
+                                "Name attributes keys must be Str or Sym",
                             ));
                         }
                     };
@@ -1320,9 +1372,22 @@ fn parse_certificate_der<'v, 's>(
     global: State<'v, Global<'v>>,
     der_bytes: Vec<u8>,
 ) -> Result<'v, 's, CertificateAnnex<'v>> {
+    if der_bytes.len() > MAX_X509_DER_BYTES {
+        return Err(Error::data(
+            strand,
+            format!("X.509 certificate DER exceeds maximum size ({MAX_X509_DER_BYTES} bytes)"),
+        ));
+    }
     let cert = X509Cert::from_der(&der_bytes)
         .map_err(|e| Error::data(strand, format!("invalid X.509 certificate DER: {e}")))?;
     let tbs = &cert.tbs_certificate;
+    if cert.signature_algorithm != tbs.signature {
+        return Err(Error::data(
+            strand,
+            "X.509 certificate outer signatureAlgorithm does not match tbsCertificate.signature",
+        ));
+    }
+    validate_sig_alg_params(strand, &cert.signature_algorithm)?;
     let tbs_der = tbs
         .to_der()
         .map_err(|e| Error::data(strand, format!("failed to encode TBSCertificate DER: {e}")))?;
@@ -1359,7 +1424,16 @@ fn parse_certificate_der<'v, 's>(
     let sig_alg_oid = cert.signature_algorithm.oid;
     let signature_algorithm = sig_alg_oid.to_string();
     let public_key_algorithm = spki_oid.to_string();
-    let signature_bytes = cert.signature.raw_bytes().to_vec();
+    let signature_bytes = cert
+        .signature
+        .as_bytes()
+        .ok_or_else(|| {
+            Error::data(
+                strand,
+                "invalid X.509 certificate signature BIT STRING (non-zero unused bits)",
+            )
+        })?
+        .to_vec();
 
     Ok(CertificateAnnex {
         global,
@@ -1400,13 +1474,15 @@ fn default_key_usage(is_ca: bool, key_kind: SigningKeyKind) -> KeyUsage {
 fn spki_signing_kind(
     spki_oid: ObjectIdentifier,
     ec_curve: Option<ObjectIdentifier>,
-) -> SigningKeyKind {
+) -> Option<SigningKeyKind> {
     if spki_oid == OID_RSA_ENCRYPTION {
-        SigningKeyKind::Rsa
+        Some(SigningKeyKind::Rsa)
     } else if spki_oid == OID_EC_PUBLIC_KEY && ec_curve == Some(OID_PRIME256V1) {
-        SigningKeyKind::P256
+        Some(SigningKeyKind::P256)
+    } else if spki_oid == OID_ED25519 {
+        Some(SigningKeyKind::Ed25519)
     } else {
-        SigningKeyKind::Ed25519
+        None
     }
 }
 
@@ -1499,6 +1575,14 @@ impl<'v> Object<'v> for Certificate {
                 let text = bytes_as_utf8(strand, &bytes)?;
                 let ders = decode_pem_bundle(text, PEM_LABEL_CERTIFICATE)
                     .map_err(|e| e.into_error(strand))?;
+                if ders.len() > MAX_PEM_BUNDLE_CERTS {
+                    return Err(Error::data(
+                        strand,
+                        format!(
+                            "PEM bundle contains too many certificates (maximum {MAX_PEM_BUNDLE_CERTS})"
+                        ),
+                    ));
+                }
                 let mut annexes = Vec::with_capacity(ders.len());
                 for der in ders {
                     annexes.push(parse_certificate_der(strand, global, der)?);
@@ -1691,7 +1775,13 @@ impl<'v> Object<'v> for Certificate {
                             return Err(Error::data(strand, "CSR signature verification failed"));
                         }
                         let subj = explicit_subject.unwrap_or(csr_subj);
-                        (subj, csr_spki, spki_signing_kind(csr_spki_oid, csr_ec))
+                        let kind = spki_signing_kind(csr_spki_oid, csr_ec).ok_or_else(|| {
+                            Error::unsupported(
+                                strand,
+                                format!("unsupported CSR public key algorithm: {csr_spki_oid}"),
+                            )
+                        })?;
+                        (subj, csr_spki, kind)
                     } else if let Some((pub_kind, pub_spki)) =
                         extract_public_key_spki(strand, global, &target)?
                     {
@@ -1952,8 +2042,7 @@ impl<'v> Object<'v> for Certificate {
                 )
                 .await
             })
-            .method("spki_der", async move |this, strand, args, out| {
-                unpack!(strand, args => );
+            .get("spki_der", |this, strand, out| {
                 strand.store(out, this.annex().spki_der.as_slice());
                 Ok(())
             })
@@ -2014,8 +2103,15 @@ fn parse_csr_der<'v, 's>(
     global: State<'v, Global<'v>>,
     der_bytes: Vec<u8>,
 ) -> Result<'v, 's, CsrAnnex<'v>> {
+    if der_bytes.len() > MAX_X509_DER_BYTES {
+        return Err(Error::data(
+            strand,
+            format!("PKCS#10 CSR DER exceeds maximum size ({MAX_X509_DER_BYTES} bytes)"),
+        ));
+    }
     let csr = CertReq::from_der(&der_bytes)
         .map_err(|e| Error::data(strand, format!("invalid PKCS#10 CSR DER: {e}")))?;
+    validate_sig_alg_params(strand, &csr.algorithm)?;
     let info = &csr.info;
     let info_der = info
         .to_der()
@@ -2023,8 +2119,16 @@ fn parse_csr_der<'v, 's>(
     let subject = Arc::new(ParsedName::from_x509(&info.subject));
 
     let mut requested_exts: Vec<Extension> = Vec::new();
+    let mut seen_ext_req = false;
     for attr in info.attributes.iter() {
         if attr.oid == OID_PKCS9_EXTENSION_REQUEST {
+            if seen_ext_req || attr.values.len() > 1 {
+                return Err(Error::data(
+                    strand,
+                    "duplicate CSR extensionRequest attribute",
+                ));
+            }
+            seen_ext_req = true;
             for val in attr.values.iter() {
                 let val_der = val.to_der().map_err(|e| {
                     Error::data(
@@ -2061,7 +2165,16 @@ fn parse_csr_der<'v, 's>(
     let sig_alg_oid = csr.algorithm.oid;
     let signature_algorithm = sig_alg_oid.to_string();
     let public_key_algorithm = spki_oid.to_string();
-    let signature_bytes = csr.signature.raw_bytes().to_vec();
+    let signature_bytes = csr
+        .signature
+        .as_bytes()
+        .ok_or_else(|| {
+            Error::data(
+                strand,
+                "invalid PKCS#10 CSR signature BIT STRING (non-zero unused bits)",
+            )
+        })?
+        .to_vec();
 
     Ok(CsrAnnex {
         global,
@@ -2325,8 +2438,7 @@ impl<'v> Object<'v> for Csr {
                 )
                 .await
             })
-            .method("spki_der", async move |this, strand, args, out| {
-                unpack!(strand, args => );
+            .get("spki_der", |this, strand, out| {
                 strand.store(out, this.annex().spki_der.as_slice());
                 Ok(())
             })

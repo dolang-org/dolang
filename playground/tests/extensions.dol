@@ -229,7 +229,7 @@ import crypto.rsa
 # RSA (keygen, PKCS#1-v1_5 & PSS round-trip, DER/PEM/OPENSSH)
 let rsa_sk = crypto.rsa.PrivateKey.generate()
 let rsa_pk = rsa_sk.public_key()
-assert_eq $rsa_sk.bits() 2048
+assert_eq $rsa_sk.bits 2048
 let rsa_sig_pkcs1 = rsa_sk.sign "wasm-rsa"
 assert (rsa_pk.verify "wasm-rsa" rsa_sig_pkcs1)
 let rsa_sig_pss = rsa_sk.sign "wasm-rsa" scheme: :PSS: hash: :SHA256:

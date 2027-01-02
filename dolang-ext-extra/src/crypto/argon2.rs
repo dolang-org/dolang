@@ -8,7 +8,10 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
     crypto::module::{as_bytes_vec, as_secret_bytes},
-    crypto_backend::{offload::offload, random_bytes},
+    crypto_backend::{
+        offload::{BackendError, BackendResult, offload},
+        random_bytes,
+    },
 };
 
 /// Default memory cost in KiB (19 MiB, OWASP recommendation and `argon2` crate default).
@@ -44,8 +47,8 @@ const MIN_HASH_OUTPUT_LEN: usize = Output::MIN_LENGTH;
 /// Maximum PHC hash output length in bytes (`password_hash::Output::MAX_LENGTH`).
 const MAX_HASH_OUTPUT_LEN: usize = Output::MAX_LENGTH;
 
-/// Maximum degree of parallelism (RFC 9106 / `Params::MAX_P_COST`).
-const MAX_PARALLELISM: u32 = Params::MAX_P_COST;
+/// Maximum degree of parallelism (bounded to prevent DoS from untrusted PHC strings).
+const MAX_PARALLELISM: u32 = 256;
 
 /// Maximum memory cost in KiB on native targets (2 GiB).
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
@@ -55,21 +58,8 @@ const MAX_MEMORY_KIB: u32 = 2 * 1024 * 1024;
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 const MAX_MEMORY_KIB: u32 = 256 * 1024;
 
-/// Maximum iteration count (`u32::MAX`).
-const MAX_ITERATIONS: u32 = u32::MAX;
-
-#[derive(Debug)]
-enum Argon2CoreError {
-    Runtime(String),
-}
-
-impl Argon2CoreError {
-    fn into_error<'v, 's>(self, strand: &mut Strand<'v, 's>) -> Error<'v, 's> {
-        match self {
-            Self::Runtime(msg) => Error::runtime(strand, msg),
-        }
-    }
-}
+/// Maximum iteration count (bounded to prevent CPU DoS from untrusted PHC strings).
+const MAX_ITERATIONS: u32 = 1_000;
 
 fn validate_input_len<'v, 's>(
     strand: &mut Strand<'v, 's>,
@@ -202,11 +192,11 @@ fn derive_core(
     salt: Vec<u8>,
     params: Params,
     out_len: usize,
-) -> std::result::Result<Zeroizing<Vec<u8>>, Argon2CoreError> {
+) -> BackendResult<Zeroizing<Vec<u8>>> {
     let block_count = params.block_count();
     let mut blocks: Zeroizing<Vec<Block>> = Zeroizing::new(Vec::new());
     blocks.try_reserve_exact(block_count).map_err(|_| {
-        Argon2CoreError::Runtime(format!(
+        BackendError::runtime(format!(
             "failed to allocate Argon2 working memory ({} KiB)",
             params.m_cost()
         ))
@@ -215,13 +205,13 @@ fn derive_core(
 
     let mut out = Zeroizing::new(Vec::new());
     out.try_reserve_exact(out_len)
-        .map_err(|_| Argon2CoreError::Runtime("failed to allocate Argon2 output buffer".into()))?;
+        .map_err(|_| BackendError::runtime("failed to allocate Argon2 output buffer"))?;
     out.resize(out_len, 0u8);
 
     let argon2 = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
     argon2
         .hash_password_into_with_memory(&password, &salt, &mut out, &mut blocks)
-        .map_err(|e| Argon2CoreError::Runtime(format!("Argon2id derivation failed: {e}")))?;
+        .map_err(|e| BackendError::runtime(format!("Argon2id derivation failed: {e}")))?;
 
     Ok(out)
 }
@@ -333,7 +323,7 @@ pub(crate) async fn one_shot_verify<'v, 's>(
         .map_err(|e| Error::data(strand, format!("invalid Argon2id PHC hash: {e}")))?;
 
     if parsed.algorithm != Algorithm::Argon2id.ident() {
-        return Err(Error::data(
+        return Err(Error::unsupported(
             strand,
             format!(
                 "unsupported Argon2 algorithm {:?}: expected \"argon2id\"",
@@ -346,7 +336,7 @@ pub(crate) async fn one_shot_verify<'v, 's>(
     match parsed.version {
         Some(v) if v == expected_version => {}
         Some(v) => {
-            return Err(Error::data(
+            return Err(Error::unsupported(
                 strand,
                 format!("unsupported Argon2 version {v}: expected {expected_version}"),
             ));
@@ -367,6 +357,24 @@ pub(crate) async fn one_shot_verify<'v, 's>(
             format!(
                 "Argon2id PHC memory cost ({} KiB) exceeds platform limit ({MAX_MEMORY_KIB} KiB)",
                 params.m_cost()
+            ),
+        ));
+    }
+    if params.t_cost() > MAX_ITERATIONS {
+        return Err(Error::data(
+            strand,
+            format!(
+                "Argon2id PHC iterations ({}) exceeds limit ({MAX_ITERATIONS})",
+                params.t_cost()
+            ),
+        ));
+    }
+    if params.p_cost() > MAX_PARALLELISM {
+        return Err(Error::data(
+            strand,
+            format!(
+                "Argon2id PHC parallelism ({}) exceeds limit ({MAX_PARALLELISM})",
+                params.p_cost()
             ),
         ));
     }

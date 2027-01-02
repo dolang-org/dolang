@@ -23,7 +23,7 @@ use crate::{
             decode_pem, decode_pem_any, decrypt_pkcs8_der, encode_openssh_p256_private,
             encode_openssh_p256_public, encode_p256_pkcs8, encode_p256_sig_der, encode_p256_spki,
             encode_pem, encrypt_pkcs8_der, format_hex, is_valid_p256_scalar, key_input_bytes,
-            parse_export_comment, parse_key_format, parse_password, parse_signature_format,
+            parse_export_comment, parse_key_format, parse_passphrase, parse_signature_format,
             resolve_pkcs8_der,
         },
         module::message_len,
@@ -298,7 +298,7 @@ impl<'v> Object<'v> for PublicKey {
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 let valid = if should_offload_bytes(msg_len) {
                     let msg = as_bytes_vec(strand, &message)?;
-                    let guard = this.borrow_mut(strand)?;
+                    let mut guard = this.borrow_mut(strand)?;
                     guard
                         .inner
                         .offload(strand, move |k| k.verify_bytes(&msg, sig_arr))
@@ -367,10 +367,10 @@ impl<'v> Object<'v> for PrivateKey {
     ) -> Result<'v, 's, ()> {
         let global = strand.state::<Tag>();
         let format_sym = global.syms.format;
-        let password_sym = global.syms.password;
+        let password_sym = global.syms.passphrase;
         unpack!(strand, args => data, ?format_sym: format, ?password_sym: password);
         let format = parse_key_format(strand, global, format.as_deref(), KeyFormat::Raw)?;
-        let password = parse_password(strand, password.as_deref(), format)?;
+        let password = parse_passphrase(strand, password.as_deref(), format)?;
         let bytes = key_input_bytes(strand, &data, format)?;
         let mut decoded = match format {
             KeyFormat::Raw => {
@@ -411,7 +411,7 @@ impl<'v> Object<'v> for PrivateKey {
                     let Some(pw) = password.as_deref() else {
                         return Err(Error::data(
                             strand,
-                            "encrypted PKCS#8 private key requires a password",
+                            "encrypted PKCS#8 private key requires a passphrase",
                         ));
                     };
                     decrypt_pkcs8_der(strand, &der, pw).await?
@@ -419,7 +419,7 @@ impl<'v> Object<'v> for PrivateKey {
                     if password.is_some() {
                         return Err(Error::data(
                             strand,
-                            "unexpected password for unencrypted private key",
+                            "unexpected passphrase for unencrypted private key",
                         ));
                     }
                     der
@@ -483,7 +483,7 @@ impl<'v> Object<'v> for PrivateKey {
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 let sig = if should_offload_bytes(msg_len) {
                     let msg = as_bytes_vec(strand, &message)?;
-                    let guard = this.borrow_mut(strand)?;
+                    let mut guard = this.borrow_mut(strand)?;
                     guard
                         .inner
                         .offload(strand, move |k| k.sign_bytes(&msg))
@@ -545,11 +545,11 @@ impl<'v> Object<'v> for PrivateKey {
                 let global = this.annex().global;
                 let format_sym = global.syms.format;
                 let comment_sym = global.syms.comment;
-                let password_sym = global.syms.password;
+                let password_sym = global.syms.passphrase;
                 unpack!(strand, args => ?format_sym: format, ?comment_sym: comment, ?password_sym: password);
                 let format = parse_key_format(strand, global, format.as_deref(), KeyFormat::Raw)?;
                 let comment = parse_export_comment(strand, comment.as_deref(), format, false)?;
-                let password = parse_password(strand, password.as_deref(), format)?;
+                let password = parse_passphrase(strand, password.as_deref(), format)?;
                 let (scalar, pub_bytes) = this
                     .borrow(strand)?
                     .inner

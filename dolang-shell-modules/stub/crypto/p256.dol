@@ -16,11 +16,8 @@ pub @let TextKeyFormat = $
   # OpenSSH `ecdsa-sha2-nistp256` key format
   | :OPENSSH:
 
-# Key encoding format for [`PublicKey`](crypto.p256.PublicKey).
-pub @let PublicKeyFormat = (BinaryKeyFormat | TextKeyFormat)
-
-# Key encoding format for [`PrivateKey`](crypto.p256.PrivateKey).
-pub @let PrivateKeyFormat = (BinaryKeyFormat | TextKeyFormat)
+# Key encoding format for [`PublicKey`](crypto.p256.PublicKey) and [`PrivateKey`](crypto.p256.PrivateKey).
+pub @let KeyFormat = (BinaryKeyFormat | TextKeyFormat)
 
 # Signature encoding format for ECDSA-SHA256.
 pub @let SignatureFormat = $
@@ -157,7 +154,7 @@ pub class PrivateKey
   # ## Errors
   #
   # [`DataError`](std.DataError) if `data` is malformed, encrypted without a
-  # `password`, has the wrong length or OID, has an out-of-range scalar, or
+  # `passphrase`, has the wrong length or OID, has an out-of-range scalar, or
   # embeds a mismatched public key.
   @def (init)
     self
@@ -167,7 +164,7 @@ pub class PrivateKey
     :format @ BinaryKeyFormat = ...
   do -> nil
 
-  # Parses a password-encrypted DER-encoded P-256 private key (RFC 8018 PBES2
+  # Parses a passphrase-encrypted DER-encoded P-256 private key (RFC 8018 PBES2
   # `EncryptedPrivateKeyInfo`).
   #
   # Supports PBKDF2 with HMAC-SHA1, HMAC-SHA256, HMAC-SHA384, or HMAC-SHA512
@@ -177,7 +174,7 @@ pub class PrivateKey
   #
   # | Exception | Condition |
   # | --- | --- |
-  # | [`DataError`](std.DataError) | Malformed DER, unencrypted key, wrong password, corrupted ciphertext, wrong OID, out-of-range scalar, or mismatched embedded public key |
+  # | [`DataError`](std.DataError) | Malformed DER, unencrypted key, wrong passphrase, corrupted ciphertext, wrong OID, out-of-range scalar, or mismatched embedded public key |
   # | [`UnsupportedError`](std.UnsupportedError) | Unsupported encryption scheme, KDF, PRF, cipher, or excessive iteration count |
   @def (init)
     self
@@ -185,8 +182,8 @@ pub class PrivateKey
     data @ Bin
     # DER format.
     :format @ :DER:
-    # Decryption password.
-    :password @ (Str | Bin)
+    # Decryption passphrase.
+    :passphrase @ (Str | Bin)
   do -> nil
 
   # Parses a text-encoded P-256 private key.
@@ -194,7 +191,7 @@ pub class PrivateKey
   # For `:PEM:`, `data` must contain an RFC 7468 `PRIVATE KEY` block wrapping
   # PKCS#8 DER, or an `ENCRYPTED PRIVATE KEY` block wrapping PBES2 PKCS#8 DER
   # (PBKDF2 with HMAC-SHA1/SHA256/SHA384/SHA512 and AES-128-CBC or AES-256-CBC)
-  # when `password` is provided. For `:OPENSSH:`, `data` must contain an
+  # when `passphrase` is provided. For `:OPENSSH:`, `data` must contain an
   # `openssh-key-v1` block with a single `ecdsa-sha2-nistp256` key; encrypted
   # keys support `bcrypt` KDF with `aes128-ctr`, `aes256-ctr`,
   # `aes128-gcm@openssh.com`, or `aes256-gcm@openssh.com`.
@@ -203,7 +200,7 @@ pub class PrivateKey
   #
   # | Exception | Condition |
   # | --- | --- |
-  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, encrypted key without a password, unencrypted key with a password, wrong password, corrupted ciphertext, wrong label or algorithm, out-of-range scalar, bad checkint or padding, or mismatched embedded public key |
+  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, encrypted key without a passphrase, unencrypted key with a passphrase, wrong passphrase, corrupted ciphertext, wrong label or algorithm, out-of-range scalar, bad checkint or padding, or mismatched embedded public key |
   # | [`UnsupportedError`](std.UnsupportedError) | Legacy `Proc-Type: 4,ENCRYPTED` PEM, or unsupported encryption scheme, KDF, PRF, cipher, or excessive iteration/round count |
   @def (init)
     self
@@ -211,11 +208,11 @@ pub class PrivateKey
     data @ (Str | Bin)
     # Text key encoding format.
     :format @ TextKeyFormat
-    # Optional decryption password for encrypted PEM or OpenSSH private keys.
-    :password @ (Str | Bin) = ...
+    # Optional decryption passphrase for encrypted PEM or OpenSSH private keys.
+    :passphrase @ (Str | Bin) = ...
   do -> nil
 
-  pub def (init) self data :format = ... :password = ...
+  pub def (init) self data :format = ... :passphrase = ...
     ...
 
   # Generates a new random P-256 private key from the platform CSPRNG.
@@ -284,44 +281,44 @@ pub class PrivateKey
     :format @ BinaryKeyFormat = ...
   do -> Bin
 
-  # Exports the private key as password-encrypted PKCS#8 DER (PBES2 with
+  # Exports the private key as passphrase-encrypted PKCS#8 DER (PBES2 with
   # PBKDF2-HMAC-SHA256, 600,000 iterations, and AES-256-CBC).
   @def export
     self
     # DER format.
     :format @ :DER:
-    # Encryption password.
-    :password @ (Str | Bin)
+    # Encryption passphrase.
+    :passphrase @ (Str | Bin)
   do -> Bin
 
   # Exports the private key as an RFC 7468 `PRIVATE KEY` PEM block, or an
   # `ENCRYPTED PRIVATE KEY` PEM block (PBES2 with PBKDF2-HMAC-SHA256, 600,000
-  # iterations, and AES-256-CBC) when `password` is provided.
+  # iterations, and AES-256-CBC) when `passphrase` is provided.
   @def export
     self
     # PEM format.
     :format @ :PEM:
-    # Optional encryption password.
-    :password @ (Str | Bin) = ...
+    # Optional encryption passphrase.
+    :passphrase @ (Str | Bin) = ...
   do -> Str
 
   # Exports the private key as an `openssh-key-v1` PEM block, encrypted with
-  # `bcrypt` (32 rounds) and `aes256-ctr` when `password` is provided.
+  # `bcrypt` (32 rounds) and `aes256-ctr` when `passphrase` is provided.
   #
   # ## Errors
   #
-  # [`ValueError`](std.ValueError) if `password` is empty.
+  # [`ValueError`](std.ValueError) if `passphrase` is empty.
   @def export
     self
     # OpenSSH format.
     :format @ :OPENSSH:
     # Optional key comment stored in the OpenSSH private key block.
     :comment @ Str = ...
-    # Optional non-empty encryption password.
-    :password @ (Str | Bin) = ...
+    # Optional non-empty encryption passphrase.
+    :passphrase @ (Str | Bin) = ...
   do -> Str
 
-  pub def export self :format = ... :comment = ... :password = ...
+  pub def export self :format = ... :comment = ... :passphrase = ...
     ...
 
   # Compares two P-256 private keys in constant time.

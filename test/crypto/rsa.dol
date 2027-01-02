@@ -30,8 +30,8 @@ def rsa_openssl_and_pkcs1_fixtures()
 
   let sk = crypto.rsa.PrivateKey $priv_pkcs8_pem format: :PEM:
   let pk = sk.public_key()
-  assert_eq $sk.bits() 2048
-  assert_eq $pk.bits() 2048
+  assert_eq $sk.bits 2048
+  assert_eq $pk.bits 2048
   assert_eq (crypto.rsa.PublicKey pub_spki_pem format: :PEM:) $pk
   assert_eq (crypto.rsa.PrivateKey priv_pkcs1_pem format: :PEM:) $sk
   assert_eq (crypto.rsa.PublicKey pub_pkcs1_pem format: :PEM:) $pk
@@ -64,14 +64,14 @@ def rsa_generate_round_trip_and_openssh()
   assert_eq $ssh_sk2 $ssh_sk
 
   # Encrypted OpenSSH round-trip and ssh-keygen fixture (aes256-ctr).
-  let enc_ssh = ssh_sk.export format: :OPENSSH: comment: "enc-rsa" password: "rsa-export-pw"
-  assert_eq (crypto.rsa.PrivateKey enc_ssh format: :OPENSSH: password: "rsa-export-pw") $ssh_sk
+  let enc_ssh = ssh_sk.export format: :OPENSSH: comment: "enc-rsa" passphrase: "rsa-export-pw"
+  assert_eq (crypto.rsa.PrivateKey enc_ssh format: :OPENSSH: passphrase: "rsa-export-pw") $ssh_sk
   assert_throws $DataError do
     crypto.rsa.PrivateKey $enc_ssh format: :OPENSSH:
   assert_throws $DataError do
-    crypto.rsa.PrivateKey $enc_ssh format: :OPENSSH: password: "wrong"
+    crypto.rsa.PrivateKey $enc_ssh format: :OPENSSH: passphrase: "wrong"
   assert_throws $ValueError do
-    ssh_sk.export format: :OPENSSH: password: ""
+    ssh_sk.export format: :OPENSSH: passphrase: ""
 
   let openssh_priv_pem = do |body|
     let label = "OPENSSH PRIVATE KEY"
@@ -105,13 +105,13 @@ def rsa_generate_round_trip_and_openssh()
     vDsU7Esz4MjAsr9UXvi9PP7c2YKN5MlaWAyObp7+F0eViQnwXTmX7qWcae2MNIMQXS1Lyl
     ucxvtuugvs43Xau5OyhXuALw87ei+4b79t63pdYjw+us6ouw8zrliXdcXQri5B3EQshlFa
     fxvRaC938Ye4vo09e437QQ/vhekTg=
-  let sk_enc_rsa = crypto.rsa.PrivateKey $enc_rsa_priv format: :OPENSSH: password: "rsa-ssh-pw"
+  let sk_enc_rsa = crypto.rsa.PrivateKey $enc_rsa_priv format: :OPENSSH: passphrase: "rsa-ssh-pw"
   assert_eq $sk_enc_rsa.public_key() $enc_rsa_pub
 
   let sk = crypto.rsa.PrivateKey.generate()
   let pk = sk.public_key()
-  assert_eq $sk.bits() 2048
-  assert_eq $pk.bits() 2048
+  assert_eq $sk.bits 2048
+  assert_eq $pk.bits 2048
   for scheme = [:PKCS1_V1_5:, :PSS:]
     for hash = [:SHA256:, :SHA384:, :SHA512:]
       let sig = sk.sign "rsa-round-trip" scheme: $scheme hash: $hash
@@ -128,7 +128,7 @@ def rsa_generate_round_trip_and_openssh()
   assert_eq (str pk) "<crypto.rsa.PublicKey 2048-bit>"
 
   let sk3072 = crypto.rsa.PrivateKey.generate bits: 3072
-  assert_eq $sk3072.bits() 3072
+  assert_eq $sk3072.bits 3072
   let s3072 = sk3072.sign "hi" scheme: :PSS: hash: :SHA384:
   assert_eq $s3072.len 384
   assert (sk3072.public_key().verify "hi" s3072 scheme: :PSS: hash: :SHA384:)
@@ -146,11 +146,11 @@ def rsa_validation_and_errors()
 
   # Invalid generate key sizes.
   assert_throws $ValueError do
-    crypto.rsa.PrivateKey.generate bits: 1024
+    crypto.rsa.PrivateKey.generate bits: (1024 !@ std.Unknown)
   assert_throws $ValueError do
-    crypto.rsa.PrivateKey.generate bits: 2049
+    crypto.rsa.PrivateKey.generate bits: (2049 !@ std.Unknown)
   assert_throws $ValueError do
-    crypto.rsa.PrivateKey.generate bits: 8192
+    crypto.rsa.PrivateKey.generate bits: (8192 !@ std.Unknown)
 
   # Reject < 2048-bit modulus on import.
   let pub_1024 = base64.decode "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDdtVhmktsQk8PKhDE8xJvibT/Puerc0Z2ji27Pyyo+eGki3onjT9hFsA6VIW6UVmK96DIBuGWQFMpxVd8sZo0285OmCMrUCi5K4ZtSrj8/Cyafudg9BmwMueYsynBf0GJcm/JIwShXWDFvSGoaVF19TFE2sfifmiQEOOpR5eJGAwIDAQAB"

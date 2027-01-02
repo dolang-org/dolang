@@ -66,6 +66,11 @@ pub class Key
   pub def bin self -> Bin
     ...
 
+  # Key size in bits (`128` or `256`).
+  #[getter]
+  pub def bits self -> Int
+    ...
+
   # Encrypts `plaintext` by XORing it with the AES-CTR keystream.
   #
   # Never reuse a counter range under the same key. The IV is not prepended to

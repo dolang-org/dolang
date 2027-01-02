@@ -1,7 +1,7 @@
 use std::ffi::c_char;
 
 use dolang::runtime::{Result, Strand};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::{
     crypto::pbkdf2::Pbkdf2Hash,
@@ -35,14 +35,17 @@ fn derive_sync(
     salt: &[u8],
     iterations: u32,
     out_len: usize,
-) -> BackendResult<Vec<u8>> {
+) -> BackendResult<Zeroizing<Vec<u8>>> {
     let prf = match hash {
         Pbkdf2Hash::Sha1 => K_CC_PRF_HMAC_SHA1,
         Pbkdf2Hash::Sha256 => K_CC_PRF_HMAC_SHA256,
         Pbkdf2Hash::Sha384 => K_CC_PRF_HMAC_SHA384,
         Pbkdf2Hash::Sha512 => K_CC_PRF_HMAC_SHA512,
     };
-    let mut out = vec![0u8; out_len];
+    let mut out = Zeroizing::new(Vec::new());
+    out.try_reserve_exact(out_len)
+        .map_err(|_| BackendError::runtime("failed to allocate PBKDF2 output buffer"))?;
+    out.resize(out_len, 0u8);
     // Rust slices always have non-null aligned pointers even when empty, which
     // avoids `kCCParamError` on CommonCrypto versions that reject NULL pointers.
     let status = unsafe {
@@ -59,7 +62,6 @@ fn derive_sync(
         )
     };
     if status != K_CC_SUCCESS {
-        out.zeroize();
         return Err(BackendError::runtime(format!(
             "failed to derive PBKDF2 key: CommonCrypto status {status}"
         )));
@@ -74,7 +76,7 @@ pub(crate) async fn derive<'v, 's>(
     salt: &[u8],
     iterations: u32,
     out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     if should_offload_pbkdf2(
         hash.output_len(),
         password.len().saturating_add(salt.len()),

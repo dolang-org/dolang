@@ -2,7 +2,7 @@
 
 import
   crypto.argon2
-  std: {DataError, MissingKeyError, TypeError, ValueError}
+  std: {DataError, MissingKeyError, TypeError, UnsupportedError, ValueError}
   test: {assert, assert_eq, assert_throws, test}
 
 def from_hex s@Str -> Bin
@@ -83,7 +83,11 @@ def argon2_errors()
   assert_throws $ValueError do
     crypto.argon2.derive "password" salt: "12345678" memory_kib: 8 iterations: -1
   assert_throws $ValueError do
+    crypto.argon2.derive "password" salt: "12345678" memory_kib: 8 iterations: 1001
+  assert_throws $ValueError do
     crypto.argon2.derive "password" salt: "12345678" memory_kib: 8 parallelism: 0
+  assert_throws $ValueError do
+    crypto.argon2.derive "password" salt: "12345678" memory_kib: 2056 parallelism: 257
   assert_throws $ValueError do
     crypto.argon2.derive "password" salt: "12345678" memory_kib: 8 len: 3
   assert_throws $ValueError do
@@ -96,11 +100,11 @@ def argon2_errors()
   # Malformed, wrong-algorithm, wrong-version, and over-limit PHC strings.
   assert_throws $DataError do
     crypto.argon2.verify "password" "not-a-phc-string"
-  assert_throws $DataError do
+  assert_throws $UnsupportedError do
     crypto.argon2.verify "password" r"$argon2i$v=19$m=64,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
-  assert_throws $DataError do
+  assert_throws $UnsupportedError do
     crypto.argon2.verify "password" r"$argon2d$v=19$m=64,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
-  assert_throws $DataError do
+  assert_throws $UnsupportedError do
     crypto.argon2.verify "password" r"$argon2id$v=16$m=64,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
   assert_throws $DataError do
     crypto.argon2.verify "password" r"$argon2id$m=64,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
@@ -108,6 +112,10 @@ def argon2_errors()
     crypto.argon2.verify "password" r"$argon2id$v=19$m=64,t=1,p=1$c29tZXNhbHQ"
   assert_throws $DataError do
     crypto.argon2.verify "password" r"$argon2id$v=19$m=4000000,t=1,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
+  assert_throws $DataError do
+    crypto.argon2.verify "password" r"$argon2id$v=19$m=64,t=1001,p=1$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
+  assert_throws $DataError do
+    crypto.argon2.verify "password" r"$argon2id$v=19$m=2056,t=1,p=257$c29tZXNhbHQ$CTFhFdXPJO1aFaMaO6Mm5c8y7cJHAph8ArZWb2GRPPc"
 
   # Type errors.
   assert_throws $TypeError do

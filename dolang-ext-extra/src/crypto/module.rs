@@ -65,9 +65,12 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
                     strand.access(|x| bool::from(a.as_slice(x).ct_eq(b.as_str(x).as_bytes())))
                 }
                 _ => {
-                    // Validate both arguments to give a clear TypeError.
-                    let _ = as_bytes_vec(strand, &a)?;
-                    let _ = as_bytes_vec(strand, &b)?;
+                    // Validate without copying potentially secret Str/Bin values.
+                    if !matches!(a.view(strand.vm()), View::Str(_) | View::Bin(_))
+                        || !matches!(b.view(strand.vm()), View::Str(_) | View::Bin(_))
+                    {
+                        return Err(Error::type_error(strand, "expected Str or Bin"));
+                    }
                     unreachable!()
                 }
             };

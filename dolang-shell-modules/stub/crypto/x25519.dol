@@ -14,11 +14,8 @@ pub @let TextKeyFormat = $
   # RFC 7468 PEM armor wrapping DER
   | :PEM:
 
-# Key encoding format for [`PublicKey`](crypto.x25519.PublicKey).
-pub @let PublicKeyFormat = (BinaryKeyFormat | TextKeyFormat)
-
-# Key encoding format for [`PrivateKey`](crypto.x25519.PrivateKey).
-pub @let PrivateKeyFormat = (BinaryKeyFormat | TextKeyFormat)
+# Key encoding format for [`PublicKey`](crypto.x25519.PublicKey) and [`PrivateKey`](crypto.x25519.PrivateKey).
+pub @let KeyFormat = (BinaryKeyFormat | TextKeyFormat)
 
 # An X25519 public key for key agreement and HPKE sealing.
 pub class PublicKey
@@ -130,7 +127,7 @@ pub class PrivateKey
   # ## Errors
   #
   # [`DataError`](std.DataError) if `data` is malformed, encrypted without a
-  # `password`, has the wrong length or algorithm OID, or embeds a mismatched
+  # `passphrase`, has the wrong length or algorithm OID, or embeds a mismatched
   # public key.
   @def (init)
     self
@@ -140,7 +137,7 @@ pub class PrivateKey
     :format @ BinaryKeyFormat = ...
   do -> nil
 
-  # Parses a password-encrypted DER-encoded X25519 private key (RFC 8018
+  # Parses a passphrase-encrypted DER-encoded X25519 private key (RFC 8018
   # PBES2 `EncryptedPrivateKeyInfo`).
   #
   # Supports PBKDF2 with HMAC-SHA1, HMAC-SHA256, HMAC-SHA384, or HMAC-SHA512
@@ -150,7 +147,7 @@ pub class PrivateKey
   #
   # | Exception | Condition |
   # | --- | --- |
-  # | [`DataError`](std.DataError) | Malformed DER, unencrypted key, wrong password, corrupted ciphertext, wrong OID, or mismatched embedded public key |
+  # | [`DataError`](std.DataError) | Malformed DER, unencrypted key, wrong passphrase, corrupted ciphertext, wrong OID, or mismatched embedded public key |
   # | [`UnsupportedError`](std.UnsupportedError) | Unsupported encryption scheme, KDF, PRF, cipher, or excessive iteration count |
   @def (init)
     self
@@ -158,51 +155,34 @@ pub class PrivateKey
     data @ Bin
     # DER format.
     :format @ :DER:
-    # Decryption password.
-    :password @ (Str | Bin)
+    # Decryption passphrase.
+    :passphrase @ (Str | Bin)
   do -> nil
 
   # Parses a PEM-encoded X25519 private key.
   #
-  # `data` must contain an RFC 7468 `PRIVATE KEY` block wrapping PKCS#8 DER.
+  # `data` must contain an RFC 7468 `PRIVATE KEY` block wrapping PKCS#8 DER, or
+  # an `ENCRYPTED PRIVATE KEY` block wrapping PBES2 PKCS#8 DER (PBKDF2 with
+  # HMAC-SHA1/SHA256/SHA384/SHA512 and AES-128-CBC or AES-256-CBC) when
+  # `passphrase` is provided.
   #
   # ## Errors
   #
   # | Exception | Condition |
   # | --- | --- |
-  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, encrypted PKCS#8 PEM without a password, wrong label or algorithm OID, or mismatched embedded public key |
-  # | [`UnsupportedError`](std.UnsupportedError) | Legacy `Proc-Type: 4,ENCRYPTED` PEM |
+  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, encrypted key without a passphrase, unencrypted key with a passphrase, wrong passphrase, corrupted ciphertext, wrong label or algorithm OID, or mismatched embedded public key |
+  # | [`UnsupportedError`](std.UnsupportedError) | Legacy `Proc-Type: 4,ENCRYPTED` PEM, or unsupported encryption scheme, KDF, PRF, cipher, or excessive iteration count |
   @def (init)
     self
     # Encoded private key text or UTF-8 bytes.
     data @ (Str | Bin)
     # Text key encoding format.
     :format @ TextKeyFormat
+    # Optional decryption passphrase for encrypted PEM private keys.
+    :passphrase @ (Str | Bin) = ...
   do -> nil
 
-  # Parses a password-encrypted PEM-encoded X25519 private key (RFC 7468
-  # `ENCRYPTED PRIVATE KEY` block wrapping PBES2 PKCS#8 DER).
-  #
-  # Supports PBKDF2 with HMAC-SHA1, HMAC-SHA256, HMAC-SHA384, or HMAC-SHA512
-  # and AES-128-CBC or AES-256-CBC.
-  #
-  # ## Errors
-  #
-  # | Exception | Condition |
-  # | --- | --- |
-  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, unencrypted PEM, wrong password, corrupted ciphertext, wrong OID, or mismatched embedded public key |
-  # | [`UnsupportedError`](std.UnsupportedError) | Legacy `Proc-Type: 4,ENCRYPTED` PEM, or unsupported encryption scheme, KDF, PRF, cipher, or excessive iteration count |
-  @def (init)
-    self
-    # Encrypted PEM text or UTF-8 bytes.
-    data @ (Str | Bin)
-    # PEM format.
-    :format @ :PEM:
-    # Decryption password.
-    :password @ (Str | Bin)
-  do -> nil
-
-  pub def (init) self data :format = ... :password = ...
+  pub def (init) self data :format = ... :passphrase = ...
     ...
 
   # Generates a new random X25519 private key from the platform CSPRNG.
@@ -274,28 +254,28 @@ pub class PrivateKey
     :format @ BinaryKeyFormat = ...
   do -> Bin
 
-  # Exports the private key as password-encrypted PKCS#8 DER (PBES2 with
+  # Exports the private key as passphrase-encrypted PKCS#8 DER (PBES2 with
   # PBKDF2-HMAC-SHA256, 600,000 iterations, and AES-256-CBC).
   @def export
     self
     # DER format.
     :format @ :DER:
-    # Encryption password.
-    :password @ (Str | Bin)
+    # Encryption passphrase.
+    :passphrase @ (Str | Bin)
   do -> Bin
 
   # Exports the private key as an RFC 7468 `PRIVATE KEY` PEM block, or an
   # `ENCRYPTED PRIVATE KEY` PEM block (PBES2 with PBKDF2-HMAC-SHA256, 600,000
-  # iterations, and AES-256-CBC) when `password` is provided.
+  # iterations, and AES-256-CBC) when `passphrase` is provided.
   @def export
     self
     # PEM format.
     :format @ :PEM:
-    # Optional encryption password.
-    :password @ (Str | Bin) = ...
+    # Optional encryption passphrase.
+    :passphrase @ (Str | Bin) = ...
   do -> Str
 
-  pub def export self :format = ... :password = ...
+  pub def export self :format = ... :passphrase = ...
     ...
 
   # Compares two X25519 private keys in constant time.

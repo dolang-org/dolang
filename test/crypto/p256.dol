@@ -124,14 +124,14 @@ def p256_openssh_format()
   assert (high_bit_sk.public_key().verify "ssh-p256" sig)
 
   # Encrypted OpenSSH round-trip and ssh-keygen fixtures (aes256-ctr and aes256-gcm@openssh.com).
-  let enc_export = high_bit_sk.export format: :OPENSSH: comment: "enc-p256@dolang" password: "p256-export-pw"
-  assert_eq (crypto.p256.PrivateKey enc_export format: :OPENSSH: password: "p256-export-pw") $high_bit_sk
+  let enc_export = high_bit_sk.export format: :OPENSSH: comment: "enc-p256@dolang" passphrase: "p256-export-pw"
+  assert_eq (crypto.p256.PrivateKey enc_export format: :OPENSSH: passphrase: "p256-export-pw") $high_bit_sk
   assert_throws $DataError do
     crypto.p256.PrivateKey $enc_export format: :OPENSSH:
   assert_throws $DataError do
-    crypto.p256.PrivateKey $enc_export format: :OPENSSH: password: "wrong"
+    crypto.p256.PrivateKey $enc_export format: :OPENSSH: passphrase: "wrong"
   assert_throws $ValueError do
-    high_bit_sk.export format: :OPENSSH: password: ""
+    high_bit_sk.export format: :OPENSSH: passphrase: ""
 
   let openssh_priv_pem = do |body|
     let label = "OPENSSH PRIVATE KEY"
@@ -146,7 +146,7 @@ def p256_openssh_format()
     4As3yTi7l0ByUhVRCALmfNnzIHJcwrjw+H1S12ophhmvPA3GGiYEDwIaioMb4SdFHgbGRi
     ToYI6g+8gDKAUfVBebmsH1Nbe0/gAQy5HlPJxu7eh/r45+c973au7htIV0nily6biO2D0G
     t5eMqGVvUNCnZxtKichGz4G2118I7PvilpZPr/gWYnjg1JWrs9iKmi6b64U=
-  let sk_ctr = crypto.p256.PrivateKey $ctr_priv format: :OPENSSH: password: "p256-ssh-pw"
+  let sk_ctr = crypto.p256.PrivateKey $ctr_priv format: :OPENSSH: passphrase: "p256-ssh-pw"
   assert_eq $sk_ctr.public_key() $ctr_pub
 
   let gcm_pub = crypto.p256.PublicKey "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBF59T6fe0XZHjZKO8DaUnEZGMk/iP7GQ8jm1NnWY3PB6u62UXhb3hyGwQ0kArlqdABI7YDBLCm3Knq42fGV9xW0= test-aes256-gcm@openssh.com@dolang" format: :OPENSSH:
@@ -159,7 +159,7 @@ def p256_openssh_format()
     nXw4C98ShzxhuziAE/PE/bc4i5eZFC44sPhccTDcofiASqZOEgCkDzoQgpJolILnlBqec+
     zvQorJHBETxTsT0SRSVvVY1gxIDoOnR6GaU1w4HuXqkXC+Zjdu2GapW+5JCT3t+1qL1RPX
     HZ2MmEgIp9OSvmi19Fzn59A9p+MWt3JYcCVD8x8xR/IxdT0A==
-  let sk_gcm = crypto.p256.PrivateKey $gcm_priv format: :OPENSSH: password: "p256-gcm-pw"
+  let sk_gcm = crypto.p256.PrivateKey $gcm_priv format: :OPENSSH: passphrase: "p256-gcm-pw"
   assert_eq $sk_gcm.public_key() $gcm_pub
 
 #[test]

@@ -50,11 +50,13 @@ def aes_cbc_nist_vectors()
 def aes_cbc_key_and_padding_boundaries()
   let k_default = crypto.aes_cbc.Key.generate()
   assert_eq $k_default.bin.len 32
+  assert_eq $k_default.bits 256
   assert_eq (str k_default) "<crypto.aes_cbc.Key 256-bit>"
   assert_eq "${k_default:?}" "<crypto.aes_cbc.Key 256-bit>"
 
   let k128 = crypto.aes_cbc.Key.generate bits: 128
   assert_eq $k128.bin.len 16
+  assert_eq $k128.bits 128
   assert_eq (str k128) "<crypto.aes_cbc.Key 128-bit>"
   assert_eq (crypto.aes_cbc.Key k128.bin) $k128
   assert (k128 != k_default)

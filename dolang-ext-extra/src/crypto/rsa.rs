@@ -21,7 +21,7 @@ use crate::{
             decode_openssh_rsa_public, decode_pem_any, decode_rsa_pkcs1_private,
             decode_rsa_pkcs1_public, decode_rsa_pkcs8, decode_rsa_spki, decrypt_pkcs8_der,
             encode_openssh_rsa_private, encode_openssh_rsa_public, encode_pem, encrypt_pkcs8_der,
-            key_input_bytes, parse_export_comment, parse_password, resolve_pkcs8_der,
+            key_input_bytes, parse_export_comment, parse_passphrase, resolve_pkcs8_der,
         },
         module::message_len,
     },
@@ -210,7 +210,7 @@ pub(crate) async fn sign_tbs_bytes<'v, 'a, 's>(
 ) -> Result<'v, 's, Vec<u8>> {
     #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
     {
-        let guard = inst.borrow_mut(strand)?;
+        let mut guard = inst.borrow_mut(strand)?;
         guard
             .inner
             .offload(strand, move |k| {
@@ -338,8 +338,7 @@ impl<'v> Object<'v> for PublicKey {
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         builder
-            .method("bits", async move |this, strand, args, out| {
-                unpack!(strand, args =>);
+            .get("bits", |this, strand, out| {
                 let bits = this.borrow(strand)?.inner.try_with(strand, |k| k.bits())?;
                 strand.store(out, i64::from(bits));
                 Ok(())
@@ -382,7 +381,7 @@ impl<'v> Object<'v> for PublicKey {
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 let valid = if should_offload_bytes(msg_len) {
                     let msg = as_bytes_vec(strand, &message)?;
-                    let guard = this.borrow_mut(strand)?;
+                    let mut guard = this.borrow_mut(strand)?;
                     let expected_len = guard
                         .inner
                         .try_with(strand, |k| k.bits().div_ceil(8) as usize)?;
@@ -478,10 +477,10 @@ impl<'v> Object<'v> for PrivateKey {
     ) -> Result<'v, 's, ()> {
         let global = strand.state::<Tag>();
         let format_sym = global.syms.format;
-        let password_sym = global.syms.password;
+        let password_sym = global.syms.passphrase;
         unpack!(strand, args => data, ?format_sym: format, ?password_sym: password);
         let format = parse_rsa_key_format(strand, global, format.as_deref())?;
-        let password = parse_password(strand, password.as_deref(), format)?;
+        let password = parse_passphrase(strand, password.as_deref(), format)?;
         let bytes = key_input_bytes(strand, &data, format)?;
         let inner = match format {
             KeyFormat::Der => {
@@ -507,7 +506,7 @@ impl<'v> Object<'v> for PrivateKey {
                     let Some(pw) = password.as_deref() else {
                         return Err(Error::data(
                             strand,
-                            "encrypted PKCS#8 private key requires a password",
+                            "encrypted PKCS#8 private key requires a passphrase",
                         ));
                     };
                     let pkcs8 = decrypt_pkcs8_der(strand, &der, pw).await?;
@@ -516,7 +515,7 @@ impl<'v> Object<'v> for PrivateKey {
                     if password.is_some() {
                         return Err(Error::data(
                             strand,
-                            "unexpected password for unencrypted private key",
+                            "unexpected passphrase for unencrypted private key",
                         ));
                     }
                     if label == PEM_LABEL_PRIVATE {
@@ -571,8 +570,7 @@ impl<'v> Object<'v> for PrivateKey {
                 create_private_key(global, strand, inner, out);
                 Ok(())
             })
-            .method("bits", async move |this, strand, args, out| {
-                unpack!(strand, args =>);
+            .get("bits", |this, strand, out| {
                 let bits = this.borrow(strand)?.inner.try_with(strand, |k| k.bits())?;
                 strand.store(out, i64::from(bits));
                 Ok(())
@@ -597,7 +595,7 @@ impl<'v> Object<'v> for PrivateKey {
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 let sig = {
                     let msg = as_bytes_vec(strand, &message)?;
-                    let guard = this.borrow_mut(strand)?;
+                    let mut guard = this.borrow_mut(strand)?;
                     guard
                         .inner
                         .offload(strand, move |k| k.sign_bytes(&msg, scheme, hash))
@@ -623,11 +621,11 @@ impl<'v> Object<'v> for PrivateKey {
                 let global = this.annex().global;
                 let format_sym = global.syms.format;
                 let comment_sym = global.syms.comment;
-                let password_sym = global.syms.password;
+                let password_sym = global.syms.passphrase;
                 unpack!(strand, args => ?format_sym: format, ?comment_sym: comment, ?password_sym: password);
                 let format = parse_rsa_key_format(strand, global, format.as_deref())?;
                 let comment = parse_export_comment(strand, comment.as_deref(), format, false)?;
-                let password = parse_password(strand, password.as_deref(), format)?;
+                let password = parse_passphrase(strand, password.as_deref(), format)?;
                 let pkcs8 = Zeroizing::new(
                     this.borrow(strand)?
                         .inner

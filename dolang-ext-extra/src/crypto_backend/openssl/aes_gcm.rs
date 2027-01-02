@@ -54,6 +54,11 @@ fn encrypt_sync(
 }
 
 fn decrypt_sync(key: &[u8], aad: &[u8], sealed: &[u8]) -> BackendResult<Zeroizing<Vec<u8>>> {
+    if sealed.len() < NONCE_LEN + TAG_LEN {
+        return Err(BackendError::data(
+            "AES-GCM sealed data must be at least 28 bytes",
+        ));
+    }
     let nonce = &sealed[..NONCE_LEN];
     let ct_end = sealed.len() - TAG_LEN;
     let ciphertext = &sealed[NONCE_LEN..ct_end];

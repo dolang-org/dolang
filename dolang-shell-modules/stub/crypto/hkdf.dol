@@ -5,6 +5,7 @@
 # Extracted pseudorandom key (PRK) for HKDF-SHA256.
 #
 # Key material is zeroized when dropped and redacted from string formatting.
+# Hashing a PRK raises [`UnsupportedError`](std.UnsupportedError).
 pub class Sha256
   # Wraps an existing 32-byte HKDF-SHA256 pseudorandom key.
   #
@@ -68,6 +69,7 @@ pub class Sha256
 # Extracted pseudorandom key (PRK) for HKDF-SHA384.
 #
 # Key material is zeroized when dropped and redacted from string formatting.
+# Hashing a PRK raises [`UnsupportedError`](std.UnsupportedError).
 pub class Sha384
   # Wraps an existing 48-byte HKDF-SHA384 pseudorandom key.
   #
@@ -118,6 +120,7 @@ pub class Sha384
 # Extracted pseudorandom key (PRK) for HKDF-SHA512.
 #
 # Key material is zeroized when dropped and redacted from string formatting.
+# Hashing a PRK raises [`UnsupportedError`](std.UnsupportedError).
 pub class Sha512
   # Wraps an existing 64-byte HKDF-SHA512 pseudorandom key.
   #

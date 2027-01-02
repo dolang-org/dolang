@@ -256,24 +256,23 @@ impl InnerPrivateKey {
         scalar: &mut [u8; P256_SCALAR_LEN],
         expected_pub: Option<[u8; P256_POINT_LEN]>,
     ) -> Result<'v, 's, Self> {
-        if !is_valid_p256_scalar(scalar) {
-            scalar.zeroize();
+        let own_scalar = Zeroizing::new(*scalar);
+        scalar.zeroize();
+        if !is_valid_p256_scalar(&own_scalar) {
             return Err(Error::data(
                 strand,
                 "P-256 private scalar is out of range (must satisfy 1 <= d < n)",
             ));
         }
-        let public_bytes = match p256_util::public_key_from_scalar(scalar) {
+        let public_bytes = match p256_util::public_key_from_scalar(&own_scalar) {
             Some(pub_key) => pub_key,
             None => {
-                scalar.zeroize();
                 return Err(Error::data(strand, "invalid P-256 private scalar"));
             }
         };
         if let Some(expected) = expected_pub
             && !bool::from(public_bytes.ct_eq(&expected))
         {
-            scalar.zeroize();
             return Err(Error::data(
                 strand,
                 "public key in encoded private key does not match private scalar",
@@ -286,14 +285,11 @@ impl InnerPrivateKey {
             alg,
             BCRYPT_ECDSA_PRIVATE_P256_MAGIC,
             &public_bytes,
-            scalar,
-        )
-        .inspect_err(|_| scalar.zeroize())?;
-        let own_scalar = *scalar;
-        scalar.zeroize();
+            &own_scalar,
+        )?;
         Ok(Self {
             key,
-            scalar: own_scalar,
+            scalar: *own_scalar,
             public_bytes,
         })
     }

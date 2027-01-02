@@ -1,5 +1,5 @@
 use dolang::runtime::{Error, Result, Strand};
-use js_sys::{Object, Reflect, Uint8Array};
+use js_sys::{Object, Reflect};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::CryptoKey;
@@ -30,7 +30,7 @@ pub(crate) async fn derive<'v, 's>(
     salt: &[u8],
     info: &[u8],
     out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     let subtle = subtle_crypto(strand)?;
     let ikm_js = ZeroizingJsBytes::from_slice(ikm);
     let usages = key_usages(&["deriveBits"]);
@@ -56,10 +56,10 @@ pub(crate) async fn derive<'v, 's>(
         &JsValue::from_str(hash_name(hash)),
     )
     .map_err(|e| js_err(strand, e, "failed to construct HKDF parameters"))?;
-    let salt_js = Uint8Array::from(salt);
+    let salt_js = ZeroizingJsBytes::from_slice(salt);
     Reflect::set(&params, &JsValue::from_str("salt"), &salt_js)
         .map_err(|e| js_err(strand, e, "failed to construct HKDF parameters"))?;
-    let info_js = Uint8Array::from(info);
+    let info_js = ZeroizingJsBytes::from_slice(info);
     Reflect::set(&params, &JsValue::from_str("info"), &info_js)
         .map_err(|e| js_err(strand, e, "failed to construct HKDF parameters"))?;
 
@@ -80,7 +80,7 @@ pub(crate) async fn derive<'v, 's>(
     }
     let mut out = Zeroizing::new(vec![0u8; len]);
     out_js.copy_to(&mut out);
-    Ok(std::mem::take(&mut *out))
+    Ok(out)
 }
 
 pub(crate) async fn extract<'v, 's>(
@@ -88,7 +88,7 @@ pub(crate) async fn extract<'v, 's>(
     hash: HkdfHash,
     ikm: &[u8],
     salt: &[u8],
-) -> Result<'v, 's, Vec<u8>> {
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     let subtle = subtle_crypto(strand)?;
     let zeros = [0u8; 64];
     let effective_salt = if salt.is_empty() {
@@ -106,7 +106,7 @@ pub(crate) async fn extract<'v, 's>(
     )
     .await?;
     let prk = hmac::sign_raw(strand, &subtle, &key, ikm, hash.output_len()).await?;
-    Ok(prk.as_ref().to_vec())
+    Ok(Zeroizing::new(prk.as_ref().to_vec()))
 }
 
 pub(crate) async fn expand<'v, 's>(
@@ -115,7 +115,7 @@ pub(crate) async fn expand<'v, 's>(
     prk: &[u8],
     info: &[u8],
     out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     let subtle = subtle_crypto(strand)?;
     let key = hmac::import_hmac_key(
         strand,
@@ -149,5 +149,5 @@ pub(crate) async fn expand<'v, 's>(
         prev.clear();
         prev.extend_from_slice(t.as_ref());
     }
-    Ok(std::mem::take(&mut *okm))
+    Ok(okm)
 }

@@ -39,7 +39,7 @@ fn expand_hmac_sync(
     prk: &[u8],
     info: &[u8],
     out_len: usize,
-) -> BackendResult<Vec<u8>> {
+) -> BackendResult<Zeroizing<Vec<u8>>> {
     let hash_len = hash.output_len();
     let n_blocks = out_len.div_ceil(hash_len);
     let md = md_for(hash);
@@ -74,7 +74,7 @@ fn expand_hmac_sync(
         let remaining = out_len - out.len();
         out.extend_from_slice(&prev[..remaining.min(hash_len)]);
     }
-    Ok(std::mem::take(&mut *out))
+    Ok(out)
 }
 
 fn derive_sync(
@@ -83,12 +83,12 @@ fn derive_sync(
     salt: &[u8],
     info: &[u8],
     out_len: usize,
-) -> BackendResult<Vec<u8>> {
+) -> BackendResult<Zeroizing<Vec<u8>>> {
     check_len(ikm, "IKM")?;
     check_len(salt, "salt")?;
     check_len(info, "info")?;
     if info.len() > OPENSSL_HKDF_INFO_MAX {
-        let prk = Zeroizing::new(extract_sync(hash, ikm, salt)?);
+        let prk = extract_sync(hash, ikm, salt)?;
         return expand_hmac_sync(hash, &prk, info, out_len);
     }
     let mut ctx = PkeyCtx::new_id(Id::HKDF)
@@ -114,10 +114,10 @@ fn derive_sync(
             "OpenSSL HKDF returned unexpected output length",
         ));
     }
-    Ok(std::mem::take(&mut *out))
+    Ok(out)
 }
 
-fn extract_sync(hash: HkdfHash, ikm: &[u8], salt: &[u8]) -> BackendResult<Vec<u8>> {
+fn extract_sync(hash: HkdfHash, ikm: &[u8], salt: &[u8]) -> BackendResult<Zeroizing<Vec<u8>>> {
     check_len(ikm, "IKM")?;
     check_len(salt, "salt")?;
     let mut ctx = PkeyCtx::new_id(Id::HKDF)
@@ -142,10 +142,15 @@ fn extract_sync(hash: HkdfHash, ikm: &[u8], salt: &[u8]) -> BackendResult<Vec<u8
             "OpenSSL HKDF-Extract returned unexpected output length",
         ));
     }
-    Ok(std::mem::take(&mut *out))
+    Ok(out)
 }
 
-fn expand_sync(hash: HkdfHash, prk: &[u8], info: &[u8], out_len: usize) -> BackendResult<Vec<u8>> {
+fn expand_sync(
+    hash: HkdfHash,
+    prk: &[u8],
+    info: &[u8],
+    out_len: usize,
+) -> BackendResult<Zeroizing<Vec<u8>>> {
     check_len(prk, "PRK")?;
     check_len(info, "info")?;
     if info.len() > OPENSSL_HKDF_INFO_MAX {
@@ -172,7 +177,7 @@ fn expand_sync(hash: HkdfHash, prk: &[u8], info: &[u8], out_len: usize) -> Backe
             "OpenSSL HKDF-Expand returned unexpected output length",
         ));
     }
-    Ok(std::mem::take(&mut *out))
+    Ok(out)
 }
 
 pub(crate) async fn derive<'v, 's>(
@@ -182,7 +187,7 @@ pub(crate) async fn derive<'v, 's>(
     salt: &[u8],
     info: &[u8],
     out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     if should_offload_bytes(
         ikm.len()
             .saturating_add(salt.len())
@@ -203,7 +208,7 @@ pub(crate) async fn extract<'v, 's>(
     hash: HkdfHash,
     ikm: &[u8],
     salt: &[u8],
-) -> Result<'v, 's, Vec<u8>> {
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     if should_offload_bytes(ikm.len().saturating_add(salt.len())) {
         let ikm = Zeroizing::new(ikm.to_vec());
         let salt = Zeroizing::new(salt.to_vec());
@@ -220,7 +225,7 @@ pub(crate) async fn expand<'v, 's>(
     prk: &[u8],
     info: &[u8],
     out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     if should_offload_bytes(info.len()) {
         let prk = Zeroizing::new(prk.to_vec());
         let info = Zeroizing::new(info.to_vec());

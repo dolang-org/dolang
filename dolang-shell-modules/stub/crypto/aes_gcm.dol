@@ -60,6 +60,11 @@ pub class Key
   pub def bin self -> Bin
     ...
 
+  # Key size in bits (`128` or `256`).
+  #[getter]
+  pub def bits self -> Int
+    ...
+
   # Encrypts `plaintext` and returns `nonce (12) || ciphertext || tag (16)`.
   #
   # When `nonce` is omitted, a fresh 12-byte random nonce is generated.

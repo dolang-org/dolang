@@ -19,7 +19,11 @@ use crate::{
         module::as_secret_bytes,
         pbkdf2::Pbkdf2Hash,
     },
-    crypto_backend::{aes_cbc, aes_ctr, aes_gcm, offload::offload, pbkdf2, random_bytes},
+    crypto_backend::{
+        aes_cbc, aes_ctr, aes_gcm,
+        offload::{BackendError, offload},
+        pbkdf2, random_bytes,
+    },
 };
 
 /// Shared key encoding format vocabulary across asymmetric key modules.
@@ -138,22 +142,22 @@ pub(crate) fn parse_export_comment<'v, 's>(
     Ok(Some(text))
 }
 
-/// Validates an optional `:password` argument for private key import/export.
-pub(crate) fn parse_password<'v, 's>(
+/// Validates an optional `:passphrase` argument for private key import/export.
+pub(crate) fn parse_passphrase<'v, 's>(
     strand: &mut Strand<'v, 's>,
-    password: Option<&Value<'v>>,
+    passphrase: Option<&Value<'v>>,
     format: KeyFormat,
 ) -> Result<'v, 's, Option<Zeroizing<Vec<u8>>>> {
-    let Some(password) = password else {
+    let Some(passphrase) = passphrase else {
         return Ok(None);
     };
     if format == KeyFormat::Raw {
         return Err(Error::value(
             strand,
-            "password: not supported for format: :RAW:",
+            "passphrase: not supported for format: :RAW:",
         ));
     }
-    as_secret_bytes(strand, password).map(Some)
+    as_secret_bytes(strand, passphrase).map(Some)
 }
 
 const PBES2_DEFAULT_ITERATIONS: u32 = 600_000;
@@ -345,7 +349,7 @@ pub(crate) async fn decrypt_pkcs8_der<'v, 's>(
         Some(plaintext) => Ok(plaintext),
         None => Err(Error::data(
             strand,
-            "failed to decrypt PKCS#8 private key (wrong password or corrupted data)",
+            "failed to decrypt PKCS#8 private key (wrong passphrase or corrupted data)",
         )),
     }
 }
@@ -373,7 +377,7 @@ pub(crate) async fn resolve_pkcs8_der<'v, 's>(
             let Some(pw) = password else {
                 return Err(Error::data(
                     strand,
-                    "encrypted PKCS#8 private key requires a password",
+                    "encrypted PKCS#8 private key requires a passphrase",
                 ));
             };
             decrypt_pkcs8_der(strand, der, pw).await
@@ -382,7 +386,7 @@ pub(crate) async fn resolve_pkcs8_der<'v, 's>(
             if password.is_some() {
                 return Err(Error::data(
                     strand,
-                    "unexpected password for unencrypted private key",
+                    "unexpected passphrase for unencrypted private key",
                 ));
             }
             Ok(Zeroizing::new(der.to_vec()))
@@ -776,7 +780,7 @@ const OPENSSH_CIPHER_AES128_GCM: &[u8] = b"aes128-gcm@openssh.com";
 const OPENSSH_CIPHER_AES256_GCM: &[u8] = b"aes256-gcm@openssh.com";
 const OPENSSH_BCRYPT_SALT_LEN: usize = 16;
 const OPENSSH_DEFAULT_BCRYPT_ROUNDS: u32 = 32;
-const OPENSSH_MAX_IMPORT_BCRYPT_ROUNDS: u32 = 10_000;
+const OPENSSH_MAX_IMPORT_BCRYPT_ROUNDS: u32 = 1_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum OpenSshCipher {
@@ -832,14 +836,14 @@ async fn derive_bcrypt_pbkdf<'v, 's>(
 ) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     let pw = Zeroizing::new(password.to_vec());
     let salt_owned = salt.to_vec();
-    let res = offload(move || {
+    offload(move || {
         let mut out = Zeroizing::new(vec![0u8; out_len]);
         bcrypt_pbkdf::bcrypt_pbkdf(&pw, &salt_owned, rounds, &mut out)
             .map(|()| out)
-            .map_err(|e| format!("bcrypt-pbkdf derivation failed: {e}"))
+            .map_err(|e| BackendError::runtime(format!("bcrypt-pbkdf derivation failed: {e}")))
     })
-    .await;
-    res.map_err(|msg| Error::runtime(strand, msg))
+    .await
+    .map_err(|e| e.into_error(strand))
 }
 
 async fn encode_openssh_private_container<'v, 's>(
@@ -851,29 +855,28 @@ async fn encode_openssh_private_container<'v, 's>(
     password: Option<&[u8]>,
 ) -> Result<'v, 's, Zeroizing<String>> {
     let block_size = if password.is_some() { 16 } else { 8 };
-    let mut priv_writer = SshWriter::new();
+    let unpadded_len = 8 + priv_body.len() + 4 + comment.len();
+    let pad = (block_size - (unpadded_len % block_size)) % block_size;
+    let mut priv_writer = SshWriter::with_capacity(unpadded_len + pad);
     priv_writer.write_u32(checkint);
     priv_writer.write_u32(checkint);
     priv_writer.buf.extend_from_slice(priv_body);
     priv_writer.write_bytes(comment.as_bytes());
     let mut priv_blob = priv_writer.into_inner();
-    let pad = (block_size - (priv_blob.len() % block_size)) % block_size;
     for i in 1..=pad {
         priv_blob.push(i as u8);
     }
 
-    let mut payload = SshWriter::new();
-    payload.buf.extend_from_slice(OPENSSH_KEY_V1_MAGIC);
-    if let Some(pw) = password {
+    let payload = if let Some(pw) = password {
         if pw.is_empty() {
             return Err(Error::value(
                 strand,
-                "password: must not be empty for encrypted OpenSSH private keys",
+                "passphrase: must not be empty for encrypted OpenSSH private keys",
             ));
         }
         let mut salt = [0u8; OPENSSH_BCRYPT_SALT_LEN];
         random_bytes(strand, &mut salt)?;
-        let mut kdf_opts_writer = SshWriter::new();
+        let mut kdf_opts_writer = SshWriter::with_capacity(4 + salt.len() + 4);
         kdf_opts_writer.write_bytes(&salt);
         kdf_opts_writer.write_u32(OPENSSH_DEFAULT_BCRYPT_ROUNDS);
         let kdf_opts = kdf_opts_writer.into_inner();
@@ -884,20 +887,49 @@ async fn encode_openssh_private_container<'v, 's>(
         let iv: &[u8; 16] = key_iv[32..48].try_into().expect("16-byte IV");
         let encrypted = aes_ctr::apply(strand, key, iv, &priv_blob).await?;
 
-        payload.write_bytes(OPENSSH_CIPHER_AES256_CTR);
-        payload.write_bytes(OPENSSH_KDF_BCRYPT);
-        payload.write_bytes(&kdf_opts);
-        payload.write_u32(1);
-        payload.write_bytes(pub_blob);
-        payload.write_bytes(&encrypted);
+        let cap = OPENSSH_KEY_V1_MAGIC.len()
+            + 4
+            + OPENSSH_CIPHER_AES256_CTR.len()
+            + 4
+            + OPENSSH_KDF_BCRYPT.len()
+            + 4
+            + kdf_opts.len()
+            + 4
+            + 4
+            + pub_blob.len()
+            + 4
+            + encrypted.len();
+        let mut p = SshWriter::with_capacity(cap);
+        p.buf.extend_from_slice(OPENSSH_KEY_V1_MAGIC);
+        p.write_bytes(OPENSSH_CIPHER_AES256_CTR);
+        p.write_bytes(OPENSSH_KDF_BCRYPT);
+        p.write_bytes(&kdf_opts);
+        p.write_u32(1);
+        p.write_bytes(pub_blob);
+        p.write_bytes(&encrypted);
+        p
     } else {
-        payload.write_bytes(OPENSSH_NONE);
-        payload.write_bytes(OPENSSH_NONE);
-        payload.write_bytes(&[]);
-        payload.write_u32(1);
-        payload.write_bytes(pub_blob);
-        payload.write_bytes(&priv_blob);
-    }
+        let cap = OPENSSH_KEY_V1_MAGIC.len()
+            + 4
+            + OPENSSH_NONE.len()
+            + 4
+            + OPENSSH_NONE.len()
+            + 4
+            + 4
+            + 4
+            + pub_blob.len()
+            + 4
+            + priv_blob.len();
+        let mut p = SshWriter::with_capacity(cap);
+        p.buf.extend_from_slice(OPENSSH_KEY_V1_MAGIC);
+        p.write_bytes(OPENSSH_NONE);
+        p.write_bytes(OPENSSH_NONE);
+        p.write_bytes(&[]);
+        p.write_u32(1);
+        p.write_bytes(pub_blob);
+        p.write_bytes(&priv_blob);
+        p
+    };
     let payload_bytes = payload.into_inner();
     Ok(Zeroizing::new(encode_pem(
         PEM_LABEL_OPENSSH_PRIVATE,
@@ -945,7 +977,7 @@ async fn decode_openssh_private_container<'v, 's>(
         if password.is_some() {
             return Err(Error::data(
                 strand,
-                "unexpected password for unencrypted private key",
+                "unexpected passphrase for unencrypted private key",
             ));
         }
         r.finish("private key container")
@@ -973,7 +1005,7 @@ async fn decode_openssh_private_container<'v, 's>(
     let Some(pw) = password else {
         return Err(Error::data(
             strand,
-            "encrypted OpenSSH private key requires a password",
+            "encrypted OpenSSH private key requires a passphrase",
         ));
     };
 
@@ -1046,7 +1078,7 @@ async fn decode_openssh_private_container<'v, 's>(
     if pw.is_empty() {
         return Err(Error::data(
             strand,
-            "failed to decrypt OpenSSH private key (wrong password or corrupted data)",
+            "failed to decrypt OpenSSH private key (wrong passphrase or corrupted data)",
         ));
     }
 
@@ -1078,7 +1110,7 @@ async fn decode_openssh_private_container<'v, 's>(
                         if is_auth {
                             return Err(Error::data(
                                 strand,
-                                "failed to decrypt OpenSSH private key (wrong password or corrupted data)",
+                                "failed to decrypt OpenSSH private key (wrong passphrase or corrupted data)",
                             ));
                         }
                     }
@@ -1088,10 +1120,10 @@ async fn decode_openssh_private_container<'v, 's>(
         }
     };
 
-    if priv_blob.len() < 8 || priv_blob[..4] != priv_blob[4..8] {
+    if priv_blob.len() < 8 || !bool::from(priv_blob[..4].ct_eq(&priv_blob[4..8])) {
         return Err(Error::data(
             strand,
-            "failed to decrypt OpenSSH private key (wrong password or corrupted data)",
+            "failed to decrypt OpenSSH private key (wrong passphrase or corrupted data)",
         ));
     }
 
@@ -1174,6 +1206,12 @@ impl SshWriter {
     fn new() -> Self {
         Self {
             buf: Zeroizing::new(Vec::new()),
+        }
+    }
+
+    fn with_capacity(cap: usize) -> Self {
+        Self {
+            buf: Zeroizing::new(Vec::with_capacity(cap)),
         }
     }
 
@@ -1263,7 +1301,8 @@ pub(crate) async fn encode_openssh_ed25519_private<'v, 's>(
 ) -> Result<'v, 's, Zeroizing<String>> {
     let pub_blob = encode_ssh_ed25519_pub_blob(pub_key);
 
-    let mut body = SshWriter::new();
+    let mut body =
+        SshWriter::with_capacity(4 + SSH_ED25519_NAME.len() + 4 + pub_key.len() + 4 + 64);
     body.write_bytes(SSH_ED25519_NAME);
     body.write_bytes(pub_key);
     let mut key64 = Zeroizing::new([0u8; 64]);
@@ -1693,7 +1732,9 @@ pub(crate) async fn encode_openssh_p256_private<'v, 's>(
     let pub_blob = encode_ssh_p256_pub_blob(pub_key);
     let mpint = encode_ssh_mpint_be(scalar);
 
-    let mut body = SshWriter::new();
+    let mut body = SshWriter::with_capacity(
+        4 + SSH_P256_NAME.len() + 4 + SSH_P256_CURVE.len() + 4 + pub_key.len() + 4 + mpint.len(),
+    );
     body.write_bytes(SSH_P256_NAME);
     body.write_bytes(SSH_P256_CURVE);
     body.write_bytes(pub_key);
@@ -2326,7 +2367,15 @@ pub(crate) async fn encode_openssh_rsa_private<'v, 's>(
 ) -> Result<'v, 's, Zeroizing<String>> {
     let pub_blob = encode_ssh_rsa_pub_blob(&c.n, &c.e);
 
-    let mut body = SshWriter::new();
+    let cap = 4
+        + SSH_RSA_NAME.len()
+        + (4 + 1 + c.n.len())
+        + (4 + 1 + c.e.len())
+        + (4 + 1 + c.d.len())
+        + (4 + 1 + c.iqmp.len())
+        + (4 + 1 + c.p.len())
+        + (4 + 1 + c.q.len());
+    let mut body = SshWriter::with_capacity(cap);
     body.write_bytes(SSH_RSA_NAME);
     encode_ssh_mpint_var(&mut body, &c.n);
     encode_ssh_mpint_var(&mut body, &c.e);
@@ -2546,8 +2595,10 @@ pub(crate) fn validate_rsa_private_math(
             .into_option()
             .ok_or_else(|| KeyDecodeError::Data("RSA prime q must be > 1".into()))?,
     );
-    let ed_p = Zeroizing::new((&*e_int * &*dmp1_int).rem(&pm1_wide_nz));
-    let ed_q = Zeroizing::new((&*e_int * &*dmq1_int).rem(&qm1_wide_nz));
+    let e_dmp1 = Zeroizing::new(&*e_int * &*dmp1_int);
+    let e_dmq1 = Zeroizing::new(&*e_int * &*dmq1_int);
+    let ed_p = Zeroizing::new(e_dmp1.rem(&pm1_wide_nz));
+    let ed_q = Zeroizing::new(e_dmq1.rem(&qm1_wide_nz));
     if !eq(&ed_p, &one_wide) || !eq(&ed_q, &one_wide) {
         return Err(KeyDecodeError::Data(
             "invalid RSA private key: e * d != 1 mod lambda(n)".into(),
@@ -2560,7 +2611,8 @@ pub(crate) fn validate_rsa_private_math(
             .into_option()
             .ok_or_else(|| KeyDecodeError::Data("RSA prime p must be > 1".into()))?,
     );
-    let iqmp_q = Zeroizing::new((&*iqmp_int * &*q_int).rem(&p_wide_nz));
+    let iqmp_q_prod = Zeroizing::new(&*iqmp_int * &*q_int);
+    let iqmp_q = Zeroizing::new(iqmp_q_prod.rem(&p_wide_nz));
     if !eq(&iqmp_q, &one_wide) {
         return Err(KeyDecodeError::Data(
             "invalid RSA private key: iqmp * q != 1 mod p".into(),

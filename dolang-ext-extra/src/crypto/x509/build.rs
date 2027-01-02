@@ -127,7 +127,16 @@ fn parse_attr_oid(key: &str) -> std::result::Result<ObjectIdentifier, String> {
     }
 }
 
+fn has_ascii_control(s: &str) -> bool {
+    s.bytes().any(|b| b < 0x20 || b == 0x7f)
+}
+
 fn encode_attr_value(oid: ObjectIdentifier, value: &str) -> std::result::Result<Any, String> {
+    if has_ascii_control(value) {
+        return Err(format!(
+            "attribute {value:?} must not contain ASCII control characters"
+        ));
+    }
     if oid == OID_ATTR_C {
         PrintableStringRef::new(value)
             .map_err(|_| format!("country attribute {value:?} must be a valid PrintableString"))?;
@@ -188,10 +197,10 @@ pub(super) fn validate_sans<'v, 's>(
     email: Vec<String>,
 ) -> Result<'v, 's, ParsedSans> {
     for d in &dns {
-        if d.is_empty() || Ia5StringRef::new(d).is_err() {
+        if d.is_empty() || has_ascii_control(d) || Ia5StringRef::new(d).is_err() {
             return Err(Error::value(
                 strand,
-                format!("dns SAN {d:?} must be a non-empty ASCII string"),
+                format!("dns SAN {d:?} must be a non-empty printable ASCII string"),
             ));
         }
     }
@@ -203,15 +212,15 @@ pub(super) fn validate_sans<'v, 's>(
         canonical_ips.push(parsed.to_string());
     }
     for u in &uri {
-        if u.is_empty() || Ia5StringRef::new(u).is_err() {
+        if u.is_empty() || has_ascii_control(u) || Ia5StringRef::new(u).is_err() {
             return Err(Error::value(
                 strand,
-                format!("uri SAN {u:?} must be a non-empty ASCII string"),
+                format!("uri SAN {u:?} must be a non-empty printable ASCII string"),
             ));
         }
     }
     for e in &email {
-        if e.is_empty() || Ia5StringRef::new(e).is_err() {
+        if e.is_empty() || has_ascii_control(e) || Ia5StringRef::new(e).is_err() {
             return Err(Error::value(
                 strand,
                 format!("email SAN {e:?} must be a non-empty ASCII string"),
@@ -364,12 +373,11 @@ pub(super) async fn compute_ski_from_spki<'v, 's>(
 ) -> Result<'v, 's, Vec<u8>> {
     let spki = SubjectPublicKeyInfoOwned::from_der(spki_der)
         .map_err(|e| Error::data(strand, format!("invalid SPKI DER: {e}")))?;
-    let digest = backend_hash(
-        strand,
-        HashAlgorithm::Sha256,
-        spki.subject_public_key.raw_bytes(),
-    )
-    .await?;
+    let key_bytes = spki
+        .subject_public_key
+        .as_bytes()
+        .ok_or_else(|| Error::data(strand, "SPKI subjectPublicKey BIT STRING has unused bits"))?;
+    let digest = backend_hash(strand, HashAlgorithm::Sha256, key_bytes).await?;
     Ok(digest[..20].to_vec())
 }
 

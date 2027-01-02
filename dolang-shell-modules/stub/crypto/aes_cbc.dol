@@ -66,6 +66,11 @@ pub class Key
   pub def bin self -> Bin
     ...
 
+  # Key size in bits (`128` or `256`).
+  #[getter]
+  pub def bits self -> Int
+    ...
+
   # Encrypts `plaintext` with PKCS#7 padding and returns raw ciphertext.
   #
   # Use a fresh, unpredictable 16-byte `iv` for each encryption under the same

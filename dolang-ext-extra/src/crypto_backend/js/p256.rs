@@ -183,43 +183,43 @@ impl InnerPrivateKey {
         scalar: &mut [u8; P256_SCALAR_LEN],
         expected_pub: Option<[u8; P256_POINT_LEN]>,
     ) -> Result<'v, 's, Self> {
-        if !is_valid_p256_scalar(scalar) {
-            scalar.zeroize();
+        let own_scalar = Zeroizing::new(*scalar);
+        scalar.zeroize();
+        if !is_valid_p256_scalar(&own_scalar) {
             return Err(Error::data(
                 strand,
                 "P-256 private scalar is out of range (must satisfy 1 <= d < n)",
             ));
         }
-        let derived_pub = match p256_util::public_key_from_scalar(scalar) {
+        let derived_pub = match p256_util::public_key_from_scalar(&own_scalar) {
             Some(p) => p,
             None => {
-                scalar.zeroize();
                 return Err(Error::data(strand, "invalid P-256 private scalar"));
             }
         };
         if let Some(expected) = expected_pub
             && !bool::from(derived_pub.ct_eq(&expected))
         {
-            scalar.zeroize();
             return Err(Error::data(
                 strand,
                 "public key in encoded private key does not match private scalar",
             ));
         }
         let subtle = subtle_crypto(strand)?;
-        let private_key =
-            import_pkcs8_private(strand, &subtle, "ECDSA", &derived_pub, scalar, &["sign"])
-                .await
-                .inspect_err(|_| scalar.zeroize())?;
-        let public_key = import_ecdsa_public(strand, &subtle, &derived_pub)
-            .await
-            .inspect_err(|_| scalar.zeroize())?;
-        let own_scalar = *scalar;
-        scalar.zeroize();
+        let private_key = import_pkcs8_private(
+            strand,
+            &subtle,
+            "ECDSA",
+            &derived_pub,
+            &own_scalar,
+            &["sign"],
+        )
+        .await?;
+        let public_key = import_ecdsa_public(strand, &subtle, &derived_pub).await?;
         Ok(Self {
             private_key,
             public_key,
-            scalar: own_scalar,
+            scalar: *own_scalar,
             public_bytes: derived_pub,
         })
     }

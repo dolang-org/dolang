@@ -15,6 +15,12 @@ pub @let TextKeyFormat = $
 # Key encoding format for [`PublicKey`](crypto.rsa.PublicKey) and [`PrivateKey`](crypto.rsa.PrivateKey).
 pub @let KeyFormat = (BinaryKeyFormat | TextKeyFormat)
 
+# Key size in bits for [`PrivateKey.generate`](crypto.rsa.PrivateKey.generate).
+pub @let KeyBits = $
+  | 2048
+  | 3072
+  | 4096
+
 # Signature padding scheme for RSA signing and verification.
 pub @let SignatureScheme = $
   # RSASSA-PKCS1-v1_5 (`RS256` / `RS384` / `RS512`)
@@ -67,7 +73,8 @@ pub class PublicKey
   pub def (init) self data :format = ...
     ...
 
-  # Returns the RSA modulus size in bits (for example `2048`, `3072`, or `4096`).
+  # The RSA modulus size in bits (for example `2048`, `3072`, or `4096`).
+  #[getter]
   pub def bits self -> Int
     ...
 
@@ -143,7 +150,7 @@ pub class PublicKey
 pub class PrivateKey
   # Parses a DER-encoded RSA private key (PKCS#8 `PrivateKeyInfo` or
   # `OneAsymmetricKey` wrapping a two-prime PKCS#1 `RSAPrivateKey`, or RFC 8018
-  # PBES2 `EncryptedPrivateKeyInfo` when `password` is provided).
+  # PBES2 `EncryptedPrivateKeyInfo` when `passphrase` is provided).
   #
   # Moduli smaller than 2048 bits or larger than 8192 bits are rejected.
   # Encrypted keys support PBKDF2 with HMAC-SHA1, HMAC-SHA256, HMAC-SHA384, or
@@ -153,7 +160,7 @@ pub class PrivateKey
   #
   # | Exception | Condition |
   # | --- | --- |
-  # | [`DataError`](std.DataError) | Malformed DER, encrypted key without password, unencrypted key with password, wrong password, corrupted ciphertext, wrong OID, invalid modulus/exponent, or inconsistent CRT parameters |
+  # | [`DataError`](std.DataError) | Malformed DER, encrypted key without passphrase, unencrypted key with passphrase, wrong passphrase, corrupted ciphertext, wrong OID, invalid modulus/exponent, or inconsistent CRT parameters |
   # | [`UnsupportedError`](std.UnsupportedError) | Multi-prime RSA private key, or unsupported encryption scheme, KDF, PRF, cipher, or excessive iteration count |
   @def (init)
     self
@@ -161,8 +168,8 @@ pub class PrivateKey
     data @ Bin
     # Binary key encoding format; `:DER:` by default.
     :format @ BinaryKeyFormat = ...
-    # Optional decryption password for encrypted PKCS#8 DER.
-    :password @ (Str | Bin) = ...
+    # Optional decryption passphrase for encrypted PKCS#8 DER.
+    :passphrase @ (Str | Bin) = ...
   do -> nil
 
   # Parses a text-encoded RSA private key.
@@ -170,7 +177,7 @@ pub class PrivateKey
   # For `:PEM:`, accepts RFC 7468 `PRIVATE KEY` (PKCS#8), legacy PKCS#1
   # `RSA PRIVATE KEY`, and `ENCRYPTED PRIVATE KEY` (PBES2 PKCS#8 DER with
   # PBKDF2-HMAC-SHA1/SHA256/SHA384/SHA512 and AES-128-CBC or AES-256-CBC) when
-  # `password` is provided. For `:OPENSSH:`, `data` must contain an
+  # `passphrase` is provided. For `:OPENSSH:`, `data` must contain an
   # `openssh-key-v1` block with a single `ssh-rsa` key; encrypted keys support
   # `bcrypt` KDF with `aes128-ctr`, `aes256-ctr`, `aes128-gcm@openssh.com`, or
   # `aes256-gcm@openssh.com`.
@@ -179,7 +186,7 @@ pub class PrivateKey
   #
   # | Exception | Condition |
   # | --- | --- |
-  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, encrypted key without a password, unencrypted key with a password, wrong password, corrupted ciphertext, wrong label or algorithm, bad checkint or padding, invalid modulus/exponent, or inconsistent CRT parameters |
+  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, encrypted key without a passphrase, unencrypted key with a passphrase, wrong passphrase, corrupted ciphertext, wrong label or algorithm, bad checkint or padding, invalid modulus/exponent, or inconsistent CRT parameters |
   # | [`UnsupportedError`](std.UnsupportedError) | Legacy `Proc-Type: 4,ENCRYPTED` PEM, multi-prime RSA key, or unsupported encryption scheme, KDF, PRF, cipher, or excessive iteration/round count |
   @def (init)
     self
@@ -187,11 +194,11 @@ pub class PrivateKey
     data @ (Str | Bin)
     # Text key encoding format.
     :format @ TextKeyFormat
-    # Optional decryption password for encrypted PEM or OpenSSH private keys.
-    :password @ (Str | Bin) = ...
+    # Optional decryption passphrase for encrypted PEM or OpenSSH private keys.
+    :passphrase @ (Str | Bin) = ...
   do -> nil
 
-  pub def (init) self data :format = ... :password = ...
+  pub def (init) self data :format = ... :passphrase = ...
     ...
 
   # Generates a new random RSA private key from the platform CSPRNG with public
@@ -218,11 +225,12 @@ pub class PrivateKey
   pub def generate
     self
     # Modulus size in bits (`2048`, `3072`, or `4096`); `2048` by default.
-    :bits @ Int = ...
+    :bits @ KeyBits = ...
   do -> PrivateKey
     ...
 
-  # Returns the RSA modulus size in bits (for example `2048`, `3072`, or `4096`).
+  # The RSA modulus size in bits (for example `2048`, `3072`, or `4096`).
+  #[getter]
   pub def bits self -> Int
     ...
 
@@ -245,45 +253,45 @@ pub class PrivateKey
   do -> Bin
     ...
 
-  # Exports the private key as PKCS#8 DER bytes, or password-encrypted PKCS#8
+  # Exports the private key as PKCS#8 DER bytes, or passphrase-encrypted PKCS#8
   # DER (PBES2 with PBKDF2-HMAC-SHA256, 600,000 iterations, and AES-256-CBC)
-  # when `password` is provided.
+  # when `passphrase` is provided.
   @def export
     self
     # Binary key encoding format; `:DER:` by default.
     :format @ BinaryKeyFormat = ...
-    # Optional encryption password.
-    :password @ (Str | Bin) = ...
+    # Optional encryption passphrase.
+    :passphrase @ (Str | Bin) = ...
   do -> Bin
 
   # Exports the private key as an RFC 7468 `PRIVATE KEY` PEM block, or an
   # `ENCRYPTED PRIVATE KEY` PEM block (PBES2 with PBKDF2-HMAC-SHA256, 600,000
-  # iterations, and AES-256-CBC) when `password` is provided.
+  # iterations, and AES-256-CBC) when `passphrase` is provided.
   @def export
     self
     # PEM format.
     :format @ :PEM:
-    # Optional encryption password.
-    :password @ (Str | Bin) = ...
+    # Optional encryption passphrase.
+    :passphrase @ (Str | Bin) = ...
   do -> Str
 
   # Exports the private key as an `openssh-key-v1` PEM block, encrypted with
-  # `bcrypt` (32 rounds) and `aes256-ctr` when `password` is provided.
+  # `bcrypt` (32 rounds) and `aes256-ctr` when `passphrase` is provided.
   #
   # ## Errors
   #
-  # [`ValueError`](std.ValueError) if `password` is empty.
+  # [`ValueError`](std.ValueError) if `passphrase` is empty.
   @def export
     self
     # OpenSSH format.
     :format @ :OPENSSH:
     # Optional key comment stored in the OpenSSH private key block.
     :comment @ Str = ...
-    # Optional non-empty encryption password.
-    :password @ (Str | Bin) = ...
+    # Optional non-empty encryption passphrase.
+    :passphrase @ (Str | Bin) = ...
   do -> Str
 
-  pub def export self :format = ... :comment = ... :password = ...
+  pub def export self :format = ... :comment = ... :passphrase = ...
     ...
 
   # Compares two RSA private keys in constant time.

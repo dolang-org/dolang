@@ -40,11 +40,13 @@ def aes_ctr_nist_vectors()
 def aes_ctr_key_lengths_and_wraparound()
   let k_default = crypto.aes_ctr.Key.generate()
   assert_eq $k_default.bin.len 32
+  assert_eq $k_default.bits 256
   assert_eq (str k_default) "<crypto.aes_ctr.Key 256-bit>"
   assert_eq "${k_default:?}" "<crypto.aes_ctr.Key 256-bit>"
 
   let k128 = crypto.aes_ctr.Key.generate bits: 128
   assert_eq $k128.bin.len 16
+  assert_eq $k128.bits 128
   assert_eq (str k128) "<crypto.aes_ctr.Key 128-bit>"
   assert_eq (crypto.aes_ctr.Key k128.bin) $k128
   assert (k128 != k_default)
@@ -68,6 +70,13 @@ def aes_ctr_key_lengths_and_wraparound()
   let ks = k_default.encrypt $zeros32 iv: $iv_max
   let block2_expected = k_default.encrypt (b"\x00".repeat 16) iv: $iv_zero
   assert_eq $ks[16..32] $block2_expected
+
+  # 64-bit carry into upper 64 bits: 0x00..00_ff..ff -> 0x00..01_00..00.
+  let iv_lo_max = from_hex "0000000000000000ffffffffffffffff"
+  let iv_hi_one = from_hex "00000000000000010000000000000000"
+  let ks_carry = k_default.encrypt $zeros32 iv: $iv_lo_max
+  let carry_expected = k_default.encrypt (b"\x00".repeat 16) iv: $iv_hi_one
+  assert_eq $ks_carry[16..32] $carry_expected
 
   # Keys refuse hashing so secret bytes are never exposed.
   assert_throws $UnsupportedError do

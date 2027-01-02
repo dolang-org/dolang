@@ -12,8 +12,8 @@
 # [`ValueError`](std.ValueError) if `salt` is shorter than 8 bytes, if
 # `password` or `salt` exceeds 2147483647 bytes, if `memory_kib` is less than
 # `8 * parallelism` or exceeds the platform limit (2097152 KiB on native,
-# 262144 KiB on Wasm), if `iterations` is not between 1 and 4294967295, if
-# `parallelism` is not between 1 and 16777215, or if `len` is not between 4
+# 262144 KiB on Wasm), if `iterations` is not between 1 and 1000, if
+# `parallelism` is not between 1 and 256, or if `len` is not between 4
 # and 536870911.
 #
 # ## Example
@@ -53,8 +53,8 @@ do -> Bin
 # [`ValueError`](std.ValueError) if `password` exceeds 2147483647 bytes, if
 # `memory_kib` is less than `8 * parallelism` or exceeds the platform limit
 # (2097152 KiB on native, 262144 KiB on Wasm), if `iterations` is not between
-# 1 and 4294967295, if `parallelism` is not between 1 and 16777215, or if
-# `len` is not between 10 and 64.
+# 1 and 1000, if `parallelism` is not between 1 and 256, or if `len` is not
+# between 10 and 64.
 #
 # ## Example
 #
@@ -89,7 +89,8 @@ do -> Str
 #
 # | Exception | Condition |
 # | --- | --- |
-# | [`DataError`](std.DataError) | `hash` is not a valid Argon2id (version 19) PHC string, has a salt shorter than 8 bytes or output shorter than 4 bytes, or requests memory above the platform limit. |
+# | [`DataError`](std.DataError) | `hash` is not a valid PHC string, is missing a version/salt/output, has a salt shorter than 8 bytes or output shorter than 4 bytes, or requests cost parameters above the platform limits. |
+# | [`UnsupportedError`](std.UnsupportedError) | `hash` uses an Argon2 algorithm other than `argon2id` or a version other than `19`. |
 # | [`ValueError`](std.ValueError) | `password` exceeds 2147483647 bytes. |
 pub def verify
   # Password or passphrase bytes to verify.

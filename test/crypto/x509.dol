@@ -205,7 +205,7 @@ def public_key_extraction_and_verify()
   let ca = Certificate $CA_PEM format: :PEM:
   let ca_pk = (ca.public_key() !@ Ed25519PublicKey)
   assert_type $Ed25519PublicKey $ca_pk
-  assert_eq (ca.spki_der()) (ca_pk.export format: :DER:)
+  assert_eq (ca.spki_der) (ca_pk.export format: :DER:)
   let ca_sig = base64.decode $CA_SIG_B64
   assert (ca_pk.verify "hello x509" ca_sig)
   assert (!(ca_pk.verify "wrong" ca_sig))
@@ -213,7 +213,7 @@ def public_key_extraction_and_verify()
   let leaf = Certificate $LEAF_PEM format: :PEM:
   let leaf_pk = (leaf.public_key() !@ P256PublicKey)
   assert_type $P256PublicKey $leaf_pk
-  assert_eq (leaf.spki_der()) (leaf_pk.export format: :DER:)
+  assert_eq (leaf.spki_der) (leaf_pk.export format: :DER:)
   let leaf_sig = base64.decode $LEAF_SIG_B64
   assert (leaf_pk.verify "hello x509" leaf_sig format: :DER:)
   assert (!(leaf_pk.verify "wrong" leaf_sig format: :DER:))
@@ -221,8 +221,8 @@ def public_key_extraction_and_verify()
   let rsa = Certificate $RSA_PEM format: :PEM:
   let rsa_pk = (rsa.public_key() !@ RsaPublicKey)
   assert_type $RsaPublicKey $rsa_pk
-  assert_eq $rsa_pk.bits() 2048
-  assert_eq (rsa.spki_der()) (rsa_pk.export format: :DER:)
+  assert_eq $rsa_pk.bits 2048
+  assert_eq (rsa.spki_der) (rsa_pk.export format: :DER:)
   let rsa_sig = base64.decode $RSA_SIG_B64
   assert (rsa_pk.verify "hello x509" rsa_sig)
   assert (!(rsa_pk.verify "wrong" rsa_sig))
@@ -230,7 +230,7 @@ def public_key_extraction_and_verify()
   # P-384 parses cleanly and exposes spki_der(), but public_key() throws UnsupportedError
   let p384 = Certificate $P384_PEM format: :PEM:
   assert_eq $p384.subject.common_name "p384.example.com"
-  assert ((p384.spki_der()).len > 0)
+  assert ((p384.spki_der).len > 0)
   assert_throws $UnsupportedError do
     p384.public_key()
 
@@ -500,7 +500,7 @@ def csr_lifecycle_and_signing()
   assert_eq $csr.signature_algorithm "1.2.840.10045.4.3.2"
   assert_eq $csr.public_key_algorithm "1.2.840.10045.2.1"
   assert_eq (csr.public_key()) (p256_key.public_key())
-  assert_eq (csr.spki_der()) ((p256_key.public_key()).export format: :DER:)
+  assert_eq (csr.spki_der) ((p256_key.public_key()).export format: :DER:)
   assert (csr.verify())
 
   # PEM & DER round-trip (including legacy NEW CERTIFICATE REQUEST label)
@@ -596,3 +596,11 @@ def generation_error_cases()
   # child path_len >= issuer path_len rejected
   assert_throws $ValueError do
     ca_pl1.sign $key (other_key.public_key()) subject: $subj is_ca: true path_len: 1
+
+  # Embedded NUL / control characters rejected in SANs and DN attributes
+  assert_throws $ValueError do
+    SubjectAltNames dns: ["good.example.com\u{0}.evil.com"]
+  assert_throws $ValueError do
+    SubjectAltNames email: ["user\n@example.com"]
+  assert_throws $ValueError do
+    Certificate.self_signed $key subject: (Name common_name: "good\u{0}evil")

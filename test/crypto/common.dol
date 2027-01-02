@@ -53,65 +53,65 @@ def pkcs8_encrypted_openssl_fixtures()
   let ed_sha384_aes256 = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIGjMF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBCkJm5BzExeVqr2Ajc5\nd5b5AgID6DAMBggqhkiG9w0CCgUAMB0GCWCGSAFlAwQBKgQQ0m28Uy1etIAohSXA\nFxpNIQRASeIxSbWsXnVE3y+xffJIN+m+mlDk52J+TMsRLAJAiu7sHsllAx0mX0Ny\nbPdps3KzxVh7F0WiicTLuGZmlx33Iw==\n-----END ENCRYPTED PRIVATE KEY-----\n"
   let ed_sha512_aes128 = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIGjMF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBA8Ww6fH5qTUB6btX8+\nY7nBAgID6DAMBggqhkiG9w0CCwUAMB0GCWCGSAFlAwQBAgQQb9nj+oeKZ04WIUH1\n96QBQQRA43aw0hr1ycG9jAtIH0OaHs0fu5Ug3oy8mIUlC1BKZIzGULXLakgUehye\n7bHLSIf1D70hbPiYQpw4iZLdiBgJwQ==\n-----END ENCRYPTED PRIVATE KEY-----\n"
 
-  assert_eq (PrivateKey ed_sha256_aes256 format: :PEM: password: "testpass") $ed_sk
-  assert_eq (PrivateKey (Bin ed_sha256_aes256) format: :PEM: password: b"testpass") $ed_sk
-  assert_eq (PrivateKey ed_sha1_aes128 format: :PEM: password: "testpass") $ed_sk
-  assert_eq (PrivateKey ed_sha384_aes256 format: :PEM: password: "testpass") $ed_sk
-  assert_eq (PrivateKey ed_sha512_aes128 format: :PEM: password: "testpass") $ed_sk
+  assert_eq (PrivateKey ed_sha256_aes256 format: :PEM: passphrase: "testpass") $ed_sk
+  assert_eq (PrivateKey (Bin ed_sha256_aes256) format: :PEM: passphrase: b"testpass") $ed_sk
+  assert_eq (PrivateKey ed_sha1_aes128 format: :PEM: passphrase: "testpass") $ed_sk
+  assert_eq (PrivateKey ed_sha384_aes256 format: :PEM: passphrase: "testpass") $ed_sk
+  assert_eq (PrivateKey ed_sha512_aes128 format: :PEM: passphrase: "testpass") $ed_sk
 
   # Known P-256 fixture encrypted with OpenSSL 3 (PBKDF2-HMAC-SHA256 + AES-256-CBC).
   let p256_sk = crypto.p256.PrivateKey (from_hex "f4517f477e8b4a57dd0581c4023740aec8ee86d4ae461f90c5e8914366989afd")
   let p256_enc = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIH0MF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBCvgLf4T+VXRS7PuEhF\nkUBnAgID6DAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQm/SWdrT8gdTx2rRe\nPHrfjQSBkNUKy/DioBBvvRF9QMslVH9n2gPlg+ykdteyK9hyG11l6rnEgSz+Qj3A\npjb7dBl0NMA/nd0/3ZRP5jRHwUEP9ilxS1S3mrw/n40auTBjDzO0Cndy3kEObv1Q\n84AINcQQvrvaKbg4n3yRdz6CF/g3ERsTIPaeVTzFqqEkiXVmwMWqa2WAqcS6ALpj\nStZC16dx2w==\n-----END ENCRYPTED PRIVATE KEY-----\n"
-  assert_eq (crypto.p256.PrivateKey p256_enc format: :PEM: password: "p256pass") $p256_sk
+  assert_eq (crypto.p256.PrivateKey p256_enc format: :PEM: passphrase: "p256pass") $p256_sk
 
   # Wrong password raises DataError.
   assert_throws $DataError do
-    PrivateKey $ed_sha256_aes256 format: :PEM: password: "wrong"
+    PrivateKey $ed_sha256_aes256 format: :PEM: passphrase: "wrong"
   assert_throws $DataError do
-    crypto.p256.PrivateKey $p256_enc format: :PEM: password: "wrong"
+    crypto.p256.PrivateKey $p256_enc format: :PEM: passphrase: "wrong"
 
 #[test]
 def pkcs8_encrypted_round_trip()
   # Ed25519 encrypted DER & PEM round-trip (Str, Bin, and empty password).
   let ed_sk = PrivateKey.generate()
-  let ed_der1 = ed_sk.export format: :DER: password: "correct horse"
-  let ed_der2 = ed_sk.export format: :DER: password: "correct horse"
+  let ed_der1 = ed_sk.export format: :DER: passphrase: "correct horse"
+  let ed_der2 = ed_sk.export format: :DER: passphrase: "correct horse"
   assert (ed_der1 != ed_der2) # fresh random salt and IV
-  assert_eq (PrivateKey ed_der1 format: :DER: password: "correct horse") $ed_sk
-  assert_eq (PrivateKey ed_der2 format: :DER: password: b"correct horse") $ed_sk
+  assert_eq (PrivateKey ed_der1 format: :DER: passphrase: "correct horse") $ed_sk
+  assert_eq (PrivateKey ed_der2 format: :DER: passphrase: b"correct horse") $ed_sk
 
-  let ed_pem = ed_sk.export format: :PEM: password: b"\x00binary\xffpw"
+  let ed_pem = ed_sk.export format: :PEM: passphrase: b"\x00binary\xffpw"
   assert (ed_pem.starts_with "-----BEGIN ENCRYPTED PRIVATE KEY-----\n")
-  assert_eq (PrivateKey ed_pem format: :PEM: password: b"\x00binary\xffpw") $ed_sk
+  assert_eq (PrivateKey ed_pem format: :PEM: passphrase: b"\x00binary\xffpw") $ed_sk
 
   # Empty password is valid and distinct from unencrypted.
-  let ed_empty_pem = ed_sk.export format: :PEM: password: ""
+  let ed_empty_pem = ed_sk.export format: :PEM: passphrase: ""
   assert (ed_empty_pem.starts_with "-----BEGIN ENCRYPTED PRIVATE KEY-----\n")
-  assert_eq (PrivateKey ed_empty_pem format: :PEM: password: "") $ed_sk
-  assert_eq (PrivateKey ed_empty_pem format: :PEM: password: b"") $ed_sk
+  assert_eq (PrivateKey ed_empty_pem format: :PEM: passphrase: "") $ed_sk
+  assert_eq (PrivateKey ed_empty_pem format: :PEM: passphrase: b"") $ed_sk
   assert_throws $DataError do
     PrivateKey $ed_empty_pem format: :PEM:
 
   # P-256 encrypted DER & PEM round-trip.
   let p256_sk = crypto.p256.PrivateKey.generate()
-  let p256_der = p256_sk.export format: :DER: password: "p256-secret"
-  assert_eq (crypto.p256.PrivateKey p256_der format: :DER: password: "p256-secret") $p256_sk
-  let p256_pem = p256_sk.export format: :PEM: password: "p256-secret"
+  let p256_der = p256_sk.export format: :DER: passphrase: "p256-secret"
+  assert_eq (crypto.p256.PrivateKey p256_der format: :DER: passphrase: "p256-secret") $p256_sk
+  let p256_pem = p256_sk.export format: :PEM: passphrase: "p256-secret"
   assert (p256_pem.starts_with "-----BEGIN ENCRYPTED PRIVATE KEY-----\n")
-  assert_eq (crypto.p256.PrivateKey p256_pem format: :PEM: password: "p256-secret") $p256_sk
+  assert_eq (crypto.p256.PrivateKey p256_pem format: :PEM: passphrase: "p256-secret") $p256_sk
 
   # RSA encrypted DER (default format) & PEM round-trip.
   let rsa_sk = crypto.rsa.PrivateKey.generate()
-  let rsa_der = rsa_sk.export password: "rsa-secret"
-  assert_eq (crypto.rsa.PrivateKey rsa_der password: "rsa-secret") $rsa_sk
-  let rsa_pem = rsa_sk.export format: :PEM: password: "rsa-secret"
+  let rsa_der = rsa_sk.export passphrase: "rsa-secret"
+  assert_eq (crypto.rsa.PrivateKey rsa_der passphrase: "rsa-secret") $rsa_sk
+  let rsa_pem = rsa_sk.export format: :PEM: passphrase: "rsa-secret"
   assert (rsa_pem.starts_with "-----BEGIN ENCRYPTED PRIVATE KEY-----\n")
-  assert_eq (crypto.rsa.PrivateKey rsa_pem format: :PEM: password: "rsa-secret") $rsa_sk
+  assert_eq (crypto.rsa.PrivateKey rsa_pem format: :PEM: passphrase: "rsa-secret") $rsa_sk
 
 #[test]
 def pkcs8_encrypted_errors_and_unsupported()
   let ed_sk = PrivateKey.generate()
-  let enc_der = ed_sk.export format: :DER: password: "pw"
+  let enc_der = ed_sk.export format: :DER: passphrase: "pw"
   let plain_der = ed_sk.export format: :DER:
   let plain_pem = ed_sk.export format: :PEM:
 
@@ -121,25 +121,25 @@ def pkcs8_encrypted_errors_and_unsupported()
 
   # Tampered ciphertext raises DataError.
   assert_throws $DataError do
-    PrivateKey (flip_byte enc_der (enc_der.len - 1)) format: :DER: password: "pw"
+    PrivateKey (flip_byte enc_der (enc_der.len - 1)) format: :DER: passphrase: "pw"
 
   # Password supplied for unencrypted DER/PEM raises DataError.
   assert_throws $DataError do
-    PrivateKey $plain_der format: :DER: password: "pw"
+    PrivateKey $plain_der format: :DER: passphrase: "pw"
   assert_throws $DataError do
-    PrivateKey $plain_pem format: :PEM: password: "pw"
+    PrivateKey $plain_pem format: :PEM: passphrase: "pw"
 
   # :password rejected for :RAW: with ValueError.
   assert_throws $ValueError do
-    (ed_sk.export !@ std.Unknown) format: :RAW: password: "pw"
+    (ed_sk.export !@ std.Unknown) format: :RAW: passphrase: "pw"
   assert_throws $ValueError do
-    (PrivateKey !@ std.Unknown) (ed_sk.export()) format: :RAW: password: "pw"
+    (PrivateKey !@ std.Unknown) (ed_sk.export()) format: :RAW: passphrase: "pw"
 
   # Non-Str/Bin :password raises TypeError.
   assert_throws $TypeError do
-    (ed_sk.export !@ std.Unknown) format: :DER: password: 123
+    (ed_sk.export !@ std.Unknown) format: :DER: passphrase: 123
   assert_throws $TypeError do
-    (PrivateKey !@ std.Unknown) $enc_der format: :DER: password: 123
+    (PrivateKey !@ std.Unknown) $enc_der format: :DER: passphrase: 123
 
   # Unsupported PBES2 algorithms and PBES1 raise UnsupportedError.
   let aes192_pem = "-----BEGIN ENCRYPTED PRIVATE KEY-----\nMIGjMF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBA3nOdh6ta3NE7GZxVC\nWpDLAgID6DAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBFgQQGZ7r4mpvE2Bk7nZe\nbwynxwRABAumgz5wgIyh1EhzGwoFX3XHj1TY+yerh43MTEf2Wa5PDjpniOnI7tSo\nv+WwmQFZdzzYLJfItXkd1BU1C8F7dw==\n-----END ENCRYPTED PRIVATE KEY-----\n"
@@ -149,15 +149,15 @@ def pkcs8_encrypted_errors_and_unsupported()
   let legacy_pem = "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\nDEK-Info: AES-256-CBC,0123456789ABCDEF0123456789ABCDEF\n\nAAAA\n-----END RSA PRIVATE KEY-----\n"
 
   assert_throws $UnsupportedError do
-    PrivateKey $aes192_pem format: :PEM: password: "testpass"
+    PrivateKey $aes192_pem format: :PEM: passphrase: "testpass"
   assert_throws $UnsupportedError do
-    PrivateKey $des3_pem format: :PEM: password: "testpass"
+    PrivateKey $des3_pem format: :PEM: passphrase: "testpass"
   assert_throws $UnsupportedError do
-    PrivateKey $scrypt_pem format: :PEM: password: "testpass"
+    PrivateKey $scrypt_pem format: :PEM: passphrase: "testpass"
   assert_throws $UnsupportedError do
-    PrivateKey $pbes1_pem format: :PEM: password: "testpass"
+    PrivateKey $pbes1_pem format: :PEM: passphrase: "testpass"
   assert_throws $UnsupportedError do
-    crypto.rsa.PrivateKey $legacy_pem format: :PEM: password: "testpass"
+    crypto.rsa.PrivateKey $legacy_pem format: :PEM: passphrase: "testpass"
   assert_throws $UnsupportedError do
     crypto.rsa.PrivateKey $legacy_pem format: :PEM:
 
@@ -261,7 +261,7 @@ def offload_concurrent_conflict_and_progress()
   let saw_conflict = false
   for _ = (0..200)
     let hit = try
-      sk.bits()
+      let _ = sk.bits
       false
     catch ConflictError: _
       true
@@ -313,7 +313,7 @@ def offload_cancel_preserves_key()
   # Wait until the worker is actively inside an offloaded sign.
   for _ = (0..200)
     let busy = try
-      sk.bits()
+      let _ = sk.bits
       false
     catch ConflictError: _
       true
