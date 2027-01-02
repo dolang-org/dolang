@@ -9,7 +9,6 @@ use std::{
     path::{Path, PathBuf},
     ptr,
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
 };
 
 use dolang_winterop::{
@@ -19,18 +18,27 @@ use dolang_winterop::{
     },
 };
 use rand::{RngExt, distr::Alphanumeric};
-use tokio::{
-    net::windows::named_pipe::{NamedPipeServer, ServerOptions},
-    sync::oneshot,
-    time,
-};
+use tokio::sync::oneshot;
 use windows_sys::Win32::{
-    Foundation::{ERROR_CANCELLED, HANDLE, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Foundation::{
+        ERROR_CANCELLED, ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, GetLastError, HANDLE,
+        INVALID_HANDLE_VALUE, WAIT_OBJECT_0, WAIT_TIMEOUT,
+    },
     Security::SECURITY_ATTRIBUTES,
+    Storage::FileSystem::{
+        FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, PIPE_ACCESS_DUPLEX,
+    },
     System::{
         Com::{COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx, CoUninitialize},
-        Pipes::GetNamedPipeClientProcessId,
-        Threading::{GetProcessId, INFINITE, TerminateProcess, WaitForSingleObject},
+        IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
+        Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
+            PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT,
+        },
+        Threading::{
+            CreateEventW, GetProcessId, INFINITE, ResetEvent, TerminateProcess,
+            WaitForMultipleObjects, WaitForSingleObject,
+        },
     },
     UI::{
         Shell::{
@@ -223,7 +231,7 @@ fn pipe_security_descriptor(user_sid: &Sid) -> io::Result<SecDesc> {
         .map_err(io::Error::other)
 }
 
-fn create_pipe(name: &OsStr) -> io::Result<NamedPipeServer> {
+fn create_pipe(name: &OsStr) -> io::Result<OwnedHandle> {
     let security = SecurityInfo::current().map_err(crate::error::Error::into_io_error)?;
     let user_sid = security
         .windows()
@@ -241,14 +249,26 @@ fn create_pipe(name: &OsStr) -> io::Result<NamedPipeServer> {
         lpSecurityDescriptor: storage.as_mut_ptr().cast(),
         bInheritHandle: 0,
     };
-    // SAFETY: `attributes` points to `storage`, which holds a valid self-relative
-    // `SECURITY_DESCRIPTOR` and stays alive across `CreateNamedPipeW`.
-    unsafe {
-        ServerOptions::new()
-            .first_pipe_instance(true)
-            .max_instances(1)
-            .reject_remote_clients(true)
-            .create_with_security_attributes_raw(name, (&raw mut attributes).cast())
+    let wide_name: Vec<u16> = name.encode_wide().chain(Some(0)).collect();
+    // SAFETY: `wide_name` is null-terminated and `attributes` points to
+    // `storage`, which holds a valid self-relative `SECURITY_DESCRIPTOR` and
+    // stays alive across `CreateNamedPipeW`.
+    let raw = unsafe {
+        CreateNamedPipeW(
+            wide_name.as_ptr(),
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
+            1,
+            65536,
+            65536,
+            0,
+            &raw mut attributes,
+        )
+    };
+    if raw == INVALID_HANDLE_VALUE {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(unsafe { OwnedHandle::from_raw_handle(raw as _) })
     }
 }
 
@@ -292,7 +312,7 @@ fn launch_process(executable: &Path, args: &[OsString], cwd: &Path) -> io::Resul
     child.as_handle().try_clone_to_owned()
 }
 
-fn pipe_peer_pid(pipe: &NamedPipeServer) -> io::Result<u32> {
+fn pipe_peer_pid(pipe: &OwnedHandle) -> io::Result<u32> {
     let mut pid = 0;
     if unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle() as HANDLE, &mut pid) } == 0 {
         Err(io::Error::last_os_error())
@@ -310,26 +330,86 @@ fn process_pid(process: &OwnedHandle) -> io::Result<u32> {
     }
 }
 
-async fn connect_or_exit(pipe: &NamedPipeServer, process: &OwnedHandle) -> io::Result<()> {
+async fn connect_or_exit(pipe: &OwnedHandle, process: &OwnedHandle) -> io::Result<()> {
     let expected_pid = process_pid(process)?;
-    let mut poll = time::interval(Duration::from_millis(25));
+    let pipe = pipe.as_handle().try_clone_to_owned()?;
+    let process = process.as_handle().try_clone_to_owned()?;
+    tokio::task::spawn_blocking(move || connect_or_exit_blocking(&pipe, &process, expected_pid))
+        .await
+        .map_err(io::Error::other)?
+}
+
+fn connect_or_exit_blocking(
+    pipe: &OwnedHandle,
+    process: &OwnedHandle,
+    expected_pid: u32,
+) -> io::Result<()> {
+    let event_raw = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
+    if event_raw.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    let event = unsafe { OwnedHandle::from_raw_handle(event_raw as _) };
+    let handles = [
+        event.as_raw_handle() as HANDLE,
+        process.as_raw_handle() as HANDLE,
+    ];
+
     loop {
-        tokio::select! {
-            result = pipe.connect() => {
-                result?;
-                if pipe_peer_pid(pipe)? == expected_pid {
-                    return Ok(());
+        if unsafe { ResetEvent(event.as_raw_handle() as HANDLE) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut overlapped = OVERLAPPED {
+            hEvent: event.as_raw_handle() as HANDLE,
+            ..Default::default()
+        };
+        let ok = unsafe { ConnectNamedPipe(pipe.as_raw_handle() as HANDLE, &mut overlapped) };
+        if ok == 0 {
+            match unsafe { GetLastError() } {
+                ERROR_PIPE_CONNECTED => {}
+                ERROR_IO_PENDING => {
+                    let wait = unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE) };
+                    if wait == WAIT_OBJECT_0 {
+                        let mut transferred = 0;
+                        let done = unsafe {
+                            GetOverlappedResult(
+                                pipe.as_raw_handle() as HANDLE,
+                                &overlapped,
+                                &mut transferred,
+                                0,
+                            )
+                        };
+                        if done == 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                    } else if wait == WAIT_OBJECT_0 + 1 {
+                        // Cancel and wait for the pending overlapped connect
+                        // before `overlapped` leaves the stack.
+                        unsafe {
+                            CancelIoEx(pipe.as_raw_handle() as HANDLE, &overlapped);
+                            let mut transferred = 0;
+                            let _ = GetOverlappedResult(
+                                pipe.as_raw_handle() as HANDLE,
+                                &overlapped,
+                                &mut transferred,
+                                1,
+                            );
+                        }
+                        return Err(io::Error::new(
+                            io::ErrorKind::BrokenPipe,
+                            "elevated VFS process exited before connecting",
+                        ));
+                    } else {
+                        return Err(io::Error::last_os_error());
+                    }
                 }
-                pipe.disconnect()?;
+                err => return Err(io::Error::from_raw_os_error(err as i32)),
             }
-            _ = poll.tick() => {
-                if has_exited(process) {
-                    return Err(io::Error::new(
-                        io::ErrorKind::BrokenPipe,
-                        "elevated VFS process exited before connecting",
-                    ));
-                }
-            }
+        }
+        if pipe_peer_pid(pipe)? == expected_pid {
+            return Ok(());
+        }
+        if unsafe { DisconnectNamedPipe(pipe.as_raw_handle() as HANDLE) } == 0 {
+            return Err(io::Error::last_os_error());
         }
     }
 }
@@ -629,9 +709,9 @@ mod tests {
 
         let connect_task = tokio::spawn(async move { connect_or_exit(&pipe, &child_handle).await });
 
-        // Give `connect_or_exit` a moment to enter `pipe.connect()`, then
+        // Give `connect_or_exit` a moment to enter `ConnectNamedPipe`, then
         // connect from the current process (whose PID differs from `child`).
-        time::sleep(Duration::from_millis(50)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         let _rogue = ClientOptions::new().open(&name).unwrap();
 
         let err = connect_task.await.unwrap().unwrap_err();

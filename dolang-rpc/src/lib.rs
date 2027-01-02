@@ -1,10 +1,42 @@
-#![deny(warnings)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 //! Framed, multiplexed RPC sessions over asynchronous byte streams.
 //!
-//! Define a [`Protocol`], negotiate a transport with [`Builder`], then bind
-//! the negotiated endpoint to that protocol. The client may issue concurrent
-//! calls; [`Server::serve`](server::Server::serve) dispatches concurrent request handlers.
+//! Define a [`Protocol`], negotiate a transport with [`Builder`], inspect the
+//! negotiated protocol name and version on the returned unbound endpoint, and
+//! bind it to that [`Protocol`] to obtain a [`Client`] or [`Server`]. Both
+//! peers may issue concurrent calls and stream raw byte trailers; see
+//! [`server::CallContext`] for handling incoming requests and
+//! [`client::Caller`] for issuing server-initiated callbacks.
+//!
+//! # Modules
+//!
+//! - [`auth`]: optional pre-shared key authentication during negotiation.
+//! - [`client`]: [`Client`], [`client::Caller`], [`client::Call`],
+//!   [`client::CallResult`], [`client::PayloadCredit`], and [`client::Unbound`].
+//! - [`server`]: [`Server`], [`CallContext`], [`server::RequestCancelled`],
+//!   and [`server::Unbound`].
+//! - [`handle`]: [`handle::OsHandle`] and [`handle::OsSocket`] attachments for
+//!   Unix domain sockets and Windows named pipes.
+//! - [`session`]: session-scoped opaque handles ([`session::OpaqueResource`],
+//!   [`session::Gift`], [`session::Cite`], [`session::OpaqueGuard`]).
+//! - [`trailer`]: streaming byte trailers ([`trailer::TrailerSend`] and
+//!   [`trailer::TrailerRecv`]) with automatic or manual credit release.
+//!
+//! # Runtime and I/O Traits
+//!
+//! Generic stream constructors and trailers use
+//! [`futures::io::AsyncRead`] and [`futures::io::AsyncWrite`], and platform
+//! constructors take `std` types (`std::os::unix::net::UnixStream` on Unix,
+//! `std::os::windows::io::OwnedHandle` on Windows). Internally this crate runs
+//! on Tokio, so operations must execute within a Tokio runtime; callers with
+//! `tokio::io` streams can adapt them with `tokio_util::compat`.
+//!
+//! # Cancellation and Callbacks
+//!
+//! Dropping a [`client::Call`] sends best-effort cancellation to the peer;
+//! handlers can observe cancellation without being dropped via
+//! [`CallContext::cancel_guard`]. Clients can accept server-initiated reverse
+//! calls by binding with [`client::Unbound::bind_with_handler`].
 //!
 //! ```no_run
 //! use dolang_rpc::{Builder, Never, Protocol};
@@ -69,7 +101,8 @@ mod window;
 use std::io;
 
 use ::serde::{Serialize, de::DeserializeOwned};
-pub use endpoint::Caller;
+pub use client::Client;
+pub use server::{CallContext, Server};
 pub use unbound::Builder;
 
 /// Per-lane concurrency, payload-quota, and trailer-window limits.
@@ -181,7 +214,7 @@ pub(crate) const NEGOTIATE_MAX_PAYLOAD_SIZE: usize = 64 * 1024;
 
 /// Uninhabited message type for one-way [`Protocol`]s that do not support
 /// server-initiated callbacks.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, ::serde::Serialize, ::serde::Deserialize)]
 pub enum Never {}
 
 /// A family of messages exchanged by one RPC session.
@@ -206,6 +239,7 @@ pub trait Protocol: Send + Sync + 'static {
 }
 
 /// An error from session establishment, transport, or an individual call.
+#[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     /// The underlying transport failed.

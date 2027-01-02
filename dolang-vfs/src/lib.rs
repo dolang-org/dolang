@@ -301,11 +301,14 @@ impl Vfs {
     ///
     /// # Safety
     ///
-    /// `server_process` must identify the trusted process at the other end of
-    /// the pipe. That process can transfer handles which this process adopts.
+    /// - `pipe` must be a valid, connected server-end named-pipe handle opened
+    ///   with `FILE_FLAG_OVERLAPPED` and not yet registered with an I/O
+    ///   completion port (such as Tokio's reactor).
+    /// - `server_process` must identify the trusted process at the other end of
+    ///   the pipe. That process can transfer handles which this process adopts.
     #[cfg(windows)]
     pub async unsafe fn from_named_pipe_server(
-        pipe: tokio::net::windows::named_pipe::NamedPipeServer,
+        pipe: std::os::windows::io::OwnedHandle,
         server_process: std::os::windows::io::OwnedHandle,
     ) -> error::Result<Self> {
         unsafe { client::Client::from_named_pipe_server(pipe, server_process) }

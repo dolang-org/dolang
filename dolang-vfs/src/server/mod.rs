@@ -17,9 +17,9 @@ use futures::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
 #[cfg(unix)]
 use std::os::unix::io::OwnedFd;
 #[cfg(windows)]
-use tokio::net::windows::named_pipe::NamedPipeClient;
+use std::os::windows::io::OwnedHandle;
 #[cfg(all(docsrs, not(windows)))]
-struct NamedPipeClient;
+struct OwnedHandle;
 use tokio::sync::Mutex;
 #[cfg(unix)]
 use tokio::{
@@ -429,14 +429,20 @@ impl Server {
     }
 
     /// Creates a VFS RPC server on the client end of a connected Windows named pipe.
+    ///
+    /// # Safety
+    ///
+    /// `pipe` must be a valid, connected client-end named-pipe handle opened
+    /// with `FILE_FLAG_OVERLAPPED` and not yet registered with an I/O
+    /// completion port (such as Tokio's reactor).
     #[cfg(any(windows, docsrs))]
     #[cfg_attr(docsrs, doc(cfg(windows)))]
     #[cfg_attr(all(docsrs, not(windows)), allow(private_interfaces))]
-    pub async fn from_named_pipe_client(pipe: NamedPipeClient) -> Result<Self> {
+    pub async unsafe fn from_named_pipe_client(pipe: OwnedHandle) -> Result<Self> {
         #[cfg(windows)]
         {
-            let rpc = rpc_builder(None)
-                .server_named_pipe_client(pipe)
+            // SAFETY: caller upholds the overlapped unregistered pipe-handle invariants.
+            let rpc = unsafe { rpc_builder(None).server_named_pipe_client(pipe) }
                 .await?
                 .bind();
             Ok(Self {

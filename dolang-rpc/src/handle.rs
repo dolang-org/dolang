@@ -95,7 +95,11 @@ pub(crate) trait TakeHandle {
 ///
 /// Only compatible with the [`Builder`](crate::Builder) Unix-socket constructors on Unix or
 /// named-pipe constructors on Windows. Serializing it over a generic byte stream fails the call
-/// with an error.
+/// with [`Error::UnsupportedCapability`](crate::Error::UnsupportedCapability).
+///
+/// # Panics
+///
+/// Serializing or deserializing outside an active RPC session panics.
 pub struct OsHandle<T = DefaultHandle>(Cell<Option<T>>);
 
 impl<T> fmt::Debug for OsHandle<T> {
@@ -188,6 +192,10 @@ impl<'de, T: From<OwnedHandle>> Deserialize<'de> for OsHandle<T> {
 ///   error if the client cannot open the server with `PROCESS_DUP_HANDLE`.
 /// - Transfer sockets before registering them with an I/O completion port (such as Tokio's
 ///   reactor), or ensure no overlapped I/O is in flight.
+///
+/// # Panics
+///
+/// Serializing or deserializing outside an active RPC session panics.
 pub struct OsSocket<T = DefaultSocket>(Cell<Option<T>>);
 
 impl<T> fmt::Debug for OsSocket<T> {

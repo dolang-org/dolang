@@ -111,7 +111,7 @@ impl<W: AsyncWrite + Unpin> AsyncWrite for ShortWriter<W> {
     }
 }
 
-type TestContext = CallContext<Response, crate::Caller<crate::Never, crate::Never>>;
+type TestContext = CallContext<Response, crate::client::Caller<crate::Never, crate::Never>>;
 
 struct Test;
 impl Protocol for Test {
@@ -1499,21 +1499,15 @@ mod windows_handles {
     use std::{
         io::Read,
         os::windows::io::{AsHandle, FromRawHandle, OwnedHandle},
-        sync::atomic::{AtomicU64, Ordering},
     };
 
     use crate::handle::OsHandle;
     use serde::{Deserialize, Serialize};
-    use tokio::net::windows::named_pipe::{
-        ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
-    };
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     };
 
     use super::*;
-
-    static NEXT_PIPE: AtomicU64 = AtomicU64::new(0);
 
     struct HandlesProtocol;
     impl Protocol for HandlesProtocol {
@@ -1533,16 +1527,8 @@ mod windows_handles {
         handle: OsHandle,
     }
 
-    async fn pipe_pair() -> (NamedPipeServer, NamedPipeClient) {
-        let id = NEXT_PIPE.fetch_add(1, Ordering::Relaxed);
-        let name = format!(r"\\.\pipe\dolang-rpc-{}-{id}", std::process::id());
-        let server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&name)
-            .unwrap();
-        let client = ClientOptions::new().open(&name).unwrap();
-        server.connect().await.unwrap();
-        (server, client)
+    fn pipe_pair() -> (OwnedHandle, OwnedHandle) {
+        crate::tests::pipe_pair("dolang-rpc")
     }
 
     fn current_process_handle() -> OwnedHandle {
@@ -1561,13 +1547,12 @@ mod windows_handles {
     async fn transfers_handles_in_requests_and_responses() {
         // Use the pipe-server end for the less-privileged RPC client, matching
         // the parent/helper deployment that motivates this transport.
-        let (client_pipe, server_pipe) = pipe_pair().await;
-        // `UnboundServer`/`UnboundClient` construction both perform a real
+        let (client_pipe, server_pipe) = pipe_pair();
+        // `server::Unbound`/`client::Unbound` construction both perform a real
         // handshake, so they must run concurrently (one spawned, one
         // awaited directly) rather than sequentially.
         let server = tokio::spawn(async move {
-            builder()
-                .server_named_pipe_client(server_pipe)
+            unsafe { builder().server_named_pipe_client(server_pipe) }
                 .await
                 .unwrap()
                 .bind::<HandlesProtocol>()
@@ -1631,10 +1616,9 @@ mod windows_handles {
             type CallbackResponse = crate::Never;
         }
 
-        let (client_pipe, server_pipe) = pipe_pair().await;
+        let (client_pipe, server_pipe) = pipe_pair();
         let server = tokio::spawn(async move {
-            builder()
-                .server_named_pipe_client(server_pipe)
+            unsafe { builder().server_named_pipe_client(server_pipe) }
                 .await
                 .unwrap()
                 .bind::<SocketsProtocol>()
@@ -1702,18 +1686,20 @@ mod windows_handles {
             type CallbackResponse = crate::Never;
         }
 
-        let (client_pipe, server_pipe) = pipe_pair().await;
+        let (client_pipe, server_pipe) = pipe_pair();
         let _server = tokio::spawn(async move {
-            builder()
-                .max_handles_per_message(1)
-                .server_named_pipe_client(server_pipe)
-                .await
-                .unwrap()
-                .bind::<MixedProtocol>()
-                .serve(async |context, _request| {
-                    context.respond(());
-                })
-                .await
+            unsafe {
+                builder()
+                    .max_handles_per_message(1)
+                    .server_named_pipe_client(server_pipe)
+            }
+            .await
+            .unwrap()
+            .bind::<MixedProtocol>()
+            .serve(async |context, _request| {
+                context.respond(());
+            })
+            .await
         });
         // SAFETY: this test owns and controls the connected server endpoint.
         let client = unsafe {

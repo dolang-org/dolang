@@ -657,15 +657,43 @@ fn serve_unix_connect(
 
 #[cfg(windows)]
 fn serve_named_pipe(pipe_name: &OsStr) -> io::Result<()> {
-    use tokio::net::windows::named_pipe::ClientOptions;
-    use windows_sys::Win32::Storage::FileSystem::{SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT};
+    use std::{
+        os::windows::{
+            ffi::OsStrExt,
+            io::{FromRawHandle, OwnedHandle},
+        },
+        ptr,
+    };
+    use windows_sys::Win32::{
+        Foundation::INVALID_HANDLE_VALUE,
+        Storage::FileSystem::{
+            CreateFileW, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ, FILE_GENERIC_WRITE,
+            OPEN_EXISTING, SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT,
+        },
+    };
 
+    let wide_name: Vec<u16> = pipe_name.encode_wide().chain(Some(0)).collect();
     let runtime = Builder::new_current_thread().enable_all().build()?;
     Ok(runtime.block_on(async move {
-        let pipe = ClientOptions::new()
-            .security_qos_flags(SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION)
-            .open(pipe_name)?;
-        let server = Server::from_named_pipe_client(pipe).await?;
+        // SAFETY: `wide_name` is null-terminated; the returned handle is
+        // opened with `FILE_FLAG_OVERLAPPED` and is not bound to any IOCP port
+        // before `Server::from_named_pipe_client` wraps it.
+        let raw = unsafe {
+            CreateFileW(
+                wide_name.as_ptr(),
+                FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+                0,
+                ptr::null(),
+                OPEN_EXISTING,
+                FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION,
+                ptr::null_mut(),
+            )
+        };
+        if raw == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error().into());
+        }
+        let pipe = unsafe { OwnedHandle::from_raw_handle(raw as _) };
+        let server = unsafe { Server::from_named_pipe_client(pipe) }.await?;
         tokio::select! {
             result = server.serve() => result,
             result = windows_interrupt_signal() => Ok(result?),

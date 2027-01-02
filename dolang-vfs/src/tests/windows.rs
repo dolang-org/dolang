@@ -18,16 +18,28 @@ use crate::{
     target::TargetInfo,
 };
 use futures::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::{
-    net::windows::named_pipe::{ClientOptions, ServerOptions},
-    task::JoinHandle,
-};
+use tokio::task::JoinHandle;
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
 };
-use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+use windows_sys::Win32::{
+    Foundation::{
+        ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    },
+    Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ,
+        FILE_GENERIC_WRITE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+    },
+    System::{
+        IO::{GetOverlappedResult, OVERLAPPED},
+        Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
+        },
+        Threading::{
+            CreateEventW, GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        },
+    },
 };
 
 fn is_elevated() -> bool {
@@ -90,22 +102,87 @@ fn current_process_handle() -> OwnedHandle {
     unsafe { OwnedHandle::from_raw_handle(handle as _) }
 }
 
-async fn connected_pair() -> (Vfs, JoinHandle<VfsResult<()>>) {
+fn pipe_pair() -> (OwnedHandle, OwnedHandle) {
+    use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
+
     let id = NEXT_PIPE.fetch_add(1, Ordering::Relaxed);
-    let name = format!(r"\\.\pipe\dolang-vfs-{}-{id}", std::process::id());
-    let client_pipe = ServerOptions::new()
-        .first_pipe_instance(true)
-        .create(&name)
-        .unwrap();
-    let server_pipe = ClientOptions::new().open(&name).unwrap();
-    client_pipe.connect().await.unwrap();
+    let name: Vec<u16> = OsStr::new(&format!(r"\\.\pipe\dolang-vfs-{}-{id}", std::process::id()))
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let server_raw = unsafe {
+        CreateNamedPipeW(
+            name.as_ptr(),
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+            1,
+            65536,
+            65536,
+            0,
+            ptr::null(),
+        )
+    };
+    assert_ne!(server_raw, INVALID_HANDLE_VALUE, "CreateNamedPipeW failed");
+    let server = unsafe { OwnedHandle::from_raw_handle(server_raw as _) };
+
+    let event_raw = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
+    assert!(!event_raw.is_null(), "CreateEventW failed");
+    let event = unsafe { OwnedHandle::from_raw_handle(event_raw as _) };
+
+    let mut overlapped = OVERLAPPED {
+        hEvent: event.as_raw_handle() as HANDLE,
+        ..Default::default()
+    };
+    let connect_ok = unsafe { ConnectNamedPipe(server.as_raw_handle() as HANDLE, &mut overlapped) };
+    let connect_pending = if connect_ok == 0 {
+        match unsafe { GetLastError() } {
+            ERROR_PIPE_CONNECTED => false,
+            ERROR_IO_PENDING => true,
+            err => panic!("ConnectNamedPipe failed with error {err}"),
+        }
+    } else {
+        false
+    };
+
+    let client_raw = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+            0,
+            ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED,
+            ptr::null_mut(),
+        )
+    };
+    assert_ne!(client_raw, INVALID_HANDLE_VALUE, "CreateFileW failed");
+    let client = unsafe { OwnedHandle::from_raw_handle(client_raw as _) };
+
+    if connect_pending {
+        let mut transferred = 0;
+        let ok = unsafe {
+            GetOverlappedResult(
+                server.as_raw_handle() as HANDLE,
+                &overlapped,
+                &mut transferred,
+                1,
+            )
+        };
+        assert_ne!(ok, 0, "GetOverlappedResult failed");
+    }
+
+    (server, client)
+}
+
+async fn connected_pair() -> (Vfs, JoinHandle<VfsResult<()>>) {
+    let (client_pipe, server_pipe) = pipe_pair();
 
     // `Server::from_named_pipe_client` itself runs the RPC handshake, so it
     // must be driven concurrently with the client's own construction below
     // rather than completed first — otherwise each side blocks waiting for
     // the other.
     let server_task = tokio::spawn(async move {
-        Server::from_named_pipe_client(server_pipe)
+        unsafe { Server::from_named_pipe_client(server_pipe) }
             .await
             .unwrap()
             .serve()

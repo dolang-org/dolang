@@ -32,13 +32,9 @@ use dolang_rpc::{
     trailer::{TrailerRecv, TrailerSend},
 };
 use dolang_winterop::security::{SecDesc, Sid};
+use futures::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 #[cfg(unix)]
 use tokio::net::UnixStream;
-#[cfg(windows)]
-use tokio::net::windows::named_pipe::NamedPipeServer;
-#[cfg(all(docsrs, not(windows)))]
-struct NamedPipeServer;
-use futures::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::task::JoinHandle;
 use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
 
@@ -1487,13 +1483,16 @@ impl Client {
     ///
     /// # Safety
     ///
-    /// `server_process` must identify the trusted process at the other end of
-    /// the pipe. That process can transfer handles which this process adopts.
+    /// `pipe` must be a valid, connected server-end named-pipe handle opened
+    /// with `FILE_FLAG_OVERLAPPED` and not yet registered with an I/O
+    /// completion port (such as Tokio's reactor). `server_process` must
+    /// identify the trusted process at the other end of the pipe; that process
+    /// can transfer handles which this process adopts.
     #[cfg(any(windows, docsrs))]
     #[cfg_attr(docsrs, doc(cfg(windows)))]
     #[cfg_attr(all(docsrs, not(windows)), allow(private_interfaces))]
     pub(crate) async unsafe fn from_named_pipe_server(
-        pipe: NamedPipeServer,
+        pipe: OwnedHandle,
         server_process: OwnedHandle,
     ) -> Result<Self> {
         #[cfg(windows)]

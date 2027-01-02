@@ -4,15 +4,16 @@
 //! concurrently with the others, passing it a [`CallContext`] used to send
 //! the response.
 
-use std::{marker::PhantomData, sync::Arc};
+use std::{fmt, marker::PhantomData, sync::Arc};
 
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{
-    Caller, Error, Limits, Protocol,
+    Error, Limits, Protocol,
     driver::{DrainSignal, DrainWatch, drain_signal},
     endpoint::{
-        CallerInner, Outgoing, RecvControl, RecvDriver, ResponseSink, Role, SendDriver, Shared,
+        Caller, CallerInner, Outgoing, RecvControl, RecvDriver, ResponseSink, Role, SendDriver,
+        Shared,
     },
     fragment::{self, ErrorCode, Kind},
     session::{Cite, Gift, InvalidOpaque, OpaqueGuard, OpaqueResource, Session},
@@ -23,9 +24,60 @@ use crate::{
 
 /// A negotiated server endpoint that has not yet been bound to a [`Protocol`].
 ///
-/// Inspect its negotiated application protocol, then consume it with
-/// [`bind`](Unbound::bind) to obtain a [`Server`].
-pub use crate::unbound::UnboundServer as Unbound;
+/// Inspect its negotiated application protocol with [`name`](Self::name) and
+/// [`version`](Self::version), then consume it with [`bind`](Self::bind) to
+/// obtain a [`Server`].
+pub struct Unbound {
+    sender: transport::AnySender,
+    receiver: transport::AnyReceiver,
+    limits: Limits,
+    app_protocol: (String, u16),
+}
+
+impl fmt::Debug for Unbound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Unbound")
+            .field("name", &self.app_protocol.0)
+            .field("version", &self.app_protocol.1)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Unbound {
+    pub(crate) fn new(
+        sender: transport::AnySender,
+        receiver: transport::AnyReceiver,
+        limits: Limits,
+        app_protocol: (String, u16),
+    ) -> Self {
+        Self {
+            sender,
+            receiver,
+            limits,
+            app_protocol,
+        }
+    }
+
+    /// The negotiated application protocol name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.app_protocol.0
+    }
+
+    /// The negotiated application protocol version.
+    #[must_use]
+    pub fn version(&self) -> u16 {
+        self.app_protocol.1
+    }
+
+    /// Consumes this endpoint and binds it to a concrete protocol type.
+    ///
+    /// The caller is responsible for choosing a `P` compatible with the
+    /// negotiated application-protocol name and version.
+    pub fn bind<P: Protocol>(self) -> Server<P> {
+        Server::from_transport(self.sender, self.receiver, self.limits)
+    }
+}
 
 /// A server endpoint for one connection.
 ///
@@ -43,6 +95,12 @@ pub struct Server<P: Protocol> {
     shared: Arc<Shared>,
     caller: Arc<CallerInner<P::CallbackRequest, P::CallbackResponse>>,
     marker: PhantomData<fn() -> P>,
+}
+
+impl<P: Protocol> fmt::Debug for Server<P> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Server").finish_non_exhaustive()
+    }
 }
 
 impl<P: Protocol> Server<P> {
@@ -90,6 +148,7 @@ impl<P: Protocol> Server<P> {
     /// The handle may be cloned and used before or during
     /// [`serve`](Self::serve), including outside the scope of any
     /// client-initiated request.
+    #[must_use]
     pub fn caller(&self) -> Caller<P::CallbackRequest, P::CallbackResponse> {
         Caller::new(self.caller.clone())
     }
@@ -101,6 +160,13 @@ impl<P: Protocol> Server<P> {
     /// invocation must consume its [`CallContext`] with [`CallContext::respond`]
     /// or [`CallContext::respond_with_trailer`]; dropping the context without
     /// responding reports a per-request error to the peer.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`Error::Io`] on transport failure, [`Error::Protocol`] if the
+    /// peer violates the RPC protocol, [`Error::Deserialize`] or
+    /// [`Error::Serialize`] on message codec errors, or
+    /// [`Error::ConnectionClosed`] if the connection ends unexpectedly.
     pub async fn serve<H>(self, handler: H) -> Result<(), Error>
     where
         H: AsyncFn(
@@ -187,6 +253,25 @@ pub struct CallContext<R: 'static, C = ()> {
     caller: C,
 }
 
+impl<R: 'static, C> fmt::Debug for CallContext<R, C> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CallContext")
+            .field("id", &self.id)
+            .field("has_trailer", &self.request_trailer.is_some())
+            .field("responded", &self.responded)
+            .field("shutdown_on_respond", &self.shutdown_on_respond)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<R: 'static, Req, Resp> CallContext<R, Caller<Req, Resp>> {
+    /// Returns the [`Caller`] handle for issuing reverse calls on this session.
+    #[must_use]
+    pub fn caller(&self) -> &Caller<Req, Resp> {
+        &self.caller
+    }
+}
+
 impl<R: 'static, C> CallContext<R, C> {
     pub(crate) fn new(
         id: u64,
@@ -208,44 +293,25 @@ impl<R: 'static, C> CallContext<R, C> {
         }
     }
 
-    /// Returns the caller handle associated with this session, when available.
-    pub fn caller(&self) -> &C {
-        &self.caller
-    }
-
     /// Takes this request's raw-byte trailer, if present.
     ///
-    /// The returned value implements [`AsyncRead`](futures::io::AsyncRead).
-    /// Dropping it stops local consumption and immediately tells the peer to
-    /// stop sending, as does responding while the context still holds it.
-    ///
-    /// Taken rather than borrowed, so a handler may keep reading after it
-    /// has responded. Paired with
-    /// [`respond_with_trailer`](Self::respond_with_trailer) that gives a
-    /// duplex byte pipe over one call: each direction is an independent
-    /// stream that ends when its own end says so, and the call itself is
-    /// complete as soon as the response head goes out. Neither direction
-    /// holds a call slot after that, so the pipes are bounded by trailer
-    /// credit rather than by `max_concurrent_calls` — and, as with a socket,
-    /// nothing ties the two halves together: closing one does not close the
-    /// other, and a peer that vanishes is noticed through the transport.
+    /// Dropping the returned [`TrailerRecv`] stops local consumption and
+    /// immediately tells the peer to stop sending, as does responding while
+    /// the context still holds it. Taking the trailer lets a handler keep
+    /// reading after responding; paired with
+    /// [`respond_with_trailer`](Self::respond_with_trailer), this forms a
+    /// duplex byte pipe whose halves are independent and bounded by trailer
+    /// credit rather than `max_concurrent_calls`.
     pub fn trailer(&mut self) -> Option<TrailerRecv> {
         self.request_trailer.take()
     }
 
-    /// Returns this request's raw-byte trailer in manual-credit mode.
+    /// Takes this request's raw-byte trailer in manual-credit mode.
     ///
-    /// The consumer then owes the peer an explicit
+    /// The consumer must call
     /// [`TrailerRecv::release`](crate::trailer::TrailerRecv::release) for
-    /// every chunk it finishes with, instead of credit being returned on
-    /// read. Use this when the bytes are being handed somewhere slower than
-    /// this process, so that the peer's send rate follows the real drain
-    /// rate; read [`release`](crate::trailer::TrailerRecv::release) first,
-    /// since manual mode moves a deadlock rule into calling code.
-    ///
-    /// The mode is fixed here rather than switchable afterwards, so a
-    /// trailer cannot be half auto-credited and half not. Taken rather than
-    /// borrowed, exactly as in [`trailer`](Self::trailer).
+    /// every chunk it finishes using instead of returning credit on read. The
+    /// mode is fixed here and cannot be changed afterward.
     pub fn trailer_manual_credit(&mut self) -> Option<TrailerRecv> {
         let mut trailer = self.request_trailer.take()?;
         trailer.set_manual_credit();
@@ -268,11 +334,10 @@ impl<R: 'static, C> CallContext<R, C> {
     /// Sends a response head and returns a writer for its raw-byte trailer.
     ///
     /// Call [`TrailerSend::finish`](crate::trailer::TrailerSend::finish), or
-    /// asynchronously shut down the returned writer, to commit the trailer.
+    /// asynchronously close the returned writer, to commit the trailer.
     /// Dropping it without finishing aborts the trailer. A request trailer
     /// this context still holds is discarded; one already taken by
-    /// [`trailer`](Self::trailer) is untouched, which is what makes the two
-    /// directions a duplex pipe.
+    /// [`trailer`](Self::trailer) stays readable.
     pub fn respond_with_trailer(mut self, response: R) -> TrailerSend<()> {
         drop(self.request_trailer.take());
         let lane = self.shared.role.peer_lane();
@@ -293,25 +358,19 @@ impl<R: 'static, C> CallContext<R, C> {
     /// Returns this request's payload quota to the peer now, rather than when
     /// this context is dropped.
     ///
-    /// The quota is charged for the whole call, so a handler that pends for a
-    /// long time throttles the connection for as long as it pends — which is
-    /// fine for the small payloads a long-poll usually carries, and is not
-    /// for a large one. This is the escape hatch: finish with the request,
-    /// drop whatever you decoded from it, then release. Nothing checks that
-    /// you did the first two, and releasing while still holding the request's
-    /// data merely makes the peer's accounting optimistic.
-    ///
-    /// Idempotent, and never required — dropping the context releases just
-    /// the same.
+    /// Use this before awaiting a long-lived operation when the request payload
+    /// is large and its decoded data has already been dropped. Idempotent;
+    /// dropping the context releases the quota automatically.
     pub fn release_payload(&mut self) {
         self.charge = None;
     }
 
     /// Requests graceful shutdown after this handler sends its response.
     ///
-    /// The server stops accepting requests once this context is consumed by
-    /// [`respond`](Self::respond) or [`respond_with_trailer`](Self::respond_with_trailer),
-    /// then lets already-running handlers finish.
+    /// This endpoint stops accepting new incoming calls once this context is
+    /// consumed by [`respond`](Self::respond) or
+    /// [`respond_with_trailer`](Self::respond_with_trailer), then lets
+    /// already-running handlers finish.
     pub fn shutdown(&mut self) {
         self.shutdown_on_respond = true;
     }
@@ -328,8 +387,17 @@ impl<R: 'static, C> CallContext<R, C> {
     /// If the peer cancels while `operation` is running, its future is dropped
     /// and this method returns [`RequestCancelled`]. The handler regains the
     /// context and may perform cleanup or send an application-level response.
-    /// Only one cancellation guard may be active at a time; nesting guards
-    /// panics.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`RequestCancelled`] if the peer cancelled the request while
+    /// `operation` was executing.
+    ///
+    /// # Panics
+    ///
+    /// Panics if another cancel guard is already active on this context
+    /// (nesting guards is not supported), or if the call context is no longer
+    /// registered as outstanding.
     pub async fn cancel_guard<T, F>(&mut self, operation: F) -> Result<T, RequestCancelled>
     where
         F: AsyncFnOnce(&mut CallContext<R, C>) -> T,
@@ -366,29 +434,33 @@ impl<R: 'static, C> CallContext<R, C> {
         }
     }
 
-    /// Register an opqaue handle.
+    /// Registers an opaque handle on this session.
     ///
-    /// The underlying resource will be automatically dropped when both of
-    /// the following hold:
-    /// - It is no longer referenced by the client, or the server has unregistered it
-    /// - All oustanding [`OpaqueGuard`]s have been dropped
+    /// The underlying resource is automatically dropped when both of the
+    /// following hold:
+    /// - It is no longer referenced by the peer, or this endpoint has
+    ///   unregistered it.
+    /// - All outstanding [`OpaqueGuard`]s have been dropped.
     ///
     /// # Panics
     ///
-    /// If a different concrete type has already been registered under
+    /// Panics if a different concrete type has already been registered under
     /// `T::Marker` on this session.
     pub fn register<T: OpaqueResource>(&self, value: T) -> Gift<T::Marker> {
         self.shared.session.register(value)
     }
 
-    /// Acquires a guard an opaque handle citation.
+    /// Acquires a guard for an opaque handle citation.
     ///
-    /// Returns [`InvalidOpaque`] if the resource was unregistered while the peer
-    /// still held a reference to it.
+    /// # Errors
+    ///
+    /// Returns [`InvalidOpaque`] if the resource was unregistered while the
+    /// peer still held a reference to it, or if the citation does not belong to
+    /// this endpoint.
     ///
     /// # Panics
     ///
-    /// If the handle was minted by a different session.
+    /// Panics if the handle was minted by a different session.
     pub fn acquire<T: OpaqueResource>(
         &self,
         value: Cite<T::Marker>,
@@ -396,17 +468,21 @@ impl<R: 'static, C> CallContext<R, C> {
         self.shared.session.acquire(value)
     }
 
-    /// Unregisters an opaque handle
+    /// Unregisters an opaque handle.
     ///
     /// If no outstanding [`OpaqueGuard`]s existed, the resource is returned
-    /// directly; otherwise, `None` is returned and the resource will be
-    /// dropped with the last `OpaqueGuard`.  In either case, subsequent
-    /// uses of [`Self::acquire`] will fail.  If the handle has already
-    /// been unregistered, returns [`InvalidOpaque`].
+    /// directly; otherwise, `None` is returned and the resource is dropped with
+    /// the last `OpaqueGuard`. In either case, subsequent calls to
+    /// [`Self::acquire`] fail.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidOpaque`] if the handle was already unregistered or does
+    /// not belong to this endpoint.
     ///
     /// # Panics
     ///
-    /// If the handle was minted by a different session.
+    /// Panics if the handle was minted by a different session.
     pub fn unregister<T: OpaqueResource>(
         &self,
         value: Cite<T::Marker>,
@@ -414,16 +490,20 @@ impl<R: 'static, C> CallContext<R, C> {
         self.shared.session.unregister::<T>(value)
     }
 
-    /// Unregisters an opaque handle if not busy
+    /// Unregisters an opaque handle if not busy.
     ///
     /// The recoverable counterpart of [`unregister`](Self::unregister): if
-    /// outstanding [`OpaqueGuard`]s exist, the handle is not unregistered,
-    /// which is signaled by a `None` return value.
+    /// outstanding [`OpaqueGuard`]s exist, the handle remains registered and
+    /// `Ok(None)` is returned.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidOpaque`] if the handle was already unregistered or does
+    /// not belong to this endpoint.
     ///
     /// # Panics
     ///
-    /// If the handle was minted by a different session, as with
-    /// [`acquire`](Self::acquire).
+    /// Panics if the handle was minted by a different session.
     pub fn try_unregister<T: OpaqueResource>(
         &self,
         value: Cite<T::Marker>,
@@ -442,7 +522,7 @@ impl<R: 'static, C> Drop for CallContext<R, C> {
 }
 
 /// Indicates that a guarded operation was interrupted by request cancellation.
-#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, thiserror::Error)]
 #[error("request cancelled")]
 pub struct RequestCancelled;
 

@@ -2,8 +2,8 @@ use std::{
     io::{self, IoSlice},
     mem::{MaybeUninit, size_of},
     os::windows::io::{
-        AsRawHandle, AsRawSocket, FromRawHandle, FromRawSocket, OwnedHandle, OwnedSocket,
-        RawHandle, RawSocket,
+        AsRawHandle, AsRawSocket, FromRawHandle, FromRawSocket, IntoRawHandle, OwnedHandle,
+        OwnedSocket, RawHandle, RawSocket,
     },
     sync::{Arc, OnceLock},
     task::{Context, Poll},
@@ -49,6 +49,16 @@ impl EncodeHandles {
             count: 0,
             max_handles,
             attachments: sender.attachments(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(max_handles: usize) -> Self {
+        Self {
+            escrow: Vec::new(),
+            count: 0,
+            max_handles,
+            attachments: AnyAttachments::Generic,
         }
     }
 
@@ -149,8 +159,8 @@ enum Pipe {
 impl Pipe {
     fn peer_pid(&self) -> io::Result<u32> {
         match self {
-            Self::Server(pipe) => server_pipe_peer_pid(pipe),
-            Self::Client(pipe) => client_pipe_peer_pid(pipe),
+            Self::Server(pipe) => pipe_server_peer_pid(pipe.as_raw_handle()),
+            Self::Client(pipe) => pipe_client_peer_pid(pipe.as_raw_handle()),
         }
     }
 
@@ -183,9 +193,9 @@ impl Pipe {
     }
 }
 
-pub(crate) fn server_pipe_peer_pid(pipe: &NamedPipeServer) -> io::Result<u32> {
+fn pipe_server_peer_pid(handle: RawHandle) -> io::Result<u32> {
     let mut pid = 0;
-    let ok = unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle() as HANDLE, &mut pid) };
+    let ok = unsafe { GetNamedPipeClientProcessId(handle as HANDLE, &mut pid) };
     if ok == 0 {
         Err(io::Error::last_os_error())
     } else {
@@ -193,14 +203,22 @@ pub(crate) fn server_pipe_peer_pid(pipe: &NamedPipeServer) -> io::Result<u32> {
     }
 }
 
-pub(crate) fn client_pipe_peer_pid(pipe: &NamedPipeClient) -> io::Result<u32> {
+fn pipe_client_peer_pid(handle: RawHandle) -> io::Result<u32> {
     let mut pid = 0;
-    let ok = unsafe { GetNamedPipeServerProcessId(pipe.as_raw_handle() as HANDLE, &mut pid) };
+    let ok = unsafe { GetNamedPipeServerProcessId(handle as HANDLE, &mut pid) };
     if ok == 0 {
         Err(io::Error::last_os_error())
     } else {
         Ok(pid)
     }
+}
+
+pub(crate) fn server_pipe_peer_pid(pipe: &OwnedHandle) -> io::Result<u32> {
+    pipe_server_peer_pid(pipe.as_raw_handle())
+}
+
+pub(crate) fn client_pipe_peer_pid(pipe: &OwnedHandle) -> io::Result<u32> {
+    pipe_client_peer_pid(pipe.as_raw_handle())
 }
 
 struct Common {
@@ -213,17 +231,33 @@ struct Common {
 pub(crate) struct WindowsSender(Arc<Common>);
 pub(crate) struct WindowsReceiver(Arc<Common>);
 
-pub(crate) fn server_pipe(
-    pipe: NamedPipeServer,
+/// Wraps a connected overlapped named-pipe server handle.
+///
+/// # Safety
+///
+/// `pipe` must be a valid, connected server-end named-pipe handle opened with
+/// `FILE_FLAG_OVERLAPPED` and not yet registered with an I/O completion port.
+pub(crate) unsafe fn server_pipe(
+    pipe: OwnedHandle,
     is_server: bool,
 ) -> io::Result<(WindowsSender, WindowsReceiver)> {
+    // SAFETY: caller upholds `NamedPipeServer::from_raw_handle` invariants.
+    let pipe = unsafe { NamedPipeServer::from_raw_handle(pipe.into_raw_handle()) }?;
     new(Pipe::Server(pipe), is_server)
 }
 
-pub(crate) fn client_pipe(
-    pipe: NamedPipeClient,
+/// Wraps a connected overlapped named-pipe client handle.
+///
+/// # Safety
+///
+/// `pipe` must be a valid, connected client-end named-pipe handle opened with
+/// `FILE_FLAG_OVERLAPPED` and not yet registered with an I/O completion port.
+pub(crate) unsafe fn client_pipe(
+    pipe: OwnedHandle,
     is_server: bool,
 ) -> io::Result<(WindowsSender, WindowsReceiver)> {
+    // SAFETY: caller upholds `NamedPipeClient::from_raw_handle` invariants.
+    let pipe = unsafe { NamedPipeClient::from_raw_handle(pipe.into_raw_handle()) }?;
     new(Pipe::Client(pipe), is_server)
 }
 
@@ -531,41 +565,28 @@ fn reconstruct_socket_raw(info_bytes: &[u8]) -> io::Result<OwnedSocket> {
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        os::windows::io::AsRawHandle,
-        sync::atomic::{AtomicU64, Ordering},
-    };
+    use std::os::windows::io::AsRawHandle;
 
-    use tokio::net::windows::named_pipe::{ClientOptions, ServerOptions};
     use windows_sys::Win32::Foundation::CompareObjectHandles;
 
     use super::*;
-    static NEXT_PIPE: AtomicU64 = AtomicU64::new(0);
 
-    async fn pipe_pair() -> (NamedPipeServer, NamedPipeClient) {
-        let id = NEXT_PIPE.fetch_add(1, Ordering::Relaxed);
-        let name = format!(r"\\.\pipe\dolang-rpc-transport-{}-{id}", std::process::id());
-        let server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&name)
-            .unwrap();
-        let client = ClientOptions::new().open(&name).unwrap();
-        server.connect().await.unwrap();
-        (server, client)
+    fn pipe_pair() -> (OwnedHandle, OwnedHandle) {
+        crate::tests::pipe_pair("dolang-rpc-transport")
     }
 
     #[tokio::test]
     async fn discovers_peer_from_either_pipe_end() {
-        let (pipe_server, pipe_client) = pipe_pair().await;
-        let _ = server_pipe(pipe_server, true).unwrap();
-        let _ = client_pipe(pipe_client, true).unwrap();
+        let (pipe_server, pipe_client) = pipe_pair();
+        let _ = unsafe { server_pipe(pipe_server, true) }.unwrap();
+        let _ = unsafe { client_pipe(pipe_client, true) }.unwrap();
     }
 
     #[tokio::test]
     async fn dropping_unfinished_handle_transaction_closes_duplicates() {
-        let (pipe_server, pipe_client) = pipe_pair().await;
-        let _client = server_pipe(pipe_server, false).unwrap();
-        let (server_sender, _) = client_pipe(pipe_client, true).unwrap();
+        let (pipe_server, pipe_client) = pipe_pair();
+        let _client = unsafe { server_pipe(pipe_server, false) }.unwrap();
+        let (server_sender, _) = unsafe { client_pipe(pipe_client, true) }.unwrap();
         let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
         let handle = OwnedHandle::from(file.try_clone().unwrap());
         let mut attachments = server_sender.attachments();
@@ -584,9 +605,9 @@ mod tests {
 
     #[tokio::test]
     async fn duplicates_client_handle_into_server() {
-        let (pipe_server, pipe_client) = pipe_pair().await;
-        let (client_sender, _) = server_pipe(pipe_server, false).unwrap();
-        let (_, server_receiver) = client_pipe(pipe_client, true).unwrap();
+        let (pipe_server, pipe_client) = pipe_pair();
+        let (client_sender, _) = unsafe { server_pipe(pipe_server, false) }.unwrap();
+        let (_, server_receiver) = unsafe { client_pipe(pipe_client, true) }.unwrap();
         let file = std::fs::File::open(std::env::current_exe().unwrap()).unwrap();
         let handle = OwnedHandle::from(file);
         let mut attachments = client_sender.attachments();

@@ -134,6 +134,14 @@ pub(crate) fn decode_payload<T: de::DeserializeOwned>(
         .map_err(|error| context_error.unwrap_or_else(|| RpcError::Deserialize(error.to_string())))
 }
 
+pub(crate) fn record_put_error(message: &str) {
+    PUT.with(|slot| {
+        if let Some(context) = slot.borrow().as_ref() {
+            *context.error.borrow_mut() = Some(RpcError::Serialize(message.to_owned()));
+        }
+    });
+}
+
 pub(crate) fn serialize_opaque<S: Serializer>(
     opaque: &Inner,
     serializer: S,

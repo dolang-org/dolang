@@ -480,6 +480,7 @@ impl From<dolang_rpc::Error> for Error {
             dolang_rpc::Error::ConnectionClosed => Self::new(ErrorKind::ConnectionReset, error),
             dolang_rpc::Error::Cancelled => Self::new(ErrorKind::Interrupted, error),
             dolang_rpc::Error::UnsupportedCapability => Self::new(ErrorKind::Unsupported, error),
+            other => Self::new(ErrorKind::Other, other),
         }
     }
 }
