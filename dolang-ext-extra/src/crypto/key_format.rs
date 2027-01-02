@@ -4,7 +4,7 @@ use der::{
     TagNumber, Writer,
     asn1::{BitStringRef, ContextSpecific, Null, ObjectIdentifier, OctetStringRef, UintRef},
 };
-use dolang::runtime::{Error, Result, State, Strand, Value, value::View};
+use dolang::runtime::{Error, Result, State, Strand, Value, value::View, with_slots};
 use pkcs8::{
     EncryptedPrivateKeyInfo, PrivateKeyInfo,
     pkcs5::{self, pbes2},
@@ -14,8 +14,12 @@ use subtle::ConstantTimeEq;
 use zeroize::{Zeroize, Zeroizing};
 
 use crate::{
-    crypto::{global::Global, module::as_secret_bytes, pbkdf2::Pbkdf2Hash},
-    crypto_backend::{aes_cbc, pbkdf2, random_bytes},
+    crypto::{
+        global::{Global, Tag as GlobalTag},
+        module::as_secret_bytes,
+        pbkdf2::Pbkdf2Hash,
+    },
+    crypto_backend::{aes_cbc, aes_ctr, aes_gcm, offload::offload, pbkdf2, random_bytes},
 };
 
 /// Shared key encoding format vocabulary across asymmetric key modules.
@@ -143,10 +147,10 @@ pub(crate) fn parse_password<'v, 's>(
     let Some(password) = password else {
         return Ok(None);
     };
-    if !matches!(format, KeyFormat::Der | KeyFormat::Pem) {
+    if format == KeyFormat::Raw {
         return Err(Error::value(
             strand,
-            "password: only supported for format: :DER: or :PEM:",
+            "password: not supported for format: :RAW:",
         ));
     }
     as_secret_bytes(strand, password).map(Some)
@@ -765,6 +769,359 @@ pub(crate) fn decode_pem_bundle(
 const SSH_ED25519_NAME: &[u8] = b"ssh-ed25519";
 const OPENSSH_KEY_V1_MAGIC: &[u8] = b"openssh-key-v1\0";
 const OPENSSH_NONE: &[u8] = b"none";
+const OPENSSH_KDF_BCRYPT: &[u8] = b"bcrypt";
+const OPENSSH_CIPHER_AES128_CTR: &[u8] = b"aes128-ctr";
+const OPENSSH_CIPHER_AES256_CTR: &[u8] = b"aes256-ctr";
+const OPENSSH_CIPHER_AES128_GCM: &[u8] = b"aes128-gcm@openssh.com";
+const OPENSSH_CIPHER_AES256_GCM: &[u8] = b"aes256-gcm@openssh.com";
+const OPENSSH_BCRYPT_SALT_LEN: usize = 16;
+const OPENSSH_DEFAULT_BCRYPT_ROUNDS: u32 = 32;
+const OPENSSH_MAX_IMPORT_BCRYPT_ROUNDS: u32 = 10_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenSshCipher {
+    Aes128Ctr,
+    Aes256Ctr,
+    Aes128Gcm,
+    Aes256Gcm,
+}
+
+impl OpenSshCipher {
+    fn from_name(name: &[u8]) -> Option<Self> {
+        match name {
+            OPENSSH_CIPHER_AES128_CTR => Some(Self::Aes128Ctr),
+            OPENSSH_CIPHER_AES256_CTR => Some(Self::Aes256Ctr),
+            OPENSSH_CIPHER_AES128_GCM => Some(Self::Aes128Gcm),
+            OPENSSH_CIPHER_AES256_GCM => Some(Self::Aes256Gcm),
+            _ => None,
+        }
+    }
+
+    const fn block_size(self) -> usize {
+        16
+    }
+
+    const fn key_len(self) -> usize {
+        match self {
+            Self::Aes128Ctr | Self::Aes128Gcm => 16,
+            Self::Aes256Ctr | Self::Aes256Gcm => 32,
+        }
+    }
+
+    const fn iv_len(self) -> usize {
+        match self {
+            Self::Aes128Ctr | Self::Aes256Ctr => 16,
+            Self::Aes128Gcm | Self::Aes256Gcm => 12,
+        }
+    }
+
+    const fn auth_len(self) -> usize {
+        match self {
+            Self::Aes128Ctr | Self::Aes256Ctr => 0,
+            Self::Aes128Gcm | Self::Aes256Gcm => 16,
+        }
+    }
+}
+
+async fn derive_bcrypt_pbkdf<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    password: &[u8],
+    salt: &[u8],
+    rounds: u32,
+    out_len: usize,
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
+    let pw = Zeroizing::new(password.to_vec());
+    let salt_owned = salt.to_vec();
+    let res = offload(move || {
+        let mut out = Zeroizing::new(vec![0u8; out_len]);
+        bcrypt_pbkdf::bcrypt_pbkdf(&pw, &salt_owned, rounds, &mut out)
+            .map(|()| out)
+            .map_err(|e| format!("bcrypt-pbkdf derivation failed: {e}"))
+    })
+    .await;
+    res.map_err(|msg| Error::runtime(strand, msg))
+}
+
+async fn encode_openssh_private_container<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    pub_blob: &[u8],
+    priv_body: &[u8],
+    checkint: u32,
+    comment: &str,
+    password: Option<&[u8]>,
+) -> Result<'v, 's, Zeroizing<String>> {
+    let block_size = if password.is_some() { 16 } else { 8 };
+    let mut priv_writer = SshWriter::new();
+    priv_writer.write_u32(checkint);
+    priv_writer.write_u32(checkint);
+    priv_writer.buf.extend_from_slice(priv_body);
+    priv_writer.write_bytes(comment.as_bytes());
+    let mut priv_blob = priv_writer.into_inner();
+    let pad = (block_size - (priv_blob.len() % block_size)) % block_size;
+    for i in 1..=pad {
+        priv_blob.push(i as u8);
+    }
+
+    let mut payload = SshWriter::new();
+    payload.buf.extend_from_slice(OPENSSH_KEY_V1_MAGIC);
+    if let Some(pw) = password {
+        if pw.is_empty() {
+            return Err(Error::value(
+                strand,
+                "password: must not be empty for encrypted OpenSSH private keys",
+            ));
+        }
+        let mut salt = [0u8; OPENSSH_BCRYPT_SALT_LEN];
+        random_bytes(strand, &mut salt)?;
+        let mut kdf_opts_writer = SshWriter::new();
+        kdf_opts_writer.write_bytes(&salt);
+        kdf_opts_writer.write_u32(OPENSSH_DEFAULT_BCRYPT_ROUNDS);
+        let kdf_opts = kdf_opts_writer.into_inner();
+
+        let key_iv =
+            derive_bcrypt_pbkdf(strand, pw, &salt, OPENSSH_DEFAULT_BCRYPT_ROUNDS, 32 + 16).await?;
+        let key = &key_iv[..32];
+        let iv: &[u8; 16] = key_iv[32..48].try_into().expect("16-byte IV");
+        let encrypted = aes_ctr::apply(strand, key, iv, &priv_blob).await?;
+
+        payload.write_bytes(OPENSSH_CIPHER_AES256_CTR);
+        payload.write_bytes(OPENSSH_KDF_BCRYPT);
+        payload.write_bytes(&kdf_opts);
+        payload.write_u32(1);
+        payload.write_bytes(pub_blob);
+        payload.write_bytes(&encrypted);
+    } else {
+        payload.write_bytes(OPENSSH_NONE);
+        payload.write_bytes(OPENSSH_NONE);
+        payload.write_bytes(&[]);
+        payload.write_u32(1);
+        payload.write_bytes(pub_blob);
+        payload.write_bytes(&priv_blob);
+    }
+    let payload_bytes = payload.into_inner();
+    Ok(Zeroizing::new(encode_pem(
+        PEM_LABEL_OPENSSH_PRIVATE,
+        &payload_bytes,
+        70,
+    )))
+}
+
+struct DecodedOpenSshContainer {
+    pub_blob: Vec<u8>,
+    priv_blob: Zeroizing<Vec<u8>>,
+    block_size: usize,
+}
+
+async fn decode_openssh_private_container<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    text: &str,
+    password: Option<&[u8]>,
+) -> Result<'v, 's, DecodedOpenSshContainer> {
+    let payload = decode_pem(text, PEM_LABEL_OPENSSH_PRIVATE).map_err(|e| e.into_error(strand))?;
+    let Some(rest) = payload.strip_prefix(OPENSSH_KEY_V1_MAGIC) else {
+        return Err(Error::data(strand, "invalid OpenSSH key magic"));
+    };
+    let mut r = SshReader::new(rest);
+    let cipher_bytes = r.read_bytes().map_err(|e| e.into_error(strand))?;
+    let kdf_bytes = r.read_bytes().map_err(|e| e.into_error(strand))?;
+    let kdf_opts = r.read_bytes().map_err(|e| e.into_error(strand))?;
+    let num_keys = r.read_u32().map_err(|e| e.into_error(strand))?;
+    if num_keys != 1 {
+        return Err(Error::data(
+            strand,
+            format!("expected 1 key in OpenSSH private key file, got {num_keys}"),
+        ));
+    }
+    let pub_blob = r.read_bytes().map_err(|e| e.into_error(strand))?.to_vec();
+    let enc_priv_blob = r.read_bytes().map_err(|e| e.into_error(strand))?;
+
+    if cipher_bytes == OPENSSH_NONE && kdf_bytes == OPENSSH_NONE {
+        if !kdf_opts.is_empty() {
+            return Err(Error::data(
+                strand,
+                "unexpected kdf options for unencrypted OpenSSH key",
+            ));
+        }
+        if password.is_some() {
+            return Err(Error::data(
+                strand,
+                "unexpected password for unencrypted private key",
+            ));
+        }
+        r.finish("private key container")
+            .map_err(|e| e.into_error(strand))?;
+        if !enc_priv_blob.len().is_multiple_of(8) {
+            return Err(Error::data(
+                strand,
+                "OpenSSH private key block is not aligned to cipher block size",
+            ));
+        }
+        return Ok(DecodedOpenSshContainer {
+            pub_blob,
+            priv_blob: Zeroizing::new(enc_priv_blob.to_vec()),
+            block_size: 8,
+        });
+    }
+
+    if cipher_bytes == OPENSSH_NONE || kdf_bytes == OPENSSH_NONE {
+        return Err(Error::data(
+            strand,
+            "invalid OpenSSH private key cipher/KDF combination",
+        ));
+    }
+
+    let Some(pw) = password else {
+        return Err(Error::data(
+            strand,
+            "encrypted OpenSSH private key requires a password",
+        ));
+    };
+
+    let Some(cipher) = OpenSshCipher::from_name(cipher_bytes) else {
+        let name = String::from_utf8_lossy(cipher_bytes);
+        return Err(Error::unsupported(
+            strand,
+            format!("unsupported OpenSSH private key cipher {name:?}"),
+        ));
+    };
+
+    if kdf_bytes != OPENSSH_KDF_BCRYPT {
+        let name = String::from_utf8_lossy(kdf_bytes);
+        return Err(Error::unsupported(
+            strand,
+            format!("unsupported OpenSSH private key KDF {name:?}"),
+        ));
+    }
+
+    let mut kr = SshReader::new(kdf_opts);
+    let salt = kr.read_bytes().map_err(|e| e.into_error(strand))?;
+    let rounds = kr.read_u32().map_err(|e| e.into_error(strand))?;
+    kr.finish("bcrypt KDF options")
+        .map_err(|e| e.into_error(strand))?;
+
+    if salt.is_empty() {
+        return Err(Error::data(
+            strand,
+            "OpenSSH bcrypt KDF salt must not be empty",
+        ));
+    }
+    if rounds == 0 {
+        return Err(Error::data(
+            strand,
+            "OpenSSH bcrypt KDF rounds must be at least 1",
+        ));
+    }
+    if rounds > OPENSSH_MAX_IMPORT_BCRYPT_ROUNDS {
+        return Err(Error::unsupported(
+            strand,
+            format!(
+                "OpenSSH bcrypt KDF rounds ({rounds}) exceeds maximum supported ({OPENSSH_MAX_IMPORT_BCRYPT_ROUNDS})"
+            ),
+        ));
+    }
+
+    let auth_tag = if cipher.auth_len() == 0 {
+        r.finish("private key container")
+            .map_err(|e| e.into_error(strand))?;
+        None
+    } else {
+        let rem = r.remaining();
+        if rem.len() != cipher.auth_len() {
+            return Err(Error::data(
+                strand,
+                "missing or invalid OpenSSH AEAD authentication tag",
+            ));
+        }
+        Some(rem)
+    };
+
+    let block_size = cipher.block_size();
+    if enc_priv_blob.is_empty() || !enc_priv_blob.len().is_multiple_of(block_size) {
+        return Err(Error::data(
+            strand,
+            "OpenSSH private key block is not aligned to cipher block size",
+        ));
+    }
+
+    if pw.is_empty() {
+        return Err(Error::data(
+            strand,
+            "failed to decrypt OpenSSH private key (wrong password or corrupted data)",
+        ));
+    }
+
+    let key_iv =
+        derive_bcrypt_pbkdf(strand, pw, salt, rounds, cipher.key_len() + cipher.iv_len()).await?;
+    let key = &key_iv[..cipher.key_len()];
+    let iv = &key_iv[cipher.key_len()..];
+
+    let priv_blob = match cipher {
+        OpenSshCipher::Aes128Ctr | OpenSshCipher::Aes256Ctr => {
+            let iv_arr: &[u8; 16] = iv.try_into().expect("16-byte CTR IV");
+            aes_ctr::apply(strand, key, iv_arr, enc_priv_blob).await?
+        }
+        OpenSshCipher::Aes128Gcm | OpenSshCipher::Aes256Gcm => {
+            let tag = auth_tag.expect("AEAD tag validated");
+            let mut sealed = Vec::with_capacity(iv.len() + enc_priv_blob.len() + tag.len());
+            sealed.extend_from_slice(iv);
+            sealed.extend_from_slice(enc_priv_blob);
+            sealed.extend_from_slice(tag);
+            match aes_gcm::decrypt(strand, key, b"", &sealed).await {
+                Ok(pt) => pt,
+                Err(mut err) => {
+                    if err.catchable() {
+                        let global = strand.state::<GlobalTag>();
+                        let is_auth = with_slots!(strand, |mut slot| {
+                            err.get_value(strand, &mut slot);
+                            global.types.auth_error.cast(&slot).is_some()
+                        });
+                        if is_auth {
+                            return Err(Error::data(
+                                strand,
+                                "failed to decrypt OpenSSH private key (wrong password or corrupted data)",
+                            ));
+                        }
+                    }
+                    return Err(err);
+                }
+            }
+        }
+    };
+
+    if priv_blob.len() < 8 || priv_blob[..4] != priv_blob[4..8] {
+        return Err(Error::data(
+            strand,
+            "failed to decrypt OpenSSH private key (wrong password or corrupted data)",
+        ));
+    }
+
+    Ok(DecodedOpenSshContainer {
+        pub_blob,
+        priv_blob,
+        block_size,
+    })
+}
+
+fn finish_openssh_private_section(
+    pr: &mut SshReader<'_>,
+    block_size: usize,
+) -> std::result::Result<(), KeyDecodeError> {
+    let _comment = pr.read_bytes()?;
+    let padding = pr.remaining();
+    if padding.len() >= block_size {
+        return Err(KeyDecodeError::Data(
+            "invalid OpenSSH private key padding length".into(),
+        ));
+    }
+    for (i, &b) in padding.iter().enumerate() {
+        if b != (i + 1) as u8 {
+            return Err(KeyDecodeError::Data(
+                "invalid OpenSSH private key padding".into(),
+            ));
+        }
+    }
+    Ok(())
+}
 
 struct SshReader<'a> {
     buf: &'a [u8],
@@ -896,133 +1253,81 @@ pub(crate) fn decode_openssh_ed25519_public(
     decode_ssh_ed25519_pub_blob(&blob)
 }
 
-pub(crate) fn encode_openssh_ed25519_private(
+pub(crate) async fn encode_openssh_ed25519_private<'v, 's>(
+    strand: &mut Strand<'v, 's>,
     seed: &[u8; 32],
     pub_key: &[u8; 32],
     checkint: u32,
     comment: &str,
-) -> Zeroizing<String> {
+    password: Option<&[u8]>,
+) -> Result<'v, 's, Zeroizing<String>> {
     let pub_blob = encode_ssh_ed25519_pub_blob(pub_key);
 
-    let mut priv_writer = SshWriter::new();
-    priv_writer.write_u32(checkint);
-    priv_writer.write_u32(checkint);
-    priv_writer.write_bytes(SSH_ED25519_NAME);
-    priv_writer.write_bytes(pub_key);
+    let mut body = SshWriter::new();
+    body.write_bytes(SSH_ED25519_NAME);
+    body.write_bytes(pub_key);
     let mut key64 = Zeroizing::new([0u8; 64]);
     key64[..32].copy_from_slice(seed);
     key64[32..].copy_from_slice(pub_key);
-    priv_writer.write_bytes(key64.as_slice());
+    body.write_bytes(key64.as_slice());
     key64.zeroize();
-    priv_writer.write_bytes(comment.as_bytes());
-    let mut priv_blob = priv_writer.into_inner();
-    let pad = (8 - (priv_blob.len() % 8)) % 8;
-    for i in 1..=pad {
-        priv_blob.push(i as u8);
-    }
+    let priv_body = body.into_inner();
 
-    let mut payload = SshWriter::new();
-    payload.buf.extend_from_slice(OPENSSH_KEY_V1_MAGIC);
-    payload.write_bytes(OPENSSH_NONE);
-    payload.write_bytes(OPENSSH_NONE);
-    payload.write_bytes(&[]);
-    payload.write_u32(1);
-    payload.write_bytes(&pub_blob);
-    payload.write_bytes(&priv_blob);
-    let payload_bytes = payload.into_inner();
-
-    Zeroizing::new(encode_pem(PEM_LABEL_OPENSSH_PRIVATE, &payload_bytes, 70))
+    encode_openssh_private_container(strand, &pub_blob, &priv_body, checkint, comment, password)
+        .await
 }
 
-pub(crate) fn decode_openssh_ed25519_private(
+pub(crate) async fn decode_openssh_ed25519_private<'v, 's>(
+    strand: &mut Strand<'v, 's>,
     text: &str,
-) -> std::result::Result<DecodedEd25519Private, KeyDecodeError> {
-    let payload = decode_pem(text, PEM_LABEL_OPENSSH_PRIVATE)?;
-    let Some(rest) = payload.strip_prefix(OPENSSH_KEY_V1_MAGIC) else {
-        return Err(KeyDecodeError::Data("invalid OpenSSH key magic".into()));
-    };
-    let mut r = SshReader::new(rest);
-    let cipher = r.read_bytes()?;
-    let kdf = r.read_bytes()?;
-    let kdf_opts = r.read_bytes()?;
-    if cipher != OPENSSH_NONE || kdf != OPENSSH_NONE {
-        return Err(KeyDecodeError::Unsupported(
-            "encrypted OpenSSH private keys are not supported".into(),
-        ));
-    }
-    if !kdf_opts.is_empty() {
-        return Err(KeyDecodeError::Data(
-            "unexpected kdf options for unencrypted OpenSSH key".into(),
-        ));
-    }
-    let num_keys = r.read_u32()?;
-    if num_keys != 1 {
-        return Err(KeyDecodeError::Data(format!(
-            "expected 1 key in OpenSSH private key file, got {num_keys}"
-        )));
-    }
-    let pub_blob = r.read_bytes()?;
-    let pub1 = decode_ssh_ed25519_pub_blob(pub_blob)?;
-    let priv_blob = r.read_bytes()?;
-    r.finish("private key container")?;
+    password: Option<&[u8]>,
+) -> Result<'v, 's, DecodedEd25519Private> {
+    let container = decode_openssh_private_container(strand, text, password).await?;
+    let pub1 =
+        decode_ssh_ed25519_pub_blob(&container.pub_blob).map_err(|e| e.into_error(strand))?;
 
-    if !priv_blob.len().is_multiple_of(8) {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH private key block is not aligned to cipher block size".into(),
-        ));
-    }
-    let mut pr = SshReader::new(priv_blob);
-    let check1 = pr.read_u32()?;
-    let check2 = pr.read_u32()?;
-    if check1 != check2 {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH private key checkint mismatch".into(),
-        ));
-    }
-    let alg = pr.read_bytes()?;
-    if alg != SSH_ED25519_NAME {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH private key algorithm is not ssh-ed25519".into(),
-        ));
-    }
-    let pub2 = pr.read_bytes()?;
-    if pub2.len() != 32 || !bool::from(pub2.ct_eq(&pub1)) {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH private key public key mismatch".into(),
-        ));
-    }
-    let key64 = pr.read_bytes()?;
-    if key64.len() != 64 {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH Ed25519 private key must be exactly 64 bytes".into(),
-        ));
-    }
-    if !bool::from(key64[32..].ct_eq(&pub1)) {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH Ed25519 private key does not match embedded public key".into(),
-        ));
-    }
-    let _comment = pr.read_bytes()?;
-    let padding = pr.remaining();
-    if padding.len() >= 8 {
-        return Err(KeyDecodeError::Data(
-            "invalid OpenSSH private key padding length".into(),
-        ));
-    }
-    for (i, &b) in padding.iter().enumerate() {
-        if b != (i + 1) as u8 {
+    let decoded = (|| -> std::result::Result<DecodedEd25519Private, KeyDecodeError> {
+        let mut pr = SshReader::new(&container.priv_blob);
+        let check1 = pr.read_u32()?;
+        let check2 = pr.read_u32()?;
+        if check1 != check2 {
             return Err(KeyDecodeError::Data(
-                "invalid OpenSSH private key padding".into(),
+                "OpenSSH private key checkint mismatch".into(),
             ));
         }
-    }
+        let alg = pr.read_bytes()?;
+        if alg != SSH_ED25519_NAME {
+            return Err(KeyDecodeError::Data(
+                "OpenSSH private key algorithm is not ssh-ed25519".into(),
+            ));
+        }
+        let pub2 = pr.read_bytes()?;
+        if pub2.len() != 32 || !bool::from(pub2.ct_eq(&pub1)) {
+            return Err(KeyDecodeError::Data(
+                "OpenSSH private key public key mismatch".into(),
+            ));
+        }
+        let key64 = pr.read_bytes()?;
+        if key64.len() != 64 {
+            return Err(KeyDecodeError::Data(
+                "OpenSSH Ed25519 private key must be exactly 64 bytes".into(),
+            ));
+        }
+        if !bool::from(key64[32..].ct_eq(&pub1)) {
+            return Err(KeyDecodeError::Data(
+                "OpenSSH Ed25519 private key does not match embedded public key".into(),
+            ));
+        }
+        finish_openssh_private_section(&mut pr, container.block_size)?;
 
-    let mut seed = Zeroizing::new([0u8; 32]);
-    seed.copy_from_slice(&key64[..32]);
-    Ok(DecodedEd25519Private {
-        seed,
-        public_key: Some(pub1),
-    })
+        let mut seed = Zeroizing::new([0u8; 32]);
+        seed.copy_from_slice(&key64[..32]);
+        Ok(DecodedEd25519Private {
+            seed,
+            public_key: Some(pub1),
+        })
+    })();
+    decoded.map_err(|e| e.into_error(strand))
 }
 
 // ---------------------------------------------------------------------------
@@ -1377,126 +1682,73 @@ fn decode_ssh_mpint_32(
     Ok(scalar)
 }
 
-pub(crate) fn encode_openssh_p256_private(
+pub(crate) async fn encode_openssh_p256_private<'v, 's>(
+    strand: &mut Strand<'v, 's>,
     scalar: &[u8; P256_SCALAR_LEN],
     pub_key: &[u8; P256_POINT_LEN],
     checkint: u32,
     comment: &str,
-) -> Zeroizing<String> {
+    password: Option<&[u8]>,
+) -> Result<'v, 's, Zeroizing<String>> {
     let pub_blob = encode_ssh_p256_pub_blob(pub_key);
     let mpint = encode_ssh_mpint_be(scalar);
 
-    let mut priv_writer = SshWriter::new();
-    priv_writer.write_u32(checkint);
-    priv_writer.write_u32(checkint);
-    priv_writer.write_bytes(SSH_P256_NAME);
-    priv_writer.write_bytes(SSH_P256_CURVE);
-    priv_writer.write_bytes(pub_key);
-    priv_writer.write_bytes(&mpint);
-    priv_writer.write_bytes(comment.as_bytes());
-    let mut priv_blob = priv_writer.into_inner();
-    let pad = (8 - (priv_blob.len() % 8)) % 8;
-    for i in 1..=pad {
-        priv_blob.push(i as u8);
-    }
+    let mut body = SshWriter::new();
+    body.write_bytes(SSH_P256_NAME);
+    body.write_bytes(SSH_P256_CURVE);
+    body.write_bytes(pub_key);
+    body.write_bytes(&mpint);
+    let priv_body = body.into_inner();
 
-    let mut payload = SshWriter::new();
-    payload.buf.extend_from_slice(OPENSSH_KEY_V1_MAGIC);
-    payload.write_bytes(OPENSSH_NONE);
-    payload.write_bytes(OPENSSH_NONE);
-    payload.write_bytes(&[]);
-    payload.write_u32(1);
-    payload.write_bytes(&pub_blob);
-    payload.write_bytes(&priv_blob);
-    let payload_bytes = payload.into_inner();
-
-    Zeroizing::new(encode_pem(PEM_LABEL_OPENSSH_PRIVATE, &payload_bytes, 70))
+    encode_openssh_private_container(strand, &pub_blob, &priv_body, checkint, comment, password)
+        .await
 }
 
-pub(crate) fn decode_openssh_p256_private(
+pub(crate) async fn decode_openssh_p256_private<'v, 's>(
+    strand: &mut Strand<'v, 's>,
     text: &str,
-) -> std::result::Result<DecodedP256Private, KeyDecodeError> {
-    let payload = decode_pem(text, PEM_LABEL_OPENSSH_PRIVATE)?;
-    let Some(rest) = payload.strip_prefix(OPENSSH_KEY_V1_MAGIC) else {
-        return Err(KeyDecodeError::Data("invalid OpenSSH key magic".into()));
-    };
-    let mut r = SshReader::new(rest);
-    let cipher = r.read_bytes()?;
-    let kdf = r.read_bytes()?;
-    let kdf_opts = r.read_bytes()?;
-    if cipher != OPENSSH_NONE || kdf != OPENSSH_NONE {
-        return Err(KeyDecodeError::Unsupported(
-            "encrypted OpenSSH private keys are not supported".into(),
-        ));
-    }
-    if !kdf_opts.is_empty() {
-        return Err(KeyDecodeError::Data(
-            "unexpected kdf options for unencrypted OpenSSH key".into(),
-        ));
-    }
-    let num_keys = r.read_u32()?;
-    if num_keys != 1 {
-        return Err(KeyDecodeError::Data(format!(
-            "expected 1 key in OpenSSH private key file, got {num_keys}"
-        )));
-    }
-    let pub_blob = r.read_bytes()?;
-    let pub1 = decode_ssh_p256_pub_blob(pub_blob)?;
-    let priv_blob = r.read_bytes()?;
-    r.finish("private key container")?;
+    password: Option<&[u8]>,
+) -> Result<'v, 's, DecodedP256Private> {
+    let container = decode_openssh_private_container(strand, text, password).await?;
+    let pub1 = decode_ssh_p256_pub_blob(&container.pub_blob).map_err(|e| e.into_error(strand))?;
 
-    if !priv_blob.len().is_multiple_of(8) {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH private key block is not aligned to cipher block size".into(),
-        ));
-    }
-    let mut pr = SshReader::new(priv_blob);
-    let check1 = pr.read_u32()?;
-    let check2 = pr.read_u32()?;
-    if check1 != check2 {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH private key checkint mismatch".into(),
-        ));
-    }
-    let alg = pr.read_bytes()?;
-    if alg != SSH_P256_NAME {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH private key algorithm is not ecdsa-sha2-nistp256".into(),
-        ));
-    }
-    let curve = pr.read_bytes()?;
-    if curve != SSH_P256_CURVE {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH private key curve is not nistp256".into(),
-        ));
-    }
-    let pub2 = pr.read_bytes()?;
-    if pub2.len() != P256_POINT_LEN || !bool::from(pub2.ct_eq(&pub1)) {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH private key public key mismatch".into(),
-        ));
-    }
-    let mpint = pr.read_bytes()?;
-    let scalar = decode_ssh_mpint_32(mpint)?;
-    let _comment = pr.read_bytes()?;
-    let padding = pr.remaining();
-    if padding.len() >= 8 {
-        return Err(KeyDecodeError::Data(
-            "invalid OpenSSH private key padding length".into(),
-        ));
-    }
-    for (i, &b) in padding.iter().enumerate() {
-        if b != (i + 1) as u8 {
+    let decoded = (|| -> std::result::Result<DecodedP256Private, KeyDecodeError> {
+        let mut pr = SshReader::new(&container.priv_blob);
+        let check1 = pr.read_u32()?;
+        let check2 = pr.read_u32()?;
+        if check1 != check2 {
             return Err(KeyDecodeError::Data(
-                "invalid OpenSSH private key padding".into(),
+                "OpenSSH private key checkint mismatch".into(),
             ));
         }
-    }
+        let alg = pr.read_bytes()?;
+        if alg != SSH_P256_NAME {
+            return Err(KeyDecodeError::Data(
+                "OpenSSH private key algorithm is not ecdsa-sha2-nistp256".into(),
+            ));
+        }
+        let curve = pr.read_bytes()?;
+        if curve != SSH_P256_CURVE {
+            return Err(KeyDecodeError::Data(
+                "OpenSSH private key curve is not nistp256".into(),
+            ));
+        }
+        let pub2 = pr.read_bytes()?;
+        if pub2.len() != P256_POINT_LEN || !bool::from(pub2.ct_eq(&pub1)) {
+            return Err(KeyDecodeError::Data(
+                "OpenSSH private key public key mismatch".into(),
+            ));
+        }
+        let mpint = pr.read_bytes()?;
+        let scalar = decode_ssh_mpint_32(mpint)?;
+        finish_openssh_private_section(&mut pr, container.block_size)?;
 
-    Ok(DecodedP256Private {
-        scalar,
-        public_key: Some(pub1),
-    })
+        Ok(DecodedP256Private {
+            scalar,
+            public_key: Some(pub1),
+        })
+    })();
+    decoded.map_err(|e| e.into_error(strand))
 }
 
 struct EcdsaSigRef<'a> {
@@ -2065,132 +2317,79 @@ pub(crate) fn decode_openssh_rsa_public(
     decode_ssh_rsa_pub_blob(&blob)
 }
 
-pub(crate) fn encode_openssh_rsa_private(
+pub(crate) async fn encode_openssh_rsa_private<'v, 's>(
+    strand: &mut Strand<'v, 's>,
     c: &RsaPrivateComponents,
     checkint: u32,
     comment: &str,
-) -> Zeroizing<String> {
+    password: Option<&[u8]>,
+) -> Result<'v, 's, Zeroizing<String>> {
     let pub_blob = encode_ssh_rsa_pub_blob(&c.n, &c.e);
 
-    let mut priv_writer = SshWriter::new();
-    priv_writer.write_u32(checkint);
-    priv_writer.write_u32(checkint);
-    priv_writer.write_bytes(SSH_RSA_NAME);
-    encode_ssh_mpint_var(&mut priv_writer, &c.n);
-    encode_ssh_mpint_var(&mut priv_writer, &c.e);
-    encode_ssh_mpint_var(&mut priv_writer, &c.d);
-    encode_ssh_mpint_var(&mut priv_writer, &c.iqmp);
-    encode_ssh_mpint_var(&mut priv_writer, &c.p);
-    encode_ssh_mpint_var(&mut priv_writer, &c.q);
-    priv_writer.write_bytes(comment.as_bytes());
-    let mut priv_blob = priv_writer.into_inner();
-    let pad = (8 - (priv_blob.len() % 8)) % 8;
-    for i in 1..=pad {
-        priv_blob.push(i as u8);
-    }
+    let mut body = SshWriter::new();
+    body.write_bytes(SSH_RSA_NAME);
+    encode_ssh_mpint_var(&mut body, &c.n);
+    encode_ssh_mpint_var(&mut body, &c.e);
+    encode_ssh_mpint_var(&mut body, &c.d);
+    encode_ssh_mpint_var(&mut body, &c.iqmp);
+    encode_ssh_mpint_var(&mut body, &c.p);
+    encode_ssh_mpint_var(&mut body, &c.q);
+    let priv_body = body.into_inner();
 
-    let mut payload = SshWriter::new();
-    payload.buf.extend_from_slice(OPENSSH_KEY_V1_MAGIC);
-    payload.write_bytes(OPENSSH_NONE);
-    payload.write_bytes(OPENSSH_NONE);
-    payload.write_bytes(&[]);
-    payload.write_u32(1);
-    payload.write_bytes(&pub_blob);
-    payload.write_bytes(&priv_blob);
-    let payload_bytes = payload.into_inner();
-
-    Zeroizing::new(encode_pem(PEM_LABEL_OPENSSH_PRIVATE, &payload_bytes, 70))
+    encode_openssh_private_container(strand, &pub_blob, &priv_body, checkint, comment, password)
+        .await
 }
 
-pub(crate) fn decode_openssh_rsa_private(
+pub(crate) async fn decode_openssh_rsa_private<'v, 's>(
+    strand: &mut Strand<'v, 's>,
     text: &str,
-) -> std::result::Result<DecodedRsaOpenSshPrivate, KeyDecodeError> {
-    let payload = decode_pem(text, PEM_LABEL_OPENSSH_PRIVATE)?;
-    let Some(rest) = payload.strip_prefix(OPENSSH_KEY_V1_MAGIC) else {
-        return Err(KeyDecodeError::Data("invalid OpenSSH key magic".into()));
-    };
-    let mut r = SshReader::new(rest);
-    let cipher = r.read_bytes()?;
-    let kdf = r.read_bytes()?;
-    let kdf_opts = r.read_bytes()?;
-    if cipher != OPENSSH_NONE || kdf != OPENSSH_NONE {
-        return Err(KeyDecodeError::Unsupported(
-            "encrypted OpenSSH private keys are not supported".into(),
-        ));
-    }
-    if !kdf_opts.is_empty() {
-        return Err(KeyDecodeError::Data(
-            "unexpected kdf options for unencrypted OpenSSH key".into(),
-        ));
-    }
-    let num_keys = r.read_u32()?;
-    if num_keys != 1 {
-        return Err(KeyDecodeError::Data(format!(
-            "expected 1 key in OpenSSH private key file, got {num_keys}"
-        )));
-    }
-    let pub_blob = r.read_bytes()?;
-    let pub1 = decode_ssh_rsa_pub_blob(pub_blob)?;
-    let priv_blob = r.read_bytes()?;
-    r.finish("private key container")?;
+    password: Option<&[u8]>,
+) -> Result<'v, 's, DecodedRsaOpenSshPrivate> {
+    let container = decode_openssh_private_container(strand, text, password).await?;
+    let pub1 = decode_ssh_rsa_pub_blob(&container.pub_blob).map_err(|e| e.into_error(strand))?;
 
-    if !priv_blob.len().is_multiple_of(8) {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH private key block is not aligned to cipher block size".into(),
-        ));
-    }
-    let mut pr = SshReader::new(priv_blob);
-    let check1 = pr.read_u32()?;
-    let check2 = pr.read_u32()?;
-    if check1 != check2 {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH private key checkint mismatch".into(),
-        ));
-    }
-    let alg = pr.read_bytes()?;
-    if alg != SSH_RSA_NAME {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH private key algorithm is not ssh-rsa".into(),
-        ));
-    }
-    let n = decode_ssh_mpint_var(pr.read_bytes()?, "modulus")?;
-    let e = decode_ssh_mpint_var(pr.read_bytes()?, "public exponent")?;
-    if n.len() != pub1.n.len()
-        || !bool::from(n.ct_eq(&pub1.n))
-        || e.len() != pub1.e.len()
-        || !bool::from(e.ct_eq(&pub1.e))
-    {
-        return Err(KeyDecodeError::Data(
-            "OpenSSH private key public key mismatch".into(),
-        ));
-    }
-    let d = decode_ssh_mpint_var(pr.read_bytes()?, "private exponent")?;
-    let iqmp = decode_ssh_mpint_var(pr.read_bytes()?, "iqmp")?;
-    let p = decode_ssh_mpint_var(pr.read_bytes()?, "prime p")?;
-    let q = decode_ssh_mpint_var(pr.read_bytes()?, "prime q")?;
-    let _comment = pr.read_bytes()?;
-    let padding = pr.remaining();
-    if padding.len() >= 8 {
-        return Err(KeyDecodeError::Data(
-            "invalid OpenSSH private key padding length".into(),
-        ));
-    }
-    for (i, &b) in padding.iter().enumerate() {
-        if b != (i + 1) as u8 {
+    let decoded = (|| -> std::result::Result<DecodedRsaOpenSshPrivate, KeyDecodeError> {
+        let mut pr = SshReader::new(&container.priv_blob);
+        let check1 = pr.read_u32()?;
+        let check2 = pr.read_u32()?;
+        if check1 != check2 {
             return Err(KeyDecodeError::Data(
-                "invalid OpenSSH private key padding".into(),
+                "OpenSSH private key checkint mismatch".into(),
             ));
         }
-    }
-    validate_rsa_private_shape(&n, &e, &d, &p, &q, &iqmp, None, None)?;
-    Ok(DecodedRsaOpenSshPrivate {
-        n,
-        e: e.to_vec(),
-        d,
-        iqmp,
-        p,
-        q,
-    })
+        let alg = pr.read_bytes()?;
+        if alg != SSH_RSA_NAME {
+            return Err(KeyDecodeError::Data(
+                "OpenSSH private key algorithm is not ssh-rsa".into(),
+            ));
+        }
+        let n = decode_ssh_mpint_var(pr.read_bytes()?, "modulus")?;
+        let e = decode_ssh_mpint_var(pr.read_bytes()?, "public exponent")?;
+        if n.len() != pub1.n.len()
+            || !bool::from(n.ct_eq(&pub1.n))
+            || e.len() != pub1.e.len()
+            || !bool::from(e.ct_eq(&pub1.e))
+        {
+            return Err(KeyDecodeError::Data(
+                "OpenSSH private key public key mismatch".into(),
+            ));
+        }
+        let d = decode_ssh_mpint_var(pr.read_bytes()?, "private exponent")?;
+        let iqmp = decode_ssh_mpint_var(pr.read_bytes()?, "iqmp")?;
+        let p = decode_ssh_mpint_var(pr.read_bytes()?, "prime p")?;
+        let q = decode_ssh_mpint_var(pr.read_bytes()?, "prime q")?;
+        finish_openssh_private_section(&mut pr, container.block_size)?;
+        validate_rsa_private_shape(&n, &e, &d, &p, &q, &iqmp, None, None)?;
+        Ok(DecodedRsaOpenSshPrivate {
+            n,
+            e: e.to_vec(),
+            d,
+            iqmp,
+            p,
+            q,
+        })
+    })();
+    decoded.map_err(|e| e.into_error(strand))
 }
 
 /// Computes `d mod (prime - 1)` in constant time using `crypto-bigint`.

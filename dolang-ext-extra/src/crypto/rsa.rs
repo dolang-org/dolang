@@ -529,7 +529,12 @@ impl<'v> Object<'v> for PrivateKey {
             }
             KeyFormat::Openssh => {
                 let text = bytes_as_utf8(strand, &bytes)?;
-                let decoded = decode_openssh_rsa_private(text).map_err(|e| e.into_error(strand))?;
+                let decoded = decode_openssh_rsa_private(
+                    strand,
+                    text,
+                    password.as_deref().map(Vec::as_slice),
+                )
+                .await?;
                 InnerPrivateKey::from_openssh(strand, decoded).await?
             }
             KeyFormat::Raw => unreachable!(),
@@ -653,10 +658,13 @@ impl<'v> Object<'v> for PrivateKey {
                         random_bytes(strand, &mut check_bytes)?;
                         let checkint = u32::from_be_bytes(check_bytes);
                         let text = encode_openssh_rsa_private(
+                            strand,
                             &comp,
                             checkint,
                             comment.as_deref().unwrap_or(""),
-                        );
+                            password.as_deref().map(Vec::as_slice),
+                        )
+                        .await?;
                         strand.store(out, text.as_str());
                     }
                     KeyFormat::Raw => unreachable!(),

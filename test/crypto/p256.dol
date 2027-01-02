@@ -123,6 +123,45 @@ def p256_openssh_format()
   let sig = sk2.sign "ssh-p256"
   assert (high_bit_sk.public_key().verify "ssh-p256" sig)
 
+  # Encrypted OpenSSH round-trip and ssh-keygen fixtures (aes256-ctr and aes256-gcm@openssh.com).
+  let enc_export = high_bit_sk.export format: :OPENSSH: comment: "enc-p256@dolang" password: "p256-export-pw"
+  assert_eq (crypto.p256.PrivateKey enc_export format: :OPENSSH: password: "p256-export-pw") $high_bit_sk
+  assert_throws $DataError do
+    crypto.p256.PrivateKey $enc_export format: :OPENSSH:
+  assert_throws $DataError do
+    crypto.p256.PrivateKey $enc_export format: :OPENSSH: password: "wrong"
+  assert_throws $ValueError do
+    high_bit_sk.export format: :OPENSSH: password: ""
+
+  let openssh_priv_pem = do |body|
+    let label = "OPENSSH PRIVATE KEY"
+    "-----BEGIN $label-----\n${body}-----END $label-----\n"
+
+  let ctr_pub = crypto.p256.PublicKey "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBDvI7lKtR7yiPZO3D6mg6hPSkBZoUbn1SIn9+oUlOpuwKcxlrAaHYogup6DxYIQ7+TeLbPeQYkxyLtzcxq8yru8= test-aes256-ctr@dolang" format: :OPENSSH:
+  let ctr_priv = openssh_priv_pem |
+    b3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABD8VXV/pS
+    7moKVW2oE13bw3AAAAAgAAAAEAAABoAAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlz
+    dHAyNTYAAABBBDvI7lKtR7yiPZO3D6mg6hPSkBZoUbn1SIn9+oUlOpuwKcxlrAaHYogup6
+    DxYIQ7+TeLbPeQYkxyLtzcxq8yru8AAACw5y4cwEPAqkCZIFRkLTCH0hZYx2PO5QDFRy8y
+    4As3yTi7l0ByUhVRCALmfNnzIHJcwrjw+H1S12ophhmvPA3GGiYEDwIaioMb4SdFHgbGRi
+    ToYI6g+8gDKAUfVBebmsH1Nbe0/gAQy5HlPJxu7eh/r45+c973au7htIV0nily6biO2D0G
+    t5eMqGVvUNCnZxtKichGz4G2118I7PvilpZPr/gWYnjg1JWrs9iKmi6b64U=
+  let sk_ctr = crypto.p256.PrivateKey $ctr_priv format: :OPENSSH: password: "p256-ssh-pw"
+  assert_eq $sk_ctr.public_key() $ctr_pub
+
+  let gcm_pub = crypto.p256.PublicKey "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBF59T6fe0XZHjZKO8DaUnEZGMk/iP7GQ8jm1NnWY3PB6u62UXhb3hyGwQ0kArlqdABI7YDBLCm3Knq42fGV9xW0= test-aes256-gcm@openssh.com@dolang" format: :OPENSSH:
+  let gcm_priv = openssh_priv_pem |
+    b3BlbnNzaC1rZXktdjEAAAAAFmFlczI1Ni1nY21Ab3BlbnNzaC5jb20AAAAGYmNyeXB0AA
+    AAGAAAABDbtYaRUoSkjgUIeW2Txww+AAAAAgAAAAEAAABoAAAAE2VjZHNhLXNoYTItbmlz
+    dHAyNTYAAAAIbmlzdHAyNTYAAABBBF59T6fe0XZHjZKO8DaUnEZGMk/iP7GQ8jm1NnWY3P
+    B6u62UXhb3hyGwQ0kArlqdABI7YDBLCm3Knq42fGV9xW0AAADA0mGfxdh7Mz8Df6N9o3N6
+    WXnJiN3BslmkODKNAYqRcYexUk3OuC9td6wfSkNFVUwVY8SmgBx0fd+q0gnhKiBNA0UGEF
+    nXw4C98ShzxhuziAE/PE/bc4i5eZFC44sPhccTDcofiASqZOEgCkDzoQgpJolILnlBqec+
+    zvQorJHBETxTsT0SRSVvVY1gxIDoOnR6GaU1w4HuXqkXC+Zjdu2GapW+5JCT3t+1qL1RPX
+    HZ2MmEgIp9OSvmi19Fzn59A9p+MWt3JYcCVD8x8xR/IxdT0A==
+  let sk_gcm = crypto.p256.PrivateKey $gcm_priv format: :OPENSSH: password: "p256-gcm-pw"
+  assert_eq $sk_gcm.public_key() $gcm_pub
+
 #[test]
 def p256_validation_and_errors()
   let sk = crypto.p256.PrivateKey.generate()

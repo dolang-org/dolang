@@ -24,8 +24,10 @@ Operations are grouped into four tiers on native targets:
 
 1. **Always offload**: Unconditionally expensive or unbounded work —
    `crypto.rsa.PrivateKey.generate`, RSA private key import
-   (`from_components`, `from_openssh`), `crypto.rsa.PrivateKey.sign`, and
-   `crypto.argon2.{derive, hash, verify}` regardless of parameters.
+   (`from_components`, `from_openssh`), `crypto.rsa.PrivateKey.sign`,
+   `crypto.argon2.{derive, hash, verify}`, and internal `bcrypt-pbkdf`
+   encrypted OpenSSH private key import/export in `key_format`, regardless of
+   parameters.
 2. **Iteration-thresholded**: `crypto.pbkdf2` (including internal PBES2
    encrypted PKCS#8 import and export in `key_format`) offloads when
    `iterations * ceil(out_len / hash_len) >= PBKDF2_OFFLOAD_THRESHOLD` (1,000)
@@ -40,7 +42,8 @@ Operations are grouped into four tiers on native targets:
 4. **Always inline**: Fast fixed-size operations (~1–150 µs) where thread-pool
    dispatch overhead would dominate — `p256`/`ed25519`/`x25519` key generation,
    import, and `shared_secret`; `rsa` public key import, `bits`, unencrypted
-   `export`, and `public_key`; internal `aes_cbc` (PKCS#8 DER only);
+   `export`, and `public_key`; internal `aes_cbc` (PKCS#8 DER only) and
+   `aes_ctr` (OpenSSH private keys only);
    `aes_gcm.Key.generate`; `x509.Certificate` and `x509.Csr` parsing, metadata
    inspection, `export`, `fingerprint`, DER construction, signature
    verification, and Ed25519/P-256 signing (RSA certificate and CSR signing

@@ -63,6 +63,51 @@ def rsa_generate_round_trip_and_openssh()
   let ssh_sk2 = crypto.rsa.PrivateKey (ssh_sk.export format: :OPENSSH: comment: "rt") format: :OPENSSH:
   assert_eq $ssh_sk2 $ssh_sk
 
+  # Encrypted OpenSSH round-trip and ssh-keygen fixture (aes256-ctr).
+  let enc_ssh = ssh_sk.export format: :OPENSSH: comment: "enc-rsa" password: "rsa-export-pw"
+  assert_eq (crypto.rsa.PrivateKey enc_ssh format: :OPENSSH: password: "rsa-export-pw") $ssh_sk
+  assert_throws $DataError do
+    crypto.rsa.PrivateKey $enc_ssh format: :OPENSSH:
+  assert_throws $DataError do
+    crypto.rsa.PrivateKey $enc_ssh format: :OPENSSH: password: "wrong"
+  assert_throws $ValueError do
+    ssh_sk.export format: :OPENSSH: password: ""
+
+  let openssh_priv_pem = do |body|
+    let label = "OPENSSH PRIVATE KEY"
+    "-----BEGIN $label-----\n${body}-----END $label-----\n"
+
+  let enc_rsa_pub = crypto.rsa.PublicKey "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCfUMkWpyiZnC4qYYpr5YW3Jv/Eoc/cTwSWoWDxe483q6krLFFOfI/m00IurjQQOCMsu+MA/qoLs3WWXE2NAgqAUSGVgVnhOnuFuiF3sbGMUDbSHJZuLN4KTV14bw5DUmFHz67jzpClBCnamRgkbXCpY6JW3AlZJpd99E4EEcYRPa3IZhgKzJPg8ggxa5YBE9T+xyl2TaA/uERozSfVZzanm0V9p16VAArSQUyisSGYjP2x+rOvOYXFGgszWsnHDxhuVjFTBQOX/JcVz0Mtd+Pc7vcXcI3ZZBtFqhrnW1R7ilo2eqUj6byiBX9yCZVzIIBitms9lxFtvbcQJZKdaGoD test-aes256-ctr@dolang" format: :OPENSSH:
+  let enc_rsa_priv = openssh_priv_pem |
+    b3BlbnNzaC1rZXktdjEAAAAACmFlczI1Ni1jdHIAAAAGYmNyeXB0AAAAGAAAABAXPL6xt7
+    CBGtzfLw3TOLIlAAAAAgAAAAEAAAEXAAAAB3NzaC1yc2EAAAADAQABAAABAQCfUMkWpyiZ
+    nC4qYYpr5YW3Jv/Eoc/cTwSWoWDxe483q6krLFFOfI/m00IurjQQOCMsu+MA/qoLs3WWXE
+    2NAgqAUSGVgVnhOnuFuiF3sbGMUDbSHJZuLN4KTV14bw5DUmFHz67jzpClBCnamRgkbXCp
+    Y6JW3AlZJpd99E4EEcYRPa3IZhgKzJPg8ggxa5YBE9T+xyl2TaA/uERozSfVZzanm0V9p1
+    6VAArSQUyisSGYjP2x+rOvOYXFGgszWsnHDxhuVjFTBQOX/JcVz0Mtd+Pc7vcXcI3ZZBtF
+    qhrnW1R7ilo2eqUj6byiBX9yCZVzIIBitms9lxFtvbcQJZKdaGoDAAAD0MZKnlmZ2uzmWb
+    4KhB5o45HLBKIJE3WzjerI7QO2Qggq+adhaxAkXDkMQ66xlyWWCN2m0LOEWgrQ3xEyf6OP
+    BISAtBj2R/bLvE4cPdjntnvbj5xAMJlkoYfAhfDkfdR4kJlrRhZWMV/I+Kl8QL3zjhN209
+    MZqOdh/fP6Hc0BBgOgGmBtUFW6ZMU5PqAY6FtbDEBpeonIlo9Av1ppPHWDT03AxdjI1KTv
+    9ITL8lzep0Uekdpn1ZR78Q0IttDgXyXO9iIRZYt3QTcqThncCwN0X2Qudk+FwKdsqbbgko
+    R7FsLk819Punb6BY6BsqNOllYi4YvUfu1t8Hg23WOhx30hc0C7GiPK+Cgxn4iul+WDqsYl
+    Ea4sOHT9qcbnUNt0NP9Lv759dI52ZhQ9B1LHeHZkga6KVDixUt99Twy0A0HgaoimlsAwgI
+    Mc6+yfp0STDVe0ctWlEv5RdZSm4unmcN00HT5oOehGS7tRJmGLa5LIeX/3RNs1HyQXsNTs
+    ffvziQgpfzDZ3+2cwy30EA3EzCMSuQMyvJI3o8EER41e2qqg998nFXwH8ypy6E5gT5xWB3
+    OyRQ+MR1RW2okqzqXstmQ60g/mGTJFe8/VdGim8fPn9C5k77ZtwGsMaAtsDzLA08k0FmwS
+    WfGUi3eRFMpp8f2QXhkk8yrfsduoaFuiFQl1PkE2IW2a914Ooy396WmGDRWg2lQ5t6qTf1
+    SatSNMjitvcm98HARt7VQzhQLZGNvNjC676Xpn4+bsn3mccVMaxHbMJHVJMfwMopbuJiVo
+    WKeBVV05LxpbEZqJShWbnNdSsJJQ9ShFIKoX/NVgcusRBWqjtVLYK+WgHmmz5LgxHrGxOR
+    FMSHsdlP/AvwVHk+oY3kd9c0aKpD65J8LD3Q93A8leyeGuDbQIupHHiy3PVx2RlndWaW2h
+    hiHlaAr41Gk+Bq9ZqL6SAXyIG9aiAw9XsDT6QVTl0Z3mrJ2HGA9TAZi6HVJlci+aeGb5WK
+    6rvOcmH8cw8XklkpauspY2EWYScdpG7VxumSbUYFXuTIT5oww+EMAHTSivdbtiSRIrq8Oe
+    DKypxolAp1twxpKjbJ32sPVz2MiPz0W68+aJ9037jLHkSvA/EY4M7RnKiKAJwGKkBNv6Us
+    vDsU7Esz4MjAsr9UXvi9PP7c2YKN5MlaWAyObp7+F0eViQnwXTmX7qWcae2MNIMQXS1Lyl
+    ucxvtuugvs43Xau5OyhXuALw87ei+4b79t63pdYjw+us6ouw8zrliXdcXQri5B3EQshlFa
+    fxvRaC938Ye4vo09e437QQ/vhekTg=
+  let sk_enc_rsa = crypto.rsa.PrivateKey $enc_rsa_priv format: :OPENSSH: password: "rsa-ssh-pw"
+  assert_eq $sk_enc_rsa.public_key() $enc_rsa_pub
+
   let sk = crypto.rsa.PrivateKey.generate()
   let pk = sk.public_key()
   assert_eq $sk.bits() 2048

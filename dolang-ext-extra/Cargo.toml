@@ -35,6 +35,7 @@ xz = ["async-compression?/xz"]
 crypto = [
   "dep:argon2",
   "dep:base64",
+  "dep:bcrypt-pbkdf",
   "dep:core-foundation",
   "dep:crypto-bigint",
   "dep:cryptokit-rs",
@@ -280,6 +281,13 @@ optional = true
 
 [dependencies.base64]
 workspace = true
+optional = true
+
+
+[dependencies.bcrypt-pbkdf]
+version = "0.11"
+default-features = false
+features = ["alloc", "zeroize"]
 optional = true
 
 

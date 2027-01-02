@@ -192,43 +192,27 @@ pub class PrivateKey
   # Parses a text-encoded P-256 private key.
   #
   # For `:PEM:`, `data` must contain an RFC 7468 `PRIVATE KEY` block wrapping
-  # PKCS#8 DER. For `:OPENSSH:`, `data` must contain an unencrypted
-  # `openssh-key-v1` block with a single `ecdsa-sha2-nistp256` key.
+  # PKCS#8 DER, or an `ENCRYPTED PRIVATE KEY` block wrapping PBES2 PKCS#8 DER
+  # (PBKDF2 with HMAC-SHA1/SHA256/SHA384/SHA512 and AES-128-CBC or AES-256-CBC)
+  # when `password` is provided. For `:OPENSSH:`, `data` must contain an
+  # `openssh-key-v1` block with a single `ecdsa-sha2-nistp256` key; encrypted
+  # keys support `bcrypt` KDF with `aes128-ctr`, `aes256-ctr`,
+  # `aes128-gcm@openssh.com`, or `aes256-gcm@openssh.com`.
   #
   # ## Errors
   #
   # | Exception | Condition |
   # | --- | --- |
-  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, encrypted PKCS#8 PEM without a password, wrong label or algorithm, out-of-range scalar, bad checkint or padding, or mismatched embedded public key |
-  # | [`UnsupportedError`](std.UnsupportedError) | Legacy `Proc-Type: 4,ENCRYPTED` PEM or encrypted OpenSSH private key |
+  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, encrypted key without a password, unencrypted key with a password, wrong password, corrupted ciphertext, wrong label or algorithm, out-of-range scalar, bad checkint or padding, or mismatched embedded public key |
+  # | [`UnsupportedError`](std.UnsupportedError) | Legacy `Proc-Type: 4,ENCRYPTED` PEM, or unsupported encryption scheme, KDF, PRF, cipher, or excessive iteration/round count |
   @def (init)
     self
     # Encoded private key text or UTF-8 bytes.
     data @ (Str | Bin)
     # Text key encoding format.
     :format @ TextKeyFormat
-  do -> nil
-
-  # Parses a password-encrypted PEM-encoded P-256 private key (RFC 7468
-  # `ENCRYPTED PRIVATE KEY` block wrapping PBES2 PKCS#8 DER).
-  #
-  # Supports PBKDF2 with HMAC-SHA1, HMAC-SHA256, HMAC-SHA384, or HMAC-SHA512
-  # and AES-128-CBC or AES-256-CBC.
-  #
-  # ## Errors
-  #
-  # | Exception | Condition |
-  # | --- | --- |
-  # | [`DataError`](std.DataError) | Invalid UTF-8, malformed encoding, unencrypted PEM, wrong password, corrupted ciphertext, wrong OID, out-of-range scalar, or mismatched embedded public key |
-  # | [`UnsupportedError`](std.UnsupportedError) | Legacy `Proc-Type: 4,ENCRYPTED` PEM, or unsupported encryption scheme, KDF, PRF, cipher, or excessive iteration count |
-  @def (init)
-    self
-    # Encrypted PEM text or UTF-8 bytes.
-    data @ (Str | Bin)
-    # PEM format.
-    :format @ :PEM:
-    # Decryption password.
-    :password @ (Str | Bin)
+    # Optional decryption password for encrypted PEM or OpenSSH private keys.
+    :password @ (Str | Bin) = ...
   do -> nil
 
   pub def (init) self data :format = ... :password = ...
@@ -321,13 +305,20 @@ pub class PrivateKey
     :password @ (Str | Bin) = ...
   do -> Str
 
-  # Exports the private key as an unencrypted `openssh-key-v1` PEM block.
+  # Exports the private key as an `openssh-key-v1` PEM block, encrypted with
+  # `bcrypt` (32 rounds) and `aes256-ctr` when `password` is provided.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `password` is empty.
   @def export
     self
     # OpenSSH format.
     :format @ :OPENSSH:
     # Optional key comment stored in the OpenSSH private key block.
     :comment @ Str = ...
+    # Optional non-empty encryption password.
+    :password @ (Str | Bin) = ...
   do -> Str
 
   pub def export self :format = ... :comment = ... :password = ...

@@ -129,15 +129,11 @@ def pkcs8_encrypted_errors_and_unsupported()
   assert_throws $DataError do
     PrivateKey $plain_pem format: :PEM: password: "pw"
 
-  # :password rejected for :RAW: and :OPENSSH: with ValueError.
+  # :password rejected for :RAW: with ValueError.
   assert_throws $ValueError do
     (ed_sk.export !@ std.Unknown) format: :RAW: password: "pw"
   assert_throws $ValueError do
-    (ed_sk.export !@ std.Unknown) format: :OPENSSH: password: "pw"
-  assert_throws $ValueError do
     (PrivateKey !@ std.Unknown) (ed_sk.export()) format: :RAW: password: "pw"
-  assert_throws $ValueError do
-    (PrivateKey !@ std.Unknown) (ed_sk.export format: :OPENSSH:) format: :OPENSSH: password: "pw"
 
   # Non-Str/Bin :password raises TypeError.
   assert_throws $TypeError do
