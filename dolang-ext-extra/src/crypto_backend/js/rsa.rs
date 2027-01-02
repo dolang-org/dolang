@@ -9,7 +9,7 @@ use super::{ZeroizingJsBytes, js_err, key_usages, message_to_u8_array, subtle_cr
 use crate::crypto::{
     key_format::{
         DecodedRsaOpenSshPrivate, RsaPrivateComponents, RsaPublicComponents, cmp_unsigned_be,
-        compute_rsa_crt_exponent, decode_rsa_spki, encode_rsa_pkcs8, encode_rsa_spki,
+        compute_rsa_crt_exponent, decode_rsa_pkcs8, encode_rsa_pkcs8, encode_rsa_spki,
         validate_rsa_private_math, validate_rsa_public,
     },
     rsa::{HashAlgorithm, SignatureScheme},
@@ -165,16 +165,41 @@ impl InnerPublicKey {
         scheme: SignatureScheme,
         hash: HashAlgorithm,
     ) -> Result<'v, 's, bool> {
+        let msg = message_to_u8_array(strand, message)?;
+        self.verify_u8_array(strand, &msg, signature, scheme, hash)
+            .await
+    }
+
+    pub(crate) async fn verify_bytes<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+        message: &[u8],
+        signature: &[u8],
+        scheme: SignatureScheme,
+        hash: HashAlgorithm,
+    ) -> Result<'v, 's, bool> {
+        let msg = Uint8Array::from(message);
+        self.verify_u8_array(strand, &msg, signature, scheme, hash)
+            .await
+    }
+
+    async fn verify_u8_array<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+        msg: &Uint8Array,
+        signature: &[u8],
+        scheme: SignatureScheme,
+        hash: HashAlgorithm,
+    ) -> Result<'v, 's, bool> {
         if cmp_unsigned_be(signature, &self.n) != std::cmp::Ordering::Less {
             return Ok(false);
         }
         let subtle = subtle_crypto(strand)?;
         let key = import_public_key(strand, &subtle, &self.spki_der, scheme, hash).await?;
         let params = rsa_sign_params(strand, scheme, hash)?;
-        let msg = message_to_u8_array(strand, message)?;
         let sig = Uint8Array::from(signature);
         let promise = subtle
-            .verify_with_object_and_js_u8_array_and_js_u8_array(&params, &key, &sig, &msg)
+            .verify_with_object_and_js_u8_array_and_js_u8_array(&params, &key, &sig, msg)
             .map_err(|e| js_err(strand, e, "failed to verify RSA signature"))?;
         let valid = JsFuture::from(promise)
             .await
@@ -221,15 +246,6 @@ impl InnerPrivateKey {
             .map_err(|e| js_err(strand, e, "failed to generate RSA key"))?
             .unchecked_into::<CryptoKeyPair>();
 
-        let pub_promise = subtle
-            .export_key("spki", &pair.get_public_key())
-            .map_err(|e| js_err(strand, e, "failed to export RSA public key"))?;
-        let pub_buf = JsFuture::from(pub_promise)
-            .await
-            .map_err(|e| js_err(strand, e, "failed to export RSA public key"))?;
-        let pub_js = Uint8Array::new(&pub_buf);
-        let spki_der = pub_js.to_vec();
-
         let priv_promise = subtle
             .export_key("pkcs8", &pair.get_private_key())
             .map_err(|e| js_err(strand, e, "failed to export RSA private key"))?;
@@ -237,16 +253,19 @@ impl InnerPrivateKey {
             .await
             .map_err(|e| js_err(strand, e, "failed to export RSA private key"))?;
         let priv_js = ZeroizingJsBytes::from_buffer(&priv_buf);
-        let mut pkcs8_der = Zeroizing::new(vec![0u8; priv_js.length() as usize]);
-        priv_js.copy_to(&mut pkcs8_der);
+        let mut raw_pkcs8 = Zeroizing::new(vec![0u8; priv_js.length() as usize]);
+        priv_js.copy_to(&mut raw_pkcs8);
 
-        let pub_comp = decode_rsa_spki(&spki_der).map_err(|e| e.into_error(strand))?;
+        let priv_comp = decode_rsa_pkcs8(&raw_pkcs8).map_err(|e| e.into_error(strand))?;
         let actual_bits =
-            validate_rsa_public(&pub_comp.n, &pub_comp.e).map_err(|e| e.into_error(strand))?;
+            validate_rsa_public(&priv_comp.n, &priv_comp.e).map_err(|e| e.into_error(strand))?;
+        let spki_der = encode_rsa_spki(&priv_comp.n, &priv_comp.e);
+        let pkcs8_der = encode_rsa_pkcs8(&priv_comp);
+
         Ok(Self {
             pkcs8_der,
             spki_der,
-            n: pub_comp.n,
+            n: priv_comp.n.to_vec(),
             bits: actual_bits,
         })
     }
@@ -329,12 +348,33 @@ impl InnerPrivateKey {
         scheme: SignatureScheme,
         hash: HashAlgorithm,
     ) -> Result<'v, 's, Vec<u8>> {
+        let msg = message_to_u8_array(strand, message)?;
+        self.sign_u8_array(strand, &msg, scheme, hash).await
+    }
+
+    pub(crate) async fn sign_bytes<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+        message: &[u8],
+        scheme: SignatureScheme,
+        hash: HashAlgorithm,
+    ) -> Result<'v, 's, Vec<u8>> {
+        let msg = Uint8Array::from(message);
+        self.sign_u8_array(strand, &msg, scheme, hash).await
+    }
+
+    async fn sign_u8_array<'v, 's>(
+        &self,
+        strand: &mut Strand<'v, 's>,
+        msg: &Uint8Array,
+        scheme: SignatureScheme,
+        hash: HashAlgorithm,
+    ) -> Result<'v, 's, Vec<u8>> {
         let subtle = subtle_crypto(strand)?;
         let key = import_private_key(strand, &subtle, &self.pkcs8_der, scheme, hash).await?;
         let params = rsa_sign_params(strand, scheme, hash)?;
-        let msg = message_to_u8_array(strand, message)?;
         let promise = subtle
-            .sign_with_object_and_js_u8_array(&params, &key, &msg)
+            .sign_with_object_and_js_u8_array(&params, &key, msg)
             .map_err(|e| js_err(strand, e, "failed to sign RSA message"))?;
         let sig_buf = JsFuture::from(promise)
             .await

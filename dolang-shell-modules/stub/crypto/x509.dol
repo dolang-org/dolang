@@ -1,0 +1,757 @@
+# X.509 certificate inspection, generation, and PKCS#10 CSRs (RFC 5280, RFC 2986).
+
+@check strict
+
+import
+  time: {@DateTime, @Duration}
+  crypto.ed25519: {@PrivateKey: Ed25519PrivateKey, @PublicKey: Ed25519PublicKey}
+  crypto.p256: {@PrivateKey: P256PrivateKey, @PublicKey: P256PublicKey}
+  crypto.rsa: {@PrivateKey: RsaPrivateKey, @PublicKey: RsaPublicKey}
+
+# Binary certificate or CSR encoding format.
+pub @let BinaryFormat = :DER:
+
+# Text certificate or CSR encoding format.
+pub @let TextFormat = :PEM:
+
+# Encoding format for [`Certificate`](crypto.x509.Certificate) and
+# [`Csr`](crypto.x509.Csr).
+pub @let CertFormat = (BinaryFormat | TextFormat)
+
+# Digest algorithm for [`Certificate.fingerprint`](crypto.x509.Certificate.fingerprint).
+pub @let HashAlgorithm = $
+  | :SHA256:
+  | :SHA384:
+  | :SHA512:
+
+# Public key types supported by `crypto.x509`.
+pub @let PublicKey = (Ed25519PublicKey | P256PublicKey | RsaPublicKey)
+
+# Private key types supported for signing certificates and CSRs.
+pub @let PrivateKey = (Ed25519PrivateKey | P256PrivateKey | RsaPrivateKey)
+
+# Individual key usage bits from RFC 5280 Section 4.2.1.3.
+pub @let KeyUsageBit = $
+  # Digital signatures (other than certificate or CRL signing)
+  | :DIGITAL_SIGNATURE:
+  # Non-repudiation / content commitment
+  | :CONTENT_COMMITMENT:
+  # Key encipherment (for example RSA key transport)
+  | :KEY_ENCIPHERMENT:
+  # Direct data encipherment
+  | :DATA_ENCIPHERMENT:
+  # Key agreement (for example Diffie-Hellman)
+  | :KEY_AGREEMENT:
+  # Signing public-key certificates (CA certificates)
+  | :KEY_CERT_SIGN:
+  # Signing certificate revocation lists
+  | :CRL_SIGN:
+  # Enciphering data only during key agreement
+  | :ENCIPHER_ONLY:
+  # Deciphering data only during key agreement
+  | :DECIPHER_ONLY:
+
+# An extended key usage entry: a well-known purpose symbol or a dotted OID
+# string for unrecognized purposes.
+pub @let ExtendedKeyUsage = $
+  # TLS web server authentication (`1.3.6.1.5.5.7.3.1`)
+  | :SERVER_AUTH:
+  # TLS web client authentication (`1.3.6.1.5.5.7.3.2`)
+  | :CLIENT_AUTH:
+  # Code signing (`1.3.6.1.5.5.7.3.3`)
+  | :CODE_SIGNING:
+  # Email protection (`1.3.6.1.5.5.7.3.4`)
+  | :EMAIL_PROTECTION:
+  # Trusted timestamping (`1.3.6.1.5.5.7.3.8`)
+  | :TIME_STAMPING:
+  # OCSP response signing (`1.3.6.1.5.5.7.3.9`)
+  | :OCSP_SIGNING:
+  # Dotted OID string for any other extended key usage
+  | Str
+
+# Bitset of RFC 5280 key usage flags on a [`Certificate`](crypto.x509.Certificate)
+# or [`Csr`](crypto.x509.Csr).
+pub class KeyUsage: Iterable[KeyUsageBit] @Spread[KeyUsageBit]
+
+  # Constructs a flag set from symbols.
+  @def (call) cls ...flags@KeyUsageBit -> KeyUsage
+
+  # Constructs a flag set from one iterable of symbols.
+  @def (call) cls flags@BaseIterable[KeyUsageBit] -> KeyUsage
+
+  #[class]
+  pub def (call) cls ...flags
+    ...
+
+  pub def (init) self ...flags @ (KeyUsageBit | BaseIterable[KeyUsageBit])
+    ...
+
+  # Tests whether all flags named by `flag` are set.
+  pub def contains self flag @ KeyUsageBit -> Bool
+    ...
+
+  # Returns the flags set in either.
+  pub def (bor)[S @ KeyUsage] self@S other@S -> S
+    ...
+
+  # Returns the flags set in both.
+  pub def (band)[S @ KeyUsage] self@S other@S -> S
+    ...
+
+  # Returns the flags set in exactly one.
+  pub def (bxor)[S @ KeyUsage] self@S other@S -> S
+    ...
+
+  # Returns the flags of the type that are not set.
+  pub def (bnot)[S @ KeyUsage] self@S -> S
+    ...
+
+  # Spreads the names of the set flags positionally.
+  pub def (spread) self -> Spread[KeyUsageBit]
+    ...
+
+  # Returns an iterator over the flags it holds.
+  pub def (iter) self -> Iter[KeyUsageBit]
+    ...
+
+# An X.509 Distinguished Name (subject or issuer).
+#
+# Converting to a string with [`str`](std.str) formats the name according to
+# RFC 4514.
+pub class Name
+  # Constructs a distinguished name from common RDN attributes.
+  #
+  # Attributes are emitted in standard order (`C`, `ST`, `L`, `O`, `OU`, `CN`).
+  # Omitting all fields constructs an empty distinguished name.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `country` is not a valid `PrintableString`.
+  @def (init)
+    self
+    # Common Name (`CN`).
+    :common_name @ (Str | nil) = ...
+    # Organization (`O`).
+    :organization @ (Str | nil) = ...
+    # Organizational Unit (`OU`).
+    :organizational_unit @ (Str | nil) = ...
+    # Country (`C`).
+    :country @ (Str | nil) = ...
+    # Locality (`L`).
+    :locality @ (Str | nil) = ...
+    # State or Province (`ST`).
+    :state @ (Str | nil) = ...
+  do -> nil
+
+  # Constructs a distinguished name from an ordered attribute mapping.
+  #
+  # Keys may be standard short names (`"CN"`, `"O"`, `"OU"`, `"C"`, `"L"`,
+  # `"ST"`, `"STREET"`, `"DC"`, `"UID"`, `"SERIALNUMBER"`, `"EMAIL"`) or dotted
+  # decimal OID strings. Repeated keys (for example multiple `"OU"` entries in
+  # a `Dict` or `Name.attributes`) are preserved in order.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if a key is not a recognized short name or
+  # valid OID, or if an attribute value violates its ASN.1 string type.
+  @def (init)
+    self
+    # Ordered map of attribute names or dotted OIDs to string values.
+    attributes @ Map[(Str | Sym), Str]
+  do -> nil
+
+  pub def (init)
+    self
+    attributes = ...
+    :common_name = ...
+    :organization = ...
+    :organizational_unit = ...
+    :country = ...
+    :locality = ...
+    :state = ...
+  do
+    ...
+
+  # Immutable map-like view of RDN attributes in certificate order.
+  #
+  # Standard attribute OIDs use short names (`"CN"`, `"O"`, `"OU"`, `"C"`,
+  # `"L"`, `"ST"`, `"STREET"`, `"DC"`, `"UID"`, `"SERIALNUMBER"`, `"EMAIL"`);
+  # other OIDs use dotted decimal form. Repeated attributes (such as multiple
+  # `"OU"` or `"DC"` entries) are preserved.
+  #[getter]
+  pub def attributes self -> Map[Str, Str]
+    ...
+
+  # First Common Name (`CN`) attribute, or `nil` if absent.
+  #[getter]
+  pub def common_name self -> (Str | nil)
+    ...
+
+  # First Organization (`O`) attribute, or `nil` if absent.
+  #[getter]
+  pub def organization self -> (Str | nil)
+    ...
+
+  # First Organizational Unit (`OU`) attribute, or `nil` if absent.
+  #[getter]
+  pub def organizational_unit self -> (Str | nil)
+    ...
+
+  # First Country (`C`) attribute, or `nil` if absent.
+  #[getter]
+  pub def country self -> (Str | nil)
+    ...
+
+  # First Locality (`L`) attribute, or `nil` if absent.
+  #[getter]
+  pub def locality self -> (Str | nil)
+    ...
+
+  # First State or Province (`ST`) attribute, or `nil` if absent.
+  #[getter]
+  pub def state self -> (Str | nil)
+    ...
+
+  # Compares two distinguished names structurally.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+# Subject Alternative Name entries on a [`Certificate`](crypto.x509.Certificate)
+# or [`Csr`](crypto.x509.Csr).
+pub class SubjectAltNames
+  # Constructs a Subject Alternative Name set.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if any DNS, URI, or email entry is empty or
+  # non-ASCII, or if any IP entry is not a valid IPv4 or IPv6 address.
+  pub def (init)
+    self
+    # DNS hostnames (IA5String).
+    :dns @ BaseIterable[Str] = ...
+    # IPv4 or IPv6 addresses (stored in canonical form).
+    :ip @ BaseIterable[Str] = ...
+    # URIs (IA5String).
+    :uri @ BaseIterable[Str] = ...
+    # RFC 822 email addresses (IA5String).
+    :email @ BaseIterable[Str] = ...
+  do -> nil
+    ...
+
+  # DNS name entries, as a read-only sequence.
+  #[getter]
+  pub def dns self -> Seq[Str]
+    ...
+
+  # IPv4 and canonical IPv6 address entries, as a read-only sequence.
+  #[getter]
+  pub def ip self -> Seq[Str]
+    ...
+
+  # URI entries, as a read-only sequence.
+  #[getter]
+  pub def uri self -> Seq[Str]
+    ...
+
+  # RFC 822 email address entries, as a read-only sequence.
+  #[getter]
+  pub def email self -> Seq[Str]
+    ...
+
+  # Compares two SAN sets structurally.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+# A PKCS#10 Certificate Signing Request (RFC 2986).
+pub class Csr
+  # Parses a DER-encoded PKCS#10 CSR.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `data` is not a valid DER-encoded PKCS#10
+  # CSR or contains malformed requested extensions.
+  @def (init)
+    self
+    # DER-encoded CSR bytes.
+    data @ Bin
+    # Binary format; `:DER:` by default.
+    :format @ :DER: = ...
+  do -> nil
+
+  # Parses a PEM-encoded PKCS#10 CSR (`CERTIFICATE REQUEST` or
+  # `NEW CERTIFICATE REQUEST` block).
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `data` is not valid UTF-8, does not contain
+  # a CSR PEM block, or wraps malformed DER.
+  @def (init)
+    self
+    # PEM-encoded CSR text or UTF-8 bytes.
+    data @ (Str | Bin)
+    # PEM format.
+    :format @ :PEM:
+  do -> nil
+
+  pub def (init) self data :format = ...
+    ...
+
+  # Generates a signed PKCS#10 CSR for `key`.
+  #
+  # Requested X.509 v3 extensions (`sans`, `key_usage`, `extended_key_usage`,
+  # `is_ca`, `path_len`) are encoded in a PKCS#9 `extensionRequest` attribute
+  # when provided.
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if `path_len` is specified when `is_ca` is
+  # `false`, `path_len` is outside `0..=255`, or an extended key usage OID is
+  # invalid.
+  #[class]
+  pub def create
+    self
+    # Subject private key used to sign the CSR.
+    key @ PrivateKey
+    # Requested subject distinguished name.
+    :subject @ Name
+    # Whether to request CA basic constraints (`false` by default).
+    :is_ca @ Bool = ...
+    # Requested CA path length constraint (only valid when `is_ca` is `true`).
+    :path_len @ (Int | nil) = ...
+    # Requested Subject Alternative Names.
+    :sans @ SubjectAltNames = ...
+    # Requested Key Usage flags.
+    :key_usage @ KeyUsage = ...
+    # Requested Extended Key Usage entries.
+    :extended_key_usage @ BaseIterable[ExtendedKeyUsage] = ...
+  do -> Csr
+    ...
+
+  # Requested subject distinguished name.
+  #[getter]
+  pub def subject self -> Name
+    ...
+
+  # Whether the requested Basic Constraints mark this as a CA (`false` when absent).
+  #[getter]
+  pub def is_ca self -> Bool
+    ...
+
+  # Requested CA path length constraint, or `nil` when absent.
+  #[getter]
+  pub def path_len self -> (Int | nil)
+    ...
+
+  # Requested Subject Alternative Name entries.
+  #[getter]
+  pub def sans self -> SubjectAltNames
+    ...
+
+  # Requested Key Usage flags (empty when absent).
+  #[getter]
+  pub def key_usage self -> KeyUsage
+    ...
+
+  # Requested Extended Key Usage entries, as a read-only sequence (empty when absent).
+  #[getter]
+  pub def extended_key_usage self -> Seq[ExtendedKeyUsage]
+    ...
+
+  # Dotted OID of the CSR signature algorithm.
+  #[getter]
+  pub def signature_algorithm self -> Str
+    ...
+
+  # Dotted OID of the subject public key algorithm.
+  #[getter]
+  pub def public_key_algorithm self -> Str
+    ...
+
+  # Verifies the CSR's self-signature (proof of possession) against its
+  # embedded public key.
+  #
+  # ## Errors
+  #
+  # [`UnsupportedError`](std.UnsupportedError) if the CSR uses an unsupported
+  # signature algorithm.
+  pub def verify self -> Bool
+    ...
+
+  # Exports the CSR as DER bytes.
+  @def export
+    self
+    # Binary format; `:DER:` by default.
+    :format @ :DER: = ...
+  do -> Bin
+
+  # Exports the CSR as an RFC 7468 `CERTIFICATE REQUEST` PEM block.
+  @def export
+    self
+    # PEM format.
+    :format @ :PEM:
+  do -> Str
+
+  pub def export self :format = ...
+    ...
+
+  # Extracts the CSR's public key as a typed `crypto` public key.
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`UnsupportedError`](std.UnsupportedError) | The CSR uses a public key algorithm not supported by `crypto` |
+  # | [`DataError`](std.DataError) | The embedded `SubjectPublicKeyInfo` fails key validation |
+  pub def public_key self -> PublicKey
+    ...
+
+  # Raw DER-encoded `SubjectPublicKeyInfo` bytes.
+  #[getter]
+  pub def spki_der self -> Bin
+    ...
+
+  # Compares two CSRs by their canonical DER bytes.
+  pub def (eq) self other @ Value -> Bool
+    ...
+
+# An X.509 certificate for inspection and local issuance.
+pub class Certificate
+  # Parses a single DER-encoded X.509 certificate.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `data` is not a valid DER-encoded X.509
+  # certificate or contains malformed extensions.
+  @def (init)
+    self
+    # DER-encoded certificate bytes.
+    data @ Bin
+    # Binary certificate format; `:DER:` by default.
+    :format @ :DER: = ...
+  do -> nil
+
+  # Parses a single PEM-encoded X.509 certificate (`CERTIFICATE` block).
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `data` is not valid UTF-8, does not contain
+  # a `CERTIFICATE` PEM block, or wraps malformed DER.
+  @def (init)
+    self
+    # PEM-encoded certificate text or UTF-8 bytes.
+    data @ (Str | Bin)
+    # PEM format.
+    :format @ :PEM:
+  do -> nil
+
+  pub def (init) self data :format = ...
+    ...
+
+  # Parses all `CERTIFICATE` PEM blocks from a bundle (such as a chain or CA
+  # bundle) in order.
+  #
+  # Non-PEM comment lines outside blocks are ignored.
+  #
+  # ## Errors
+  #
+  # [`DataError`](std.DataError) if `data` is not valid UTF-8, contains no PEM
+  # blocks, has a non-`CERTIFICATE` block, or wraps malformed DER.
+  #[class]
+  pub def parse_pem_bundle
+    self
+    # PEM bundle text or UTF-8 bytes.
+    data @ (Str | Bin)
+  do -> Array[Certificate]
+    ...
+
+  # Generates a self-signed X.509 v3 certificate signed by `key`.
+  #
+  # Defaults to `is_ca: false`, a CSPRNG-generated RFC 5280 positive serial
+  # number, `not_before: DateTime.now()`, `validity` of 365 days when neither
+  # `not_after` nor `validity` is given, and standard key usage flags
+  # (`:KEY_CERT_SIGN:` and `:CRL_SIGN:` for CAs; `:DIGITAL_SIGNATURE:` plus
+  # `:KEY_ENCIPHERMENT:` for RSA leaf certificates).
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if both `not_after` and `validity` are
+  # specified, `not_after <= not_before`, `serial` is invalid, `path_len` is
+  # set when `is_ca` is `false`, or an extended key usage OID is invalid.
+  #[class]
+  pub def self_signed
+    self
+    # Private key used to sign the certificate.
+    key @ PrivateKey
+    # Subject (and issuer) distinguished name.
+    :subject @ Name
+    # Start of validity window (UTC); defaults to now.
+    :not_before @ DateTime = ...
+    # End of validity window (UTC); mutually exclusive with `validity`.
+    :not_after @ DateTime = ...
+    # Validity duration from `not_before` (Duration or seconds); mutually
+    # exclusive with `not_after`. Defaults to 365 days.
+    :validity @ (Duration | Int | Float) = ...
+    # Explicit positive big-endian serial bytes (1..=20 DER octets); CSPRNG by default.
+    :serial @ Bin = ...
+    # Whether to mark the certificate as a CA (`false` by default).
+    :is_ca @ Bool = ...
+    # Maximum intermediate CA path length (only valid when `is_ca` is `true`).
+    :path_len @ (Int | nil) = ...
+    # Subject Alternative Names.
+    :sans @ SubjectAltNames = ...
+    # Explicit Key Usage flags; pass `KeyUsage()` to omit the extension.
+    :key_usage @ KeyUsage = ...
+    # Extended Key Usage entries.
+    :extended_key_usage @ BaseIterable[ExtendedKeyUsage] = ...
+  do -> Certificate
+    ...
+
+  # Issues a certificate signed by this CA certificate and `ca_key` from a
+  # [`Csr`](crypto.x509.Csr).
+  #
+  # Verifies the CSR's self-signature before signing. Uses `csr.subject` unless
+  # `subject` is overridden. For safety, requested extensions on the CSR
+  # (`sans`, `is_ca`, `path_len`, `key_usage`, `extended_key_usage`) are not
+  # copied automatically; pass them explicitly if you wish to honor them.
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`DataError`](std.DataError) | The CSR's self-signature fails verification |
+  # | [`ValueError`](std.ValueError) | This certificate is not a CA, `ca_key` does not match this certificate, `path_len` constraints are violated, or certificate parameters are invalid |
+  @def sign
+    self
+    # Private key matching this CA certificate.
+    ca_key @ PrivateKey
+    # Certificate signing request to sign.
+    csr @ Csr
+    # Override the CSR's subject distinguished name.
+    :subject @ Name = ...
+    # Start of validity window (UTC); defaults to now.
+    :not_before @ DateTime = ...
+    # End of validity window (UTC); mutually exclusive with `validity`.
+    :not_after @ DateTime = ...
+    # Validity duration from `not_before` (Duration or seconds); defaults to 365 days.
+    :validity @ (Duration | Int | Float) = ...
+    # Explicit positive big-endian serial bytes; CSPRNG by default.
+    :serial @ Bin = ...
+    # Whether to mark the issued certificate as a CA (`false` by default).
+    :is_ca @ Bool = ...
+    # Maximum intermediate CA path length (only valid when `is_ca` is `true`).
+    :path_len @ (Int | nil) = ...
+    # Subject Alternative Names.
+    :sans @ SubjectAltNames = ...
+    # Explicit Key Usage flags; pass `KeyUsage()` to omit the extension.
+    :key_usage @ KeyUsage = ...
+    # Extended Key Usage entries.
+    :extended_key_usage @ BaseIterable[ExtendedKeyUsage] = ...
+  do -> Certificate
+
+  # Issues a certificate signed by this CA certificate and `ca_key` directly
+  # for a [`PublicKey`](crypto.x509.PublicKey).
+  #
+  # ## Errors
+  #
+  # [`ValueError`](std.ValueError) if this certificate is not a CA, `ca_key`
+  # does not match this certificate, `path_len` constraints are violated, or
+  # certificate parameters are invalid.
+  @def sign
+    self
+    # Private key matching this CA certificate.
+    ca_key @ PrivateKey
+    # Subject public key.
+    public_key @ PublicKey
+    # Subject distinguished name.
+    :subject @ Name
+    # Start of validity window (UTC); defaults to now.
+    :not_before @ DateTime = ...
+    # End of validity window (UTC); mutually exclusive with `validity`.
+    :not_after @ DateTime = ...
+    # Validity duration from `not_before` (Duration or seconds); defaults to 365 days.
+    :validity @ (Duration | Int | Float) = ...
+    # Explicit positive big-endian serial bytes; CSPRNG by default.
+    :serial @ Bin = ...
+    # Whether to mark the issued certificate as a CA (`false` by default).
+    :is_ca @ Bool = ...
+    # Maximum intermediate CA path length (only valid when `is_ca` is `true`).
+    :path_len @ (Int | nil) = ...
+    # Subject Alternative Names.
+    :sans @ SubjectAltNames = ...
+    # Explicit Key Usage flags; pass `KeyUsage()` to omit the extension.
+    :key_usage @ KeyUsage = ...
+    # Extended Key Usage entries.
+    :extended_key_usage @ BaseIterable[ExtendedKeyUsage] = ...
+  do -> Certificate
+
+  pub def sign
+    self
+    ca_key
+    target
+    :subject = ...
+    :not_before = ...
+    :not_after = ...
+    :validity = ...
+    :serial = ...
+    :is_ca = ...
+    :path_len = ...
+    :sans = ...
+    :key_usage = ...
+    :extended_key_usage = ...
+  do
+    ...
+
+  # Verifies this certificate's cryptographic signature against `issuer`.
+  #
+  # This checks only the cryptographic signature over `tbsCertificate`; it does
+  # not perform full X.509 path, expiry, name, or CA constraint validation.
+  #
+  # ## Errors
+  #
+  # [`UnsupportedError`](std.UnsupportedError) if the certificate uses an
+  # unsupported signature algorithm.
+  pub def verify_signature
+    self
+    # Issuer public key or issuer certificate.
+    issuer @ (PublicKey | Certificate)
+  do -> Bool
+    ...
+
+  # X.509 version number (`1`, `2`, or `3`).
+  #[getter]
+  pub def version self -> Int
+    ...
+
+  # Raw big-endian certificate serial number bytes.
+  #[getter]
+  pub def serial self -> Bin
+    ...
+
+  # Start of the certificate validity period (UTC).
+  #[getter]
+  pub def not_before self -> DateTime
+    ...
+
+  # End of the certificate validity period (UTC).
+  #[getter]
+  pub def not_after self -> DateTime
+    ...
+
+  # Certificate subject distinguished name.
+  #[getter]
+  pub def subject self -> Name
+    ...
+
+  # Certificate issuer distinguished name.
+  #[getter]
+  pub def issuer self -> Name
+    ...
+
+  # Whether the Basic Constraints extension marks this certificate as a CA.
+  #
+  # Returns `false` when the Basic Constraints extension is absent.
+  #[getter]
+  pub def is_ca self -> Bool
+    ...
+
+  # Maximum intermediate CA path length from Basic Constraints, or `nil` when
+  # absent.
+  #[getter]
+  pub def path_len self -> (Int | nil)
+    ...
+
+  # Subject Alternative Name entries.
+  #[getter]
+  pub def sans self -> SubjectAltNames
+    ...
+
+  # Key Usage flags from RFC 5280 Section 4.2.1.3 (empty when absent).
+  #[getter]
+  pub def key_usage self -> KeyUsage
+    ...
+
+  # Extended Key Usage entries, as a read-only sequence (empty when absent).
+  #[getter]
+  pub def extended_key_usage self -> Seq[ExtendedKeyUsage]
+    ...
+
+  # Subject Key Identifier bytes from RFC 5280 Section 4.2.1.2, or `nil` when
+  # absent.
+  #[getter]
+  pub def subject_key_id self -> (Bin | nil)
+    ...
+
+  # Authority Key Identifier `keyIdentifier` bytes from RFC 5280 Section
+  # 4.2.1.1, or `nil` when absent.
+  #[getter]
+  pub def authority_key_id self -> (Bin | nil)
+    ...
+
+  # Dotted OID of the certificate signature algorithm.
+  #[getter]
+  pub def signature_algorithm self -> Str
+    ...
+
+  # Dotted OID of the subject public key algorithm.
+  #[getter]
+  pub def public_key_algorithm self -> Str
+    ...
+
+  # Whether `subject` equals `issuer`.
+  #
+  # This checks name equality only; it does not cryptographically verify the
+  # certificate's signature.
+  #[getter]
+  pub def is_self_issued self -> Bool
+    ...
+
+  # Exports the certificate as DER bytes.
+  @def export
+    self
+    # Binary format; `:DER:` by default.
+    :format @ :DER: = ...
+  do -> Bin
+
+  # Exports the certificate as an RFC 7468 `CERTIFICATE` PEM block.
+  @def export
+    self
+    # PEM format.
+    :format @ :PEM:
+  do -> Str
+
+  pub def export self :format = ...
+    ...
+
+  # Computes the digest fingerprint of the DER-encoded certificate.
+  #
+  # Defaults to `:SHA256:`.
+  pub def fingerprint
+    self
+    # Digest algorithm; `:SHA256:` by default.
+    :hash @ HashAlgorithm = ...
+  do -> Bin
+    ...
+
+  # Extracts the certificate's public key as a typed `crypto` public key.
+  #
+  # Supports Ed25519 ([`crypto.ed25519.PublicKey`](crypto.ed25519.PublicKey)),
+  # NIST P-256 ([`crypto.p256.PublicKey`](crypto.p256.PublicKey)), and RSA
+  # ([`crypto.rsa.PublicKey`](crypto.rsa.PublicKey)).
+  #
+  # ## Errors
+  #
+  # | Exception | Condition |
+  # | --- | --- |
+  # | [`UnsupportedError`](std.UnsupportedError) | The certificate uses a public key algorithm not supported by `crypto` |
+  # | [`DataError`](std.DataError) | The embedded `SubjectPublicKeyInfo` fails key validation |
+  pub def public_key self -> PublicKey
+    ...
+
+  # Raw DER-encoded `SubjectPublicKeyInfo` bytes.
+  #[getter]
+  pub def spki_der self -> Bin
+    ...
+
+  # Compares two certificates by their canonical DER bytes.
+  pub def (eq) self other @ Value -> Bool
+    ...

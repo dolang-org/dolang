@@ -23,7 +23,7 @@ use crate::{
             decode_pem, decode_pem_any, decrypt_pkcs8_der, encode_openssh_p256_private,
             encode_openssh_p256_public, encode_p256_pkcs8, encode_p256_sig_der, encode_p256_spki,
             encode_pem, encrypt_pkcs8_der, format_hex, is_valid_p256_scalar, key_input_bytes,
-            parse_export_comment, parse_key_format, parse_password, parse_signature_format,
+            parse_export_comment, parse_key_format, parse_passphrase, parse_signature_format,
             resolve_pkcs8_der,
         },
         module::message_len,
@@ -72,6 +72,90 @@ fn create_public_key<'v, 'a>(
         PublicKeyAnnex { global },
         out,
     );
+}
+
+pub(crate) async fn create_public_key_from_spki<'v, 'a, 's>(
+    global: State<'v, Global<'v>>,
+    strand: &'a mut Strand<'v, 's>,
+    spki_der: &[u8],
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    let point = decode_p256_spki(spki_der).map_err(|e| e.into_error(strand))?;
+    let inner = InnerPublicKey::from_bytes(strand, &point).await?;
+    create_public_key(global, strand, inner, out);
+    Ok(())
+}
+
+pub(crate) fn private_spki_der<'v, 's>(
+    inst: Instance<'v, '_, PrivateKey>,
+    strand: &mut Strand<'v, 's>,
+) -> Result<'v, 's, Vec<u8>> {
+    let pub_bytes = inst
+        .borrow(strand)?
+        .inner
+        .try_with(strand, |k| k.public_key_bytes())?;
+    Ok(encode_p256_spki(&pub_bytes))
+}
+
+pub(crate) fn public_spki_der<'v, 's>(
+    inst: Instance<'v, '_, PublicKey>,
+    strand: &mut Strand<'v, 's>,
+) -> Result<'v, 's, Vec<u8>> {
+    let pub_bytes = inst
+        .borrow(strand)?
+        .inner
+        .try_with(strand, |k| *k.as_bytes())?;
+    Ok(encode_p256_spki(&pub_bytes))
+}
+
+pub(crate) async fn sign_tbs_bytes_der<'v, 'a, 's>(
+    inst: Instance<'v, 'a, PrivateKey>,
+    strand: &'a mut Strand<'v, 's>,
+    tbs: &[u8],
+) -> Result<'v, 's, Vec<u8>> {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    let sig = {
+        let guard = inst.borrow(strand)?;
+        guard
+            .inner
+            .try_with(strand, |k| k.sign_bytes(tbs))?
+            .map_err(|e| e.into_error(strand))?
+    };
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    let sig = {
+        let guard = inst.borrow(strand)?;
+        guard.inner.get().sign_bytes(strand, tbs).await?
+    };
+    Ok(encode_p256_sig_der(&sig))
+}
+
+pub(crate) async fn verify_spki_signature_der<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    spki_der: &[u8],
+    tbs: &[u8],
+    sig_der: &[u8],
+) -> Result<'v, 's, bool> {
+    let Ok(point) = decode_p256_spki(spki_der) else {
+        return Ok(false);
+    };
+    let Ok(sig_arr) = decode_p256_sig_der(sig_der) else {
+        return Ok(false);
+    };
+    if !is_valid_p256_scalar(sig_arr[..32].try_into().expect("32 bytes"))
+        || !is_valid_p256_scalar(sig_arr[32..].try_into().expect("32 bytes"))
+    {
+        return Ok(false);
+    }
+    let key = InnerPublicKey::from_bytes(strand, &point).await?;
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        key.verify_bytes(tbs, sig_arr)
+            .map_err(|e| e.into_error(strand))
+    }
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        key.verify_bytes(strand, tbs, sig_arr).await
+    }
 }
 
 fn create_private_key<'v, 'a>(
@@ -214,7 +298,7 @@ impl<'v> Object<'v> for PublicKey {
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 let valid = if should_offload_bytes(msg_len) {
                     let msg = as_bytes_vec(strand, &message)?;
-                    let guard = this.borrow_mut(strand)?;
+                    let mut guard = this.borrow_mut(strand)?;
                     guard
                         .inner
                         .offload(strand, move |k| k.verify_bytes(&msg, sig_arr))
@@ -283,10 +367,10 @@ impl<'v> Object<'v> for PrivateKey {
     ) -> Result<'v, 's, ()> {
         let global = strand.state::<Tag>();
         let format_sym = global.syms.format;
-        let password_sym = global.syms.password;
+        let password_sym = global.syms.passphrase;
         unpack!(strand, args => data, ?format_sym: format, ?password_sym: password);
         let format = parse_key_format(strand, global, format.as_deref(), KeyFormat::Raw)?;
-        let password = parse_password(strand, password.as_deref(), format)?;
+        let password = parse_passphrase(strand, password.as_deref(), format)?;
         let bytes = key_input_bytes(strand, &data, format)?;
         let mut decoded = match format {
             KeyFormat::Raw => {
@@ -327,7 +411,7 @@ impl<'v> Object<'v> for PrivateKey {
                     let Some(pw) = password.as_deref() else {
                         return Err(Error::data(
                             strand,
-                            "encrypted PKCS#8 private key requires a password",
+                            "encrypted PKCS#8 private key requires a passphrase",
                         ));
                     };
                     decrypt_pkcs8_der(strand, &der, pw).await?
@@ -335,7 +419,7 @@ impl<'v> Object<'v> for PrivateKey {
                     if password.is_some() {
                         return Err(Error::data(
                             strand,
-                            "unexpected password for unencrypted private key",
+                            "unexpected passphrase for unencrypted private key",
                         ));
                     }
                     der
@@ -344,7 +428,8 @@ impl<'v> Object<'v> for PrivateKey {
             }
             KeyFormat::Openssh => {
                 let text = bytes_as_utf8(strand, &bytes)?;
-                decode_openssh_p256_private(text).map_err(|e| e.into_error(strand))?
+                decode_openssh_p256_private(strand, text, password.as_deref().map(Vec::as_slice))
+                    .await?
             }
         };
         let inner =
@@ -398,7 +483,7 @@ impl<'v> Object<'v> for PrivateKey {
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 let sig = if should_offload_bytes(msg_len) {
                     let msg = as_bytes_vec(strand, &message)?;
-                    let guard = this.borrow_mut(strand)?;
+                    let mut guard = this.borrow_mut(strand)?;
                     guard
                         .inner
                         .offload(strand, move |k| k.sign_bytes(&msg))
@@ -460,11 +545,11 @@ impl<'v> Object<'v> for PrivateKey {
                 let global = this.annex().global;
                 let format_sym = global.syms.format;
                 let comment_sym = global.syms.comment;
-                let password_sym = global.syms.password;
+                let password_sym = global.syms.passphrase;
                 unpack!(strand, args => ?format_sym: format, ?comment_sym: comment, ?password_sym: password);
                 let format = parse_key_format(strand, global, format.as_deref(), KeyFormat::Raw)?;
                 let comment = parse_export_comment(strand, comment.as_deref(), format, false)?;
-                let password = parse_password(strand, password.as_deref(), format)?;
+                let password = parse_passphrase(strand, password.as_deref(), format)?;
                 let (scalar, pub_bytes) = this
                     .borrow(strand)?
                     .inner
@@ -497,11 +582,14 @@ impl<'v> Object<'v> for PrivateKey {
                         random_bytes(strand, &mut check_bytes)?;
                         let checkint = u32::from_be_bytes(check_bytes);
                         let text = encode_openssh_p256_private(
+                            strand,
                             &scalar,
                             &pub_bytes,
                             checkint,
                             comment.as_deref().unwrap_or(""),
-                        );
+                            password.as_deref().map(Vec::as_slice),
+                        )
+                        .await?;
                         strand.store(out, text.as_str());
                     }
                 }

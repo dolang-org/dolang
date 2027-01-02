@@ -20,7 +20,7 @@ use crate::{
             DecodedEd25519Private, KeyFormat, PEM_LABEL_ENCRYPTED_PRIVATE, PEM_LABEL_PRIVATE,
             PEM_LABEL_PUBLIC, bytes_as_utf8, decode_pem, decode_pem_any, decode_x25519_pkcs8,
             decode_x25519_spki, decrypt_pkcs8_der, encode_pem, encode_x25519_pkcs8,
-            encode_x25519_spki, encrypt_pkcs8_der, format_hex, key_input_bytes, parse_password,
+            encode_x25519_spki, encrypt_pkcs8_der, format_hex, key_input_bytes, parse_passphrase,
             resolve_pkcs8_der,
         },
         module::as_bytes_vec,
@@ -108,8 +108,7 @@ async fn labeled_extract<'v, 's>(
     labeled_ikm.extend_from_slice(suite_id);
     labeled_ikm.extend_from_slice(label);
     labeled_ikm.extend_from_slice(ikm);
-    let prk = hkdf_backend::extract(strand, HkdfHash::Sha256, &labeled_ikm, salt).await?;
-    Ok(Zeroizing::new(prk))
+    hkdf_backend::extract(strand, HkdfHash::Sha256, &labeled_ikm, salt).await
 }
 
 async fn labeled_expand<'v, 's>(
@@ -128,8 +127,7 @@ async fn labeled_expand<'v, 's>(
     labeled_info.extend_from_slice(suite_id);
     labeled_info.extend_from_slice(label);
     labeled_info.extend_from_slice(info);
-    let okm = hkdf_backend::expand(strand, HkdfHash::Sha256, prk, &labeled_info, out_len).await?;
-    Ok(Zeroizing::new(okm))
+    hkdf_backend::expand(strand, HkdfHash::Sha256, prk, &labeled_info, out_len).await
 }
 
 async fn hpke_derive_key_and_nonce<'v, 's>(
@@ -364,10 +362,10 @@ impl<'v> Object<'v> for PrivateKey {
     ) -> Result<'v, 's, ()> {
         let global = strand.state::<Tag>();
         let format_sym = global.syms.format;
-        let password_sym = global.syms.password;
+        let password_sym = global.syms.passphrase;
         unpack!(strand, args => data, ?format_sym: format, ?password_sym: password);
         let format = parse_x25519_key_format(strand, global, format.as_deref())?;
-        let password = parse_password(strand, password.as_deref(), format)?;
+        let password = parse_passphrase(strand, password.as_deref(), format)?;
         let bytes = key_input_bytes(strand, &data, format)?;
         let mut decoded = match format {
             KeyFormat::Raw => {
@@ -402,7 +400,7 @@ impl<'v> Object<'v> for PrivateKey {
                     let Some(pw) = password.as_deref() else {
                         return Err(Error::data(
                             strand,
-                            "encrypted PKCS#8 private key requires a password",
+                            "encrypted PKCS#8 private key requires a passphrase",
                         ));
                     };
                     decrypt_pkcs8_der(strand, &der, pw).await?
@@ -410,7 +408,7 @@ impl<'v> Object<'v> for PrivateKey {
                     if password.is_some() {
                         return Err(Error::data(
                             strand,
-                            "unexpected password for unencrypted private key",
+                            "unexpected passphrase for unencrypted private key",
                         ));
                     }
                     der
@@ -511,7 +509,8 @@ impl<'v> Object<'v> for PrivateKey {
                     &info_bytes,
                 )
                 .await?;
-                let mut aes_buf = Vec::with_capacity(NONCE_LEN + sealed_bytes.len() - KEY_LEN);
+                let mut aes_buf =
+                    Zeroizing::new(Vec::with_capacity(NONCE_LEN + sealed_bytes.len() - KEY_LEN));
                 aes_buf.extend_from_slice(&*nonce);
                 aes_buf.extend_from_slice(&sealed_bytes[KEY_LEN..]);
                 let mut pt =
@@ -523,10 +522,10 @@ impl<'v> Object<'v> for PrivateKey {
             .method("export", async move |this, strand, args, out| {
                 let global = this.annex().global;
                 let format_sym = global.syms.format;
-                let password_sym = global.syms.password;
+                let password_sym = global.syms.passphrase;
                 unpack!(strand, args => ?format_sym: format, ?password_sym: password);
                 let format = parse_x25519_key_format(strand, global, format.as_deref())?;
-                let password = parse_password(strand, password.as_deref(), format)?;
+                let password = parse_passphrase(strand, password.as_deref(), format)?;
                 match format {
                     KeyFormat::Raw => strand.store(out, this.annex().inner.as_bytes().as_slice()),
                     KeyFormat::Der => {

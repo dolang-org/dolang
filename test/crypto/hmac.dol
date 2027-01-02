@@ -1,0 +1,116 @@
+@check strict
+
+import
+  io crypto.hmac
+  std: {StateError, TypeError, ValueError}
+  test: {assert, assert_eq, assert_throws, test}
+
+def from_hex s@Str -> Bin
+  let buf = BinBuf()
+  for i = (0..s.len).by 2
+    buf.push (int (s[i..(i + 2)]) base: 16)
+  buf.freeze()
+
+
+
+#[test]
+def hmac_rfc2202_sha1()
+  let k1 = b"\x0b".repeat 20
+  let t1 = from_hex "b617318655057264e28bc0b6fb378c8ef146be00"
+  assert_eq (crypto.hmac.sha1 k1 "Hi There") $t1
+  assert (crypto.hmac.verify_sha1 k1 "Hi There" t1)
+
+  let t2 = from_hex "effcdf6ae5eb2fa2d27416d5f184df9c259a7c79"
+  assert_eq (crypto.hmac.sha1 "Jefe" "what do ya want for nothing?") $t2
+
+  let k6 = b"\xaa".repeat 80
+  let msg6 = "Test Using Larger Than Block-Size Key - Hash Key First"
+  let t6 = from_hex "aa4ae5e15272d00e95705637ce8a3b55ed402112"
+  assert_eq (crypto.hmac.sha1 k6 msg6) $t6
+
+#[test]
+def hmac_rfc4231_vectors()
+  let k1 = b"\x0b".repeat 20
+  let m1 = "Hi There"
+  assert_eq (crypto.hmac.sha256 k1 m1)
+    (from_hex "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7")
+  assert_eq (crypto.hmac.sha384 k1 m1)
+    (from_hex "afd03944d84895626b0825f4ab46907f15f9dadbe4101ec682aa034c7cebc59cfaea9ea9076ede7f4af152e8b2fa9cb6")
+  assert_eq (crypto.hmac.sha512 k1 m1)
+    (from_hex "87aa7cdea5ef619d4ff0b4241a1d6cb02379f4e2ce4ec2787ad0b30545e17cdedaa833b7d6b8a702038b274eaea3f4e4be9d914eeb61f1702e696c203a126854")
+
+  let k2 = "Jefe"
+  let m2 = "what do ya want for nothing?"
+  assert_eq (crypto.hmac.sha256 k2 m2)
+    (from_hex "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+  assert_eq (crypto.hmac.sha384 k2 m2)
+    (from_hex "af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649")
+  assert_eq (crypto.hmac.sha512 k2 m2)
+    (from_hex "164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737")
+
+  let k6 = b"\xaa".repeat 131
+  let m6 = "Test Using Larger Than Block-Size Key - Hash Key First"
+  assert_eq (crypto.hmac.sha256 k6 m6)
+    (from_hex "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54")
+  assert_eq (crypto.hmac.sha384 k6 m6)
+    (from_hex "4ece084485813e9088d2c63a041bc5b44f9ef1012a2b588f3cd11f05033ac4c60c2ef6ab4030fe8296248df163f44952")
+  assert_eq (crypto.hmac.sha512 k6 m6)
+    (from_hex "80b24263c7c1a3ebb71493c1dd7be8b49b46d1f41b4aeec1121b013783f8f3526b56d037e05f2598bd0fd2215d6a1e5295e64f73f63f0aec8b915a985d786598")
+
+#[test]
+def hmac_empty_key_and_message()
+  let empty_sha256 = crypto.hmac.sha256 b"" b""
+  assert_eq $empty_sha256.len 32
+  assert_eq (crypto.hmac.sha256 "" "") $empty_sha256
+  assert_eq (crypto.hmac.sha256 (b"\x00".repeat 64) b"") $empty_sha256
+  assert (crypto.hmac.verify_sha256 b"" b"" empty_sha256)
+  assert_eq $(crypto.hmac.sha1 b"" b"").len 20
+  assert_eq $(crypto.hmac.sha384 b"" b"").len 48
+  assert_eq $(crypto.hmac.sha512 b"" b"").len 64
+
+#[test]
+def hmac_streaming_and_consuming_state()
+  let key = b"stream-secret"
+  let expected = crypto.hmac.sha256 $key "hello world"
+
+  let state = crypto.hmac.Sha256 $key
+  assert $state.writable
+  state.update "hello "
+  state.update b"world"
+  assert_eq (state.finalize()) $expected
+  assert (!state.writable)
+
+  # Consumed state raises StateError on further calls.
+  assert_throws $StateError do
+    state.update "more"
+  assert_throws $StateError do
+    state.finalize()
+  assert_throws $StateError do
+    state.verify $expected
+
+  # io.copy into State and one-shot reading from Io.
+  let state2 = crypto.hmac.Sha256 $key
+  io.copy (io.Cursor b"hello world") $state2
+  assert (state2.verify expected)
+  assert_eq (crypto.hmac.sha256 key (io.Cursor b"hello world")) $expected
+  assert (crypto.hmac.verify_sha256 key (io.Cursor b"hello world") expected)
+
+  # Verify rejects flipped byte and wrong length.
+  let buf = BinBuf $expected
+  buf[0] = (buf[0] ^ 0x01)
+  assert (!(crypto.hmac.verify_sha256 key "hello world" (buf.freeze())))
+  assert (!(crypto.hmac.verify_sha256 key "hello world" b"short"))
+  let ext = BinBuf $expected
+  ext.push 0
+  assert (!(crypto.hmac.verify_sha256 key "hello world" (ext.freeze())))
+
+#[test]
+def hmac_errors()
+  assert_throws $TypeError do
+    crypto.hmac.sha256 (123 !@ std.Unknown) "data"
+  assert_throws $TypeError do
+    crypto.hmac.sha256 "key" (123 !@ std.Unknown)
+  assert_throws $TypeError do
+    crypto.hmac.verify_sha256 "key" "data" ("not bin" !@ std.Unknown)
+  assert_throws $ValueError do
+    crypto.hmac.sha256 "key" (crypto.hmac.Sha256 "other")

@@ -9,7 +9,7 @@ use dolang::runtime::{
     with_instance,
 };
 use subtle::ConstantTimeEq;
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::{
     crypto::{global::Tag, module::as_secret_bytes},
@@ -43,13 +43,7 @@ pub(crate) struct HkdfSpec {
 }
 
 pub(crate) struct HkdfPrk {
-    prk: Vec<u8>,
-}
-
-impl Drop for HkdfPrk {
-    fn drop(&mut self) {
-        self.prk.zeroize();
-    }
+    prk: Zeroizing<Vec<u8>>,
 }
 
 fn validate_len<'v, 's>(
@@ -125,9 +119,7 @@ impl<'v> Object<'v> for HkdfPrk {
         };
         let hash = this.annex(strand).hash;
         check_prk_len(strand, hash, bytes.len())?;
-        let mut owned = Vec::new();
-        owned.extend_from_slice(&bytes);
-        this.create(strand, Self { prk: owned }, out);
+        this.create(strand, Self { prk: bytes }, out);
         Ok(())
     }
 
@@ -197,10 +189,9 @@ impl<'v> Object<'v> for HkdfPrk {
                 let hash = this.ty(strand.vm()).annex(strand).hash;
                 let info_bytes = optional_bytes(strand, info.as_ref())?;
                 let out_len = validate_len(strand, hash, len.as_ref())?;
-                let prk = Zeroizing::new(this.borrow(strand)?.prk.clone());
-                let mut okm = backend::expand(strand, hash, &prk, &info_bytes, out_len).await?;
+                let prk = this.borrow(strand)?.prk.clone();
+                let okm = backend::expand(strand, hash, &prk, &info_bytes, out_len).await?;
                 strand.store(out, okm.as_slice());
-                okm.zeroize();
                 Ok(())
             })
             .get("bin", |this, strand, out| {
@@ -224,10 +215,8 @@ pub(crate) async fn one_shot_hkdf<'v, 's>(
     let salt_bytes = optional_bytes(strand, salt.as_ref())?;
     let info_bytes = optional_bytes(strand, info.as_ref())?;
     let out_len = validate_len(strand, hash, len.as_ref())?;
-    let mut okm =
-        backend::derive(strand, hash, &ikm_bytes, &salt_bytes, &info_bytes, out_len).await?;
+    let okm = backend::derive(strand, hash, &ikm_bytes, &salt_bytes, &info_bytes, out_len).await?;
     strand.store(out, okm.as_slice());
-    okm.zeroize();
     Ok(())
 }
 

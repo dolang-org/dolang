@@ -17,11 +17,15 @@ use windows_sys::{
 #[cfg(feature = "crypto")]
 pub(crate) mod aes_cbc;
 #[cfg(feature = "crypto")]
+pub(crate) mod aes_ctr;
+#[cfg(feature = "crypto")]
 pub(crate) mod aes_gcm;
 #[cfg(feature = "digest")]
 pub(crate) mod digest;
 #[cfg(feature = "crypto")]
 pub(crate) mod ed25519;
+#[cfg(feature = "crypto")]
+pub(crate) mod hash;
 #[cfg(feature = "crypto")]
 pub(crate) mod hkdf;
 #[cfg(feature = "crypto")]

@@ -1,10 +1,13 @@
 # Cryptographic operations and utilities.
 #
 # Algorithm-specific primitives live in submodules such as
-# [`crypto.aes_gcm`](crypto.aes_gcm), [`crypto.ed25519`](crypto.ed25519),
+# [`crypto.aes_cbc`](crypto.aes_cbc), [`crypto.aes_ctr`](crypto.aes_ctr),
+# [`crypto.aes_gcm`](crypto.aes_gcm), [`crypto.argon2`](crypto.argon2),
+# [`crypto.ed25519`](crypto.ed25519),
 # [`crypto.hmac`](crypto.hmac), [`crypto.hkdf`](crypto.hkdf),
 # [`crypto.pbkdf2`](crypto.pbkdf2), [`crypto.p256`](crypto.p256),
-# [`crypto.rsa`](crypto.rsa), and [`crypto.x25519`](crypto.x25519). For unkeyed
+# [`crypto.rsa`](crypto.rsa), [`crypto.x25519`](crypto.x25519), and
+# [`crypto.x509`](crypto.x509). For unkeyed
 # hashing and checksums, use [`digest`](digest).
 
 @check strict

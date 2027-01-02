@@ -56,7 +56,12 @@ fn hash_name_utf16(hash: HkdfHash) -> &'static [u16] {
     }
 }
 
-fn expand_sync(hash: HkdfHash, prk: &[u8], info: &[u8], out_len: usize) -> BackendResult<Vec<u8>> {
+fn expand_sync(
+    hash: HkdfHash,
+    prk: &[u8],
+    info: &[u8],
+    out_len: usize,
+) -> BackendResult<Zeroizing<Vec<u8>>> {
     let alg = hkdf_provider().map_err(|s| {
         BackendError::ntstatus(bcrypt_message(s, "failed to open CNG HKDF provider"), s)
     })?;
@@ -163,10 +168,10 @@ fn expand_sync(hash: HkdfHash, prk: &[u8], info: &[u8], out_len: usize) -> Backe
             "CNG HKDF returned unexpected output length",
         ));
     }
-    Ok(std::mem::take(&mut *out))
+    Ok(out)
 }
 
-fn extract_sync(hash: HkdfHash, ikm: &[u8], salt: &[u8]) -> BackendResult<Vec<u8>> {
+fn extract_sync(hash: HkdfHash, ikm: &[u8], salt: &[u8]) -> BackendResult<Zeroizing<Vec<u8>>> {
     let hmac_hash = match hash {
         HkdfHash::Sha256 => HmacHash::Sha256,
         HkdfHash::Sha384 => HmacHash::Sha384,
@@ -181,7 +186,7 @@ fn extract_sync(hash: HkdfHash, ikm: &[u8], salt: &[u8]) -> BackendResult<Vec<u8
     let mut mac = InnerHmac::new_sync(hmac_hash, effective_salt)?;
     mac.update_raw(ikm)?;
     let prk = mac.finalize_sync()?;
-    Ok(prk.as_ref().to_vec())
+    Ok(Zeroizing::new(prk.as_ref().to_vec()))
 }
 
 pub(crate) async fn derive<'v, 's>(
@@ -191,7 +196,7 @@ pub(crate) async fn derive<'v, 's>(
     salt: &[u8],
     info: &[u8],
     out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     if should_offload_bytes(
         ikm.len()
             .saturating_add(salt.len())
@@ -201,13 +206,13 @@ pub(crate) async fn derive<'v, 's>(
         let salt = Zeroizing::new(salt.to_vec());
         let info = Zeroizing::new(info.to_vec());
         return offload(move || {
-            let prk = Zeroizing::new(extract_sync(hash, &ikm, &salt)?);
+            let prk = extract_sync(hash, &ikm, &salt)?;
             expand_sync(hash, &prk, &info, out_len)
         })
         .await
         .map_err(|e| e.into_error(strand));
     }
-    let prk = Zeroizing::new(extract_sync(hash, ikm, salt).map_err(|e| e.into_error(strand))?);
+    let prk = extract_sync(hash, ikm, salt).map_err(|e| e.into_error(strand))?;
     expand_sync(hash, &prk, info, out_len).map_err(|e| e.into_error(strand))
 }
 
@@ -216,7 +221,7 @@ pub(crate) async fn extract<'v, 's>(
     hash: HkdfHash,
     ikm: &[u8],
     salt: &[u8],
-) -> Result<'v, 's, Vec<u8>> {
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     if should_offload_bytes(ikm.len().saturating_add(salt.len())) {
         let ikm = Zeroizing::new(ikm.to_vec());
         let salt = Zeroizing::new(salt.to_vec());
@@ -233,7 +238,7 @@ pub(crate) async fn expand<'v, 's>(
     prk: &[u8],
     info: &[u8],
     out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     if should_offload_bytes(info.len()) {
         let prk = Zeroizing::new(prk.to_vec());
         let info = Zeroizing::new(info.to_vec());

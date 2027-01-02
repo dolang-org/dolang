@@ -5,7 +5,12 @@ use subtle::ConstantTimeEq;
 use zeroize::Zeroizing;
 
 use crate::crypto::{
+    aes_cbc, aes_ctr,
     aes_gcm::{one_shot_decrypt, one_shot_encrypt},
+    argon2::{
+        Argon2Options, one_shot_derive as one_shot_argon2_derive,
+        one_shot_hash as one_shot_argon2_hash, one_shot_verify as one_shot_argon2_verify,
+    },
     global::Global,
     hkdf::{HkdfHash, one_shot_hkdf},
     hmac::{HmacHash, one_shot_hmac, one_shot_verify},
@@ -60,14 +65,47 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
                     strand.access(|x| bool::from(a.as_slice(x).ct_eq(b.as_str(x).as_bytes())))
                 }
                 _ => {
-                    // Validate both arguments to give a clear TypeError.
-                    let _ = as_bytes_vec(strand, &a)?;
-                    let _ = as_bytes_vec(strand, &b)?;
+                    // Validate without copying potentially secret Str/Bin values.
+                    if !matches!(a.view(strand.vm()), View::Str(_) | View::Bin(_))
+                        || !matches!(b.view(strand.vm()), View::Str(_) | View::Bin(_))
+                    {
+                        return Err(Error::type_error(strand, "expected Str or Bin"));
+                    }
                     unreachable!()
                 }
             };
             strand.store(out, eq);
             Ok(())
+        })
+        .commit();
+
+    builder
+        .module("crypto.aes_cbc")
+        .value("Key", global.types.aes_cbc_key)
+        .function("encrypt", async move |strand, args, out| {
+            let iv_sym = global.syms.iv;
+            unpack!(strand, args => key, plaintext, iv_sym: iv);
+            aes_cbc::one_shot_encrypt(strand, key, plaintext, iv, out).await
+        })
+        .function("decrypt", async move |strand, args, out| {
+            let iv_sym = global.syms.iv;
+            unpack!(strand, args => key, ciphertext, iv_sym: iv);
+            aes_cbc::one_shot_decrypt(strand, key, ciphertext, iv, out).await
+        })
+        .commit();
+
+    builder
+        .module("crypto.aes_ctr")
+        .value("Key", global.types.aes_ctr_key)
+        .function("encrypt", async move |strand, args, out| {
+            let iv_sym = global.syms.iv;
+            unpack!(strand, args => key, plaintext, iv_sym: iv);
+            aes_ctr::one_shot_encrypt(strand, key, plaintext, iv, out).await
+        })
+        .function("decrypt", async move |strand, args, out| {
+            let iv_sym = global.syms.iv;
+            unpack!(strand, args => key, ciphertext, iv_sym: iv);
+            aes_ctr::one_shot_decrypt(strand, key, ciphertext, iv, out).await
         })
         .commit();
 
@@ -84,6 +122,69 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
             let aad_sym = global.syms.aad;
             unpack!(strand, args => key, sealed, ?aad_sym: aad);
             one_shot_decrypt(strand, key, sealed, aad, out).await
+        })
+        .commit();
+
+    builder
+        .module("crypto.argon2")
+        .function("derive", async move |strand, args, out| {
+            let salt_sym = global.syms.salt;
+            let memory_kib_sym = global.syms.memory_kib;
+            let iterations_sym = global.syms.iterations;
+            let parallelism_sym = global.syms.parallelism;
+            let len_sym = global.syms.len;
+            unpack!(
+                strand,
+                args => password,
+                salt_sym: salt,
+                ?memory_kib_sym: memory_kib,
+                ?iterations_sym: iterations,
+                ?parallelism_sym: parallelism,
+                ?len_sym: len
+            );
+            one_shot_argon2_derive(
+                strand,
+                password,
+                salt,
+                Argon2Options {
+                    memory_kib,
+                    iterations,
+                    parallelism,
+                    len,
+                },
+                out,
+            )
+            .await
+        })
+        .function("hash", async move |strand, args, out| {
+            let memory_kib_sym = global.syms.memory_kib;
+            let iterations_sym = global.syms.iterations;
+            let parallelism_sym = global.syms.parallelism;
+            let len_sym = global.syms.len;
+            unpack!(
+                strand,
+                args => password,
+                ?memory_kib_sym: memory_kib,
+                ?iterations_sym: iterations,
+                ?parallelism_sym: parallelism,
+                ?len_sym: len
+            );
+            one_shot_argon2_hash(
+                strand,
+                password,
+                Argon2Options {
+                    memory_kib,
+                    iterations,
+                    parallelism,
+                    len,
+                },
+                out,
+            )
+            .await
+        })
+        .function("verify", async move |strand, args, out| {
+            unpack!(strand, args => password, hash);
+            one_shot_argon2_verify(strand, password, hash, out).await
         })
         .commit();
 
@@ -109,6 +210,15 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
         .module("crypto.x25519")
         .value("PublicKey", global.types.x25519_public_key)
         .value("PrivateKey", global.types.x25519_private_key)
+        .commit();
+
+    builder
+        .module("crypto.x509")
+        .value("Certificate", global.types.x509_certificate)
+        .value("Csr", global.types.x509_csr)
+        .value("Name", global.types.x509_name)
+        .value("SubjectAltNames", global.types.x509_sans)
+        .value("KeyUsage", global.types.x509_key_usage)
         .commit();
 
     builder
@@ -182,6 +292,22 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Glo
 
     builder
         .module("crypto.pbkdf2")
+        .function("sha1", async move |strand, args, out| {
+            let salt_sym = global.syms.salt;
+            let iterations_sym = global.syms.iterations;
+            let len_sym = global.syms.len;
+            unpack!(strand, args => password, salt_sym: salt, iterations_sym: iterations, ?len_sym: len);
+            one_shot_pbkdf2(
+                strand,
+                Pbkdf2Hash::Sha1,
+                password,
+                salt,
+                iterations,
+                len,
+                out,
+            )
+            .await
+        })
         .function("sha256", async move |strand, args, out| {
             let salt_sym = global.syms.salt;
             let iterations_sym = global.syms.iterations;

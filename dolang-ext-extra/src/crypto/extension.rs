@@ -44,7 +44,10 @@ impl Extension for CryptoExt {
         builder.lazy::<global::Tag>(
             &[
                 "crypto",
+                "crypto.aes_cbc",
+                "crypto.aes_ctr",
                 "crypto.aes_gcm",
+                "crypto.argon2",
                 "crypto.ed25519",
                 "crypto.hmac",
                 "crypto.hkdf",
@@ -52,6 +55,7 @@ impl Extension for CryptoExt {
                 "crypto.p256",
                 "crypto.rsa",
                 "crypto.x25519",
+                "crypto.x509",
             ],
             |reg| {
                 let global = Global::new(reg);

@@ -24,7 +24,7 @@ pub(crate) async fn derive<'v, 's>(
     salt: &[u8],
     iterations: u32,
     out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     let subtle = subtle_crypto(strand)?;
     let pw_js = ZeroizingJsBytes::from_slice(password);
     let usages = key_usages(&["deriveBits"]);
@@ -80,5 +80,5 @@ pub(crate) async fn derive<'v, 's>(
     }
     let mut out = Zeroizing::new(vec![0u8; len]);
     out_js.copy_to(&mut out);
-    Ok(std::mem::take(&mut *out))
+    Ok(out)
 }

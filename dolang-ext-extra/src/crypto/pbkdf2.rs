@@ -1,5 +1,4 @@
 use dolang::runtime::{AllocExt, Error, Result, Slot, Strand, value::View};
-use zeroize::Zeroize;
 
 use crate::{
     crypto::module::{as_bytes_vec, as_secret_bytes},
@@ -114,9 +113,7 @@ pub(crate) async fn one_shot_pbkdf2<'v, 's>(
     validate_input_len(strand, "salt", &salt_bytes)?;
     let iters = validate_iterations(strand, &iterations)?;
     let out_len = validate_len(strand, hash, len.as_ref())?;
-    let mut okm =
-        backend::derive(strand, hash, &password_bytes, &salt_bytes, iters, out_len).await?;
+    let okm = backend::derive(strand, hash, &password_bytes, &salt_bytes, iters, out_len).await?;
     strand.store(out, okm.as_slice());
-    okm.zeroize();
     Ok(())
 }

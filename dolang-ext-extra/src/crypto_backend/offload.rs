@@ -10,10 +10,9 @@
 use std::sync::{Arc, Mutex, TryLockError};
 
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-use dolang::runtime::{BYTE_STREAM_CHUNK_SIZE, Error};
-use dolang::runtime::{Result, Strand};
+use dolang::runtime::BYTE_STREAM_CHUNK_SIZE;
+use dolang::runtime::{Error, Result, Strand};
 
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 use crate::crypto::error::auth_error;
 
 /// Byte-length threshold at or above which bulk linear-time operations
@@ -52,39 +51,41 @@ pub(crate) fn should_offload_pbkdf2(
 }
 
 /// Runs `f` on the Tokio blocking thread pool on native targets when a Tokio
-/// runtime is active, or inline otherwise.
+/// Runs `f` on Tokio's blocking thread pool when a Tokio runtime is active, or
+/// inline otherwise.
 ///
 /// If `f` panics on the blocking pool, the panic is resumed on the calling
-/// thread.
+/// thread. If the blocking task is cancelled (e.g. during runtime shutdown),
+/// returns a runtime [`BackendError`].
 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
-pub(crate) async fn offload<F, R>(f: F) -> R
+pub(crate) async fn offload<F, R>(f: F) -> BackendResult<R>
 where
-    F: FnOnce() -> R + Send + 'static,
+    F: FnOnce() -> BackendResult<R> + Send + 'static,
     R: Send + 'static,
 {
     let Ok(runtime) = tokio::runtime::Handle::try_current() else {
         return f();
     };
-    runtime
-        .spawn_blocking(f)
-        .await
-        .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()))
+    match runtime.spawn_blocking(f).await {
+        Ok(res) => res,
+        Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
+        Err(_) => Err(BackendError::runtime("crypto blocking task cancelled")),
+    }
 }
 
 /// Runs `f` synchronously inline on `wasm32-unknown-unknown`, where there is no
 /// blocking thread pool and `SubtleCrypto` calls are already async JS Promises.
 #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
 #[allow(dead_code)]
-pub(crate) async fn offload<F, R>(f: F) -> R
+pub(crate) async fn offload<F, R>(f: F) -> BackendResult<R>
 where
-    F: FnOnce() -> R,
+    F: FnOnce() -> BackendResult<R>,
 {
     f()
 }
 
-/// `Send + 'static` error returned by synchronous native backend cores so they
+/// `Send + 'static` error returned by synchronous backend cores so they
 /// can run inside [`offload`] without holding `&mut Strand`.
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[allow(dead_code)]
 #[derive(Debug)]
 pub(crate) enum BackendError {
@@ -101,7 +102,6 @@ pub(crate) enum BackendError {
     Unsupported(String),
 }
 
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 impl From<crate::crypto::key_format::KeyDecodeError> for BackendError {
     fn from(err: crate::crypto::key_format::KeyDecodeError) -> Self {
         match err {
@@ -111,7 +111,6 @@ impl From<crate::crypto::key_format::KeyDecodeError> for BackendError {
     }
 }
 
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
 #[allow(dead_code)]
 impl BackendError {
     pub(crate) fn runtime(msg: impl Into<String>) -> Self {
@@ -202,8 +201,7 @@ impl BackendError {
     }
 }
 
-/// Convenience alias for synchronous native backend results.
-#[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+/// Convenience alias for synchronous backend results.
 pub(crate) type BackendResult<T> = std::result::Result<T, BackendError>;
 
 /// Cancellation-safe container for an asymmetric backend key handle stored
@@ -271,11 +269,11 @@ impl<T: Send + 'static> KeySlot<T> {
 
     /// Runs `f` on the blocking pool with `&T`.
     ///
-    /// Callers MUST hold `this.borrow_mut(strand)?` across the `.await` so
-    /// concurrent accesses from other strands fail immediately with
-    /// `ConflictError`.
+    /// Taking `&mut self` requires callers to hold `this.borrow_mut(strand)?`
+    /// across the `.await`, so concurrent accesses from other strands fail
+    /// immediately with `ConflictError`.
     pub(crate) async fn offload<'v, 's, F, R>(
-        &self,
+        &mut self,
         strand: &mut Strand<'v, 's>,
         f: F,
     ) -> Result<'v, 's, R>

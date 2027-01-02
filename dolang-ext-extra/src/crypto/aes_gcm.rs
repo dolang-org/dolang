@@ -108,6 +108,10 @@ fn resolve_nonce<'v, 's>(
         .map_err(|_| Error::data(strand, "AES-GCM nonce must be exactly 12 bytes"))
 }
 
+/// NIST SP 800-38D §5.2.1.1 maximum AES-GCM plaintext/ciphertext length
+/// (`2^39 - 256` bits = `68,719,476,704` bytes).
+const MAX_GCM_DATA_LEN: u64 = (1u64 << 36) - 32;
+
 fn validate_sealed<'v, 's>(
     strand: &mut Strand<'v, 's>,
     sealed: &Value<'v>,
@@ -122,6 +126,12 @@ fn validate_sealed<'v, 's>(
             "AES-GCM sealed data must be at least 28 bytes (12-byte nonce + 16-byte tag)",
         ));
     }
+    if (bytes.len() - NONCE_LEN - TAG_LEN) as u64 > MAX_GCM_DATA_LEN {
+        return Err(Error::data(
+            strand,
+            "AES-GCM ciphertext exceeds NIST SP 800-38D maximum length",
+        ));
+    }
     Ok(bytes)
 }
 
@@ -134,6 +144,12 @@ async fn encrypt_with_key<'v, 's>(
     out: Slot<'v, '_>,
 ) -> Result<'v, 's, ()> {
     let pt = Zeroizing::new(as_bytes_vec(strand, &plaintext)?);
+    if pt.len() as u64 > MAX_GCM_DATA_LEN {
+        return Err(Error::value(
+            strand,
+            "AES-GCM plaintext exceeds NIST SP 800-38D maximum length",
+        ));
+    }
     let aad_bytes = optional_aad(strand, aad.as_ref())?;
     let nonce_arr = resolve_nonce(strand, nonce.as_ref())?;
     let sealed = backend::encrypt(strand, key, &nonce_arr, &aad_bytes, &pt).await?;
@@ -266,6 +282,11 @@ impl<'v> Object<'v> for AesGcmKey {
             .get("bin", |this, strand, out| {
                 let state = this.borrow(strand)?;
                 strand.store(out, state.key.as_slice());
+                Ok(())
+            })
+            .get("bits", |this, strand, out| {
+                let state = this.borrow(strand)?;
+                strand.store(out, (state.key.len() * 8) as i64);
                 Ok(())
             })
             .method("encrypt", async move |this, strand, args, out| {

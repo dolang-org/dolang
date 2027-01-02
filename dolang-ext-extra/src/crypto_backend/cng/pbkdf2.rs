@@ -16,7 +16,7 @@ fn derive_sync(
     salt: &[u8],
     iterations: u32,
     out_len: usize,
-) -> BackendResult<Vec<u8>> {
+) -> BackendResult<Zeroizing<Vec<u8>>> {
     let pw_len = u32::try_from(password.len())
         .map_err(|_| BackendError::value("PBKDF2 password exceeds CNG maximum length"))?;
     let salt_len = u32::try_from(salt.len())
@@ -45,7 +45,10 @@ fn derive_sync(
     } else {
         salt.as_ptr()
     };
-    let mut out = Zeroizing::new(vec![0u8; out_len]);
+    let mut out = Zeroizing::new(Vec::new());
+    out.try_reserve_exact(out_len)
+        .map_err(|_| BackendError::runtime("failed to allocate PBKDF2 output buffer"))?;
+    out.resize(out_len, 0u8);
     let status = unsafe {
         BCryptDeriveKeyPBKDF2(
             alg.handle,
@@ -65,7 +68,7 @@ fn derive_sync(
             status,
         ));
     }
-    Ok(std::mem::take(&mut *out))
+    Ok(out)
 }
 
 pub(crate) async fn derive<'v, 's>(
@@ -75,7 +78,7 @@ pub(crate) async fn derive<'v, 's>(
     salt: &[u8],
     iterations: u32,
     out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     if should_offload_pbkdf2(
         hash.output_len(),
         password.len().saturating_add(salt.len()),

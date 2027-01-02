@@ -3,8 +3,8 @@
 The `crypto` extension is split into two layers:
 
 - `dolang-ext-extra/src/crypto/`: Do-facing types, argument validation, key
-  serialization (`key_format`), HPKE framing (`x25519`), and streaming state
-  (`hmac`).
+  serialization (`key_format`), HPKE framing (`x25519`), streaming state
+  (`hmac`), and cross-platform pure-Rust primitives (`argon2`).
 - `dolang-ext-extra/src/crypto_backend/`: Platform-specific cryptographic
   primitives selected at compile time (`openssl` on Unix, `cryptokit` on macOS,
   `cng` on Windows, `js` / `SubtleCrypto` on `wasm32-unknown-unknown`), plus
@@ -24,25 +24,30 @@ Operations are grouped into four tiers on native targets:
 
 1. **Always offload**: Unconditionally expensive or unbounded work —
    `crypto.rsa.PrivateKey.generate`, RSA private key import
-   (`from_components`, `from_openssh`), and `crypto.rsa.PrivateKey.sign`. Future
-   memory-hard password KDFs (such as Argon2, tracked in #2583) belong in this
-   tier regardless of parameters.
+   (`from_components`, `from_openssh`), `crypto.rsa.PrivateKey.sign`,
+   `crypto.argon2.{derive, hash, verify}`, and internal `bcrypt-pbkdf`
+   encrypted OpenSSH private key import/export in `key_format`, regardless of
+   parameters.
 2. **Iteration-thresholded**: `crypto.pbkdf2` (including internal PBES2
    encrypted PKCS#8 import and export in `key_format`) offloads when
    `iterations * ceil(out_len / hash_len) >= PBKDF2_OFFLOAD_THRESHOLD` (1,000)
    or `password.len() + salt.len() >= BYTE_OFFLOAD_THRESHOLD` (64 KiB).
 3. **Byte-size-thresholded (`>= BYTE_OFFLOAD_THRESHOLD`, 64 KiB)**: Bulk
    linear-time operations matching `BYTE_STREAM_CHUNK_SIZE` in `digest` —
-   `crypto.aes_gcm` (and indirectly `crypto.x25519` `seal`/`open`),
-   `crypto.hkdf`, `crypto.hmac` (one-shot and streaming `State`), and message
-   hashing for `crypto.rsa.PublicKey.verify`, `crypto.p256.{sign, verify}`, and
-   `crypto.ed25519.{sign, verify}`. Below 64 KiB, these run inline and
-   zero-copy via `Strand::access`.
+   `crypto.aes_cbc`, `crypto.aes_ctr`, `crypto.aes_gcm` (and indirectly
+   `crypto.x25519` `seal`/`open`), `crypto.hkdf`, `crypto.hmac` (one-shot and
+   streaming `State`), and message hashing for `crypto.rsa.PublicKey.verify`,
+   `crypto.p256.{sign, verify}`, and `crypto.ed25519.{sign, verify}`. Below 64
+   KiB, these run inline and zero-copy via `Strand::access`.
 4. **Always inline**: Fast fixed-size operations (~1–150 µs) where thread-pool
    dispatch overhead would dominate — `p256`/`ed25519`/`x25519` key generation,
    import, and `shared_secret`; `rsa` public key import, `bits`, unencrypted
-   `export`, and `public_key`; internal `aes_cbc` (PKCS#8 DER only);
-   `aes_gcm.Key.generate`; and `constant_time_eq`.
+   `export`, and `public_key`; `aes_cbc.Key.generate`, `aes_ctr.Key.generate`,
+   and `aes_gcm.Key.generate`; `x509.Certificate` and `x509.Csr` parsing,
+   metadata inspection, `export`, `fingerprint`, DER construction, signature
+   verification, and Ed25519/P-256 signing (RSA certificate and CSR signing
+   offload via `crypto.rsa`; all `x509` signing/hashing/verification entry
+   points remain `async` for `SubtleCrypto` on Wasm); and `constant_time_eq`.
 
 ## Key Ownership, `Send` Invariants, and `ConflictError`
 

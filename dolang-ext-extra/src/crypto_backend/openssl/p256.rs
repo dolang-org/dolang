@@ -136,8 +136,9 @@ impl InnerPrivateKey {
         scalar: &mut [u8; P256_SCALAR_LEN],
         expected_pub: Option<[u8; P256_POINT_LEN]>,
     ) -> Result<'v, 's, Self> {
-        if !is_valid_p256_scalar(scalar) {
-            scalar.zeroize();
+        let own_scalar = Zeroizing::new(*scalar);
+        scalar.zeroize();
+        if !is_valid_p256_scalar(&own_scalar) {
             return Err(Error::data(
                 strand,
                 "P-256 private scalar is out of range (must satisfy 1 <= d < n)",
@@ -147,7 +148,7 @@ impl InnerPrivateKey {
         let mut ctx = BigNumContext::new_secure()
             .map_err(|e| openssl_err(strand, e, "failed to allocate OpenSSL BigNum context"))?;
         let mut d = SecretBigNum::new(
-            BigNum::from_slice(scalar)
+            BigNum::from_slice(&*own_scalar)
                 .map_err(|e| Error::data(strand, format!("invalid P-256 private key: {e}")))?,
         );
         d.set_const_time();
@@ -160,7 +161,6 @@ impl InnerPrivateKey {
         if let Some(expected) = expected_pub
             && !bool::from(public_bytes.ct_eq(&expected))
         {
-            scalar.zeroize();
             return Err(Error::data(
                 strand,
                 "public key in encoded private key does not match private scalar",
@@ -177,12 +177,10 @@ impl InnerPrivateKey {
             .map_err(|e| openssl_err(strand, e, "failed to wrap P-256 private key"))?;
         let public_key = PKey::from_ec_key(ec_pub)
             .map_err(|e| openssl_err(strand, e, "failed to wrap P-256 public key"))?;
-        let own_scalar = *scalar;
-        scalar.zeroize();
         Ok(Self {
             private_key,
             public_key,
-            scalar: own_scalar,
+            scalar: *own_scalar,
             public_bytes,
         })
     }

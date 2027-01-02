@@ -96,7 +96,9 @@ impl InnerPrivateKey {
         strand: &mut Strand<'v, 's>,
         seed: &mut [u8; 32],
     ) -> Result<'v, 's, Self> {
-        let private_key = PKey::private_key_from_raw_bytes(seed, Id::ED25519)
+        let own_seed = zeroize::Zeroizing::new(*seed);
+        seed.zeroize();
+        let private_key = PKey::private_key_from_raw_bytes(&*own_seed, Id::ED25519)
             .map_err(|e| Error::data(strand, format!("invalid Ed25519 private key: {e}")))?;
         let raw_pub = private_key
             .raw_public_key()
@@ -104,12 +106,10 @@ impl InnerPrivateKey {
         let public_bytes = raw_key_32(strand, raw_pub, false, "public key")?;
         let public_key = PKey::public_key_from_raw_bytes(&public_bytes, Id::ED25519)
             .map_err(|e| openssl_err(strand, e, "failed to import Ed25519 public key"))?;
-        let own_seed = *seed;
-        seed.zeroize();
         Ok(Self {
             private_key,
             public_key,
-            seed: own_seed,
+            seed: *own_seed,
             public_bytes,
         })
     }

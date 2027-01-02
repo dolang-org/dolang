@@ -1,0 +1,101 @@
+# Argon2id password hashing and key derivation (RFC 9106).
+
+@check strict
+
+# Derives key material using Argon2id (version 19).
+#
+# Defaults follow OWASP recommendations (`memory_kib: 19456`, `iterations: 2`,
+# `parallelism: 1`, `len: 32`).
+#
+# ## Errors
+#
+# [`ValueError`](std.ValueError) if `salt` is shorter than 8 bytes, if
+# `password` or `salt` exceeds 2147483647 bytes, if `memory_kib` is less than
+# `8 * parallelism` or exceeds the platform limit (2097152 KiB on native,
+# 262144 KiB on Wasm), if `iterations` is not between 1 and 1000, if
+# `parallelism` is not between 1 and 256, or if `len` is not between 4
+# and 536870911.
+#
+# ## Example
+#
+# ```playground
+# #> import crypto.argon2:
+# #>   - derive
+# #> import test:
+# #>   - assert_eq
+# let key = derive "password" salt: b"unique-16b-salt!" memory_kib: 64 iterations: 1 len: 32
+# assert_eq $key.len 32
+# ```
+pub def derive
+  # Password or passphrase bytes.
+  password @ (Str | Bin)
+  # Salt bytes (at least 8 bytes).
+  :salt @ (Str | Bin)
+  # Memory cost in KiB; 19456 (19 MiB) by default.
+  :memory_kib @ Int = ...
+  # Iteration count (time cost); 2 by default.
+  :iterations @ Int = ...
+  # Degree of parallelism (lanes); 1 by default.
+  :parallelism @ Int = ...
+  # Output length in bytes (4 to 536870911); 32 by default.
+  :len @ Int = ...
+do -> Bin
+  ...
+
+# Hashes a password with Argon2id (version 19) and a random 16-byte salt,
+# returning a PHC string (`$argon2id$v=19$...`).
+#
+# Defaults follow OWASP recommendations (`memory_kib: 19456`, `iterations: 2`,
+# `parallelism: 1`, `len: 32`).
+#
+# ## Errors
+#
+# [`ValueError`](std.ValueError) if `password` exceeds 2147483647 bytes, if
+# `memory_kib` is less than `8 * parallelism` or exceeds the platform limit
+# (2097152 KiB on native, 262144 KiB on Wasm), if `iterations` is not between
+# 1 and 1000, if `parallelism` is not between 1 and 256, or if `len` is not
+# between 10 and 64.
+#
+# ## Example
+#
+# ```playground
+# #> import crypto.argon2:
+# #>   - hash
+# #>   - verify
+# #> import test:
+# #>   - assert
+# let encoded = hash "correct horse battery staple" memory_kib: 64 iterations: 1
+# assert (verify "correct horse battery staple" encoded)
+# assert (!(verify "wrong password" encoded))
+# ```
+pub def hash
+  # Password or passphrase bytes.
+  password @ (Str | Bin)
+  # Memory cost in KiB; 19456 (19 MiB) by default.
+  :memory_kib @ Int = ...
+  # Iteration count (time cost); 2 by default.
+  :iterations @ Int = ...
+  # Degree of parallelism (lanes); 1 by default.
+  :parallelism @ Int = ...
+  # Output hash length in bytes (10 to 64); 32 by default.
+  :len @ Int = ...
+do -> Str
+  ...
+
+# Verifies a password against an Argon2id (version 19) PHC hash string in
+# constant time.
+#
+# ## Errors
+#
+# | Exception | Condition |
+# | --- | --- |
+# | [`DataError`](std.DataError) | `hash` is not a valid PHC string, is missing a version/salt/output, has a salt shorter than 8 bytes or output shorter than 4 bytes, or requests cost parameters above the platform limits. |
+# | [`UnsupportedError`](std.UnsupportedError) | `hash` uses an Argon2 algorithm other than `argon2id` or a version other than `19`. |
+# | [`ValueError`](std.ValueError) | `password` exceeds 2147483647 bytes. |
+pub def verify
+  # Password or passphrase bytes to verify.
+  password @ (Str | Bin)
+  # PHC-encoded Argon2id hash string.
+  hash @ Str
+do -> Bool
+  ...

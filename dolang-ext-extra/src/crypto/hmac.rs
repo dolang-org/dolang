@@ -156,7 +156,7 @@ mod writer {
         }
     }
 
-    type Task = Pin<Box<dyn Future<Output = (InnerHmac, Buffer, BackendResult<()>)> + Send>>;
+    type Task = Pin<Box<dyn Future<Output = BackendResult<(InnerHmac, Buffer)>> + Send>>;
 
     enum Stage {
         Idle(InnerHmac),
@@ -172,12 +172,15 @@ mod writer {
             return Err((inner, buf));
         };
         let task = runtime.spawn_blocking(move || {
-            let res = inner.update_raw(buf.bytes());
-            (inner, buf, res)
+            inner.update_raw(buf.bytes())?;
+            Ok((inner, buf))
         });
         Ok(Box::pin(async move {
-            task.await
-                .unwrap_or_else(|err| std::panic::resume_unwind(err.into_panic()))
+            match task.await {
+                Ok(res) => res,
+                Err(err) if err.is_panic() => std::panic::resume_unwind(err.into_panic()),
+                Err(_) => Err(BackendError::runtime("crypto blocking task cancelled")),
+            }
         }))
     }
 
@@ -199,14 +202,25 @@ mod writer {
         }
 
         fn poll_idle(&mut self, cx: &mut Context<'_>) -> Poll<BackendResult<()>> {
-            if let Stage::Busy(task) = &mut self.stage {
-                let (inner, mut buf, res) = ready!(task.as_mut().poll(cx));
-                buf.len = 0;
-                self.spare = buf;
-                self.stage = Stage::Idle(inner);
-                return Poll::Ready(res);
+            if !matches!(self.stage, Stage::Busy(_)) {
+                return Poll::Ready(Ok(()));
             }
-            Poll::Ready(Ok(()))
+            let Stage::Busy(mut task) = mem::replace(&mut self.stage, Stage::Empty) else {
+                unreachable!()
+            };
+            match task.as_mut().poll(cx) {
+                Poll::Pending => {
+                    self.stage = Stage::Busy(task);
+                    Poll::Pending
+                }
+                Poll::Ready(Ok((inner, mut buf))) => {
+                    buf.len = 0;
+                    self.spare = buf;
+                    self.stage = Stage::Idle(inner);
+                    Poll::Ready(Ok(()))
+                }
+                Poll::Ready(Err(err)) => Poll::Ready(Err(err)),
+            }
         }
 
         pub(super) fn poll_room(&mut self, cx: &mut Context<'_>) -> Poll<BackendResult<()>> {
@@ -595,12 +609,12 @@ async fn compute_one_shot<'v, 's>(
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
         if should_offload_bytes(bytes.len()) {
             let owned = bytes.to_vec();
-            let (inner, res) = offload(move || {
-                let res = inner.update_raw(&owned);
-                (inner, res)
+            let inner = offload(move || {
+                inner.update_raw(&owned)?;
+                Ok(inner)
             })
-            .await;
-            res.map_err(|e| e.into_error(strand))?;
+            .await
+            .map_err(|e| e.into_error(strand))?;
             return Ok(inner);
         }
         #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]

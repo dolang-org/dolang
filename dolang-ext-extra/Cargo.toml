@@ -33,11 +33,15 @@ gzip = ["async-compression?/gzip"]
 zstd = ["async-compression?/zstd"]
 xz = ["async-compression?/xz"]
 crypto = [
+  "dep:argon2",
   "dep:base64",
+  "dep:bcrypt-pbkdf",
   "dep:core-foundation",
   "dep:crypto-bigint",
   "dep:cryptokit-rs",
   "dep:der",
+  "dep:dolang-ext-core",
+  "dolang-ext-core/time",
   "dep:dolang-ext-shell",
   "dep:dolang-vfs",
   "dep:dolang-winterop",
@@ -56,8 +60,10 @@ crypto = [
   "dep:wasm-bindgen",
   "dep:wasm-bindgen-futures",
   "dep:web-sys",
+  "dep:web-time",
   "dep:windows-sys",
   "dep:x25519-dalek",
+  "dep:x509-cert",
   "dep:zeroize",
 ]
 csv = ["dep:csv-core", "dep:futures"]
@@ -253,6 +259,13 @@ workspace = true
 optional = true
 
 
+[dependencies.argon2]
+version = "0.5"
+default-features = false
+features = ["alloc", "password-hash", "zeroize"]
+optional = true
+
+
 [dependencies.async-compression]
 version = "0.4.42"
 optional = true
@@ -268,6 +281,13 @@ optional = true
 
 [dependencies.base64]
 workspace = true
+optional = true
+
+
+[dependencies.bcrypt-pbkdf]
+version = "0.11"
+default-features = false
+features = ["alloc", "zeroize"]
 optional = true
 
 
@@ -474,6 +494,13 @@ optional = true
 
 [dependencies.web-time]
 version = "1.1"
+optional = true
+
+
+[dependencies.x509-cert]
+version = "0.2"
+default-features = false
+features = ["std"]
 optional = true
 
 

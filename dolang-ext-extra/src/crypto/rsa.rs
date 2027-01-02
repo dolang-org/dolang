@@ -21,7 +21,7 @@ use crate::{
             decode_openssh_rsa_public, decode_pem_any, decode_rsa_pkcs1_private,
             decode_rsa_pkcs1_public, decode_rsa_pkcs8, decode_rsa_spki, decrypt_pkcs8_der,
             encode_openssh_rsa_private, encode_openssh_rsa_public, encode_pem, encrypt_pkcs8_der,
-            key_input_bytes, parse_export_comment, parse_password, resolve_pkcs8_der,
+            key_input_bytes, parse_export_comment, parse_passphrase, resolve_pkcs8_der,
         },
         module::message_len,
     },
@@ -114,7 +114,7 @@ fn parse_scheme<'v, 's>(
     }
 }
 
-fn parse_hash<'v, 's>(
+pub(crate) fn parse_hash<'v, 's>(
     strand: &mut Strand<'v, 's>,
     global: State<'v, Global<'v>>,
     hash: Option<&Value<'v>>,
@@ -171,6 +171,94 @@ fn create_public_key<'v, 'a>(
         PublicKeyAnnex { global },
         out,
     );
+}
+
+pub(crate) async fn create_public_key_from_spki<'v, 'a, 's>(
+    global: State<'v, Global<'v>>,
+    strand: &'a mut Strand<'v, 's>,
+    spki_der: &[u8],
+    out: Slot<'v, 'a>,
+) -> Result<'v, 's, ()> {
+    let components = decode_rsa_spki(spki_der).map_err(|e| e.into_error(strand))?;
+    let inner = InnerPublicKey::from_components(strand, components).await?;
+    create_public_key(global, strand, inner, out);
+    Ok(())
+}
+
+pub(crate) fn private_spki_der<'v, 's>(
+    inst: Instance<'v, '_, PrivateKey>,
+    strand: &mut Strand<'v, 's>,
+) -> Result<'v, 's, Vec<u8>> {
+    inst.borrow(strand)?
+        .inner
+        .try_with(strand, |k| k.spki_der().to_vec())
+}
+
+pub(crate) fn public_spki_der<'v, 's>(
+    inst: Instance<'v, '_, PublicKey>,
+    strand: &mut Strand<'v, 's>,
+) -> Result<'v, 's, Vec<u8>> {
+    inst.borrow(strand)?
+        .inner
+        .try_with(strand, |k| k.spki_der().to_vec())
+}
+
+pub(crate) async fn sign_tbs_bytes<'v, 'a, 's>(
+    inst: Instance<'v, 'a, PrivateKey>,
+    strand: &'a mut Strand<'v, 's>,
+    tbs: Vec<u8>,
+) -> Result<'v, 's, Vec<u8>> {
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        let mut guard = inst.borrow_mut(strand)?;
+        guard
+            .inner
+            .offload(strand, move |k| {
+                k.sign_bytes(&tbs, SignatureScheme::Pkcs1V15, HashAlgorithm::Sha256)
+            })
+            .await
+    }
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        let guard = inst.borrow(strand)?;
+        guard
+            .inner
+            .get()
+            .sign_bytes(
+                strand,
+                &tbs,
+                SignatureScheme::Pkcs1V15,
+                HashAlgorithm::Sha256,
+            )
+            .await
+    }
+}
+
+pub(crate) async fn verify_spki_signature<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    spki_der: &[u8],
+    tbs: &[u8],
+    sig: &[u8],
+    hash: HashAlgorithm,
+) -> Result<'v, 's, bool> {
+    let Ok(components) = decode_rsa_spki(spki_der) else {
+        return Ok(false);
+    };
+    let key = InnerPublicKey::from_components(strand, components).await?;
+    let expected_len = key.bits().div_ceil(8) as usize;
+    if sig.len() != expected_len {
+        return Ok(false);
+    }
+    #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
+    {
+        key.verify_bytes(tbs, sig, SignatureScheme::Pkcs1V15, hash)
+            .map_err(|e| e.into_error(strand))
+    }
+    #[cfg(all(target_arch = "wasm32", target_os = "unknown"))]
+    {
+        key.verify_bytes(strand, tbs, sig, SignatureScheme::Pkcs1V15, hash)
+            .await
+    }
 }
 
 fn create_private_key<'v, 'a>(
@@ -250,8 +338,7 @@ impl<'v> Object<'v> for PublicKey {
 
     fn build<'a>(builder: TypeBuilder<'v, 'a, Self>) -> TypeBuilder<'v, 'a, Self> {
         builder
-            .method("bits", async move |this, strand, args, out| {
-                unpack!(strand, args =>);
+            .get("bits", |this, strand, out| {
                 let bits = this.borrow(strand)?.inner.try_with(strand, |k| k.bits())?;
                 strand.store(out, i64::from(bits));
                 Ok(())
@@ -294,7 +381,7 @@ impl<'v> Object<'v> for PublicKey {
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 let valid = if should_offload_bytes(msg_len) {
                     let msg = as_bytes_vec(strand, &message)?;
-                    let guard = this.borrow_mut(strand)?;
+                    let mut guard = this.borrow_mut(strand)?;
                     let expected_len = guard
                         .inner
                         .try_with(strand, |k| k.bits().div_ceil(8) as usize)?;
@@ -390,10 +477,10 @@ impl<'v> Object<'v> for PrivateKey {
     ) -> Result<'v, 's, ()> {
         let global = strand.state::<Tag>();
         let format_sym = global.syms.format;
-        let password_sym = global.syms.password;
+        let password_sym = global.syms.passphrase;
         unpack!(strand, args => data, ?format_sym: format, ?password_sym: password);
         let format = parse_rsa_key_format(strand, global, format.as_deref())?;
-        let password = parse_password(strand, password.as_deref(), format)?;
+        let password = parse_passphrase(strand, password.as_deref(), format)?;
         let bytes = key_input_bytes(strand, &data, format)?;
         let inner = match format {
             KeyFormat::Der => {
@@ -419,7 +506,7 @@ impl<'v> Object<'v> for PrivateKey {
                     let Some(pw) = password.as_deref() else {
                         return Err(Error::data(
                             strand,
-                            "encrypted PKCS#8 private key requires a password",
+                            "encrypted PKCS#8 private key requires a passphrase",
                         ));
                     };
                     let pkcs8 = decrypt_pkcs8_der(strand, &der, pw).await?;
@@ -428,7 +515,7 @@ impl<'v> Object<'v> for PrivateKey {
                     if password.is_some() {
                         return Err(Error::data(
                             strand,
-                            "unexpected password for unencrypted private key",
+                            "unexpected passphrase for unencrypted private key",
                         ));
                     }
                     if label == PEM_LABEL_PRIVATE {
@@ -441,7 +528,12 @@ impl<'v> Object<'v> for PrivateKey {
             }
             KeyFormat::Openssh => {
                 let text = bytes_as_utf8(strand, &bytes)?;
-                let decoded = decode_openssh_rsa_private(text).map_err(|e| e.into_error(strand))?;
+                let decoded = decode_openssh_rsa_private(
+                    strand,
+                    text,
+                    password.as_deref().map(Vec::as_slice),
+                )
+                .await?;
                 InnerPrivateKey::from_openssh(strand, decoded).await?
             }
             KeyFormat::Raw => unreachable!(),
@@ -478,8 +570,7 @@ impl<'v> Object<'v> for PrivateKey {
                 create_private_key(global, strand, inner, out);
                 Ok(())
             })
-            .method("bits", async move |this, strand, args, out| {
-                unpack!(strand, args =>);
+            .get("bits", |this, strand, out| {
                 let bits = this.borrow(strand)?.inner.try_with(strand, |k| k.bits())?;
                 strand.store(out, i64::from(bits));
                 Ok(())
@@ -504,7 +595,7 @@ impl<'v> Object<'v> for PrivateKey {
                 #[cfg(not(all(target_arch = "wasm32", target_os = "unknown")))]
                 let sig = {
                     let msg = as_bytes_vec(strand, &message)?;
-                    let guard = this.borrow_mut(strand)?;
+                    let mut guard = this.borrow_mut(strand)?;
                     guard
                         .inner
                         .offload(strand, move |k| k.sign_bytes(&msg, scheme, hash))
@@ -530,11 +621,11 @@ impl<'v> Object<'v> for PrivateKey {
                 let global = this.annex().global;
                 let format_sym = global.syms.format;
                 let comment_sym = global.syms.comment;
-                let password_sym = global.syms.password;
+                let password_sym = global.syms.passphrase;
                 unpack!(strand, args => ?format_sym: format, ?comment_sym: comment, ?password_sym: password);
                 let format = parse_rsa_key_format(strand, global, format.as_deref())?;
                 let comment = parse_export_comment(strand, comment.as_deref(), format, false)?;
-                let password = parse_password(strand, password.as_deref(), format)?;
+                let password = parse_passphrase(strand, password.as_deref(), format)?;
                 let pkcs8 = Zeroizing::new(
                     this.borrow(strand)?
                         .inner
@@ -565,10 +656,13 @@ impl<'v> Object<'v> for PrivateKey {
                         random_bytes(strand, &mut check_bytes)?;
                         let checkint = u32::from_be_bytes(check_bytes);
                         let text = encode_openssh_rsa_private(
+                            strand,
                             &comp,
                             checkint,
                             comment.as_deref().unwrap_or(""),
-                        );
+                            password.as_deref().map(Vec::as_slice),
+                        )
+                        .await?;
                         strand.store(out, text.as_str());
                     }
                     KeyFormat::Raw => unreachable!(),

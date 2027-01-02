@@ -1,4 +1,7 @@
+pub(crate) mod aes_cbc;
+pub(crate) mod aes_ctr;
 pub(crate) mod aes_gcm;
+pub(crate) mod argon2;
 mod ed25519;
 pub(crate) mod error;
 mod extension;
@@ -16,5 +19,6 @@ pub(crate) mod p256_util;
 pub(crate) mod pbkdf2;
 pub(crate) mod rsa;
 mod x25519;
+pub(crate) mod x509;
 
 pub use extension::CryptoExt;

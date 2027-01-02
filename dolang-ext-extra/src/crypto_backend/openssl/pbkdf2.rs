@@ -1,6 +1,6 @@
 use dolang::runtime::{Result, Strand};
 use openssl::{hash::MessageDigest, pkcs5::pbkdf2_hmac};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroizing;
 
 use crate::{
     crypto::pbkdf2::Pbkdf2Hash,
@@ -22,20 +22,39 @@ fn derive_sync(
     salt: &[u8],
     iterations: u32,
     out_len: usize,
-) -> BackendResult<Vec<u8>> {
-    let mut out = vec![0u8; out_len];
-    if let Err(e) = pbkdf2_hmac(
+) -> BackendResult<Zeroizing<Vec<u8>>> {
+    if i32::try_from(password.len()).is_err() {
+        return Err(BackendError::value(
+            "PBKDF2 password exceeds OpenSSL maximum length",
+        ));
+    }
+    if i32::try_from(salt.len()).is_err() {
+        return Err(BackendError::value(
+            "PBKDF2 salt exceeds OpenSSL maximum length",
+        ));
+    }
+    if i32::try_from(iterations).is_err() {
+        return Err(BackendError::value(
+            "PBKDF2 iterations exceed OpenSSL maximum",
+        ));
+    }
+    if i32::try_from(out_len).is_err() {
+        return Err(BackendError::value(
+            "PBKDF2 output length exceeds OpenSSL maximum length",
+        ));
+    }
+    let mut out = Zeroizing::new(Vec::new());
+    out.try_reserve_exact(out_len)
+        .map_err(|_| BackendError::runtime("failed to allocate PBKDF2 output buffer"))?;
+    out.resize(out_len, 0u8);
+    pbkdf2_hmac(
         password,
         salt,
         iterations as usize,
         digest_for(hash),
         &mut out,
-    ) {
-        out.zeroize();
-        return Err(BackendError::runtime(format!(
-            "failed to derive PBKDF2 key: {e}"
-        )));
-    }
+    )
+    .map_err(|e| BackendError::runtime(format!("failed to derive PBKDF2 key: {e}")))?;
     Ok(out)
 }
 
@@ -46,7 +65,7 @@ pub(crate) async fn derive<'v, 's>(
     salt: &[u8],
     iterations: u32,
     out_len: usize,
-) -> Result<'v, 's, Vec<u8>> {
+) -> Result<'v, 's, Zeroizing<Vec<u8>>> {
     if should_offload_pbkdf2(
         hash.output_len(),
         password.len().saturating_add(salt.len()),
