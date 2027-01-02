@@ -1,12 +1,12 @@
 #![cfg(unix)]
 use crate::{
-    GlobOptions, Vfs,
+    AuthKey, CopyOptions, MoveOptions, RemoveDirOptions, Vfs,
     file::AccessFlags,
+    glob::WalkOptions,
     metadata::{FileType, MetadataPatch, Mode},
     security::OwnershipIdentity,
     target::TargetInfo,
 };
-use dolang_rpc::auth::AuthKey;
 #[cfg(not(target_os = "macos"))]
 use nix::unistd::getgroups;
 use nix::unistd::{Group, User, getegid, geteuid, getgid, getuid};
@@ -26,9 +26,9 @@ fn typed_str(path: &str) -> crate::path::Path<'_> {
 
 async fn start_server(socket_path: &Path) -> JoinHandle<()> {
     let path = socket_path.to_path_buf();
-    let server = crate::server::Server::bind(&path).await.unwrap();
+    let server = crate::server::ServerListener::bind(&path).await.unwrap();
     tokio::spawn(async move {
-        let _ = server.accept().await;
+        let _ = server.run().await;
     })
 }
 
@@ -119,9 +119,11 @@ async fn client_from_owned_fd() {
     let dir = tempdir().unwrap();
     let socket_path = dir.path().join("test.sock");
 
-    let server = crate::server::Server::bind(&socket_path).await.unwrap();
+    let server = crate::server::ServerListener::bind(&socket_path)
+        .await
+        .unwrap();
     let accept_task = tokio::spawn(async move {
-        let _ = server.accept().await;
+        let _ = server.run().await;
     });
 
     let stream = tokio::net::UnixStream::connect(&socket_path).await.unwrap();
@@ -210,7 +212,7 @@ async fn copy_directory_requires_all() {
 
     let client = connect_client(&socket_path).await;
     let err = client
-        .copy(typed(&src), typed(&dst), false, None, false, false)
+        .copy(typed(&src), typed(&dst), CopyOptions::new())
         .await
         .unwrap_err();
 
@@ -234,7 +236,7 @@ async fn copy_directory_all() {
 
     let client = connect_client(&socket_path).await;
     client
-        .copy(typed(&src), typed(&dst), true, None, false, false)
+        .copy(typed(&src), typed(&dst), CopyOptions::new().with_all(true))
         .await
         .unwrap();
 
@@ -261,12 +263,12 @@ async fn move_directory_all() {
 
     let client = connect_client(&socket_path).await;
     client
-        .move_(
+        .move_path(
             typed(&src),
             typed(&dst),
-            true,
-            crate::metadata::Stop::Cross,
-            false,
+            MoveOptions::new()
+                .with_all(true)
+                .with_stop(crate::metadata::Stop::Cross),
         )
         .await
         .unwrap();
@@ -291,7 +293,10 @@ async fn remove_dir_all_removes_empty_dirs() {
     std::fs::create_dir_all(root.join("a").join("b")).unwrap();
 
     let client = connect_client(&socket_path).await;
-    client.remove_dir(typed(&root), true, false).await.unwrap();
+    client
+        .remove_dir(typed(&root), RemoveDirOptions::new().with_all(true))
+        .await
+        .unwrap();
 
     assert!(!root.exists());
 
@@ -311,7 +316,7 @@ async fn remove_dir_rejects_files_without_ignore() {
 
     let client = connect_client(&socket_path).await;
     let err = client
-        .remove_dir(typed(&root), true, false)
+        .remove_dir(typed(&root), RemoveDirOptions::new().with_all(true))
         .await
         .unwrap_err();
 
@@ -334,7 +339,13 @@ async fn remove_dir_ignore_prunes_empty_branches() {
     std::fs::write(root.join("keep").join("file.txt"), "hello").unwrap();
 
     let client = connect_client(&socket_path).await;
-    client.remove_dir(typed(&root), true, true).await.unwrap();
+    client
+        .remove_dir(
+            typed(&root),
+            RemoveDirOptions::new().with_all(true).with_ignore(true),
+        )
+        .await
+        .unwrap();
 
     assert!(root.exists());
     assert!(root.join("keep").exists());
@@ -362,7 +373,7 @@ async fn fd_passing() {
         .await
         .unwrap();
     let mut command = client.command(typed_str("echo"));
-    command.arg("hello_world").stdout(output).unwrap();
+    command.arg("hello_world").stdout(output);
     let mut child = command.spawn().await.unwrap();
     let status = child.wait().await.unwrap();
 
@@ -400,7 +411,7 @@ async fn a_passed_file_follows_the_child() {
     output.flush().await.unwrap();
     let mut command = client.command(typed_str("sh"));
     command.arg("-c").arg("printf 'b\\n'");
-    command.stdout(output.clone()).unwrap();
+    command.stdout(output.clone());
     let mut child = command.spawn().await.unwrap();
     assert!(child.wait().await.unwrap().success());
 
@@ -722,7 +733,7 @@ async fn update_metadata_by_numeric_id() {
     let client = connect_client(&socket_path).await;
     client
         .update_metadata(
-            &[typed(&test_file).to_path_buf()],
+            &[typed(&test_file)],
             MetadataPatch::new()
                 .with_mode(Mode::from_bits_retain(0o600))
                 .with_user(OwnershipIdentity::Id(getuid().as_raw()))
@@ -757,7 +768,7 @@ async fn update_metadata_by_name() {
     let client = connect_client(&socket_path).await;
     client
         .update_metadata(
-            &[typed(&test_file).to_path_buf()],
+            &[typed(&test_file)],
             MetadataPatch::new()
                 .with_user(OwnershipIdentity::Name(user.name))
                 .with_group(OwnershipIdentity::Name(group.name)),
@@ -787,7 +798,7 @@ async fn update_metadata_follow_false_on_dangling_symlink() {
     let client = connect_client(&socket_path).await;
     client
         .update_metadata(
-            &[typed(&link_path).to_path_buf()],
+            &[typed(&link_path)],
             MetadataPatch::new()
                 .with_group(OwnershipIdentity::Id(getgid().as_raw()))
                 .with_resolve(Resolve::Link),
@@ -797,7 +808,7 @@ async fn update_metadata_follow_false_on_dangling_symlink() {
 
     let result = client
         .update_metadata(
-            &[typed(&link_path).to_path_buf()],
+            &[typed(&link_path)],
             MetadataPatch::new().with_group(OwnershipIdentity::Id(getgid().as_raw())),
         )
         .await;
@@ -820,7 +831,7 @@ async fn update_metadata_unknown_user_errors() {
     let client = connect_client(&socket_path).await;
     let result = client
         .update_metadata(
-            &[typed(&test_file).to_path_buf()],
+            &[typed(&test_file)],
             MetadataPatch::new().with_user(OwnershipIdentity::Name(
                 "__dolang_missing_user__".to_string(),
             )),
@@ -903,7 +914,7 @@ async fn glob_basic_matching() {
 
     // Test glob matching *.txt files
     let paths = client
-        .glob("*.txt", typed(dir.path()), GlobOptions::default())
+        .glob("*.txt", typed(dir.path()), WalkOptions::default())
         .await
         .unwrap();
 
@@ -932,7 +943,7 @@ async fn glob_recursive() {
 
     // Test recursive glob with **
     let paths = client
-        .glob("**/*.txt", typed(dir.path()), GlobOptions::default())
+        .glob("**/*.txt", typed(dir.path()), WalkOptions::default())
         .await
         .unwrap();
 
@@ -966,10 +977,7 @@ async fn glob_max_depth() {
         .glob(
             "**/*.txt",
             typed(dir.path()),
-            GlobOptions {
-                max_depth: Some(1),
-                ..GlobOptions::default()
-            },
+            WalkOptions::new().with_max_depth(Some(1)),
         )
         .await
         .unwrap();
@@ -1000,7 +1008,7 @@ async fn glob_with_prefix() {
 
     // Test glob with prefix (should use partition to extract "subdir1/")
     let paths = client
-        .glob("subdir1/*.txt", typed(dir.path()), GlobOptions::default())
+        .glob("subdir1/*.txt", typed(dir.path()), WalkOptions::default())
         .await
         .unwrap();
 
@@ -1025,7 +1033,7 @@ async fn glob_no_matches() {
 
     // Test glob with pattern that matches nothing
     let paths = client
-        .glob("*.rs", typed(dir.path()), GlobOptions::default())
+        .glob("*.rs", typed(dir.path()), WalkOptions::default())
         .await
         .unwrap();
 
@@ -1046,7 +1054,7 @@ async fn glob_invalid_pattern() {
 
     // Test glob with invalid pattern (should return error)
     let result = client
-        .glob("[invalid", typed(dir.path()), GlobOptions::default())
+        .glob("[invalid", typed(dir.path()), WalkOptions::default())
         .await;
 
     assert!(result.is_err());
@@ -1069,7 +1077,7 @@ async fn glob_local_basic_matching() {
 
     // Test glob matching *.txt files
     let paths = direct
-        .glob("*.txt", typed(dir.path()), GlobOptions::default())
+        .glob("*.txt", typed(dir.path()), WalkOptions::default())
         .await
         .unwrap();
 
@@ -1091,7 +1099,7 @@ async fn glob_local_recursive() {
 
     // Test recursive glob with **
     let paths = direct
-        .glob("**/*.txt", typed(dir.path()), GlobOptions::default())
+        .glob("**/*.txt", typed(dir.path()), WalkOptions::default())
         .await
         .unwrap();
 
@@ -1118,10 +1126,7 @@ async fn glob_local_max_depth() {
         .glob(
             "**/*.txt",
             typed(dir.path()),
-            GlobOptions {
-                max_depth: Some(1),
-                ..GlobOptions::default()
-            },
+            WalkOptions::new().with_max_depth(Some(1)),
         )
         .await
         .unwrap();
@@ -1149,7 +1154,7 @@ async fn glob_local_bounded_by_pattern_depth() {
     std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o000)).unwrap();
 
     let result = direct
-        .glob("*", typed(dir.path()), GlobOptions::default())
+        .glob("*", typed(dir.path()), WalkOptions::default())
         .await;
     std::fs::set_permissions(&sealed, std::fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -1168,7 +1173,7 @@ async fn glob_local_no_matches() {
 
     // Test glob with pattern that matches nothing
     let paths = direct
-        .glob("*.rs", typed(dir.path()), GlobOptions::default())
+        .glob("*.rs", typed(dir.path()), WalkOptions::default())
         .await
         .unwrap();
 
@@ -1182,7 +1187,7 @@ async fn glob_local_invalid_pattern() {
 
     // Test glob with invalid pattern (should return error)
     let result = direct
-        .glob("[invalid", typed(dir.path()), GlobOptions::default())
+        .glob("[invalid", typed(dir.path()), WalkOptions::default())
         .await;
 
     assert!(result.is_err());
@@ -1194,11 +1199,11 @@ const TEST_KEY: &[u8] = b"a-sufficiently-long-test-key";
 
 async fn start_keyed_server(socket_path: &Path, key: &[u8]) -> JoinHandle<()> {
     let key = AuthKey::new(key).unwrap();
-    let server = crate::server::Server::bind_with_key(socket_path, Some(key))
+    let server = crate::server::ServerListener::bind_with_key(socket_path, Some(&key))
         .await
         .unwrap();
     tokio::spawn(async move {
-        let _ = server.accept().await;
+        let _ = server.run().await;
     })
 }
 
@@ -1208,7 +1213,8 @@ async fn keyed_client_connects_to_keyed_server() {
     let socket_path = dir.path().join("test.sock");
     let server_task = start_keyed_server(&socket_path, TEST_KEY).await;
 
-    let client = Vfs::connect_with_key(&socket_path, Some(AuthKey::new(TEST_KEY).unwrap()))
+    let key = AuthKey::new(TEST_KEY).unwrap();
+    let client = Vfs::connect_with_key(&socket_path, Some(&key))
         .await
         .unwrap();
     assert_eq!(client.target(), &TargetInfo::current());
@@ -1223,12 +1229,13 @@ async fn wrong_key_is_rejected_without_disturbing_the_server() {
     let server_task = start_keyed_server(&socket_path, TEST_KEY).await;
 
     let wrong = AuthKey::new(b"an-entirely-different-key").unwrap();
-    let result = Vfs::connect_with_key(&socket_path, Some(wrong)).await;
+    let result = Vfs::connect_with_key(&socket_path, Some(&wrong)).await;
     assert!(result.is_err(), "a client with the wrong key was accepted");
 
     // The rejected attempt must not have cost the real client anything: the
     // server is still listening and still accepts a correct key.
-    let client = Vfs::connect_with_key(&socket_path, Some(AuthKey::new(TEST_KEY).unwrap()))
+    let key = AuthKey::new(TEST_KEY).unwrap();
+    let client = Vfs::connect_with_key(&socket_path, Some(&key))
         .await
         .unwrap();
     assert_eq!(client.target(), &TargetInfo::current());
@@ -1255,7 +1262,8 @@ async fn keyed_client_is_rejected_by_an_unkeyed_server() {
     let socket_path = dir.path().join("test.sock");
     let server_task = start_server(&socket_path).await;
 
-    let result = Vfs::connect_with_key(&socket_path, Some(AuthKey::new(TEST_KEY).unwrap())).await;
+    let key = AuthKey::new(TEST_KEY).unwrap();
+    let result = Vfs::connect_with_key(&socket_path, Some(&key)).await;
     assert!(
         result.is_err(),
         "a keyed client was accepted by an unkeyed server"

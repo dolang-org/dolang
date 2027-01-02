@@ -10,10 +10,10 @@ use crate::metadata::AttrFlags;
 use crate::process::{ProcessControl, Signal, TerminationPolicy};
 use crate::test_temp::tempdir;
 use crate::{
-    GlobOptions, Vfs,
+    CopyOptions, MoveOptions, RemoveDirOptions, RemoveOptions, Vfs,
     error::ErrorKind,
     file::{CopyDest, CopyMode, File, FileLockBehavior, FileLockMode, FileLockRange},
-    glob,
+    glob::{self, WalkOptions},
     metadata::{FileType, MetadataPatch, Resolve, Stop},
 };
 #[cfg(windows)]
@@ -31,7 +31,7 @@ fn attr_patch(flag: AttrFlags, value: bool) -> MetadataPatch {
 }
 
 fn native(path: &Path) -> crate::path::PathBuf {
-    crate::path::PathBuf::from_native(path.to_path_buf()).unwrap()
+    crate::path::PathBuf::from_native(path).unwrap()
 }
 
 fn typed_str(path: &str) -> crate::path::Path<'_> {
@@ -365,10 +365,10 @@ async fn run_sh(direct: &Vfs, script: &str, stdin: Option<File>, stdout: Option<
     let mut command = direct.command(crate::path::Path::unix("sh").unwrap());
     command.arg("-c").arg(script);
     if let Some(stdin) = stdin {
-        command.stdin(stdin).unwrap();
+        command.stdin(stdin);
     }
     if let Some(stdout) = stdout {
-        command.stdout(stdout).unwrap();
+        command.stdout(stdout);
     }
     let mut child = command.spawn().await.unwrap();
     assert!(child.wait().await.unwrap().success());
@@ -1370,11 +1370,18 @@ async fn direct_remove_all_stops_at_symlink() {
     for stop in [Stop::Mount, Stop::Cross] {
         let copy = dir.path().join("copy");
         direct
-            .copy(typed(&tree), typed(&copy), true, None, false, false)
+            .copy(
+                typed(&tree),
+                typed(&copy),
+                CopyOptions::new().with_all(true),
+            )
             .await
             .unwrap();
         direct
-            .remove(typed(&copy), true, false, stop)
+            .remove(
+                typed(&copy),
+                RemoveOptions::new().with_all(true).with_stop(stop),
+            )
             .await
             .unwrap();
         assert!(!copy.exists(), "{stop:?}");
@@ -1389,23 +1396,26 @@ async fn direct_remove_without_all() {
     let (tree, outside) = tree_with_outside_link(&direct, dir.path()).await;
 
     let err = direct
-        .remove(typed(&tree.join("nested")), false, false, Stop::Cross)
+        .remove(typed(&tree.join("nested")), RemoveOptions::new())
         .await
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::IsADirectory);
     // A link to a directory is removed as a link
     direct
-        .remove(typed(&tree.join("link")), false, false, Stop::Cross)
+        .remove(typed(&tree.join("link")), RemoveOptions::new())
         .await
         .unwrap();
     assert!(outside.join("keep.txt").exists());
     let err = direct
-        .remove(typed(&tree.join("missing")), false, false, Stop::Cross)
+        .remove(typed(&tree.join("missing")), RemoveOptions::new())
         .await
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::NotFound);
     direct
-        .remove(typed(&tree.join("missing")), true, true, Stop::Cross)
+        .remove(
+            typed(&tree.join("missing")),
+            RemoveOptions::new().with_all(true).with_ignore(true),
+        )
         .await
         .unwrap();
 }
@@ -1426,7 +1436,11 @@ async fn direct_copy_follow_follows_links() {
     let copy = dir.path().join("copy");
 
     direct
-        .copy(typed(&tree), typed(&copy), true, None, true, false)
+        .copy(
+            typed(&tree),
+            typed(&copy),
+            CopyOptions::new().with_all(true).with_follow(true),
+        )
         .await
         .unwrap();
     for path in ["link", "file_link"] {
@@ -1448,10 +1462,7 @@ async fn direct_copy_follow_follows_links() {
         .copy(
             typed(&tree.join("link")),
             typed(&from_link),
-            true,
-            None,
-            true,
-            false,
+            CopyOptions::new().with_all(true).with_follow(true),
         )
         .await
         .unwrap();
@@ -1468,10 +1479,7 @@ async fn direct_copy_follow_follows_links() {
         .copy(
             typed(&tree),
             typed(&dir.path().join("copy2")),
-            true,
-            None,
-            true,
-            false,
+            CopyOptions::new().with_all(true).with_follow(true),
         )
         .await
         .unwrap_err();
@@ -1498,11 +1506,7 @@ async fn glob_strings(
         .glob(
             pattern,
             typed(root),
-            GlobOptions {
-                stop,
-                follow,
-                ..GlobOptions::default()
-            },
+            WalkOptions::new().with_stop(stop).with_follow(follow),
         )
         .await?;
     Ok(paths
@@ -1595,11 +1599,7 @@ async fn glob_ignoring(direct: &Vfs, pattern: &str, root: &Path, follow: bool) -
         .glob(
             pattern,
             typed(root),
-            GlobOptions {
-                follow,
-                ignore: true,
-                ..GlobOptions::default()
-            },
+            WalkOptions::new().with_follow(follow).with_ignore(true),
         )
         .await
         .unwrap();
@@ -1641,7 +1641,7 @@ async fn direct_glob_ignore_skips_unreadable() {
     assert!(at_root.is_empty(), "{at_root:?}");
 }
 
-async fn glob_with(direct: &Vfs, pattern: &str, root: &Path, options: GlobOptions) -> Vec<String> {
+async fn glob_with(direct: &Vfs, pattern: &str, root: &Path, options: WalkOptions) -> Vec<String> {
     let paths = direct.glob(pattern, typed(root), options).await.unwrap();
     paths
         .iter()
@@ -1655,7 +1655,7 @@ async fn direct_glob_root_that_is_no_directory_holds_nothing() {
     let dir = tempdir().unwrap();
     let file = dir.path().join("file.txt");
     std::fs::write(&file, "").unwrap();
-    let options = GlobOptions::default();
+    let options = WalkOptions::default();
 
     assert!(glob_with(&direct, "*", &file, options).await.is_empty());
     assert!(glob_with(&direct, "a/*", &file, options).await.is_empty());
@@ -1684,7 +1684,7 @@ async fn direct_glob_stream_yields_what_glob_returns() {
             std::fs::write(tree.join(format!("{sub}/{file:03}.txt")), "").unwrap();
         }
     }
-    let options = GlobOptions::default();
+    let options = WalkOptions::default();
 
     for pattern in ["**", "*/*5.txt", "b/001.txt", "missing/*"] {
         let mut stream = direct
@@ -1710,10 +1710,7 @@ async fn direct_glob_limit_keeps_the_first_matches() {
     let all = ["", "a", "a/one.txt", "a/two.txt", "z", "z/three.txt"];
 
     for limit in [0, 1, 3, 6, 7] {
-        let options = GlobOptions {
-            limit: Some(limit),
-            ..GlobOptions::default()
-        };
+        let options = WalkOptions::new().with_limit(Some(limit));
         let expected = &all[..limit.min(all.len())];
         assert_eq!(glob_with(&direct, "**", tree, options).await, expected);
         let mut stream = direct
@@ -1742,14 +1739,11 @@ async fn direct_glob_limit_reads_no_further() {
     }
     let locked = tree.join("locked");
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
-    let options = GlobOptions {
-        limit: Some(1),
-        ..GlobOptions::default()
-    };
+    let options = WalkOptions::new().with_limit(Some(1));
     // The walk ends before the directory it can't read
     let found = direct.glob("*/*.txt", typed(tree), options).await;
     let all = direct
-        .glob("*/*.txt", typed(tree), GlobOptions::default())
+        .glob("*/*.txt", typed(tree), WalkOptions::default())
         .await;
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
 
@@ -1773,11 +1767,8 @@ fn triples(a: usize, b: usize, c: usize) -> impl Iterator<Item = (usize, usize, 
 
 /// Options for a walk that reads one directory at a time: a sorted walk
 /// with a limit does.
-fn one_at_a_time() -> GlobOptions {
-    GlobOptions {
-        limit: Some(usize::MAX),
-        ..GlobOptions::default()
-    }
+fn one_at_a_time() -> WalkOptions {
+    WalkOptions::new().with_limit(Some(usize::MAX))
 }
 
 #[tokio::test]
@@ -1785,14 +1776,11 @@ async fn direct_glob_finds_the_same_reading_many_directories_at_once() {
     let direct = Vfs::direct().unwrap();
     let dir = tempdir().unwrap();
     bushy_tree(dir.path());
-    let unordered = GlobOptions {
-        unordered: true,
-        ..GlobOptions::default()
-    };
+    let unordered = WalkOptions::new().with_unordered(true);
     for pattern in ["**", "**/*.txt", "d1/*/d2/*", "**/d3/**", "d0/d0/d0/f0.txt"] {
         let expected = glob_with(&direct, pattern, dir.path(), one_at_a_time()).await;
         assert!(!expected.is_empty(), "{pattern}");
-        let found = glob_with(&direct, pattern, dir.path(), GlobOptions::default()).await;
+        let found = glob_with(&direct, pattern, dir.path(), WalkOptions::default()).await;
         assert_eq!(found, expected, "{pattern}");
 
         let mut found = glob_with(&direct, pattern, dir.path(), unordered).await;
@@ -1810,10 +1798,7 @@ async fn direct_glob_finds_the_same_reading_many_directories_at_once() {
 
     // A limit ends an unordered walk with that many of the matches
     let all = glob_with(&direct, "**/*.txt", dir.path(), one_at_a_time()).await;
-    let some = GlobOptions {
-        limit: Some(7),
-        ..unordered
-    };
+    let some = unordered.with_limit(Some(7));
     let found = glob_with(&direct, "**/*.txt", dir.path(), some).await;
     assert_eq!(found.len(), 7);
     assert!(found.iter().all(|path| all.contains(path)), "{found:?}");
@@ -1846,17 +1831,14 @@ async fn direct_glob_raises_the_same_error_reading_many_directories_at_once() {
     for dir in &locked {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o000)).unwrap();
     }
-    let ignoring = |options| GlobOptions {
-        ignore: true,
-        ..options
-    };
+    let ignoring = |options: WalkOptions| options.with_ignore(true);
     let expected = direct.glob("**", typed(tree), one_at_a_time()).await;
-    let found = direct.glob("**", typed(tree), GlobOptions::default()).await;
+    let found = direct.glob("**", typed(tree), WalkOptions::default()).await;
     let expected_ignoring = direct
         .glob("**", typed(tree), ignoring(one_at_a_time()))
         .await;
     let found_ignoring = direct
-        .glob("**", typed(tree), ignoring(GlobOptions::default()))
+        .glob("**", typed(tree), ignoring(WalkOptions::default()))
         .await;
     for dir in &locked {
         std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -1876,7 +1858,7 @@ async fn direct_glob_stream_rejects_a_pattern_when_opened() {
     let direct = Vfs::direct().unwrap();
     let dir = tempdir().unwrap();
     let err = direct
-        .glob_stream("a/**b", typed(dir.path()), GlobOptions::default())
+        .glob_stream("a/**b", typed(dir.path()), WalkOptions::default())
         .await
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::InvalidInput, "{err}");
@@ -1901,7 +1883,7 @@ async fn direct_glob_stream_raises_after_earlier_matches() {
     let locked = tree.join("locked");
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
     let mut stream = direct
-        .glob_stream("**/*.txt", typed(tree), GlobOptions::default())
+        .glob_stream("**/*.txt", typed(tree), WalkOptions::default())
         .await
         .unwrap();
     let mut found = Vec::new();
@@ -1932,10 +1914,7 @@ async fn direct_glob_hides_dot_files() {
         std::fs::write(tree.join(file), "").unwrap();
     }
     let glob = async |pattern, hidden| {
-        let options = GlobOptions {
-            hidden,
-            ..GlobOptions::default()
-        };
+        let options = WalkOptions::new().with_hidden(hidden);
         glob_with(&direct, pattern, tree, options).await
     };
 
@@ -2055,10 +2034,7 @@ async fn direct_glob_walks_each_place_patterns_start_from() {
             include: owned(&["sub/b.*", &rooted, "*.txt"]),
             exclude: owned(exclude),
         };
-        let options = GlobOptions {
-            limit,
-            ..GlobOptions::default()
-        };
+        let options = WalkOptions::new().with_limit(limit);
         let found = direct.glob(patterns, typed(dir.path()), options).await;
         found.map(|paths| {
             let strings = paths.iter().map(|path| path.as_str().to_owned());
@@ -2191,10 +2167,10 @@ async fn direct_follow_stops_at_mounts_links_lead_to() {
         .copy(
             typed(&tree),
             typed(&copy),
-            true,
-            Some(Stop::Mount),
-            true,
-            false,
+            CopyOptions::new()
+                .with_all(true)
+                .with_stop(Some(Stop::Mount))
+                .with_follow(true),
         )
         .await
         .unwrap();
@@ -2215,10 +2191,9 @@ async fn direct_copy_all_keeps_links_as_links() {
         .copy(
             typed(&tree),
             typed(&copy),
-            true,
-            Some(Stop::Cross),
-            false,
-            false,
+            CopyOptions::new()
+                .with_all(true)
+                .with_stop(Some(Stop::Cross)),
         )
         .await
         .unwrap();
@@ -2248,7 +2223,7 @@ async fn direct_copy_symlink_preserves_link() {
         .await
         .unwrap();
     direct
-        .copy(typed(&link), typed(&copied), false, None, false, false)
+        .copy(typed(&link), typed(&copied), CopyOptions::new())
         .await
         .unwrap();
 
@@ -2416,7 +2391,7 @@ async fn direct_update_metadata_rejects_created_timestamp() {
 
     let err = direct
         .update_metadata(
-            &[typed(&path).to_path_buf()],
+            &[typed(&path)],
             MetadataPatch::new().with_created(1_000_000_000),
         )
         .await
@@ -2434,10 +2409,7 @@ async fn direct_windows_attrs() {
     tokio::fs::write(&path, "hello").await.unwrap();
 
     direct
-        .update_metadata(
-            &[typed(&path).to_path_buf()],
-            attr_patch(AttrFlags::READONLY, true),
-        )
+        .update_metadata(&[typed(&path)], attr_patch(AttrFlags::READONLY, true))
         .await
         .unwrap();
 
@@ -2450,10 +2422,7 @@ async fn direct_windows_attrs() {
     assert_ne!(attrs & 0x1, 0);
 
     direct
-        .update_metadata(
-            &[typed(&path).to_path_buf()],
-            attr_patch(AttrFlags::READONLY, false),
-        )
+        .update_metadata(&[typed(&path)], attr_patch(AttrFlags::READONLY, false))
         .await
         .unwrap();
 
@@ -2470,10 +2439,7 @@ async fn direct_windows_attrs() {
     }
 
     direct
-        .update_metadata(
-            &[typed(&path).to_path_buf()],
-            attr_patch(AttrFlags::COMPRESSED, true),
-        )
+        .update_metadata(&[typed(&path)], attr_patch(AttrFlags::COMPRESSED, true))
         .await
         .unwrap();
 
@@ -2486,10 +2452,7 @@ async fn direct_windows_attrs() {
     assert_ne!(attrs & 0x800, 0);
 
     direct
-        .update_metadata(
-            &[typed(&path).to_path_buf()],
-            attr_patch(AttrFlags::COMPRESSED, false),
-        )
+        .update_metadata(&[typed(&path)], attr_patch(AttrFlags::COMPRESSED, false))
         .await
         .unwrap();
 
@@ -2502,10 +2465,7 @@ async fn direct_windows_attrs() {
     assert_eq!(attrs & 0x800, 0);
 
     direct
-        .update_metadata(
-            &[typed(&path).to_path_buf()],
-            attr_patch(AttrFlags::SPARSE, true),
-        )
+        .update_metadata(&[typed(&path)], attr_patch(AttrFlags::SPARSE, true))
         .await
         .unwrap();
     let attrs = direct
@@ -2517,10 +2477,7 @@ async fn direct_windows_attrs() {
     assert_ne!(attrs & 0x200, 0);
 
     direct
-        .update_metadata(
-            &[typed(&path).to_path_buf()],
-            attr_patch(AttrFlags::SPARSE, false),
-        )
+        .update_metadata(&[typed(&path)], attr_patch(AttrFlags::SPARSE, false))
         .await
         .unwrap();
     let attrs = direct
@@ -2619,10 +2576,7 @@ async fn direct_linux_attrs() {
     };
 
     if let Err(err) = direct
-        .update_metadata(
-            &[typed(&path).to_path_buf()],
-            attr_patch(AttrFlags::NO_DUMP, true),
-        )
+        .update_metadata(&[typed(&path)], attr_patch(AttrFlags::NO_DUMP, true))
         .await
     {
         if matches!(
@@ -2646,10 +2600,7 @@ async fn direct_linux_attrs() {
     assert_ne!(attrs & 0x40, 0);
 
     direct
-        .update_metadata(
-            &[typed(&path).to_path_buf()],
-            attr_patch(AttrFlags::NO_DUMP, false),
-        )
+        .update_metadata(&[typed(&path)], attr_patch(AttrFlags::NO_DUMP, false))
         .await
         .unwrap();
     let attrs = direct
@@ -2691,7 +2642,11 @@ async fn direct_copy_move_and_glob() {
         .unwrap();
 
     direct
-        .copy(typed(&src), typed(&copied), true, None, false, false)
+        .copy(
+            typed(&src),
+            typed(&copied),
+            CopyOptions::new().with_all(true),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -2702,13 +2657,17 @@ async fn direct_copy_move_and_glob() {
     );
 
     direct
-        .move_(typed(&copied), typed(&moved), true, Stop::Cross, false)
+        .move_path(
+            typed(&copied),
+            typed(&moved),
+            MoveOptions::new().with_all(true).with_stop(Stop::Cross),
+        )
         .await
         .unwrap();
     assert!(!copied.exists());
 
     let matches = direct
-        .glob("**/*.txt", typed(dir.path()), GlobOptions::default())
+        .glob("**/*.txt", typed(dir.path()), WalkOptions::default())
         .await
         .unwrap();
     assert_eq!(matches.len(), 2);
@@ -2736,7 +2695,13 @@ async fn direct_remove_dir_ignore_prunes_empty_branches() {
         .await
         .unwrap();
 
-    direct.remove_dir(typed(&root), true, true).await.unwrap();
+    direct
+        .remove_dir(
+            typed(&root),
+            RemoveDirOptions::new().with_all(true).with_ignore(true),
+        )
+        .await
+        .unwrap();
 
     assert!(root.exists());
     assert!(root.join("keep").exists());
@@ -3109,10 +3074,7 @@ async fn windows_positional_copy_preserves_sparse_holes_without_marking_destinat
     let dst_path = dir.path().join("dense-dst.bin");
     std::fs::write(&src_path, []).unwrap();
     direct
-        .update_metadata(
-            &[typed(&src_path).to_path_buf()],
-            attr_patch(AttrFlags::SPARSE, true),
-        )
+        .update_metadata(&[typed(&src_path)], attr_patch(AttrFlags::SPARSE, true))
         .await
         .unwrap();
     let raw_src = std::fs::OpenOptions::new()
@@ -3414,7 +3376,11 @@ async fn errors_name_the_paths_they_happened_at() {
     tokio::fs::create_dir(&dst).await.unwrap();
     tokio::fs::write(dst.join("sub"), "file").await.unwrap();
     let error = direct
-        .copy(typed(&src), typed(&dst), true, None, false, true)
+        .copy(
+            typed(&src),
+            typed(&dst),
+            CopyOptions::new().with_all(true).with_merge(true),
+        )
         .await
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::NotADirectory);

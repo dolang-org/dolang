@@ -19,8 +19,6 @@ use std::os::unix::{
 };
 #[cfg(windows)]
 use std::os::windows::io::{AsHandle, OwnedHandle};
-#[cfg(all(docsrs, not(windows)))]
-struct OwnedHandle;
 
 use bytes::{Bytes, BytesMut};
 #[cfg(unix)]
@@ -32,19 +30,15 @@ use dolang_rpc::{
     trailer::{TrailerRecv, TrailerSend},
 };
 use dolang_winterop::security::{SecDesc, Sid};
+use futures::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 #[cfg(unix)]
 use tokio::net::UnixStream;
-#[cfg(windows)]
-use tokio::net::windows::named_pipe::NamedPipeServer;
-#[cfg(all(docsrs, not(windows)))]
-struct NamedPipeServer;
-use futures::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::task::JoinHandle;
 use tokio_util::compat::{TokioAsyncReadCompatExt as _, TokioAsyncWriteCompatExt as _};
 
-use crate::Listener;
+use crate::server::Listener;
 use crate::{
-    GlobOptions, MAX_FILE_READ, STREAM_CHUNK_SIZE, SessionMode, Vfs, client, direct,
+    MAX_FILE_READ, STREAM_CHUNK_SIZE, SessionMode, Vfs, client, direct,
     directory::{self, DirEntry},
     error::{Error, ErrorKind, Result},
     extension::Extension,
@@ -54,6 +48,7 @@ use crate::{
         OpenCaps, OpenExtra, StreamEntry,
     },
     file::{XattrEntry, XattrNamespace},
+    glob::WalkOptions,
     metadata::{FsMetadata, Metadata, MetadataPatch, Mode, Resolve, Stop},
     path::{self, WellKnownPath},
     process::{
@@ -84,8 +79,8 @@ use crate::{
 ///
 /// Clones share one RPC connection. Generic-stream constructors create an
 /// opaque-only session; Unix-socket and Windows named-pipe constructors can
-/// use native handles when the peer supports them. Prefer the [`Vfs`]
-/// trait when code should work with local and remote backends alike.
+/// use native handles when the peer supports them. Prefer [`Vfs`] when code
+/// should work with local and remote backends alike.
 #[derive(Clone)]
 pub struct Client {
     shared: Arc<ClientShared>,
@@ -1487,27 +1482,20 @@ impl Client {
     ///
     /// # Safety
     ///
-    /// `server_process` must identify the trusted process at the other end of
-    /// the pipe. That process can transfer handles which this process adopts.
-    #[cfg(any(windows, docsrs))]
-    #[cfg_attr(docsrs, doc(cfg(windows)))]
-    #[cfg_attr(all(docsrs, not(windows)), allow(private_interfaces))]
+    /// `pipe` must be a valid, connected server-end named-pipe handle opened
+    /// with `FILE_FLAG_OVERLAPPED` and not yet registered with an I/O
+    /// completion port (such as Tokio's reactor). `server_process` must
+    /// identify the trusted process at the other end of the pipe; that process
+    /// can transfer handles which this process adopts.
+    #[cfg(windows)]
     pub(crate) async unsafe fn from_named_pipe_server(
-        pipe: NamedPipeServer,
+        pipe: OwnedHandle,
         server_process: OwnedHandle,
     ) -> Result<Self> {
-        #[cfg(windows)]
-        {
-            let rpc = unsafe { rpc_builder(None).client_named_pipe_server(pipe, server_process) }
-                .await?
-                .bind();
-            Self::initialize(rpc, SessionMode::Native, None).await
-        }
-        #[cfg(all(docsrs, not(windows)))]
-        {
-            let _ = (pipe, server_process);
-            unreachable!()
-        }
+        let rpc = unsafe { rpc_builder(None).client_named_pipe_server(pipe, server_process) }
+            .await?
+            .bind();
+        Self::initialize(rpc, SessionMode::Native, None).await
     }
 
     fn unsupported<T>(&self, operation: &str) -> Result<T> {
@@ -3509,11 +3497,11 @@ impl Client {
 
     pub async fn update_metadata(
         &self,
-        paths: &[path::PathBuf],
+        paths: &[path::Path<'_>],
         patch: MetadataPatch,
     ) -> Result<()> {
         let request = UpdateMetadataRequest {
-            paths: paths.iter().map(|path| path.to_path().into()).collect(),
+            paths: paths.iter().map(|&path| path.into()).collect(),
             patch,
         };
         match self.request(RequestKind::UpdateMetadata(request)).await? {
@@ -3580,7 +3568,7 @@ impl Client {
         &self,
         patterns: crate::glob::Patterns,
         root: path::Path<'_>,
-        options: GlobOptions,
+        options: WalkOptions,
     ) -> Result<Vec<path::PathBuf>> {
         // Paged, so that no response grows with the number of matches
         let mut stream = self.glob_stream(patterns, root, options, true).await?;
@@ -3595,7 +3583,7 @@ impl Client {
         &self,
         patterns: crate::glob::Patterns,
         root: path::Path<'_>,
-        options: GlobOptions,
+        options: WalkOptions,
         eager: bool,
     ) -> Result<GlobStream> {
         let request = GlobRequest {

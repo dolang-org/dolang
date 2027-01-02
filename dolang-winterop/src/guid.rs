@@ -2,8 +2,6 @@
 
 use std::{error, fmt, str::FromStr};
 
-use serde::{Deserialize, Serialize};
-
 /// A Windows globally unique identifier (GUID).
 ///
 /// Mirrors the fields of the native `GUID` struct (`Data1`/`Data2`/`Data3`/
@@ -18,36 +16,48 @@ use serde::{Deserialize, Serialize};
 /// assert_eq!(guid.to_string(), "00112233-4455-6677-8899-aabbccddeeff");
 /// # Ok::<(), dolang_winterop::guid::Error>(())
 /// ```
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct Guid {
+    /// First 32-bit field of the GUID (`Data1`).
     pub data1: u32,
+    /// Second 16-bit field of the GUID (`Data2`).
     pub data2: u16,
+    /// Third 16-bit field of the GUID (`Data3`).
     pub data3: u16,
+    /// Final 8-byte field of the GUID (`Data4`).
     pub data4: [u8; 8],
 }
 
 impl Guid {
+    /// The all-zero nil GUID (`00000000-0000-0000-0000-000000000000`).
+    pub const NIL: Self = Self {
+        data1: 0,
+        data2: 0,
+        data3: 0,
+        data4: [0; 8],
+    };
+
     /// Generates a random version 4 GUID.
+    #[must_use]
+    #[cfg(feature = "rand")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "rand")))]
     pub fn new_v4() -> Self {
         let mut bytes = [0u8; 16];
         rand::fill(&mut bytes);
         bytes[7] = (bytes[7] & 0x0f) | 0x40;
         bytes[8] = (bytes[8] & 0x3f) | 0x80;
-        Self::from_bytes(&bytes).unwrap()
+        Self::from(bytes)
     }
 
     /// Parses the 16-byte in-memory layout used by Windows APIs.
     pub fn from_bytes(bytes: &[u8]) -> Result<Self, Error> {
         let bytes: [u8; 16] = bytes.try_into().map_err(|_| Error::PacketLength)?;
-        Ok(Self {
-            data1: u32::from_le_bytes(bytes[0..4].try_into().unwrap()),
-            data2: u16::from_le_bytes(bytes[4..6].try_into().unwrap()),
-            data3: u16::from_le_bytes(bytes[6..8].try_into().unwrap()),
-            data4: bytes[8..16].try_into().unwrap(),
-        })
+        Ok(Self::from(bytes))
     }
 
     /// Returns the native 16-byte Windows GUID representation.
+    #[must_use]
     pub const fn to_bytes(&self) -> [u8; 16] {
         let mut bytes = [0u8; 16];
         let d1 = self.data1.to_le_bytes();
@@ -67,6 +77,29 @@ impl Guid {
             i += 1;
         }
         bytes
+    }
+}
+
+impl Default for Guid {
+    fn default() -> Self {
+        Self::NIL
+    }
+}
+
+impl From<[u8; 16]> for Guid {
+    fn from(bytes: [u8; 16]) -> Self {
+        Self {
+            data1: u32::from_le_bytes(bytes[0..4].try_into().unwrap()),
+            data2: u16::from_le_bytes(bytes[4..6].try_into().unwrap()),
+            data3: u16::from_le_bytes(bytes[6..8].try_into().unwrap()),
+            data4: bytes[8..16].try_into().unwrap(),
+        }
+    }
+}
+
+impl From<Guid> for [u8; 16] {
+    fn from(guid: Guid) -> Self {
+        guid.to_bytes()
     }
 }
 
@@ -125,6 +158,7 @@ impl FromStr for Guid {
 }
 
 /// Error returned when parsing a GUID.
+#[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Error {
     /// A binary packet was not exactly 16 bytes long.
@@ -180,12 +214,27 @@ mod tests {
     }
 
     #[test]
+    fn nil_default_and_array_conversions() {
+        assert_eq!(Guid::default(), Guid::NIL);
+        assert_eq!(
+            Guid::NIL.to_string(),
+            "00000000-0000-0000-0000-000000000000"
+        );
+        let guid: Guid = "00112233-4455-6677-8899-aabbccddeeff".parse().unwrap();
+        let bytes: [u8; 16] = guid.into();
+        assert_eq!(Guid::from(bytes), guid);
+        assert_eq!(Guid::try_from(bytes.as_slice()).unwrap(), guid);
+    }
+
+    #[cfg(feature = "serde")]
+    #[test]
     fn serde_round_trip() {
         let guid: Guid = "00112233-4455-6677-8899-aabbccddeeff".parse().unwrap();
         let encoded = postcard::to_stdvec(&guid).unwrap();
         assert_eq!(postcard::from_bytes::<Guid>(&encoded).unwrap(), guid);
     }
 
+    #[cfg(feature = "rand")]
     #[test]
     fn generated_guid_is_version_4_with_rfc_variant() {
         let guid = Guid::new_v4();

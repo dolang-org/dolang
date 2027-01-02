@@ -23,3 +23,7 @@ workspace = true
 [features]
 default = []
 debug = []
+
+
+[lints]
+workspace = true

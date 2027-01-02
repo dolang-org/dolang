@@ -12,6 +12,7 @@ use crate::security::{OwnershipIdentity, Permission};
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, Serialize, Deserialize,
 )]
+#[non_exhaustive]
 pub enum Resolve {
     /// Follow every link, including at the final component.
     #[default]
@@ -52,6 +53,7 @@ impl Resolve {
 /// Where a recursive operation stops descending, besides symbolic links,
 /// which are a separate choice.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum Stop {
     /// Stop at explicit mount points: a junction or volume mount point on
     /// Windows, a mount root on Unix.
@@ -72,7 +74,8 @@ impl Stop {
 }
 
 /// The kind of filesystem object described by [`Metadata`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum FileType {
     /// Regular file.
     File,
@@ -106,24 +109,43 @@ bitflags::bitflags! {
     /// platform-dependent.
     #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
     pub struct Mode: u32 {
+        /// Set user ID on execution (`S_ISUID`).
         const SET_UID = 0o4000;
+        /// Set group ID on execution (`S_ISGID`).
         const SET_GID = 0o2000;
+        /// Restricted deletion flag / sticky bit (`S_ISVTX`).
         const STICKY = 0o1000;
+        /// Read permission for owner (`S_IRUSR`).
         const OWNER_READ = 0o400;
+        /// Write permission for owner (`S_IWUSR`).
         const OWNER_WRITE = 0o200;
+        /// Execute/search permission for owner (`S_IXUSR`).
         const OWNER_EXECUTE = 0o100;
+        /// Read permission for group (`S_IRGRP`).
         const GROUP_READ = 0o40;
+        /// Write permission for group (`S_IWGRP`).
         const GROUP_WRITE = 0o20;
+        /// Execute/search permission for group (`S_IXGRP`).
         const GROUP_EXECUTE = 0o10;
+        /// Read permission for others (`S_IROTH`).
         const OTHER_READ = 0o4;
+        /// Write permission for others (`S_IWOTH`).
         const OTHER_WRITE = 0o2;
+        /// Execute/search permission for others (`S_IXOTH`).
         const OTHER_EXECUTE = 0o1;
+        /// FIFO / named pipe file type bit (`S_IFIFO`).
         const IFIFO = 0o010000;
+        /// Character device file type bit (`S_IFCHR`).
         const IFCHR = 0o020000;
+        /// Directory file type bit (`S_IFDIR`).
         const IFDIR = 0o040000;
+        /// Block device file type bit (`S_IFBLK`).
         const IFBLK = 0o060000;
+        /// Regular file type bit (`S_IFREG`).
         const IFREG = 0o100000;
+        /// Symbolic link file type bit (`S_IFLNK`).
         const IFLNK = 0o120000;
+        /// Socket file type bit (`S_IFSOCK`).
         const IFSOCK = 0o140000;
     }
 }
@@ -144,7 +166,7 @@ impl Mode {
 }
 
 /// Metadata for one filesystem object.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Metadata {
     /// File length in bytes.
     pub(crate) len: u64,
@@ -169,7 +191,7 @@ pub struct Metadata {
 }
 
 /// Platform-specific metadata payload.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum MetadataFamily {
     /// Unix metadata.
     Unix(UnixMetadata),
@@ -181,7 +203,7 @@ pub(crate) enum MetadataFamily {
 }
 
 /// Metadata specific to Unix targets.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnixMetadata {
     /// File mode bits.
     pub(crate) mode: Mode,
@@ -205,15 +227,15 @@ pub struct UnixMetadata {
 }
 
 /// The platform's own attributes.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum UnixMetadataPlatform {
     FreeBsd { attrs: u32 },
     Linux { attrs: Option<u32> },
     Macos { attrs: u32 },
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
 /// Windows-specific file metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowsMetadata {
     pub(crate) attrs: u32,
     pub(crate) reparse_tag: Option<u32>,
@@ -398,7 +420,7 @@ impl WindowsMetadata {
 }
 
 /// Capacity and allocation information for a filesystem.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FsMetadata {
     pub(crate) capacity: u64,
     pub(crate) free: u64,
@@ -409,14 +431,14 @@ pub struct FsMetadata {
 }
 /// The platform's own information. `Web` is the browser's origin private file
 /// system, which has none.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum FsMetadataFamily {
     Unix(UnixFsMetadata),
     Windows(WindowsFsMetadata),
     Web,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
 /// Unix-specific filesystem metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UnixFsMetadata {
     pub(crate) blocks: u64,
     pub(crate) blocks_free: u64,
@@ -429,14 +451,14 @@ pub struct UnixFsMetadata {
     pub(crate) name_max: u32,
     pub(crate) platform: UnixFsMetadataPlatform,
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum UnixFsMetadataPlatform {
     Linux { flags: u64 },
     Macos { flags: u64 },
     FreeBsd { flags: u64 },
 }
-#[derive(Debug, Clone, Serialize, Deserialize)]
 /// Windows-specific filesystem metadata.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowsFsMetadata {
     pub(crate) flags: u32,
     pub(crate) volume_serial_number: u32,
@@ -618,88 +640,64 @@ impl UnixFsMetadataPlatform {
     }
 }
 
-/// Portable filesystem attribute flags.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct AttrFlags(u64);
-impl AttrFlags {
-    /// Read-only.
-    pub const READONLY: Self = Self(1 << 0);
-    /// Hidden from ordinary directory listings.
-    pub const HIDDEN: Self = Self(1 << 1);
-    /// Used by the operating system.
-    pub const SYSTEM: Self = Self(1 << 2);
-    /// Marked for archival.
-    pub const ARCHIVE: Self = Self(1 << 3);
-    /// Stored in compressed form.
-    pub const COMPRESSED: Self = Self(1 << 4);
-    /// Intended for temporary storage.
-    pub const TEMPORARY: Self = Self(1 << 5);
-    /// Data is not immediately available.
-    pub const OFFLINE: Self = Self(1 << 6);
-    /// Excluded from content indexing.
-    pub const NOT_CONTENT_INDEXED: Self = Self(1 << 7);
-    /// Cannot be modified.
-    pub const IMMUTABLE: Self = Self(1 << 8);
-    /// May only be appended to.
-    pub const APPEND_ONLY: Self = Self(1 << 9);
-    /// Excluded from dump-style backups.
-    pub const NO_DUMP: Self = Self(1 << 10);
-    /// Does not update access time.
-    pub const NO_ATIME: Self = Self(1 << 11);
-    /// Disables copy-on-write behavior.
-    pub const NO_COPY_ON_WRITE: Self = Self(1 << 12);
-    /// Directory changes are written synchronously.
-    pub const DIR_SYNC: Self = Self(1 << 13);
-    /// Directory uses case-insensitive lookup.
-    pub const CASEFOLD: Self = Self(1 << 14);
-    /// File data is journaled.
-    pub const DATA_JOURNALING: Self = Self(1 << 15);
-    /// File must not be compressed.
-    pub const NO_COMPRESS: Self = Self(1 << 16);
-    /// New children inherit the project ID.
-    pub const PROJECT_INHERIT: Self = Self(1 << 17);
-    /// Requests secure deletion.
-    pub const SECURE_DELETE: Self = Self(1 << 18);
-    /// Changes are written synchronously.
-    pub const SYNC: Self = Self(1 << 19);
-    /// Disables tail merging.
-    pub const NO_TAIL_MERGE: Self = Self(1 << 20);
-    /// Directory is the top of a hierarchy.
-    pub const TOP_DIR: Self = Self(1 << 21);
-    /// File can be recovered after deletion.
-    pub const UNDELETE: Self = Self(1 << 22);
-    /// Supports direct-access storage.
-    pub const DIRECT_ACCESS: Self = Self(1 << 23);
-    /// Uses extent-based storage.
-    pub const EXTENT_FORMAT: Self = Self(1 << 24);
-    /// Directory is opaque to union mounts.
-    pub const OPAQUE: Self = Self(1 << 25);
-    /// File uses sparse allocation.
-    pub const SPARSE: Self = Self(1 << 26);
-    /// Returns an empty set of flags.
-    pub const fn empty() -> Self {
-        Self(0)
-    }
-    /// Returns whether all bits in `flag` are set.
-    pub const fn contains(self, flag: Self) -> bool {
-        self.0 & flag.0 != 0
-    }
-    /// Returns whether any bits in `other` are set.
-    pub const fn intersects(self, other: Self) -> bool {
-        self.0 & other.0 != 0
-    }
-    /// Returns the union of two flag sets.
-    pub const fn union(self, other: Self) -> Self {
-        Self(self.0 | other.0)
-    }
-    /// Returns these flags with the bits in `other` removed.
-    pub const fn difference(self, other: Self) -> Self {
-        Self(self.0 & !other.0)
-    }
-    /// Returns whether no flags are set.
-    pub const fn is_empty(self) -> bool {
-        self.0 == 0
+bitflags::bitflags! {
+    /// Portable filesystem attribute flags.
+    #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+    pub struct AttrFlags: u64 {
+        /// Read-only.
+        const READONLY = 1 << 0;
+        /// Hidden from ordinary directory listings.
+        const HIDDEN = 1 << 1;
+        /// Used by the operating system.
+        const SYSTEM = 1 << 2;
+        /// Marked for archival.
+        const ARCHIVE = 1 << 3;
+        /// Stored in compressed form.
+        const COMPRESSED = 1 << 4;
+        /// Intended for temporary storage.
+        const TEMPORARY = 1 << 5;
+        /// Data is not immediately available.
+        const OFFLINE = 1 << 6;
+        /// Excluded from content indexing.
+        const NOT_CONTENT_INDEXED = 1 << 7;
+        /// Cannot be modified.
+        const IMMUTABLE = 1 << 8;
+        /// May only be appended to.
+        const APPEND_ONLY = 1 << 9;
+        /// Excluded from dump-style backups.
+        const NO_DUMP = 1 << 10;
+        /// Does not update access time.
+        const NO_ATIME = 1 << 11;
+        /// Disables copy-on-write behavior.
+        const NO_COPY_ON_WRITE = 1 << 12;
+        /// Directory changes are written synchronously.
+        const DIR_SYNC = 1 << 13;
+        /// Directory uses case-insensitive lookup.
+        const CASEFOLD = 1 << 14;
+        /// File data is journaled.
+        const DATA_JOURNALING = 1 << 15;
+        /// File must not be compressed.
+        const NO_COMPRESS = 1 << 16;
+        /// New children inherit the project ID.
+        const PROJECT_INHERIT = 1 << 17;
+        /// Requests secure deletion.
+        const SECURE_DELETE = 1 << 18;
+        /// Changes are written synchronously.
+        const SYNC = 1 << 19;
+        /// Disables tail merging.
+        const NO_TAIL_MERGE = 1 << 20;
+        /// Directory is the top of a hierarchy.
+        const TOP_DIR = 1 << 21;
+        /// File can be recovered after deletion.
+        const UNDELETE = 1 << 22;
+        /// Supports direct-access storage.
+        const DIRECT_ACCESS = 1 << 23;
+        /// Uses extent-based storage.
+        const EXTENT_FORMAT = 1 << 24;
+        /// Directory is opaque to union mounts.
+        const OPAQUE = 1 << 25;
+        /// File uses sparse allocation.
+        const SPARSE = 1 << 26;
     }
 }
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -801,42 +799,50 @@ impl MetadataPatch {
         self
     }
     /// Sets the replacement Unix mode and returns the patch.
+    #[must_use]
     pub fn with_mode(mut self, mode: Mode) -> Self {
         self.mode(mode);
         self
     }
     /// Sets the replacement owner and returns the patch.
+    #[must_use]
     pub fn with_user(mut self, user: OwnershipIdentity) -> Self {
         self.user(user);
         self
     }
     /// Sets the replacement group and returns the patch.
+    #[must_use]
     pub fn with_group(mut self, group: OwnershipIdentity) -> Self {
         self.group(group);
         self
     }
     /// Sets the access time and returns the patch.
+    #[must_use]
     pub fn with_accessed(mut self, accessed: i128) -> Self {
         self.accessed(accessed);
         self
     }
     /// Sets the modification time and returns the patch.
+    #[must_use]
     pub fn with_modified(mut self, modified: i128) -> Self {
         self.modified(modified);
         self
     }
     /// Sets the creation time and returns the patch.
+    #[must_use]
     pub fn with_created(mut self, created: i128) -> Self {
         self.created(created);
         self
     }
     /// Requests an attribute change and returns the patch.
+    #[must_use]
     pub fn with_attribute(mut self, flag: AttrFlags, value: Option<bool>) -> Self {
         self.attribute(flag, value);
         self
     }
     /// Selects how the final path component is resolved and returns the
     /// patch.
+    #[must_use]
     pub fn with_resolve(mut self, resolve: Resolve) -> Self {
         self.resolve(resolve);
         self
@@ -1029,5 +1035,21 @@ mod tests {
         patch.attribute(AttrFlags::READONLY, Some(false));
         assert!(!patch.attrs.set.contains(AttrFlags::READONLY));
         assert!(patch.attrs.clear.contains(AttrFlags::READONLY));
+    }
+
+    #[test]
+    fn attr_flags_contains_requires_all_bits() {
+        let both = AttrFlags::READONLY | AttrFlags::HIDDEN;
+        let single = AttrFlags::READONLY;
+        let overlapping = AttrFlags::HIDDEN | AttrFlags::SYSTEM;
+
+        assert!(both.contains(single));
+        assert!(both.contains(both));
+        assert!(both.contains(AttrFlags::empty()));
+        assert!(!single.contains(both));
+        assert!(!overlapping.contains(both));
+        assert!(overlapping.intersects(both));
+        assert!(!AttrFlags::SYSTEM.contains(single));
+        assert!(AttrFlags::empty().contains(AttrFlags::empty()));
     }
 }

@@ -793,7 +793,7 @@ impl Visit for CopyTree {
 /// With `merge`, a directory the copy would make that exists is copied into,
 /// and gets the source's metadata. Any other entry the copy would make is
 /// removed first, so the copy doesn't write through its other links. A
-/// directory and a non-directory in the same place raise, and so does a link
+/// directory and a non-directory in the same place fail, and so does a link
 /// where the source has a directory: links there are never followed.
 pub(super) async fn copy(
     from: &Path,
@@ -1195,7 +1195,7 @@ mod unix {
 
     /// Makes `dst` a FIFO, socket or device node like the one at `src`, whose
     /// metadata is `stat`. It is private until its snapshot gives it its mode.
-    /// A device node needs privilege, and raises without it.
+    /// A device node needs privilege, and fails without it.
     pub(super) fn make_node(src: &Path, dst: &Path, stat: &FileStat) -> Result<()> {
         let private = Mode::S_IRUSR | Mode::S_IWUSR;
         let format = stat.st_mode & libc::S_IFMT;

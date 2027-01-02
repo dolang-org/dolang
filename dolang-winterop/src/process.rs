@@ -89,6 +89,7 @@ where
 /// This follows the convention used for process arguments by MSVC and Rust's
 /// `std::process`; it does not implement `CommandLineToArgvW`'s special
 /// treatment of the executable name.
+#[must_use]
 pub fn split_arguments(command_line: &str) -> Vec<String> {
     let mut chars = command_line.chars().peekable();
     let mut arguments = Vec::new();

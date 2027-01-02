@@ -13,13 +13,13 @@ use serde::{
 };
 
 use crate::{
-    GlobOptions,
     directory::DirEntry,
     error::Error,
     extension::ExtensionSet,
     extension::{self, ErasedExtension},
     file::{CopyDataResult, CopyDest, CopyMode, FileLockRequest, OpenExtra, StreamEntry},
     file::{XattrEntry, XattrNamespace},
+    glob::WalkOptions,
     metadata::{FsMetadata, Metadata, MetadataPatch, Resolve, Stop},
     path::{self, WellKnownPath},
     process::{
@@ -41,7 +41,7 @@ pub(crate) struct VfsProtocol;
 pub(crate) type VfsResponse = Result<ResponseKind, Error>;
 pub(crate) type CallContext = dolang_rpc::server::CallContext<
     VfsResponse,
-    dolang_rpc::Caller<dolang_rpc::Never, dolang_rpc::Never>,
+    dolang_rpc::client::Caller<dolang_rpc::Never, dolang_rpc::Never>,
 >;
 
 impl Protocol for VfsProtocol {
@@ -468,7 +468,7 @@ pub(crate) struct AccessRequest {
 pub(crate) struct GlobRequest {
     pub(crate) patterns: crate::glob::Patterns,
     pub(crate) root: path::PathBuf,
-    pub(crate) options: GlobOptions,
+    pub(crate) options: WalkOptions,
     /// Every match is wanted before any is used, so the walk may leave
     /// sorting to the end.
     pub(crate) eager: bool,

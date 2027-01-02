@@ -39,7 +39,6 @@ use dolang_vfs::path;
 use dolang_vfs::{
     Vfs as VfsVfs,
     error::{Error, ErrorKind},
-    metadata::Stop,
 };
 
 // Shadow libc's F_RDLCK/F_WRLCK/F_UNLCK with i32 versions.
@@ -766,7 +765,7 @@ impl Vfs for ShellVfs {
             let vfs_path = path::Path::unix(&path)
                 .map_err(|e| map_vfs_err(e, SQLITE_IOERR_DELETE_NOENT, SQLITE_IOERR_DELETE))?;
             client
-                .remove(vfs_path, false, false, Stop::Cross)
+                .remove(vfs_path, dolang_vfs::RemoveOptions::new())
                 .await
                 .map_err(|e| map_vfs_err(e, SQLITE_IOERR_DELETE_NOENT, SQLITE_IOERR_DELETE))
         })
@@ -1015,7 +1014,7 @@ impl Vfs for ShellVfs {
             let _ = block_on_shell(async move {
                 let vfs_path = path::Path::unix(&path).map_err(|_| SQLITE_IOERR)?;
                 client
-                    .remove(vfs_path, false, false, Stop::Cross)
+                    .remove(vfs_path, dolang_vfs::RemoveOptions::new())
                     .await
                     .map_err(|_| SQLITE_IOERR)
             });
@@ -1258,7 +1257,7 @@ impl Vfs for ShellVfs {
             let _ = block_on_shell(async move {
                 let vfs_path = path::Path::unix(&path).map_err(|_| SQLITE_IOERR)?;
                 client
-                    .remove(vfs_path, false, false, Stop::Cross)
+                    .remove(vfs_path, dolang_vfs::RemoveOptions::new())
                     .await
                     .map_err(|_| SQLITE_IOERR)
             });

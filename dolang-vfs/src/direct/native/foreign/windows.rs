@@ -140,7 +140,7 @@ fn image_path(handle: HANDLE) -> Option<path::PathBuf> {
     }
     buffer.truncate(len as usize);
     let path = String::from_utf16(&buffer).ok()?;
-    path::PathBuf::from_native(path.into()).ok()
+    path::PathBuf::from_native(path).ok()
 }
 
 /// `ProcessCommandLineInformation`, which `PROCESSINFOCLASS` does not name.
@@ -479,7 +479,7 @@ fn cwd_path(dos_path: String) -> Option<path::PathBuf> {
     } else {
         trimmed
     };
-    path::PathBuf::from_native(path.into()).ok()
+    path::PathBuf::from_native(path).ok()
 }
 
 /// Reports how the process ended, if it has.

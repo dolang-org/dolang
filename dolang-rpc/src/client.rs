@@ -6,6 +6,7 @@
 //! response independently.
 
 use std::{
+    fmt,
     future::Future,
     pin::Pin,
     sync::{Arc, Mutex},
@@ -25,7 +26,7 @@ use tokio::sync::{mpsc, oneshot};
 use windows_sys::Win32::System::Threading::GetProcessId;
 
 use crate::{
-    Caller, Error, Limits, Protocol,
+    Error, Limits, Protocol,
     driver::drain_signal,
     endpoint::{CallerInner, Outgoing, RecvControl, RecvDriver, Role, SendDriver, Shared},
     session::{Cite, Gift, InvalidOpaque, OpaqueGuard, OpaqueResource, Session},
@@ -34,11 +35,110 @@ use crate::{
     window::PayloadCharge,
 };
 
+pub use crate::endpoint::Caller;
+
 /// A negotiated client endpoint that has not yet been bound to a [`Protocol`].
 ///
-/// Inspect its negotiated application protocol, then consume it with
-/// [`bind`](Unbound::bind) to obtain a [`Client`].
-pub use crate::unbound::UnboundClient as Unbound;
+/// Inspect its negotiated application protocol with [`name`](Self::name) and
+/// [`version`](Self::version), then consume it with [`bind`](Self::bind) or
+/// [`bind_with_handler`](Self::bind_with_handler) to obtain a [`Client`].
+pub struct Unbound {
+    sender: transport::AnySender,
+    receiver: transport::AnyReceiver,
+    limits: Limits,
+    #[cfg(windows)]
+    peer_process: Option<OwnedHandle>,
+    app_protocol: (String, u16),
+}
+
+impl fmt::Debug for Unbound {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Unbound")
+            .field("name", &self.app_protocol.0)
+            .field("version", &self.app_protocol.1)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Unbound {
+    pub(crate) fn new(
+        sender: transport::AnySender,
+        receiver: transport::AnyReceiver,
+        limits: Limits,
+        #[cfg(windows)] peer_process: Option<OwnedHandle>,
+        app_protocol: (String, u16),
+    ) -> Self {
+        Self {
+            sender,
+            receiver,
+            limits,
+            #[cfg(windows)]
+            peer_process,
+            app_protocol,
+        }
+    }
+
+    /// The negotiated application protocol name.
+    #[must_use]
+    pub fn name(&self) -> &str {
+        &self.app_protocol.0
+    }
+
+    /// The negotiated application protocol version.
+    #[must_use]
+    pub fn version(&self) -> u16 {
+        self.app_protocol.1
+    }
+
+    /// Consumes this endpoint and binds it to a concrete protocol type.
+    ///
+    /// The caller is responsible for choosing a `P` compatible with the
+    /// negotiated application protocol name and version. A client bound with
+    /// this method refuses server-initiated callbacks; use
+    /// [`bind_with_handler`](Self::bind_with_handler) to handle them.
+    pub fn bind<P: Protocol>(self) -> Client<P> {
+        Client::from_transport(
+            self.sender,
+            self.receiver,
+            self.limits,
+            #[cfg(windows)]
+            self.peer_process,
+        )
+    }
+
+    /// Consumes this endpoint, binds it to a concrete protocol type, and
+    /// installs a handler for server-initiated callbacks.
+    ///
+    /// The handler may be called concurrently for independent callbacks. Each
+    /// invocation must consume its
+    /// [`CallContext`](crate::server::CallContext) with
+    /// [`respond`](crate::server::CallContext::respond) or
+    /// [`respond_with_trailer`](crate::server::CallContext::respond_with_trailer);
+    /// dropping the context without responding reports a per-request error to
+    /// the peer.
+    ///
+    /// Unlike [`Server::serve`](crate::server::Server::serve), which drives the
+    /// receive loop inline and accepts [`AsyncFn`], this method spawns the
+    /// reader task onto Tokio immediately and therefore requires an explicit
+    /// `F: Send + 'static` bound on the returned future.
+    pub fn bind_with_handler<P: Protocol, H, F>(self, handler: H) -> Client<P>
+    where
+        H: Fn(crate::server::CallContext<P::CallbackResponse>, P::CallbackRequest) -> F
+            + Send
+            + Sync
+            + 'static,
+        F: Future<Output = ()> + Send + 'static,
+    {
+        Client::from_transport_with_handler(
+            self.sender,
+            self.receiver,
+            self.limits,
+            #[cfg(windows)]
+            self.peer_process,
+            Some(handler),
+        )
+    }
+}
 
 /// A driver task's completion, awaitable any number of times.
 ///
@@ -113,8 +213,15 @@ impl<P: Protocol> Clone for Client<P> {
     }
 }
 
+impl<P: Protocol> fmt::Debug for Client<P> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Client").finish_non_exhaustive()
+    }
+}
+
 impl<P: Protocol> Client<P> {
     /// Returns whether both clients refer to the same RPC session.
+    #[must_use]
     pub fn is_same_session(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.inner, &other.inner)
     }
@@ -295,6 +402,11 @@ impl<P: Protocol> Client<P> {
     /// Registers an opaque handle on this session.
     ///
     /// See [`CallContext::register`](crate::server::CallContext::register).
+    ///
+    /// # Panics
+    ///
+    /// Panics if a different concrete type has already been registered under
+    /// `T::Marker` on this session.
     pub fn register<T: OpaqueResource>(&self, value: T) -> Gift<T::Marker> {
         self.inner.caller.register(value)
     }
@@ -302,6 +414,15 @@ impl<P: Protocol> Client<P> {
     /// Acquires a guard for an opaque handle citation.
     ///
     /// See [`CallContext::acquire`](crate::server::CallContext::acquire).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidOpaque`] if the resource was unregistered or does not
+    /// belong to this endpoint.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the citation was minted by a different session.
     pub fn acquire<T: OpaqueResource>(
         &self,
         value: Cite<T::Marker>,
@@ -312,6 +433,15 @@ impl<P: Protocol> Client<P> {
     /// Unregisters an opaque handle.
     ///
     /// See [`CallContext::unregister`](crate::server::CallContext::unregister).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidOpaque`] if the resource was already unregistered or
+    /// does not belong to this endpoint.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the citation was minted by a different session.
     pub fn unregister<T: OpaqueResource>(
         &self,
         value: Cite<T::Marker>,
@@ -322,6 +452,15 @@ impl<P: Protocol> Client<P> {
     /// Unregisters an opaque handle if not busy.
     ///
     /// See [`CallContext::try_unregister`](crate::server::CallContext::try_unregister).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidOpaque`] if the resource was already unregistered or
+    /// does not belong to this endpoint.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the citation was minted by a different session.
     pub fn try_unregister<T: OpaqueResource>(
         &self,
         value: Cite<T::Marker>,
@@ -363,14 +502,33 @@ pub struct CallResult<R> {
     charge: Option<PayloadCharge>,
 }
 
+impl<R: fmt::Debug> fmt::Debug for CallResult<R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("CallResult")
+            .field("response", &self.response)
+            .field("trailer", &self.trailer)
+            .field("has_payload_credit", &self.charge.is_some())
+            .finish()
+    }
+}
+
 /// A held share of the session payload quota.
 ///
 /// Obtained from [`CallResult::take_payload_credit`] by a caller that wants
 /// the quota released later than the `CallResult` it came from — typically
-/// because the deserialized response is potentially large.  Holding it
-/// prevents it being returned to the server's pool, limited by
-/// [`Builder::max_outstanding_payload()`](crate::Builder::max_outstanding_payload())
+/// because the deserialized response is potentially large. Holding it
+/// prevents it being returned to the peer's pool, limited by
+/// [`Builder::max_outstanding_payload`](crate::Builder::max_outstanding_payload).
+#[must_use = "dropping PayloadCredit immediately releases the payload quota"]
 pub struct PayloadCredit(Option<PayloadCharge>);
+
+impl fmt::Debug for PayloadCredit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PayloadCredit")
+            .field("held", &self.0.is_some())
+            .finish()
+    }
+}
 
 impl PayloadCredit {
     /// Returns the quota now. Identical to dropping this value, and offered
@@ -435,6 +593,15 @@ pub struct Call<R> {
     rx: oneshot::Receiver<Result<CallResult<R>, Error>>,
     cancel: Arc<dyn CancelSink>,
     cancel_sent: bool,
+}
+
+impl<R> fmt::Debug for Call<R> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Call")
+            .field("id", &self.id)
+            .field("cancel_sent", &self.cancel_sent)
+            .finish_non_exhaustive()
+    }
 }
 
 impl<R> Call<R> {

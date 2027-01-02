@@ -133,6 +133,7 @@ pub(crate) fn file_type_to_sym<'v>(
         FileType::Junction => global.syms.junction,
         FileType::Reparse => global.syms.reparse,
         FileType::Unknown => global.syms.unknown,
+        _ => global.syms.unknown,
     }
 }
 

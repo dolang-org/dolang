@@ -8,7 +8,8 @@ use dolang::{
     compile::{self, Config, Diag, Mode, SourceSpan, Unit, UnitId},
     extension::{CompilerExt, VmExt},
     runtime::{
-        Arg, Args, Bytecode, Error, Frame, Slot, Strand, Sym, call, unpack,
+        AllocExt, Arg, Args, Bytecode, Error, Frame, Slot, Strand, Sym, call, unpack,
+        value::Nil,
         vm::{Builder, State, StateTag},
     },
 };
@@ -774,20 +775,125 @@ pub fn configure_compiler(config: &mut Config, content: &[u8]) -> Vec<Directive>
         .items([
             "log",
             "echo",
+            "fail",
             "assert",
             "assert_eq",
             "assert_ne",
             "assert_not",
             "assert_throws",
+            "assert_catch",
+            "assert_some",
             "assert_type",
+            "assert_cast",
         ])
         .commit();
 
     directives
 }
 
+fn take_msg<'v, 's, 'a>(
+    strand: &mut Strand<'v, 's>,
+    args: Args<'v, 'a>,
+    pos_index: usize,
+) -> dolang::runtime::Result<'v, 's, Option<Slot<'v, 'a>>> {
+    let mut msg = None;
+    let mut extra_pos = pos_index;
+    for arg in args {
+        match arg {
+            Arg::Pos(slot) if msg.is_none() => {
+                msg = Some(slot);
+                extra_pos += 1;
+            }
+            Arg::Pos(_) => return Err(Error::unexpected_positional(strand, extra_pos)),
+            Arg::Key(sym, slot) if sym.as_str(strand) == "msg" => {
+                if msg.is_some() {
+                    return Err(Error::duplicate_key(strand, sym));
+                }
+                msg = Some(slot);
+            }
+            Arg::Key(sym, _) => return Err(Error::unexpected_key(strand, sym)),
+        }
+    }
+    Ok(msg.filter(|slot| !slot.is_nil()))
+}
+
+async fn catch_error<'v, 's>(
+    strand: &mut Strand<'v, 's>,
+    args: Args<'v, '_>,
+    str_sym: Sym<'v, '_>,
+    msg_sym: Sym<'v, '_>,
+    mut out: Slot<'v, '_>,
+    return_error: bool,
+) -> dolang::runtime::Result<'v, 's, ()> {
+    unpack!(strand, args => ty, block, ?str_sym: expected_str, ?msg_sym: msg);
+    let expected_str = expected_str.filter(|slot| !slot.is_nil());
+    let msg = msg.filter(|slot| !slot.is_nil());
+    match call!(strand, &block, &mut out) {
+        Ok(()) => {
+            if let Some(msg) = msg {
+                assertion_failed!(
+                    strand,
+                    "assertion failed: {} ({} thrown)",
+                    msg.to_string(strand)?,
+                    ty.to_debug(strand)?
+                );
+            } else {
+                assertion_failed!(strand, "assertion failed: {} thrown", ty.to_debug(strand)?);
+            }
+        }
+        Err(mut err) if err.catchable() => {
+            err.get_value(strand, &mut out);
+            if !out.is_instance_of(strand, &ty) {
+                if let Some(msg) = msg {
+                    assertion_failed!(
+                        strand,
+                        "assertion failed: {} ({} is not an instance of {})",
+                        msg.to_string(strand)?,
+                        out.to_debug(strand)?,
+                        ty.to_debug(strand)?
+                    );
+                } else {
+                    assertion_failed!(
+                        strand,
+                        "assertion failed: {} is not an instance of {}",
+                        out.to_debug(strand)?,
+                        ty.to_debug(strand)?
+                    );
+                }
+            }
+            if let Some(expected) = expected_str {
+                let actual = out.to_string(strand)?;
+                let expected = expected.to_string(strand)?;
+                if actual != expected {
+                    if let Some(msg) = msg {
+                        assertion_failed!(
+                            strand,
+                            "assertion failed: {} (error str {:?} != {:?})",
+                            msg.to_string(strand)?,
+                            actual,
+                            expected
+                        );
+                    } else {
+                        assertion_failed!(
+                            strand,
+                            "assertion failed: error str {:?} != {:?}",
+                            actual,
+                            expected
+                        );
+                    }
+                }
+            }
+            if !return_error {
+                strand.store(out, Nil);
+            }
+            Ok(())
+        }
+        Err(err) => Err(err),
+    }
+}
+
 pub fn configure_vm<'v>(vm: &mut Builder<'v>) -> State<'v, TestState> {
-    let msg: Sym<'v, 'v> = vm.sym("msg");
+    let msg_sym: Sym<'v, 'v> = vm.sym("msg");
     let str_sym: Sym<'v, 'v> = vm.sym("str");
     let state = vm.register_state::<TestStateTag>(TestState::new());
 
@@ -838,9 +944,18 @@ pub fn configure_vm<'v>(vm: &mut Builder<'v>) -> State<'v, TestState> {
             writeln!(buf).unwrap();
             Ok(())
         })
+        .function("fail", async move |strand, args, _| {
+            let msg = take_msg(strand, args, 0)?;
+            if let Some(msg) = msg {
+                assertion_failed!(strand, "assertion failed: {}", msg.to_string(strand)?);
+            } else {
+                assertion_failed!(strand, "assertion failed");
+            }
+        })
         .function("assert", {
             async move |strand, args, _| {
-                unpack!(strand, args => cond, ?:msg);
+                unpack!(strand, args => cond, ...rest);
+                let msg = take_msg(strand, rest, 1)?;
                 if !cond.to_bool(strand)? {
                     if let Some(msg) = msg {
                         assertion_failed!(strand, "assertion failed: {}", msg.to_string(strand)?);
@@ -853,7 +968,8 @@ pub fn configure_vm<'v>(vm: &mut Builder<'v>) -> State<'v, TestState> {
         })
         .function("assert_not", {
             async move |strand, args, _| {
-                unpack!(strand, args => cond, ?:msg);
+                unpack!(strand, args => cond, ...rest);
+                let msg = take_msg(strand, rest, 1)?;
                 if cond.to_bool(strand)? {
                     if let Some(msg) = msg {
                         assertion_failed!(strand, "assertion failed: {}", msg.to_string(strand)?);
@@ -866,7 +982,8 @@ pub fn configure_vm<'v>(vm: &mut Builder<'v>) -> State<'v, TestState> {
         })
         .function("assert_eq", {
             async move |strand, args, _| {
-                unpack!(strand, args => left, right, ?:msg);
+                unpack!(strand, args => left, right, ...rest);
+                let msg = take_msg(strand, rest, 2)?;
                 if !left.eq(strand, &right)? {
                     if let Some(msg) = msg {
                         assertion_failed!(
@@ -890,7 +1007,8 @@ pub fn configure_vm<'v>(vm: &mut Builder<'v>) -> State<'v, TestState> {
         })
         .function("assert_ne", {
             async move |strand, args, _| {
-                unpack!(strand, args => left, right, ?:msg);
+                unpack!(strand, args => left, right, ...rest);
+                let msg = take_msg(strand, rest, 2)?;
                 if !left.ne(strand, &right)? {
                     if let Some(msg) = msg {
                         assertion_failed!(
@@ -912,56 +1030,28 @@ pub fn configure_vm<'v>(vm: &mut Builder<'v>) -> State<'v, TestState> {
                 Ok(())
             }
         })
-        .function("assert_throws", {
-            async move |strand, args, mut out| {
-                unpack!(strand, args => ty, block, ?str_sym: expected_str, ?:msg);
-                match call!(strand, &block, &mut out) {
-                    Ok(()) => {
-                        if let Some(msg) = msg {
-                            assertion_failed!(
-                                strand,
-                                "assertion failed: {} ({} thrown)",
-                                msg.to_string(strand)?,
-                                ty.to_debug(strand)?
-                            );
-                        } else {
-                            assertion_failed!(
-                                strand,
-                                "assertion failed: {} thrown",
-                                ty.to_debug(strand)?
-                            );
-                        }
-                    }
-                    Err(mut err) if err.catchable() => {
-                        err.get_value(strand, &mut out);
-                        if !out.is_instance_of(strand, &ty) {
-                            assertion_failed!(
-                                strand,
-                                "assertion failed: {} is not an instance of {}",
-                                out.to_debug(strand)?,
-                                ty.to_debug(strand)?
-                            );
-                        }
-                        if let Some(expected) = expected_str {
-                            let actual = out.to_string(strand)?;
-                            let expected = expected.to_string(strand)?;
-                            if actual != expected {
-                                assertion_failed!(
-                                    strand,
-                                    "assertion failed: error str {:?} != {:?}",
-                                    actual,
-                                    expected
-                                );
-                            }
-                        }
-                        Ok(())
-                    }
-                    Err(err) => Err(err),
+        .function("assert_throws", async move |strand, args, out| {
+            catch_error(strand, args, str_sym, msg_sym, out, false).await
+        })
+        .function("assert_catch", async move |strand, args, out| {
+            catch_error(strand, args, str_sym, msg_sym, out, true).await
+        })
+        .function("assert_some", async move |strand, args, mut out| {
+            unpack!(strand, args => mut value, ...rest);
+            let msg = take_msg(strand, rest, 1)?;
+            if value.is_nil() {
+                if let Some(msg) = msg {
+                    assertion_failed!(strand, "assertion failed: {} (nil)", msg.to_string(strand)?);
+                } else {
+                    assertion_failed!(strand, "assertion failed: nil");
                 }
             }
+            strand.swap(&mut out, &mut value);
+            Ok(())
         })
         .function("assert_type", async move |strand, args, _| {
-            unpack!(strand, args => expected, value, ?msg);
+            unpack!(strand, args => expected, value, ...rest);
+            let msg = take_msg(strand, rest, 2)?;
             if !value.is_instance_of(strand, &expected) {
                 if let Some(msg) = msg {
                     assertion_failed!(
@@ -980,6 +1070,30 @@ pub fn configure_vm<'v>(vm: &mut Builder<'v>) -> State<'v, TestState> {
                     );
                 }
             }
+            Ok(())
+        })
+        .function("assert_cast", async move |strand, args, mut out| {
+            unpack!(strand, args => expected, mut value, ...rest);
+            let msg = take_msg(strand, rest, 2)?;
+            if !value.is_instance_of(strand, &expected) {
+                if let Some(msg) = msg {
+                    assertion_failed!(
+                        strand,
+                        "assertion failed: {} ({} is not an instance of {})",
+                        msg.to_string(strand)?,
+                        value.to_debug(strand)?,
+                        expected.to_debug(strand)?
+                    );
+                } else {
+                    assertion_failed!(
+                        strand,
+                        "assertion failed: {} is not an instance of {}",
+                        value.to_debug(strand)?,
+                        expected.to_debug(strand)?
+                    );
+                }
+            }
+            strand.swap(&mut out, &mut value);
             Ok(())
         })
         .commit();

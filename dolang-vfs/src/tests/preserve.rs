@@ -18,7 +18,7 @@ use nix::{
 };
 
 use crate::{
-    Vfs,
+    CopyOptions, MoveOptions, Vfs,
     metadata::Stop,
     test_temp::{tempdir, tempdir_in},
 };
@@ -175,10 +175,9 @@ async fn copy_keeps_modes_times_and_links() {
         .copy(
             typed(&src),
             typed(&dst),
-            true,
-            Some(Stop::Cross),
-            false,
-            false,
+            CopyOptions::new()
+                .with_all(true)
+                .with_stop(Some(Stop::Cross)),
         )
         .await
         .unwrap();
@@ -207,13 +206,13 @@ async fn copy_of_one_file_keeps_its_metadata() {
     let before = kept(&src);
 
     direct
-        .copy(typed(&src), typed(&dst), false, None, false, false)
+        .copy(typed(&src), typed(&dst), CopyOptions::new())
         .await
         .unwrap();
     assert_eq!(before, kept(&dst));
 }
 
-/// A device node needs privilege to make, and its copy raises without it
+/// A device node needs privilege to make, and its copy fails without it
 /// rather than leaving it out.
 #[cfg(target_os = "linux")]
 #[tokio::test]
@@ -223,7 +222,7 @@ async fn copy_of_a_device_node() {
     let src = Path::new("/dev/null");
     let dst = dir.path().join("null");
     let result = direct
-        .copy(typed(src), typed(&dst), false, None, false, false)
+        .copy(typed(src), typed(&dst), CopyOptions::new())
         .await;
     match result {
         // Root in a user namespace can't make one either
@@ -264,7 +263,7 @@ async fn copy_keeps_holes() {
     }
 
     direct
-        .copy(typed(&src), typed(&dst), false, None, false, false)
+        .copy(typed(&src), typed(&dst), CopyOptions::new())
         .await
         .unwrap();
     assert_eq!(std::fs::read(&src).unwrap(), std::fs::read(&dst).unwrap());
@@ -367,7 +366,7 @@ async fn copy_keeps_xattrs_and_acls() {
     let before = kept(&src.join("file"));
 
     direct
-        .copy(typed(&src), typed(&dst), true, None, false, false)
+        .copy(typed(&src), typed(&dst), CopyOptions::new().with_all(true))
         .await
         .unwrap();
     assert_eq!(
@@ -417,7 +416,11 @@ async fn move_across_filesystems_keeps_metadata() {
     let before = kept_below(&src, &paths);
 
     direct
-        .move_(typed(&src), typed(&dst), true, Stop::Cross, false)
+        .move_path(
+            typed(&src),
+            typed(&dst),
+            MoveOptions::new().with_all(true).with_stop(Stop::Cross),
+        )
         .await
         .unwrap();
     assert!(!src.exists());
@@ -484,10 +487,10 @@ async fn merging_copy_keeps_metadata() {
         .copy(
             typed(&src),
             typed(&dst),
-            true,
-            Some(Stop::Cross),
-            false,
-            true,
+            CopyOptions::new()
+                .with_all(true)
+                .with_stop(Some(Stop::Cross))
+                .with_merge(true),
         )
         .await
         .unwrap();
@@ -527,7 +530,14 @@ async fn merging_move_renames_into_place() {
     let link_inode = std::fs::symlink_metadata(src.join("link")).unwrap().ino();
 
     direct
-        .move_(typed(&src), typed(&dst), true, Stop::Cross, true)
+        .move_path(
+            typed(&src),
+            typed(&dst),
+            MoveOptions::new()
+                .with_all(true)
+                .with_stop(Stop::Cross)
+                .with_merge(true),
+        )
         .await
         .unwrap();
     assert!(!src.exists());
@@ -588,7 +598,14 @@ async fn merging_move_across_filesystems_keeps_metadata() {
     let before = kept_below(&src, &paths);
 
     direct
-        .move_(typed(&src), typed(&dst), true, Stop::Cross, true)
+        .move_path(
+            typed(&src),
+            typed(&dst),
+            MoveOptions::new()
+                .with_all(true)
+                .with_stop(Stop::Cross)
+                .with_merge(true),
+        )
         .await
         .unwrap();
     assert!(!src.exists());

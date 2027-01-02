@@ -81,8 +81,8 @@ impl Env {
     fn normalize_key(family: OperatingSystemFamily, key: impl Into<String>) -> String {
         let key = key.into();
         match family {
-            OperatingSystemFamily::Unix | OperatingSystemFamily::Web => key,
             OperatingSystemFamily::Windows => key.to_ascii_uppercase(),
+            _ => key,
         }
     }
 

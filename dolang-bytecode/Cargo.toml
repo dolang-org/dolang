@@ -30,3 +30,7 @@ workspace = true
 [features]
 default = []
 debug = ["dolang-util/debug"]
+
+
+[lints]
+workspace = true

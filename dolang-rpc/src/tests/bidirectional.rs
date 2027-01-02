@@ -1043,16 +1043,10 @@ mod windows_handles {
     use std::{
         io::Read,
         os::windows::io::{AsHandle, FromRawHandle, OwnedHandle},
-        sync::atomic::{AtomicU64, Ordering},
     };
 
     use serde::{Deserialize, Serialize};
-    use tokio::{
-        net::windows::named_pipe::{
-            ClientOptions, NamedPipeClient, NamedPipeServer, ServerOptions,
-        },
-        sync::oneshot,
-    };
+    use tokio::sync::oneshot;
     use windows_sys::Win32::System::Threading::{
         GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
     };
@@ -1060,8 +1054,6 @@ mod windows_handles {
     use crate::{Error, Protocol, handle::OsHandle};
 
     use super::{bounded, builder};
-
-    static NEXT_PIPE: AtomicU64 = AtomicU64::new(0);
 
     #[derive(Serialize, Deserialize)]
     struct ReverseHandleReq {
@@ -1082,16 +1074,8 @@ mod windows_handles {
         type CallbackResponse = ReverseHandleResp;
     }
 
-    async fn pipe_pair() -> (NamedPipeServer, NamedPipeClient) {
-        let id = NEXT_PIPE.fetch_add(1, Ordering::Relaxed);
-        let name = format!(r"\\.\pipe\dolang-rpc-bidi-{}-{id}", std::process::id());
-        let server = ServerOptions::new()
-            .first_pipe_instance(true)
-            .create(&name)
-            .unwrap();
-        let client = ClientOptions::new().open(&name).unwrap();
-        server.connect().await.unwrap();
-        (server, client)
+    fn pipe_pair() -> (OwnedHandle, OwnedHandle) {
+        crate::tests::pipe_pair("dolang-rpc-bidi")
     }
 
     fn current_process_handle() -> OwnedHandle {
@@ -1109,12 +1093,11 @@ mod windows_handles {
     #[tokio::test]
     async fn transfers_os_handles_in_reverse_calls() {
         bounded(async {
-            let (client_pipe, server_pipe) = pipe_pair().await;
+            let (client_pipe, server_pipe) = pipe_pair();
             let (caller_tx, caller_rx) = oneshot::channel();
 
             let server_task = tokio::spawn(async move {
-                let server = builder()
-                    .server_named_pipe_client(server_pipe)
+                let server = unsafe { builder().server_named_pipe_client(server_pipe) }
                     .await
                     .unwrap()
                     .bind::<BidiHandles>();
@@ -1195,12 +1178,11 @@ mod windows_handles {
         }
 
         bounded(async {
-            let (client_pipe, server_pipe) = pipe_pair().await;
+            let (client_pipe, server_pipe) = pipe_pair();
             let (caller_tx, caller_rx) = oneshot::channel();
 
             let server_task = tokio::spawn(async move {
-                let server = builder()
-                    .server_named_pipe_client(server_pipe)
+                let server = unsafe { builder().server_named_pipe_client(server_pipe) }
                     .await
                     .unwrap()
                     .bind::<BidiSockets>();

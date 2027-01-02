@@ -604,6 +604,7 @@ impl<Req, Resp> std::fmt::Debug for Caller<Req, Resp> {
 
 impl<Req, Resp> Caller<Req, Resp> {
     /// Returns whether both callers refer to the same RPC session.
+    #[must_use]
     pub fn is_same_session(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.inner, &other.inner)
     }
@@ -630,11 +631,25 @@ impl<Req: Send + 'static, Resp: Send + 'static> Caller<Req, Resp> {
     }
 
     /// Registers an opaque handle on this session.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a different concrete type has already been registered under
+    /// `T::Marker` on this session.
     pub fn register<T: OpaqueResource>(&self, value: T) -> Gift<T::Marker> {
         self.inner.session().register(value)
     }
 
     /// Acquires a guard for an opaque handle citation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidOpaque`] if the resource was unregistered or does not
+    /// belong to this endpoint.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the handle was minted by a different session.
     pub fn acquire<T: OpaqueResource>(
         &self,
         value: Cite<T::Marker>,
@@ -643,6 +658,15 @@ impl<Req: Send + 'static, Resp: Send + 'static> Caller<Req, Resp> {
     }
 
     /// Unregisters an opaque handle.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidOpaque`] if the handle was already unregistered or does
+    /// not belong to this endpoint.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the handle was minted by a different session.
     pub fn unregister<T: OpaqueResource>(
         &self,
         value: Cite<T::Marker>,
@@ -651,6 +675,15 @@ impl<Req: Send + 'static, Resp: Send + 'static> Caller<Req, Resp> {
     }
 
     /// Unregisters an opaque handle if not busy.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`InvalidOpaque`] if the handle was already unregistered or does
+    /// not belong to this endpoint.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the handle was minted by a different session.
     pub fn try_unregister<T: OpaqueResource>(
         &self,
         value: Cite<T::Marker>,

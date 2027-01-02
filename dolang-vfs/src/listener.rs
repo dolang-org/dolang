@@ -32,6 +32,19 @@ pub struct Listener {
     inner: ListenerInner,
 }
 
+impl std::fmt::Debug for Listener {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.inner {
+            #[cfg(all(unix, not(web)))]
+            ListenerInner::Local(_) => f.debug_tuple("Listener::Local").finish_non_exhaustive(),
+            #[cfg(not(web))]
+            ListenerInner::Opaque(_) => f.debug_tuple("Listener::Opaque").finish_non_exhaustive(),
+            #[cfg(web)]
+            _ => f.debug_struct("Listener").finish_non_exhaustive(),
+        }
+    }
+}
+
 enum ListenerInner {
     /// Accepts in this process, on a socket it bound or was handed.
     #[cfg(all(unix, not(web)))]

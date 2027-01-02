@@ -1,3 +1,5 @@
+//! Portable error types and native operating-system error codes.
+
 use std::{fmt, io};
 
 use serde::{Deserialize, Serialize};
@@ -27,47 +29,86 @@ mod generated;
 /// Portable classification of an I/O or VFS error.
 ///
 /// Most variants correspond directly to [`io::ErrorKind`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum ErrorKind {
+    /// An entity was not found.
     NotFound,
+    /// The operation lacked the necessary privileges to complete.
     PermissionDenied,
+    /// The connection was refused by the remote server.
     ConnectionRefused,
+    /// The connection was reset by the remote server.
     ConnectionReset,
+    /// The remote host is unreachable.
     HostUnreachable,
+    /// The network is unreachable.
     NetworkUnreachable,
+    /// The connection was aborted (terminated) by the remote server.
     ConnectionAborted,
+    /// The network operation failed because it was not connected yet.
     NotConnected,
+    /// A socket address could not be bound because the address is already in use elsewhere.
     AddrInUse,
+    /// A nonexistent interface was requested or the requested address was not local.
     AddrNotAvailable,
+    /// The system's networking is down.
     NetworkDown,
+    /// The operation failed because a pipe was closed.
     BrokenPipe,
+    /// An entity already exists.
     AlreadyExists,
+    /// The operation needs to block to complete, but the blocking operation was requested to not occur.
     WouldBlock,
+    /// A filesystem object is, unexpectedly, not a directory.
     NotADirectory,
+    /// The filesystem object is, unexpectedly, a directory.
     IsADirectory,
+    /// A non-empty directory was specified where an empty directory was expected.
     DirectoryNotEmpty,
+    /// The filesystem or storage medium is read-only, but a write operation was attempted.
     ReadOnlyFilesystem,
+    /// Network file handle became stale.
     StaleNetworkFileHandle,
+    /// A parameter was incorrect.
     InvalidInput,
+    /// Data not valid for the operation were encountered.
     InvalidData,
+    /// The I/O operation's timeout expired, causing it to be canceled.
     TimedOut,
+    /// An error returned when an operation could not be completed because a call to `write` returned `Ok(0)`.
     WriteZero,
+    /// The underlying storage (typically, a filesystem) is full.
     StorageFull,
+    /// Seek on unseekable file.
     NotSeekable,
+    /// Filesystem quota or object limits were exceeded.
     QuotaExceeded,
+    /// File larger than a filesystem or platform limit.
     FileTooLarge,
+    /// Resource is busy.
     ResourceBusy,
+    /// Executable file is busy.
     ExecutableFileBusy,
+    /// Deadlock (avoided).
     Deadlock,
+    /// Cross-device or cross-filesystem link or rename.
     CrossesDevices,
+    /// Too many (hard) links to the same filesystem object.
     TooManyLinks,
+    /// A filename was invalid.
     InvalidFilename,
+    /// Program argument list too long.
     ArgumentListTooLong,
+    /// This operation was interrupted.
     Interrupted,
+    /// This operation is unsupported on this platform or backend.
     Unsupported,
+    /// An error returned when an operation could not be completed because an "end of file" was reached prematurely.
     UnexpectedEof,
+    /// An operation could not be completed, because it failed to allocate enough memory.
     OutOfMemory,
+    /// Any I/O error not part of this list.
     Other,
     /// The file was closed, through this handle or a clone of it.
     Closed,
@@ -206,6 +247,7 @@ impl SystemCode {
 
     /// Tags a raw `errno` (Unix) or Win32 code (Windows) from the current host.
     #[cfg(any(unix, windows))]
+    #[cfg_attr(docsrs, doc(cfg(any(unix, windows))))]
     pub const fn host(raw: i32) -> Self {
         #[cfg(target_os = "linux")]
         return Self::LinuxErrno(raw);
@@ -480,6 +522,7 @@ impl From<dolang_rpc::Error> for Error {
             dolang_rpc::Error::ConnectionClosed => Self::new(ErrorKind::ConnectionReset, error),
             dolang_rpc::Error::Cancelled => Self::new(ErrorKind::Interrupted, error),
             dolang_rpc::Error::UnsupportedCapability => Self::new(ErrorKind::Unsupported, error),
+            other => Self::new(ErrorKind::Other, other),
         }
     }
 }

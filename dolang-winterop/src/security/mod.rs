@@ -16,5 +16,6 @@ pub use sid::{Sid, SidError, SidIdentifierAuthority, SidRevision, WellKnownSid};
 #[cfg(any(windows, docsrs))]
 #[cfg_attr(docsrs, doc(cfg(windows)))]
 pub use win32_security::{
-    with_backup_restore_privileges, with_restore_privilege, with_security_privilege,
+    Privileges, with_backup_restore_privileges, with_privileges, with_restore_privilege,
+    with_security_privilege,
 };

@@ -13,8 +13,9 @@ use dolang::runtime::{
     with_instance, with_interrupt_mask, with_slots,
 };
 use dolang_vfs::{
-    Listener as VfsListener, Vfs as VfsVfs, path as vfs_path,
+    AuthKey, Vfs as VfsVfs, path as vfs_path,
     process::{PipeRecv, PipeSend},
+    server::Listener as VfsListener,
 };
 
 use crate::{
@@ -447,12 +448,12 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
             let path = resolve_relative(strand, global.local, path.to_path())?;
             let key = key
                 .map(|key| bytes_from_value(strand, &key, "key"))
+                .transpose()?
+                .map(|bytes| error::io_result(strand, AuthKey::new(&bytes)))
                 .transpose()?;
             let vfs = global.local.get(strand).vfs();
-            let vfs = error::io_result(
-                strand,
-                vfs.unix_socket(path.to_path(), key.as_deref()).await,
-            )?;
+            let vfs =
+                error::io_result(strand, vfs.unix_socket(path.to_path(), key.as_ref()).await)?;
             let source = VfsSource::Unix(path.clone());
 
             global.types.vfs.create_with_annex(
@@ -474,6 +475,8 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
             let path = resolve_relative(strand, global.local, path.to_path())?;
             let key = key
                 .map(|key| bytes_from_value(strand, &key, "key"))
+                .transpose()?
+                .map(|bytes| error::io_result(strand, AuthKey::new(&bytes)))
                 .transpose()?;
             let selinux_context = selinux_context
                 .filter(|context| !context.is_nil())
@@ -487,7 +490,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, Vfs
             let vfs = global.local.get(strand).vfs();
             let listener = Arc::new(error::io_result(
                 strand,
-                vfs.listen_unix(path.to_path(), key.as_deref(), selinux_context.as_deref())
+                vfs.listen_unix(path.to_path(), key.as_ref(), selinux_context.as_deref())
                     .await,
             )?);
             let annex = ListenerAnnex {

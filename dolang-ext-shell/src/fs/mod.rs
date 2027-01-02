@@ -10,9 +10,10 @@ use dolang::runtime::{
 use dolang_vfs::file::File as VfsFile;
 use dolang_vfs::path as vfs_path;
 use dolang_vfs::{
-    GlobOptions,
+    CopyOptions as VfsCopyOptions, MoveOptions as VfsMoveOptions,
+    RemoveDirOptions as VfsRemoveDirOptions, RemoveOptions as VfsRemoveOptions,
     error::ErrorKind as VfsErrorKind,
-    glob::Patterns,
+    glob::{Patterns, WalkOptions},
     metadata::{AttrFlags, Mode as VfsMode, Resolve, Stop},
     path::WellKnownPath,
     security::{Acl as VfsAnyAcl, AclKind as VfsAclKind},
@@ -577,6 +578,7 @@ async fn update_metadata<'v, 's>(
         .collect::<Result<'v, 's, Vec<_>>>()?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
+    let paths: Vec<_> = paths.iter().map(vfs_path::PathBuf::to_path).collect();
     vfs.update_metadata(&paths, patch).await.into_sys(strand)?;
     Ok(())
 }
@@ -592,9 +594,15 @@ async fn remove<'v, 's>(
     let path = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
-    vfs.remove(path.to_path(), all, ignore, stop)
-        .await
-        .into_sys(strand)
+    vfs.remove(
+        path.to_path(),
+        VfsRemoveOptions::new()
+            .with_all(all)
+            .with_ignore(ignore)
+            .with_stop(stop),
+    )
+    .await
+    .into_sys(strand)
 }
 
 async fn exists<'v, 's>(
@@ -799,7 +807,11 @@ async fn sync_file<'v, 's>(
         .open(path.to_path())
         .await
         .into_sys(strand)?;
-    let sync_result = file.sync(data).await;
+    let sync_result = if data {
+        file.sync_data().await
+    } else {
+        file.sync_all().await
+    };
     let close_result = file.close().await;
     sync_result.into_sys(strand)?;
     close_result.into_sys(strand)?;
@@ -834,10 +846,11 @@ async fn copy<'v, 's>(
     vfs.copy(
         from_path.to_path(),
         to_path.to_path(),
-        all,
-        stop,
-        follow,
-        merge,
+        VfsCopyOptions::new()
+            .with_all(all)
+            .with_stop(stop)
+            .with_follow(follow)
+            .with_merge(merge),
     )
     .await
     .into_sys(strand)?;
@@ -857,9 +870,16 @@ async fn move_<'v, 's>(
     let to_path = absolute_path(strand, global, to)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
-    vfs.move_(from_path.to_path(), to_path.to_path(), all, stop, merge)
-        .await
-        .into_sys(strand)?;
+    vfs.move_path(
+        from_path.to_path(),
+        to_path.to_path(),
+        VfsMoveOptions::new()
+            .with_all(all)
+            .with_stop(stop)
+            .with_merge(merge),
+    )
+    .await
+    .into_sys(strand)?;
     Ok(())
 }
 
@@ -973,7 +993,12 @@ async fn remove_dir<'v, 's>(
     let path = absolute_path(strand, global, path)?;
     let local = global.local.get(strand);
     let vfs = local.vfs();
-    let result = vfs.remove_dir(path.to_path(), all, ignore).await;
+    let result = vfs
+        .remove_dir(
+            path.to_path(),
+            VfsRemoveDirOptions::new().with_all(all).with_ignore(ignore),
+        )
+        .await;
     match result {
         Ok(()) => Ok(()),
         Err(e) if ignore && e.kind() == ErrorKind::NotFound => Ok(()),
@@ -1275,25 +1300,24 @@ async fn glob<'v, 's>(
         include,
         exclude: exclude_patterns(strand, args.exclude).await?,
     };
-    let options = GlobOptions {
-        max_depth: match args.max_depth {
+    let options = WalkOptions::new()
+        .with_max_depth(match args.max_depth {
             Some(v) => Some(v.to_usize(strand)?),
             None => None,
-        },
-        stop: stop_or_false(strand, global, args.stop)?,
-        follow: flag(strand, args.follow, "follow")?,
-        ignore: flag(strand, args.ignore, "ignore")?,
-        hidden: flag(strand, args.hidden, "hidden")?,
-        limit: match args.limit {
+        })
+        .with_stop(stop_or_false(strand, global, args.stop)?)
+        .with_follow(flag(strand, args.follow, "follow")?)
+        .with_ignore(flag(strand, args.ignore, "ignore")?)
+        .with_hidden(flag(strand, args.hidden, "hidden")?)
+        .with_limit(match args.limit {
             Some(v) => Some(v.to_usize(strand)?),
             None => None,
-        },
+        })
         // Matches are sorted unless a block takes them as they are found
-        unordered: match args.sorted {
+        .with_unordered(match args.sorted {
             Some(_) => !flag(strand, args.sorted, "sorted")?,
             None => block.is_some(),
-        },
-    };
+        });
 
     let root = root.unwrap_or_else(|| {
         vfs_path::Path::empty(global.local.get(strand).target().os().path_kind())
@@ -1913,7 +1937,7 @@ pub(crate) fn configure_vm<'v>(builder: &mut Register<'v>, global: State<'v, FsG
                 let _ = with_interrupt_mask!(strand, InterruptMask::all(), {
                     let local = global.local.get(strand);
                     let vfs = local.vfs();
-                    vfs.remove(temp_path.to_path(), true, false, Stop::Cross)
+                    vfs.remove(temp_path.to_path(), VfsRemoveOptions::new().with_all(true))
                         .await
                 });
                 result

@@ -1,8 +1,10 @@
+//! Directory iteration types.
+
 use crate::{client, direct, error::Result, metadata::FileType, target::OperatingSystemFamily};
 use serde::{Deserialize, Serialize};
 
 /// An entry returned by [`ReadDir`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct DirEntry {
     file_name: String,
     file_type: FileType,
@@ -10,7 +12,7 @@ pub struct DirEntry {
 }
 
 /// Platform-specific fields carried by a directory entry.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub(crate) enum DirEntryFamily {
     /// Unix-specific entry information.
     Unix { ino: u64 },
@@ -33,8 +35,8 @@ impl DirEntry {
     }
 
     /// Returns the entry name without its parent path.
-    pub fn file_name(&self) -> &std::ffi::OsStr {
-        std::ffi::OsStr::new(&self.file_name)
+    pub fn file_name(&self) -> &str {
+        &self.file_name
     }
 
     /// Returns the inode number when the target is Unix-like.

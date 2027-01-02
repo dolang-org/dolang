@@ -5,7 +5,7 @@ fn glob(patterns: &[&str]) -> Glob {
 }
 
 fn hidden(patterns: &[&str]) -> Glob {
-    Glob::new(patterns, Options { hidden: true }).unwrap()
+    Glob::new(patterns, Options::new().with_hidden(true)).unwrap()
 }
 
 #[track_caller]

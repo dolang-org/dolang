@@ -11,7 +11,7 @@ use dolang::runtime::{
 use dolang_vfs::{
     error::{Error as VfsError, ErrorKind as VfsErrorKind},
     file::File as VfsFile,
-    metadata::{FileType, MetadataPatch, Mode as VfsMode, Resolve, Stop},
+    metadata::{FileType, MetadataPatch, Mode as VfsMode, Resolve},
     path::{self as vfs_path, WellKnownPath},
     target::OperatingSystemFamily,
 };
@@ -220,7 +220,9 @@ async fn discard<'v>(
     let cast = cast_file(global, file).expect("a temporary file is a native file");
     let _ = cast.close(strand).await;
     let vfs = global.local.get(strand).vfs().clone();
-    let _ = vfs.remove(path, false, true, Stop::Cross).await;
+    let _ = vfs
+        .remove(path, dolang_vfs::RemoveOptions::new().with_ignore(true))
+        .await;
 }
 
 /// Flushes the directory `dir` to storage, so that a rename into it is
@@ -241,7 +243,7 @@ async fn sync_dir<'v, 's>(
         .open(dir)
         .await
         .into_sys(strand)?;
-    let synced = file.sync(false).await;
+    let synced = file.sync_all().await;
     let closed = file.close().await;
     synced.into_sys(strand)?;
     closed.into_sys(strand)
@@ -424,7 +426,12 @@ pub(crate) async fn with_temp_file<'v, 's>(
                 if armed {
                     // Ignoring a missing file, which the block may have moved
                     let vfs = global.local.get(strand).vfs().clone();
-                    let _ = vfs.remove(path.to_path(), false, true, Stop::Cross).await;
+                    let _ = vfs
+                        .remove(
+                            path.to_path(),
+                            dolang_vfs::RemoveOptions::new().with_ignore(true),
+                        )
+                        .await;
                 }
                 closed
             }
@@ -516,7 +523,7 @@ pub(crate) async fn replace<'v, 's>(
                             };
                             let mut patch = MetadataPatch::new();
                             patch.mode(mode);
-                            vfs.update_metadata(std::slice::from_ref(&temp), patch)
+                            vfs.update_metadata(&[temp.to_path()], patch)
                                 .await
                                 .into_sys(strand)?;
                         }

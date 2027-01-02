@@ -715,3 +715,7 @@ features = [
   "Win32_System_Pipes",
 ]
 optional = true
+
+
+[lints]
+workspace = true

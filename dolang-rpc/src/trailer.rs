@@ -1,6 +1,31 @@
 //! Streaming request or response byte trailers.
+//!
+//! Any request or response may carry an unbounded raw byte stream alongside its
+//! structured payload:
+//!
+//! - Sending: [`TrailerSend`] implements [`futures::io::AsyncWrite`]. Obtain
+//!   one from [`Client::call_with_trailer`](crate::client::Client::call_with_trailer),
+//!   [`Caller::call_with_trailer`](crate::client::Caller::call_with_trailer), or
+//!   [`CallContext::respond_with_trailer`](crate::server::CallContext::respond_with_trailer).
+//!   Call [`TrailerSend::finish`] (or close via `AsyncWriteExt::close`) to
+//!   commit the trailer; dropping it first aborts the trailer.
+//! - Receiving: [`TrailerRecv`] implements [`futures::io::AsyncRead`]. Obtain
+//!   one from [`CallResult::into_response_trailer`](crate::client::CallResult::into_response_trailer),
+//!   [`CallContext::trailer`](crate::server::CallContext::trailer), or their
+//!   `*_manual_credit` counterparts.
+//!
+//! Trailers are flow-controlled by the lane's session-wide credit pool
+//! ([`Builder::trailer_session_window`](crate::Builder::trailer_session_window)
+//! and
+//! [`Builder::reverse_trailer_session_window`](crate::Builder::reverse_trailer_session_window)).
+//! By default credit is returned as bytes are read; in manual-credit mode the
+//! consumer calls [`TrailerRecv::release`] once it finishes with each chunk.
+//! Taking a request trailer before calling
+//! [`CallContext::respond_with_trailer`](crate::server::CallContext::respond_with_trailer)
+//! yields an independent duplex byte pipe over one call.
 
 use std::{
+    fmt,
     io::{self, IoSlice},
     marker::PhantomData,
     mem::MaybeUninit,
@@ -511,9 +536,20 @@ impl Drop for SendLease<'_> {
 /// Call [`finish`](Self::finish) when done sending data;
 /// dropping it first aborts the trailer. `finish` returns
 /// an associated operation handle, such as a [`Call`](crate::client::Call).
+#[must_use = "dropping TrailerSend without calling finish aborts the trailer"]
 pub struct TrailerSend<T> {
     shared: Arc<Mutex<SendShared>>,
     completion: Option<T>,
+}
+
+impl<T> fmt::Debug for TrailerSend<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let state = lock(&self.shared).state;
+        f.debug_struct("TrailerSend")
+            .field("state", &state)
+            .field("finished", &self.completion.is_none())
+            .finish_non_exhaustive()
+    }
 }
 
 impl<T> TrailerSend<T> {
@@ -1241,6 +1277,15 @@ impl Drop for RecvLease<'_> {
 /// Trailer receive handle.
 pub struct TrailerRecv {
     pub(crate) shared: Arc<Mutex<RecvShared>>,
+}
+
+impl fmt::Debug for TrailerRecv {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let inner = lock(&self.shared);
+        f.debug_struct("TrailerRecv")
+            .field("auto_release", &inner.auto_release)
+            .finish_non_exhaustive()
+    }
 }
 
 impl TrailerRecv {

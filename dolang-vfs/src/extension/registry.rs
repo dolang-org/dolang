@@ -4,16 +4,14 @@
 use std::{
     any::{Any, TypeId},
     collections::HashMap,
+    fmt,
     future::Future,
     pin::Pin,
     result,
     sync::{Arc, OnceLock},
 };
 
-use dolang_rpc::{
-    handle::DefaultHandle,
-    session::{Cite, Gift, InvalidOpaque, OpaqueGuard, OpaqueResource},
-};
+use dolang_rpc::session::{Cite, Gift, InvalidOpaque, OpaqueGuard, OpaqueResource};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::ExtensionSet;
@@ -31,7 +29,7 @@ pub mod __private {
 /// A named, versioned VFS extension and its request handler.
 ///
 /// Implement this trait for a zero-sized extension descriptor, then register
-/// it with the `vfs_extension!` macro. The extension
+/// it with the [`extension!`](crate::extension::extension!) macro. The extension
 /// must be linked into both the caller and the server for remote dispatch.
 pub trait Extension: Send + Sync + 'static {
     /// Extension request payload.
@@ -213,32 +211,47 @@ pub(crate) fn lookup(name: &str, version: u16) -> Option<&'static dyn ErasedExte
     registry().ok()?.handlers.get(&(name, version)).copied()
 }
 
-/// State backing direct (in-process) extension dispatch.
-///
-/// Direct dispatch has no session or wire boundary, so unlike the remote
-/// path it carries no cancellation-signal machinery: a caller cancels a
-/// direct extension call the ordinary Rust way, by dropping the awaited
-/// future, and that drop already propagates through any `.await` inside the
-/// handler. [`ExtContext::cancel_guard`] on the direct path is
-/// therefore just a passthrough, kept only so extension authors can write
-/// one `cancel_guard` call that works, unmodified, under both dispatch modes.
+// State backing direct (in-process) extension dispatch. Direct dispatch has no
+// wire boundary or cooperative cancellation channel; dropping the awaited
+// future already cancels the handler, so `cancel_guard` is a passthrough.
 #[derive(Default)]
-pub struct DirectContext {
+pub(crate) struct DirectContext {
     _private: (),
+}
+
+/// Error returned when a request is cancelled inside [`ExtContext::cancel_guard`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
+#[error("request cancelled")]
+pub struct RequestCancelled;
+
+impl From<dolang_rpc::server::RequestCancelled> for RequestCancelled {
+    fn from(_: dolang_rpc::server::RequestCancelled) -> Self {
+        Self
+    }
 }
 
 /// Backend-agnostic context passed to [`Extension::handle`].
 ///
-/// Presents the same register/acquire/unregister/cancel_guard surface
-/// regardless of whether the call arrived directly (in-process) or over a
-/// real RPC session, mirroring the existing direct/remote enum-dispatch
-/// pattern used elsewhere in this crate (e.g. `AnyVfs`, `AnyFile`).
-///
-/// The direct/remote backing types are intentionally private, so extension
-/// code can use this one context without depending on the crate's wire
-/// protocol.
+/// Provides the same handle-registration and cancellation-guard interface
+/// whether the call runs in-process or over a remote RPC session.
 pub struct ExtContext<'a> {
     inner: Inner<'a>,
+}
+
+impl fmt::Debug for ExtContext<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.inner {
+            Inner::Direct(_) => f
+                .debug_struct("ExtContext")
+                .field("mode", &"direct")
+                .finish(),
+            Inner::Remote { native_capable, .. } => f
+                .debug_struct("ExtContext")
+                .field("mode", &"remote")
+                .field("native_capable", native_capable)
+                .finish(),
+        }
+    }
 }
 
 enum Inner<'a> {
@@ -278,17 +291,13 @@ impl<'a> ExtContext<'a> {
         }
     }
 
-    /// Runs an operation which can observe request cancellation without
+    /// Runs an operation that can observe request cancellation without
     /// dropping the handler.
     ///
-    /// On the remote path this delegates to
-    /// [`CallContext::cancel_guard`], which cooperatively signals
-    /// cancellation requested by the peer. On the direct path this is a
-    /// passthrough (see [`DirectContext`]).
-    pub async fn cancel_guard<T, F>(
-        &mut self,
-        operation: F,
-    ) -> result::Result<T, dolang_rpc::server::RequestCancelled>
+    /// On a remote session this cooperatively signals cancellation requested
+    /// by the peer. In direct (in-process) dispatch it is a passthrough;
+    /// callers cancel by dropping the future.
+    pub async fn cancel_guard<T, F>(&mut self, operation: F) -> result::Result<T, RequestCancelled>
     where
         F: for<'b> AsyncFnOnce(&'b mut ExtContext<'b>) -> T,
     {
@@ -308,6 +317,7 @@ impl<'a> ExtContext<'a> {
                         operation(&mut ctx).await
                     })
                     .await
+                    .map_err(RequestCancelled::from)
             }
         }
     }
@@ -381,19 +391,13 @@ impl<'a> ExtContext<'a> {
 
 /// A value that can be registered in an extension's opaque-object table via
 /// [`ExtContext::register`].
-///
-/// This mirrors `dolang_rpc::session::OpaqueResource`, which extension authors do not
-/// implement directly — that would require depending on `dolang-rpc` and
-/// would leak its `Marker`-keyed object-table design into every extension
-/// crate's own trait-impl list.
 pub trait ExtResource: Send + Sync + 'static {
     /// A trivial type naming this resource on the wire. It must name only
     /// this one — see [`ExtContext::register`].
     type Marker: 'static;
 }
 
-/// Private adapter bridging [`ExtResource`] to `dolang_rpc::session::OpaqueResource`
-/// so [`ExtContext`] can delegate to `CallContext`'s real object table.
+// Adapter bridging `ExtResource` to `dolang_rpc::session::OpaqueResource`.
 struct Wrap<T>(T);
 
 impl<T: ExtResource> OpaqueResource for Wrap<T> {
@@ -402,23 +406,30 @@ impl<T: ExtResource> OpaqueResource for Wrap<T> {
 
 /// A handle to a value registered via [`ExtContext::register`], in a wire
 /// position that grants the peer a reference to it.
-///
-/// Uses a distinct `Marker` type parameter rather than the concrete stored
-/// type so the handle a caller holds does not need to name (or even know)
-/// the private type actually retained behind it — the same design
-/// `dolang_rpc::session::Gift` uses for its own object table.
-///
-/// Opaque by design: the direct/remote split is an implementation detail,
-/// not something extension authors match on.
 pub struct ExtGift<M: 'static>(GiftRepr<M>);
 
-/// The same handle in a wire position that names a reference the receiver has
-/// already granted, produced by [`ExtGift::cite`].
-///
-/// Which of the two a protocol field holds is fixed by the protocol, so it is
-/// spelled in the field's type and checked when the field is decoded. See
-/// `dolang_rpc::session` for what the distinction buys.
+/// A handle to a value registered via [`ExtContext::register`], in a wire
+/// position that cites a reference the receiver has already granted.
+/// Produced by [`ExtGift::cite`].
 pub struct ExtCite<M: 'static>(CiteRepr<M>);
+
+impl<M: 'static> fmt::Debug for ExtGift<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            GiftRepr::Direct(_) => f.debug_tuple("ExtGift::Direct").finish_non_exhaustive(),
+            GiftRepr::Remote(gift) => f.debug_tuple("ExtGift::Remote").field(gift).finish(),
+        }
+    }
+}
+
+impl<M: 'static> fmt::Debug for ExtCite<M> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            CiteRepr::Direct(_) => f.debug_tuple("ExtCite::Direct").finish_non_exhaustive(),
+            CiteRepr::Remote(cite) => f.debug_tuple("ExtCite::Remote").field(cite).finish(),
+        }
+    }
+}
 
 enum GiftRepr<M: 'static> {
     Direct(Arc<dyn Any + Send + Sync>),
@@ -436,10 +447,7 @@ impl<M> ExtGift<M> {
     ///
     /// # Panics
     ///
-    /// In remote mode, if this endpoint is itself the owner — see
-    /// `dolang_rpc::session::Gift::cite`. Direct mode has no wire and no
-    /// owner, so it cannot fail this way; extensions should still route
-    /// through here so that the two modes agree.
+    /// In remote mode, panics if this endpoint is itself the owner.
     pub fn cite(&self) -> ExtCite<M> {
         match &self.0 {
             GiftRepr::Direct(value) => ExtCite(CiteRepr::Direct(value.clone())),
@@ -490,9 +498,16 @@ impl<'de, M: 'static> Deserialize<'de> for ExtCite<M> {
 }
 
 /// A retained, typed handle acquired via [`ExtContext::acquire`].
-///
-/// Opaque by design, for the same reason as [`ExtGift`].
 pub struct ExtGuard<T>(GuardRepr<T>);
+
+impl<T> fmt::Debug for ExtGuard<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.0 {
+            GuardRepr::Direct(_) => f.debug_tuple("ExtGuard::Direct").finish_non_exhaustive(),
+            GuardRepr::Remote(_) => f.debug_tuple("ExtGuard::Remote").finish_non_exhaustive(),
+        }
+    }
+}
 
 enum GuardRepr<T> {
     Direct(Arc<T>),
@@ -511,7 +526,7 @@ impl<T> std::ops::Deref for ExtGuard<T> {
 
 /// Error returned when an [`ExtGift`]/[`ExtCite`] does not refer to a live,
 /// correctly-typed value.
-#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, thiserror::Error)]
 #[error("invalid extension handle")]
 pub struct InvalidHandle;
 
@@ -523,23 +538,38 @@ impl From<InvalidOpaque> for InvalidHandle {
 
 /// A native OS handle carried as an out-of-band attachment on the wire.
 ///
-/// Self-contained wrapper around `dolang_rpc::handle::OsHandle`: constructing or
-/// consuming one never requires an [`ExtContext`] — by the time a value is
-/// deserialized (a client reading a response, or a handler reading a
-/// request field), any attachment has already been resolved into a concrete
-/// local handle. Only *encoding a response* that carries one should be
-/// gated by [`ExtContext::native_capable`] first, since the underlying
-/// transport panics on attachment attempts if it does not support them.
+/// Constructing or consuming one never requires an [`ExtContext`]; encoding
+/// one should be gated by [`ExtContext::native_capable`] first.
 pub struct ExtOsHandle(dolang_rpc::handle::OsHandle);
 
+impl fmt::Debug for ExtOsHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ExtOsHandle(..)")
+    }
+}
+
 impl ExtOsHandle {
-    /// Wraps a native handle for an extension response or request.
-    pub fn new(handle: DefaultHandle) -> Self {
+    /// Wraps a native handle for an extension request or response.
+    #[cfg(unix)]
+    pub fn new(handle: std::os::fd::OwnedFd) -> Self {
+        Self(dolang_rpc::handle::OsHandle::new(handle))
+    }
+
+    /// Wraps a native handle for an extension request or response.
+    #[cfg(windows)]
+    pub fn new(handle: std::os::windows::io::OwnedHandle) -> Self {
         Self(dolang_rpc::handle::OsHandle::new(handle))
     }
 
     /// Returns the wrapped native handle.
-    pub fn into_inner(self) -> DefaultHandle {
+    #[cfg(unix)]
+    pub fn into_inner(self) -> std::os::fd::OwnedFd {
+        self.0.into_inner()
+    }
+
+    /// Returns the wrapped native handle.
+    #[cfg(windows)]
+    pub fn into_inner(self) -> std::os::windows::io::OwnedHandle {
         self.0.into_inner()
     }
 }

@@ -1194,7 +1194,7 @@ impl<'v, T: FileKind<'v>> FileObject<T> {
             T::flush_pending(this, strand).await?;
             let borrow = this.borrow(strand)?;
             let file = borrow.open_ref(strand)?;
-            file.sync(false).await.into_sys(strand)?;
+            file.sync_all().await.into_sys(strand)?;
         }
         this.borrow_mut(strand)?.close(strand).await?;
         Ok(true)
@@ -1642,7 +1642,11 @@ impl<'v, T: FileKind<'v>> Object<'v> for FileObject<T> {
                 T::flush_pending(this, strand).await?;
                 let borrow = this.borrow(strand)?;
                 let file = borrow.open_ref(strand)?;
-                file.sync(data).await.into_sys(strand)?;
+                if data {
+                    file.sync_data().await.into_sys(strand)?;
+                } else {
+                    file.sync_all().await.into_sys(strand)?;
+                }
                 Ok(())
             })
             .method("metadata", async move |this, strand, _args, out| {

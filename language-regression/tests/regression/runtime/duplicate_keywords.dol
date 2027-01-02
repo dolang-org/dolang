@@ -6,9 +6,10 @@ def required :msg
 def optional :msg = 42
   msg
 
-# Native callme has a required msg; assert has an optional msg.
+# Native callme has a required msg; assert_throws has an optional msg.
+let boom = do throw UnexpectedKeyError "k"
 let native_required = do |...args| callme (do |:msg| msg) ...args
-let native_optional = do |...args| assert true ...args
+let native_optional = do |...args| assert_throws $UnexpectedKeyError $boom ...args
 for f = [required, optional, native_required, native_optional]
   f msg: nil
   assert_throws $UnexpectedKeyError str: "duplicate key argument: msg" do

@@ -272,7 +272,7 @@ pub async fn open<'v, 's>(
     fs::file::open_native(
         strand,
         global,
-        vfs_path::PathBuf::from_native(path.to_owned())?.to_path(),
+        vfs_path::PathBuf::from_native(path)?.to_path(),
         &spec,
     )
     .await

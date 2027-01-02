@@ -112,9 +112,9 @@ async fn direct_dispatch_round_trips_through_opaque_handle() {
 
 async fn start_server(socket_path: &std::path::Path) -> JoinHandle<()> {
     let path = socket_path.to_path_buf();
-    let server = crate::server::Server::bind(&path).await.unwrap();
+    let server = crate::server::ServerListener::bind(&path).await.unwrap();
     tokio::spawn(async move {
-        let _ = server.accept().await;
+        let _ = server.run().await;
     })
 }
 

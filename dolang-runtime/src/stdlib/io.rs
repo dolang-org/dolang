@@ -562,7 +562,7 @@ pub(crate) fn configure<'v>(builder: &mut Builder<'v>) {
             .value("Tee", tee)
             .function("copy", async move |strand, args, out| {
                 unpack!(strand, args => src, dst, ?:size);
-                let size = size_arg(strand, size.filter(|size| !size.is_nil()))?;
+                let size = size_arg(strand, size)?;
                 let copied = copy::copy(strand, &src, &dst, size).await?;
                 strand.store(out, copied);
                 Ok(())

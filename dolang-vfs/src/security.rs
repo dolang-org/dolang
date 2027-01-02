@@ -1,6 +1,10 @@
-//! Ownership identities and POSIX access-control lists.
+//! Ownership identities, process security contexts, and access-control lists.
+//!
+//! Covers Unix identity information, POSIX.1e ACLs, NFSv4 ACLs, macOS
+//! extended ACLs, and Windows security descriptors, SIDs, and token
+//! information.
 
-use dolang_winterop::security::{Sid, TokenGroupAttributes};
+pub use dolang_winterop::security::{SecDesc, SecInfo, Sid, TokenGroupAttributes};
 use serde::{Deserialize, Serialize};
 #[cfg(unix)]
 use std::io;
@@ -41,9 +45,10 @@ pub enum AclKind {
 
 /// A portable access-control list of any supported kind.
 ///
-/// Returned by `get_acl`-style operations and accepted by `set_acl`-style
-/// ones, which infer the kind from the variant rather than taking a separate
-/// selector.
+/// Returned by [`Vfs::acl`](crate::Vfs::acl) / [`file::File::acl`](crate::file::File::acl)
+/// and accepted by [`Vfs::set_acl`](crate::Vfs::set_acl) /
+/// [`file::File::set_acl`](crate::file::File::set_acl), which take an explicit
+/// [`AclKind`] selector that this value must match.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum Acl {
@@ -69,7 +74,7 @@ impl Acl {
 /// A principal identifier of a specific kind, used with
 /// [`Vfs::resolve_principal_id`](crate::Vfs::resolve_principal_id) to
 /// convert between them (e.g. a Unix uid/gid and a macOS `guid_t`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum PrincipalId {
     /// A Unix user ID.
@@ -82,7 +87,7 @@ pub enum PrincipalId {
 
 /// Selects which [`PrincipalId`] variant a `resolve_principal_id`-style
 /// operation should produce.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum PrincipalIdKind {
     /// Resolve to a Unix user ID.
@@ -160,7 +165,7 @@ pub struct TokenGroup {
 }
 
 /// Classification returned by Windows account-name lookup.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum SidNameUse {
     /// User account.

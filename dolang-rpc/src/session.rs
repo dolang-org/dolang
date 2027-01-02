@@ -1,17 +1,20 @@
 //! Session-scoped opaque handles.
 //!
-//! [`Gift`] is an opaque resource given to a peer by handle, and [`Cite`]
-//! if a reference to such a resource.  This can be used to represent any
-//! sort of resource that does not pass between client and server directly,
-//! such as open files.  They are only valid for a particular RPC session.
+//! [`Gift`] is an opaque resource given to a peer by handle, and [`Cite`] is a
+//! reference to such a resource. This can be used to represent any sort of
+//! resource that does not pass between peers directly, such as open files.
+//! Either endpoint may register, gift, and cite opaque handles; they are only
+//! valid for the particular RPC session that minted them.
 
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, ser::Error as _};
 #[cfg(unix)]
 use std::os::fd::OwnedFd;
 use std::{
     any::{Any, TypeId},
     collections::{HashMap, hash_map::Entry},
-    fmt, io,
+    fmt,
+    hash::{Hash, Hasher},
+    io,
     marker::PhantomData,
     sync::{
         Arc, Mutex, Weak,
@@ -48,14 +51,17 @@ const GRANT_RELEASE_THRESHOLD: u32 = u32::MAX / 2;
 
 /// A value that can be registered in a session's opaque-object table.
 ///
-/// `Marker` is the public protocol-level type carried by [`Gift`] and [`Cite`];
-/// it is nothing but a name, so that the concrete resource type may remain
-/// private.
-/// The mapping from marker to resource must be injective, and
-/// `Session::register` panics if an application ever registers two concrete
-/// types under one marker — otherwise a marker would not identify a type and
-/// the wire could not be typechecked at all.
+/// The mapping from [`Marker`](Self::Marker) to resource type must be
+/// injective: registering two concrete types under one marker on the same
+/// session panics (see
+/// [`CallContext::register`](crate::server::CallContext::register),
+/// [`Client::register`](crate::client::Client::register), and
+/// [`Caller::register`](crate::client::Caller::register)).
 pub trait OpaqueResource: Send + Sync + 'static {
+    /// Public protocol-level marker type carried by [`Gift`] and [`Cite`].
+    ///
+    /// Acts purely as a type-level name so the concrete resource type can
+    /// remain private.
     type Marker: 'static;
 }
 
@@ -192,17 +198,41 @@ impl Drop for RemoteRef {
 const CITE_OWNED: &str = "cannot cite a resource this endpoint owns; \
                           gift it again to name it to the peer";
 
-/// An opaque handle that is granted to the client.  The server
-/// owns the resource, and the client obtains a handle to it for
-/// subsequent use with [`Gift::cite`].
+/// Error message when attempting to serialize a gift received from the peer.
+const GIFT_REMOTE: &str = "cannot gift a resource this endpoint does not own; \
+                           use `Gift::cite` to name it back to its owner";
+
+/// An opaque handle granted by the owning endpoint to its peer.
+///
+/// The owner retains the resource in its session table; the peer obtains a
+/// [`Cite`] for referring back to it with [`Gift::cite`].
+///
+/// # Errors
+///
+/// Serializing a `Gift` that was received from the peer (rather than
+/// registered locally) fails with a serialization error; use [`Gift::cite`] to
+/// reference a peer-owned resource instead.
+///
+/// # Panics
+///
+/// Serializing or deserializing outside an active RPC session panics.
 pub struct Gift<M> {
     pub(crate) inner: Inner,
     marker: PhantomData<fn() -> M>,
 }
 
-/// An reference to a previously-granted opaque handle.
+/// A reference to a previously-granted opaque handle.
 ///
 /// Produced by [`Gift::cite`].
+///
+/// # Errors
+///
+/// Serializing a `Cite` that names a resource owned by this endpoint fails
+/// with a serialization error; gift the resource again instead.
+///
+/// # Panics
+///
+/// Serializing or deserializing outside an active RPC session panics.
 pub struct Cite<M> {
     pub(crate) inner: Inner,
     marker: PhantomData<fn() -> M>,
@@ -225,11 +255,12 @@ impl<M> Gift<M> {
         }
     }
 
-    /// Creates a citation handle for sending back to the server.
+    /// Creates a citation handle for sending back to the resource's owner.
     ///
     /// # Panics
     ///
-    /// If used by the server on a handle it registered itself.
+    /// Panics if called on a handle registered by this endpoint.
+    #[must_use]
     pub fn cite(&self) -> Cite<M> {
         assert!(matches!(self.inner, Inner::Remote(_)), "{CITE_OWNED}");
         Cite {
@@ -260,6 +291,13 @@ macro_rules! opaque_handle {
 
         impl<M> Eq for $name<M> {}
 
+        impl<M> Hash for $name<M> {
+            fn hash<H: Hasher>(&self, state: &mut H) {
+                self.inner.owner().hash(state);
+                self.inner.id().hash(state);
+            }
+        }
+
         impl<M> fmt::Debug for $name<M> {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 f.debug_struct(stringify!($name))
@@ -276,11 +314,10 @@ opaque_handle!(Cite);
 
 impl<M> Serialize for Gift<M> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        assert!(
-            matches!(self.inner, Inner::Local(_)),
-            "cannot gift a resource this endpoint does not own; \
-             use `Gift::cite` to name it back to its owner"
-        );
+        if !matches!(self.inner, Inner::Local(_)) {
+            crate::serde::record_put_error(GIFT_REMOTE);
+            return Err(S::Error::custom(GIFT_REMOTE));
+        }
         crate::serde::serialize_opaque(&self.inner, serializer)
     }
 }
@@ -295,7 +332,10 @@ impl<'de, M> Deserialize<'de> for Gift<M> {
 
 impl<M> Serialize for Cite<M> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        assert!(matches!(self.inner, Inner::Remote(_)), "{CITE_OWNED}");
+        if !matches!(self.inner, Inner::Remote(_)) {
+            crate::serde::record_put_error(CITE_OWNED);
+            return Err(S::Error::custom(CITE_OWNED));
+        }
         crate::serde::serialize_opaque(&self.inner, serializer)
     }
 }
@@ -313,6 +353,13 @@ impl<'de, M: 'static> Deserialize<'de> for Cite<M> {
 /// The resource remains valid until every guard is dropped, even if
 /// unregistered concurrently.
 pub struct OpaqueGuard<T>(Arc<T>);
+
+impl<T: fmt::Debug> fmt::Debug for OpaqueGuard<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("OpaqueGuard").field(&self.0).finish()
+    }
+}
+
 impl<T> std::ops::Deref for OpaqueGuard<T> {
     type Target = T;
     fn deref(&self) -> &T {
@@ -321,7 +368,7 @@ impl<T> std::ops::Deref for OpaqueGuard<T> {
 }
 
 /// A stale opaque handle.
-#[derive(Clone, Copy, Debug, thiserror::Error)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, thiserror::Error)]
 #[error("invalid opaque object")]
 pub struct InvalidOpaque;
 
@@ -1226,22 +1273,41 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "cannot gift a resource this endpoint does not own")]
-    fn gifting_a_resource_the_peer_owns_panics() {
+    fn gifting_a_resource_the_peer_owns_returns_error() {
         let (session, _) = session();
         let mirrored: Gift<Marker> = Gift::new(session.take_gift(WIRE_GIFT, 7).unwrap());
-        let _ = postcard::to_allocvec(&mirrored);
+        let err = postcard::to_allocvec(&mirrored).unwrap_err();
+        assert_eq!(err, postcard::Error::SerdeSerCustom);
+
+        let mut ledger = Ledger::default();
+        let mut frame = SessionFrame {
+            inner: EncodeHandles::for_test(0),
+            session: &session,
+            ledger: &mut ledger,
+        };
+        let err = crate::serde::encode_payload(&mirrored, &mut frame).unwrap_err();
+        assert!(matches!(err, crate::Error::Serialize(ref msg) if msg == GIFT_REMOTE));
     }
 
     /// The mirror image: a citation decoded on the owning side holds a local
     /// handle, and putting it back on the wire would name it to a peer that
     /// never granted it.
     #[test]
-    #[should_panic(expected = "cannot cite a resource this endpoint owns")]
-    fn re_serializing_a_citation_that_came_home_panics() {
+    fn re_serializing_a_citation_that_came_home_returns_error() {
         let (session, _) = session();
         let opaque = session.register(Value(42));
-        let _ = postcard::to_allocvec(&cited(&session, &opaque));
+        let citation = cited(&session, &opaque);
+        let err = postcard::to_allocvec(&citation).unwrap_err();
+        assert_eq!(err, postcard::Error::SerdeSerCustom);
+
+        let mut ledger = Ledger::default();
+        let mut frame = SessionFrame {
+            inner: EncodeHandles::for_test(0),
+            session: &session,
+            ledger: &mut ledger,
+        };
+        let err = crate::serde::encode_payload(&citation, &mut frame).unwrap_err();
+        assert!(matches!(err, crate::Error::Serialize(ref msg) if msg == CITE_OWNED));
     }
 
     #[test]

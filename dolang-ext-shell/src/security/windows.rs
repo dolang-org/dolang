@@ -742,6 +742,7 @@ impl<'v> Object<'v> for Acl {
                     AclRevision::Basic => strand.store(out, basic),
                     AclRevision::DirectoryService => strand.store(out, directory_service),
                     AclRevision::Unknown(value) => strand.store(out, value),
+                    other => strand.store(out, u8::from(other)),
                 }
                 Ok(())
             })
@@ -2102,16 +2103,7 @@ fn acl_revision<'v, 's>(
 
 /// An empty descriptor, the base every set of component options builds on.
 fn empty_sec_desc() -> VfsSecDesc {
-    VfsSecDesc::new(
-        WinSecInfo::empty(),
-        0,
-        WinSecDescControl::empty(),
-        None,
-        None,
-        None,
-        None,
-    )
-    .expect("empty security descriptor is valid")
+    VfsSecDesc::empty()
 }
 
 fn coerce_sid_option<'v, 's>(

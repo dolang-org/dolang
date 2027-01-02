@@ -1,13 +1,19 @@
-#![deny(warnings)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 //! Portable representations and small utilities for interoperating with
 //! Windows APIs and wire formats.
 //!
-//! The [`security`] and [`guid`] modules validate their native binary encodings
-//! and remain available
-//! on every target. This makes them suitable for RPC payloads and tools that
-//! inspect a Windows target from another operating system. Windows-only
-//! facilities, such as the APC reactor, are conditionally exported.
+//! These modules work on every target:
+//!
+//! - [`security`]: validated security descriptors, ACLs, ACEs, SIDs, and
+//!   generic access masks.
+//! - [`guid`]: native-layout Windows GUIDs.
+//! - [`error`]: Win32 and `NTSTATUS` error-code tables and `NTSTATUS`→Win32
+//!   mapping.
+//! - [`process`]: MSVC-compatible command-line argument quoting and parsing.
+//! - [`is_wine`]: runtime Wine detection (always `false` off Windows).
+//!
+//! Windows-only facilities, such as the [`apc`] reactor and privilege helpers
+//! in [`security`], are conditionally exported.
 //!
 //! ```
 //! use dolang_winterop::security::{AccessMask, AceBuf, AceBuildOptions, AclBuf, Sid};
@@ -32,6 +38,7 @@ pub mod process;
 pub mod security;
 
 /// Returns whether the current process is running under Wine.
+#[must_use]
 #[cfg(windows)]
 #[cfg_attr(docsrs, doc(auto_cfg = false))]
 pub fn is_wine() -> bool {
@@ -45,8 +52,9 @@ pub fn is_wine() -> bool {
 }
 
 /// Returns whether the current process is running under Wine.
+#[must_use]
 #[cfg(not(windows))]
 #[cfg_attr(docsrs, doc(auto_cfg = false))]
-pub const fn is_wine() -> bool {
+pub fn is_wine() -> bool {
     false
 }

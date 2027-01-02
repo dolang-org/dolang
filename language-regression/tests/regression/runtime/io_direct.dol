@@ -170,7 +170,7 @@ let consumers = $
   - do Buffered(byte_stream(Failing(b""))).read()
   - do Window(byte_stream(Failing(b""))).read(1)
 for consume = consumers
-  let err = assert_throws $error.RuntimeError str: $failing do consume()
+  let err = assert_catch $error.RuntimeError str: $failing do consume()
   assert (!type(err, error.StateError))
 
 # A window or buffer over a Do stream lends itself to a native consumer, and

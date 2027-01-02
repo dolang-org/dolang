@@ -16,8 +16,8 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 
-[lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(docsrs)"] }
+[lints]
+workspace = true
 
 
 [dependencies.blake3]
@@ -77,11 +77,11 @@ optional = true
 [features]
 default = ["macos-spawn-interpose"]
 # Interposes posix_spawn/posix_spawnp on macOS to atomically close the
-# SCM_RIGHTS FD_CLOEXEC race (see issue #384). Disable only if the embedding
-# host process already performs its own posix_spawn interposition (e.g. a
-# sanitizer or another embedded runtime) -- two interposers targeting the
-# same DYLD_INTERPOSE section can conflict. Disabling this reopens the exact
-# race it closes.
+# SCM_RIGHTS FD_CLOEXEC race. Disable only if the embedding host process
+# already performs its own posix_spawn interposition (e.g. a sanitizer or
+# another embedded runtime) -- two interposers targeting the same
+# DYLD_INTERPOSE section can conflict. Disabling this reopens the exact race
+# it closes.
 macos-spawn-interpose = ["dep:ctor"]
 
 
@@ -102,7 +102,11 @@ features = ["async_tokio"]
 
 [target.'cfg(windows)'.dev-dependencies.windows-sys]
 workspace = true
-features = ["Win32_Security"]
+features = [
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+]
 
 [[bench]]
 name = "pipe_trailer"

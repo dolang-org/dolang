@@ -21,7 +21,7 @@ use dolang_winterop::security::{SecDesc, Sid};
 use futures::io::{AsyncRead, AsyncWrite};
 
 use crate::{
-    GlobOptions, SessionMode, Vfs,
+    SessionMode, Vfs,
     directory::{self, DirEntry},
     error::{Error, ErrorKind, Result},
     extension::ExtensionSet,
@@ -29,6 +29,7 @@ use crate::{
         self, AccessFlags, CopyDest, CopyMode, FileLockRequest, OpenCaps, OpenExtra, StreamEntry,
         XattrEntry, XattrNamespace,
     },
+    glob::WalkOptions,
     metadata::{FsMetadata, Metadata, MetadataPatch, Resolve, Stop},
     path::{self, WellKnownPath},
     process::{
@@ -228,7 +229,7 @@ impl Client {
         &self,
         _patterns: crate::glob::Patterns,
         _root: path::Path<'_>,
-        _options: GlobOptions,
+        _options: WalkOptions,
     ) -> Result<Vec<path::PathBuf>> {
         match *self {}
     }
@@ -237,7 +238,7 @@ impl Client {
         &self,
         _patterns: crate::glob::Patterns,
         _root: path::Path<'_>,
-        _options: GlobOptions,
+        _options: WalkOptions,
         _eager: bool,
     ) -> Result<GlobStream> {
         match *self {}
@@ -467,13 +468,13 @@ impl Client {
         _path: path::Path<'_>,
         _key: Option<&[u8]>,
         _selinux_context: Option<&str>,
-    ) -> Result<crate::Listener> {
+    ) -> Result<crate::server::Listener> {
         match *self {}
     }
 
     pub async fn update_metadata(
         &self,
-        _paths: &[path::PathBuf],
+        _paths: &[path::Path<'_>],
         _patch: MetadataPatch,
     ) -> Result<()> {
         match *self {}

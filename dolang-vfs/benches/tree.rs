@@ -16,7 +16,7 @@ use std::{
 };
 
 use criterion::{BatchSize, Criterion, SamplingMode};
-use dolang_vfs::{Vfs, metadata::Stop, path};
+use dolang_vfs::{CopyOptions, RemoveOptions, Vfs, metadata::Stop, path};
 use tokio::runtime::Builder;
 
 // The allocator `dolang` and the `dolang-vfs` agent run with
@@ -76,7 +76,11 @@ fn bench_tree(criterion: &mut Criterion) {
     group.measurement_time(Duration::from_secs(30));
     let copy = |copy: &Copied| {
         let to = copy.typed();
-        let copying = vfs.copy(source.to_path(), to.to_path(), true, None, false, false);
+        let copying = vfs.copy(
+            source.to_path(),
+            to.to_path(),
+            CopyOptions::new().with_all(true),
+        );
         runtime.block_on(copying).unwrap();
     };
     group.bench_function("copy", |bencher| {
@@ -98,7 +102,10 @@ fn bench_tree(criterion: &mut Criterion) {
             },
             |made| {
                 let path = made.typed();
-                let removing = vfs.remove(path.to_path(), true, false, Stop::Mount);
+                let removing = vfs.remove(
+                    path.to_path(),
+                    RemoveOptions::new().with_all(true).with_stop(Stop::Mount),
+                );
                 runtime.block_on(removing).unwrap();
                 made
             },

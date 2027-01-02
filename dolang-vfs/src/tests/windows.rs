@@ -10,24 +10,37 @@ use std::{
 
 use crate::test_temp::tempdir;
 use crate::{
-    GlobOptions, Vfs,
+    CopyOptions, RemoveOptions, Vfs,
     error::Result as VfsResult,
+    glob::WalkOptions,
     metadata::MetadataPatch,
     security::{OwnershipIdentity, SecurityInfo},
     server::Server,
     target::TargetInfo,
 };
 use futures::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::{
-    net::windows::named_pipe::{ClientOptions, ServerOptions},
-    task::JoinHandle,
-};
+use tokio::task::JoinHandle;
 use windows_sys::Win32::Security::{
     GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
 };
-use windows_sys::Win32::System::Threading::{
-    GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+use windows_sys::Win32::{
+    Foundation::{
+        ERROR_IO_PENDING, ERROR_PIPE_CONNECTED, GetLastError, HANDLE, INVALID_HANDLE_VALUE,
+    },
+    Storage::FileSystem::{
+        CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, FILE_GENERIC_READ,
+        FILE_GENERIC_WRITE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+    },
+    System::{
+        IO::{GetOverlappedResult, OVERLAPPED},
+        Pipes::{
+            ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE, PIPE_WAIT,
+        },
+        Threading::{
+            CreateEventW, GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        },
+    },
 };
 
 fn is_elevated() -> bool {
@@ -90,22 +103,87 @@ fn current_process_handle() -> OwnedHandle {
     unsafe { OwnedHandle::from_raw_handle(handle as _) }
 }
 
-async fn connected_pair() -> (Vfs, JoinHandle<VfsResult<()>>) {
+fn pipe_pair() -> (OwnedHandle, OwnedHandle) {
+    use std::{ffi::OsStr, os::windows::ffi::OsStrExt};
+
     let id = NEXT_PIPE.fetch_add(1, Ordering::Relaxed);
-    let name = format!(r"\\.\pipe\dolang-vfs-{}-{id}", std::process::id());
-    let client_pipe = ServerOptions::new()
-        .first_pipe_instance(true)
-        .create(&name)
-        .unwrap();
-    let server_pipe = ClientOptions::new().open(&name).unwrap();
-    client_pipe.connect().await.unwrap();
+    let name: Vec<u16> = OsStr::new(&format!(r"\\.\pipe\dolang-vfs-{}-{id}", std::process::id()))
+        .encode_wide()
+        .chain(Some(0))
+        .collect();
+    let server_raw = unsafe {
+        CreateNamedPipeW(
+            name.as_ptr(),
+            PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED | FILE_FLAG_FIRST_PIPE_INSTANCE,
+            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT,
+            1,
+            65536,
+            65536,
+            0,
+            ptr::null(),
+        )
+    };
+    assert_ne!(server_raw, INVALID_HANDLE_VALUE, "CreateNamedPipeW failed");
+    let server = unsafe { OwnedHandle::from_raw_handle(server_raw as _) };
+
+    let event_raw = unsafe { CreateEventW(ptr::null(), 1, 0, ptr::null()) };
+    assert!(!event_raw.is_null(), "CreateEventW failed");
+    let event = unsafe { OwnedHandle::from_raw_handle(event_raw as _) };
+
+    let mut overlapped = OVERLAPPED {
+        hEvent: event.as_raw_handle() as HANDLE,
+        ..Default::default()
+    };
+    let connect_ok = unsafe { ConnectNamedPipe(server.as_raw_handle() as HANDLE, &mut overlapped) };
+    let connect_pending = if connect_ok == 0 {
+        match unsafe { GetLastError() } {
+            ERROR_PIPE_CONNECTED => false,
+            ERROR_IO_PENDING => true,
+            err => panic!("ConnectNamedPipe failed with error {err}"),
+        }
+    } else {
+        false
+    };
+
+    let client_raw = unsafe {
+        CreateFileW(
+            name.as_ptr(),
+            FILE_GENERIC_READ | FILE_GENERIC_WRITE,
+            0,
+            ptr::null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OVERLAPPED,
+            ptr::null_mut(),
+        )
+    };
+    assert_ne!(client_raw, INVALID_HANDLE_VALUE, "CreateFileW failed");
+    let client = unsafe { OwnedHandle::from_raw_handle(client_raw as _) };
+
+    if connect_pending {
+        let mut transferred = 0;
+        let ok = unsafe {
+            GetOverlappedResult(
+                server.as_raw_handle() as HANDLE,
+                &overlapped,
+                &mut transferred,
+                1,
+            )
+        };
+        assert_ne!(ok, 0, "GetOverlappedResult failed");
+    }
+
+    (server, client)
+}
+
+async fn connected_pair() -> (Vfs, JoinHandle<VfsResult<()>>) {
+    let (client_pipe, server_pipe) = pipe_pair();
 
     // `Server::from_named_pipe_client` itself runs the RPC handshake, so it
     // must be driven concurrently with the client's own construction below
     // rather than completed first — otherwise each side blocks waiting for
     // the other.
     let server_task = tokio::spawn(async move {
-        Server::from_named_pipe_client(server_pipe)
+        unsafe { Server::from_named_pipe_client(server_pipe) }
             .await
             .unwrap()
             .serve()
@@ -182,10 +260,7 @@ async fn windows_metadata_and_ownership_round_trip_over_rpc() {
     if is_elevated() {
         client
             .update_metadata(
-                &[
-                    typed(&path).to_path_buf(),
-                    typed(&second_path).to_path_buf(),
-                ],
+                &[typed(&path), typed(&second_path)],
                 MetadataPatch::new().with_user(OwnershipIdentity::Sid(user.clone())),
             )
             .await
@@ -199,10 +274,7 @@ async fn windows_metadata_and_ownership_round_trip_over_rpc() {
         };
         client
             .update_metadata(
-                &[
-                    typed(&path).to_path_buf(),
-                    typed(&second_path).to_path_buf(),
-                ],
+                &[typed(&path), typed(&second_path)],
                 MetadataPatch::new().with_group(OwnershipIdentity::Name(qualified)),
             )
             .await
@@ -257,9 +329,9 @@ async fn spawn_transfers_standard_stream_handles() {
         .arg("/s")
         .arg("/c")
         .arg("set /p line=& echo out:!line!& echo err:!line! 1>&2");
-    command.stdin(stdin_recv).unwrap();
-    command.stdout(stdout_send).unwrap();
-    command.stderr(stderr_send).unwrap();
+    command.stdin(stdin_recv);
+    command.stdout(stdout_send);
+    command.stderr(stderr_send);
     let mut child = command.spawn().await.unwrap();
 
     stdin_send.write_all(b"hello\r\n").await.unwrap();
@@ -292,8 +364,7 @@ async fn file_stdio_is_reopened_without_overlapped() {
         .arg("/s")
         .arg("/c")
         .arg("echo first")
-        .stdout(output)
-        .unwrap();
+        .stdout(output);
     let mut child = command.spawn().await.unwrap();
     assert!(child.wait().await.unwrap().success());
 
@@ -306,8 +377,7 @@ async fn file_stdio_is_reopened_without_overlapped() {
         .arg("/s")
         .arg("/c")
         .arg("echo second")
-        .stdout(output)
-        .unwrap();
+        .stdout(output);
     let mut child = command.spawn().await.unwrap();
     assert!(child.wait().await.unwrap().success());
 
@@ -445,7 +515,11 @@ async fn recursion_stops_at_junctions_by_operation() {
     // `copy` descends into the junction and copies what it leads to
     let copy = dir.path().join("copy");
     direct
-        .copy(typed(&tree), typed(&copy), true, None, false, false)
+        .copy(
+            typed(&tree),
+            typed(&copy),
+            CopyOptions::new().with_all(true),
+        )
         .await
         .unwrap();
     let metadata = direct
@@ -462,10 +536,9 @@ async fn recursion_stops_at_junctions_by_operation() {
         .copy(
             typed(&tree),
             typed(&copy_mount),
-            true,
-            Some(Stop::Mount),
-            false,
-            false,
+            CopyOptions::new()
+                .with_all(true)
+                .with_stop(Some(Stop::Mount)),
         )
         .await
         .unwrap();
@@ -477,11 +550,17 @@ async fn recursion_stops_at_junctions_by_operation() {
 
     // `remove` removes the junction without touching what it leads to
     direct
-        .remove(typed(&tree), true, false, Stop::Cross)
+        .remove(
+            typed(&tree),
+            RemoveOptions::new().with_all(true).with_stop(Stop::Cross),
+        )
         .await
         .unwrap();
     direct
-        .remove(typed(&copy_mount), true, false, Stop::Cross)
+        .remove(
+            typed(&copy_mount),
+            RemoveOptions::new().with_all(true).with_stop(Stop::Cross),
+        )
         .await
         .unwrap();
     assert!(!tree.exists());
@@ -491,7 +570,7 @@ async fn recursion_stops_at_junctions_by_operation() {
     std::fs::create_dir(&tree).unwrap();
     junction(&tree.join("link"), &outside).await.unwrap();
     direct
-        .remove(typed(&tree.join("link")), false, false, Stop::Cross)
+        .remove(typed(&tree.join("link")), RemoveOptions::new())
         .await
         .unwrap();
     assert!(outside.join("keep.txt").exists());
@@ -511,17 +590,19 @@ async fn copy_through_junction_cycle_fails() {
         .copy(
             typed(&tree),
             typed(&dir.path().join("copy")),
-            true,
-            None,
-            false,
-            false,
+            CopyOptions::new().with_all(true),
         )
         .await
         .unwrap_err();
     assert!(err.to_string().contains("directory cycle"), "{err}");
     // `remove` stops at the junction, so the cycle is harmless to it
     direct
-        .remove(typed(&tree), true, false, crate::metadata::Stop::Cross)
+        .remove(
+            typed(&tree),
+            RemoveOptions::new()
+                .with_all(true)
+                .with_stop(crate::metadata::Stop::Cross),
+        )
         .await
         .unwrap();
     assert!(!tree.exists());
@@ -538,11 +619,7 @@ async fn glob_strings(
         .glob(
             pattern,
             typed(root),
-            GlobOptions {
-                stop,
-                follow,
-                ..GlobOptions::default()
-            },
+            WalkOptions::new().with_stop(stop).with_follow(follow),
         )
         .await?;
     Ok(paths
@@ -638,10 +715,10 @@ async fn follow_stops_at_junctions_links_lead_to() {
         .copy(
             typed(&tree),
             typed(&copy),
-            true,
-            Some(Stop::Mount),
-            true,
-            false,
+            CopyOptions::new()
+                .with_all(true)
+                .with_stop(Some(Stop::Mount))
+                .with_follow(true),
         )
         .await
         .unwrap();
@@ -667,10 +744,7 @@ async fn glob_skips_hidden_attribute_unless_named() {
     set_attrs(&tree.join("veiled.txt"), FILE_ATTRIBUTE_HIDDEN);
     let direct = Vfs::direct().unwrap();
     let glob = async |pattern, hidden| {
-        let options = GlobOptions {
-            hidden,
-            ..GlobOptions::default()
-        };
+        let options = WalkOptions::new().with_hidden(hidden);
         let paths = direct.glob(pattern, typed(tree), options).await.unwrap();
         paths
             .iter()
@@ -1043,7 +1117,7 @@ async fn copy_keeps_attributes_times_streams_and_links() {
     let before = compared(&src);
 
     direct
-        .copy(typed(&src), typed(&dst), true, None, false, false)
+        .copy(typed(&src), typed(&dst), CopyOptions::new().with_all(true))
         .await
         .unwrap();
     assert_eq!(before, compared(&dst));
@@ -1103,7 +1177,7 @@ async fn copy_keeps_a_protected_dacl() {
         .unwrap();
 
     direct
-        .copy(typed(&src), typed(&dst), false, None, false, false)
+        .copy(typed(&src), typed(&dst), CopyOptions::new())
         .await
         .unwrap();
     let read = |path| direct.sec_desc(typed(path), SecInfo::OWNER | SecInfo::DACL, Resolve::Link);

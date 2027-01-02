@@ -44,11 +44,12 @@ pub(crate) use self::glob::GlobStream;
 use self::opfs::{Entry, SyncHandle, js_error};
 use super::{Direct, OpenOptions};
 use crate::{
-    GlobOptions, Vfs,
+    Vfs,
     directory::{self, DirEntry, DirEntryFamily},
     error::{Error, ErrorKind, Result},
     extension::ExtensionSet,
     file::{self, AccessFlags, FileId, FileLockRequest, StreamEntry, XattrEntry, XattrNamespace},
+    glob::WalkOptions,
     metadata::{FileType, FsMetadata, Metadata, MetadataFamily, MetadataPatch, Resolve, Stop},
     path::{self, WellKnownPath},
     process::{
@@ -964,7 +965,7 @@ impl Direct {
         &self,
         patterns: crate::glob::Patterns,
         root: path::Path<'_>,
-        options: GlobOptions,
+        options: WalkOptions,
     ) -> Result<Vec<path::PathBuf>> {
         let mut stream = GlobStream::new(&patterns, root, options, true)?;
         let mut paths = Vec::new();
@@ -978,7 +979,7 @@ impl Direct {
         &self,
         patterns: &crate::glob::Patterns,
         root: path::Path<'_>,
-        options: GlobOptions,
+        options: WalkOptions,
         eager: bool,
     ) -> Result<GlobStream> {
         GlobStream::new(patterns, root, options, eager)
@@ -1281,13 +1282,13 @@ impl Direct {
         _path: path::Path<'_>,
         _key: Option<&[u8]>,
         _selinux_context: Option<&str>,
-    ) -> Result<crate::Listener> {
+    ) -> Result<crate::server::Listener> {
         unsupported()
     }
 
     pub(crate) async fn update_metadata(
         &self,
-        _paths: &[path::PathBuf],
+        _paths: &[path::Path<'_>],
         _patch: MetadataPatch,
     ) -> Result<()> {
         unsupported()

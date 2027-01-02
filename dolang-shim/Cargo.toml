@@ -22,3 +22,7 @@ features = [
   "Win32_System_Console",
   "Win32_UI_Shell",
 ]
+
+
+[lints]
+workspace = true

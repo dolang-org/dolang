@@ -13,8 +13,8 @@ use web_sys::FileSystemDirectoryHandle;
 
 use super::opfs;
 use crate::{
-    GlobOptions,
     error::{Error, ErrorKind, Result},
+    glob::WalkOptions,
     glob::{
         Patterns,
         walk::{self as engine, Entry, Expanded, Fanout, Filter, Item, Next, Probe, Walk},
@@ -184,12 +184,12 @@ impl GlobStream {
     pub(super) fn new(
         patterns: &Patterns,
         root: path::Path<'_>,
-        options: GlobOptions,
+        options: WalkOptions,
         eager: bool,
     ) -> Result<Self> {
-        let parts = engine::compile(patterns, options.hidden, |_| None)
+        let parts = engine::compile(patterns, options.hidden(), |_| None)
             .map_err(|err| Error::new(ErrorKind::InvalidInput, err.to_string()))?;
-        let ordered = !options.unordered;
+        let ordered = !options.unordered();
         let in_order = engine::in_order(options, eager);
         let parts = parts.into_iter().map(|part| {
             let (base, prefix) = if part.rooted {
@@ -199,9 +199,9 @@ impl GlobStream {
             };
             let root = part.matcher.matches_root();
             let driver = if in_order {
-                Driver::Ordered(Walk::new(part.matcher, options.max_depth))
+                Driver::Ordered(Walk::new(part.matcher, options.max_depth()))
             } else {
-                Driver::Spread(Fanout::new(part.matcher, options.max_depth, ordered))
+                Driver::Spread(Fanout::new(part.matcher, options.max_depth(), ordered))
             };
             Part {
                 driver,
@@ -219,8 +219,8 @@ impl GlobStream {
             ordered,
             found: VecDeque::new(),
             error: None,
-            ignore: options.ignore,
-            remaining: options.limit.unwrap_or(usize::MAX),
+            ignore: options.ignore(),
+            remaining: options.limit().unwrap_or(usize::MAX),
         })
     }
 

@@ -5,14 +5,19 @@ use std::{
 
 use bytes::{Bytes, BytesMut};
 
+#[cfg(unix)]
+use crate::AuthKey;
 #[cfg(target_os = "linux")]
 use crate::file::XattrNamespace;
+#[cfg(unix)]
+use crate::server::ServerListener;
 use crate::test_temp::tempdir;
 use crate::{
-    GlobOptions, Vfs,
+    RemoveDirOptions, Vfs,
     directory::{DirEntry, ReadDir},
     error::{ErrorKind, Result as VfsResult},
     file::{CopyDest, CopyMode, File, FileLockBehavior, FileLockMode, FileLockRange},
+    glob::WalkOptions,
     metadata::FileType,
     process::Command,
     server::Server,
@@ -61,8 +66,7 @@ async fn windows_admin_reports_unsupported_from_non_windows_backend() {
     let error = client
         .windows_admin(cwd, std::collections::HashMap::new(), true)
         .await
-        .err()
-        .expect("non-Windows backend unexpectedly opened an administrator VFS");
+        .expect_err("non-Windows backend unexpectedly opened an administrator VFS");
     assert_eq!(error.kind(), io::ErrorKind::Unsupported);
 
     stop_pair(client, server_task).await;
@@ -70,8 +74,8 @@ async fn windows_admin_reports_unsupported_from_non_windows_backend() {
 
 #[cfg(unix)]
 async fn socket_server(path: &std::path::Path) -> tokio::task::JoinHandle<VfsResult<()>> {
-    let server = Server::bind(path).await.unwrap();
-    tokio::spawn(server.accept())
+    let server = ServerListener::bind(path).await.unwrap();
+    tokio::spawn(server.run())
 }
 
 fn typed_str(path: &str) -> crate::path::Path<'_> {
@@ -282,7 +286,7 @@ async fn path_operations_work_over_generic_stream() {
             .is_absolute()
     );
     client
-        .remove_dir(second.to_path(), false, false)
+        .remove_dir(second.to_path(), RemoveDirOptions::new())
         .await
         .unwrap();
 
@@ -491,7 +495,7 @@ async fn opaque_pipe_connects_remote_children_without_client_relay() {
     let (send, recv) = client.pipe(None).await.unwrap();
 
     let mut producer = command_with_args(&client, stdout_command());
-    producer.stdout(send).unwrap();
+    producer.stdout(send);
     let mut consumer = command_with_args(
         &client,
         if cfg!(windows) {
@@ -500,7 +504,7 @@ async fn opaque_pipe_connects_remote_children_without_client_relay() {
             ("sh", ["-c", "read line; test \"$line\" = remote-stdout"])
         },
     );
-    consumer.stdin(recv).unwrap();
+    consumer.stdin(recv);
 
     let mut consumer = consumer.spawn().await.unwrap();
     let mut producer = producer.spawn().await.unwrap();
@@ -524,7 +528,7 @@ async fn retained_files_can_be_used_for_remote_stdio() {
     stdin.write_all(b"remote-input\n").await.unwrap();
     stdin.seek(SeekFrom::Start(0)).await.unwrap();
     let mut command = command_with_args(&client, stdin_command());
-    command.stdin(stdin).unwrap();
+    command.stdin(stdin);
     let mut child = command.spawn().await.unwrap();
     assert!(child.wait().await.unwrap().success());
 
@@ -532,7 +536,7 @@ async fn retained_files_can_be_used_for_remote_stdio() {
     options.read(true).write(true).create(true).truncate(true);
     let stdout = options.open(stdout_path.to_path()).await.unwrap();
     let mut command = command_with_args(&client, stdout_command());
-    command.stdout(stdout).unwrap();
+    command.stdout(stdout);
     let mut child = command.spawn().await.unwrap();
     assert!(child.wait().await.unwrap().success());
 
@@ -540,7 +544,7 @@ async fn retained_files_can_be_used_for_remote_stdio() {
     options.read(true).write(true).create(true).truncate(true);
     let stderr = options.open(stderr_path.to_path()).await.unwrap();
     let mut command = command_with_args(&client, stderr_command());
-    command.stderr(stderr).unwrap();
+    command.stderr(stderr);
     let mut child = command.spawn().await.unwrap();
     assert!(child.wait().await.unwrap().success());
 
@@ -604,7 +608,7 @@ async fn direct_file_relays_as_remote_process_stdin() {
     stdin.seek(SeekFrom::Start(0)).await.unwrap();
 
     let mut command = command_with_args(&remote_vfs, stdin_command());
-    command.stdin(stdin).unwrap();
+    command.stdin(stdin);
     let mut child = command.spawn().await.unwrap();
     assert!(child.wait().await.unwrap().success());
 
@@ -625,7 +629,7 @@ async fn remote_file_relays_as_direct_process_stdin() {
     stdin.seek(SeekFrom::Start(0)).await.unwrap();
 
     let mut command = command_with_args(&direct_vfs, stdin_command());
-    command.stdin(stdin).unwrap();
+    command.stdin(stdin);
     let mut child = command.spawn().await.unwrap();
     assert!(child.wait().await.unwrap().success());
 
@@ -645,7 +649,7 @@ async fn remote_process_stdout_relays_into_direct_file() {
     let stdout = options.open(stdout_path.to_path()).await.unwrap();
 
     let mut command = command_with_args(&remote_vfs, stdout_command());
-    command.stdout(stdout).unwrap();
+    command.stdout(stdout);
     let mut child = command.spawn().await.unwrap();
     assert!(child.wait().await.unwrap().success());
 
@@ -668,9 +672,9 @@ async fn pipe_relays_between_two_remote_sessions() {
     let (send, recv) = first.pipe(None).await.unwrap();
 
     let mut producer = command_with_args(&first_vfs, stdout_command());
-    producer.stdout(send).unwrap();
+    producer.stdout(send);
     let mut consumer = command_with_args(&second_vfs, stdout_reader_command());
-    consumer.stdin(recv).unwrap();
+    consumer.stdin(recv);
 
     let mut consumer = consumer.spawn().await.unwrap();
     let mut producer = producer.spawn().await.unwrap();
@@ -698,7 +702,7 @@ async fn file_relays_between_two_remote_sessions() {
     stdin.write_all(b"remote-input\n").await.unwrap();
     stdin.seek(SeekFrom::Start(0)).await.unwrap();
     let mut command = command_with_args(&second_vfs, stdin_command());
-    command.stdin(stdin).unwrap();
+    command.stdin(stdin);
     let mut child = command.spawn().await.unwrap();
     assert!(child.wait().await.unwrap().success());
 
@@ -706,7 +710,7 @@ async fn file_relays_between_two_remote_sessions() {
     options.read(true).write(true).create(true).truncate(true);
     let stdout = options.open(stdout_path.to_path()).await.unwrap();
     let mut command = command_with_args(&second_vfs, stdout_command());
-    command.stdout(stdout).unwrap();
+    command.stdout(stdout);
     let mut child = command.spawn().await.unwrap();
     assert!(child.wait().await.unwrap().success());
 
@@ -747,12 +751,12 @@ async fn pipeline_relays_across_three_domains() {
     let (mid_send, mid_recv) = a.pipe(None).await.unwrap();
 
     let mut stage_a = command_with_args(&a_vfs, cat_command());
-    stage_a.stdin(stdin_file).unwrap();
-    stage_a.stdout(mid_send).unwrap();
+    stage_a.stdin(stdin_file);
+    stage_a.stdout(mid_send);
 
     let mut stage_b = command_with_args(&b_vfs, cat_command());
-    stage_b.stdin(mid_recv).unwrap();
-    stage_b.stdout(stdout_file).unwrap();
+    stage_b.stdin(mid_recv);
+    stage_b.stdout(stdout_file);
 
     let run = async {
         let mut stage_b = stage_b.spawn().await.unwrap();
@@ -784,9 +788,9 @@ async fn same_domain_pipe_stays_direct_through_any_vfs() {
     let (send, recv) = vfs.pipe(None).await.unwrap();
 
     let mut producer = command_with_args(&vfs, stdout_command());
-    producer.stdout(send).unwrap();
+    producer.stdout(send);
     let mut consumer = command_with_args(&vfs, stdout_reader_command());
-    consumer.stdin(recv).unwrap();
+    consumer.stdin(recv);
 
     let mut consumer = consumer.spawn().await.unwrap();
     let mut producer = producer.spawn().await.unwrap();
@@ -804,7 +808,7 @@ async fn cross_domain_stdin_relay_is_aborted_on_terminate() {
     let (mut send, recv) = direct.pipe(None).await.unwrap();
 
     let mut command = command_with_args(&remote_vfs, long_running_command());
-    command.stdin(recv).unwrap();
+    command.stdin(recv);
     let mut child = command.spawn().await.unwrap();
 
     let status = tokio::time::timeout(std::time::Duration::from_secs(10), child.terminate())
@@ -838,7 +842,7 @@ async fn cross_domain_stdio_cleans_up_after_launch_failure() {
     let (_send, recv) = direct.pipe(None).await.unwrap();
 
     let mut command = remote_vfs.command(typed_str("nonexistent_command_12345"));
-    command.stdin(recv).unwrap();
+    command.stdin(recv);
     assert!(command.spawn().await.is_err());
 
     stop_pair(client, server_task).await;
@@ -852,7 +856,7 @@ async fn dropping_any_child_aborts_cross_domain_relay() {
     let (mut send, recv) = direct.pipe(None).await.unwrap();
 
     let mut command = command_with_args(&remote_vfs, long_running_command());
-    command.stdin(recv).unwrap();
+    command.stdin(recv);
     let child = command.spawn().await.unwrap();
     drop(child);
 
@@ -979,7 +983,7 @@ async fn directory_enumeration_round_trip_over_generic_stream() {
     }
 
     for path in [&empty, &small, &mixed, &exact_page, &multiple_pages] {
-        let path = crate::path::PathBuf::from_native(path.to_path_buf()).unwrap();
+        let path = crate::path::PathBuf::from_native(path).unwrap();
         let remote = collect_entries(client.read_dir(path.to_path()).await.unwrap()).await;
         let local = collect_entries(direct.read_dir(path.to_path()).await.unwrap()).await;
         assert_eq!(remote, local);
@@ -1545,7 +1549,7 @@ async fn remote_read_failure_reports_its_error_kind() {
     let temp = tempdir().unwrap();
     // A directory opens read-only on unix but cannot be read from, which is a
     // failure of the read itself rather than of opening or of the transport.
-    let path = crate::path::PathBuf::from_native(temp.path().to_path_buf()).unwrap();
+    let path = crate::path::PathBuf::from_native(temp.path()).unwrap();
 
     let mut options = client.open_options();
     options.read(true);
@@ -1992,10 +1996,10 @@ async fn run_sh(
     let mut command = vfs.command(typed_str("sh"));
     command.arg("-c").arg(script);
     if let Some(stdin) = stdin {
-        command.stdin(stdin).unwrap();
+        command.stdin(stdin);
     }
     if let Some(stdout) = stdout {
-        command.stdout(stdout).unwrap();
+        command.stdout(stdout);
     }
     let mut child = command.spawn().await.unwrap();
     assert!(child.wait().await.unwrap().success());
@@ -2020,7 +2024,7 @@ async fn log_around_a_child(child_vfs: &Vfs, mut file: crate::file::File) {
 /// Opens a fresh file for reading and writing.
 #[cfg(unix)]
 async fn open_rw(vfs: &Vfs, path: &Path) -> crate::file::File {
-    let path = crate::path::PathBuf::from_native(path.to_owned()).unwrap();
+    let path = crate::path::PathBuf::from_native(path).unwrap();
     let mut options = vfs.open_options();
     options.read(true).write(true).create(true).truncate(true);
     options.open(path.to_path()).await.unwrap()
@@ -2078,10 +2082,10 @@ const LISTEN_KEY: &[u8] = b"a-sufficiently-long-test-key";
 #[cfg(unix)]
 fn connecting_agent(path: &Path, key: &[u8]) -> tokio::task::JoinHandle<VfsResult<()>> {
     let path = path.to_owned();
-    let key = dolang_rpc::auth::AuthKey::new(key).unwrap();
+    let key = AuthKey::new(key).unwrap();
     tokio::spawn(async move {
         let stream = tokio::net::UnixStream::connect(path).await?;
-        Server::from_unix_stream(stream, Some(key))
+        Server::from_unix_stream(stream, Some(&key))
             .await?
             .serve()
             .await
@@ -2091,7 +2095,7 @@ fn connecting_agent(path: &Path, key: &[u8]) -> tokio::task::JoinHandle<VfsResul
 /// Proves `vfs` works by creating a directory through it.
 #[cfg(unix)]
 async fn exercise(vfs: &Vfs, dir: &Path) {
-    let dir = crate::path::PathBuf::from_native(dir.to_owned()).unwrap();
+    let dir = crate::path::PathBuf::from_native(dir).unwrap();
     vfs.create_dir(dir.to_path(), false, None).await.unwrap();
     assert_eq!(
         vfs.metadata(dir.to_path()).await.unwrap().file_type(),
@@ -2107,7 +2111,11 @@ async fn direct_listener_accepts_connecting_agent() {
     let host = Vfs::direct().unwrap();
     let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
     let listener = host
-        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY), None)
+        .listen_unix(
+            socket_path.to_path(),
+            Some(&AuthKey::new(LISTEN_KEY).unwrap()),
+            None,
+        )
         .await
         .unwrap();
     assert!(listener.is_local());
@@ -2134,7 +2142,11 @@ async fn listener_survives_failed_handshake() {
     let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
     let listener = Vfs::direct()
         .unwrap()
-        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY), None)
+        .listen_unix(
+            socket_path.to_path(),
+            Some(&AuthKey::new(LISTEN_KEY).unwrap()),
+            None,
+        )
         .await
         .unwrap();
 
@@ -2164,7 +2176,11 @@ async fn dropped_accept_leaves_listener_usable() {
     let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
     let listener = Vfs::direct()
         .unwrap()
-        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY), None)
+        .listen_unix(
+            socket_path.to_path(),
+            Some(&AuthKey::new(LISTEN_KEY).unwrap()),
+            None,
+        )
         .await
         .unwrap();
 
@@ -2213,7 +2229,11 @@ async fn native_session_hands_back_listening_socket() {
 
     let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
     let listener = outer
-        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY), None)
+        .listen_unix(
+            socket_path.to_path(),
+            Some(&AuthKey::new(LISTEN_KEY).unwrap()),
+            None,
+        )
         .await
         .unwrap();
     assert!(listener.is_local());
@@ -2261,7 +2281,11 @@ async fn opaque_session_relays_listener() {
 
     let socket_path = crate::path::PathBuf::from_native(socket.clone()).unwrap();
     let listener = outer
-        .listen_unix(socket_path.to_path(), Some(LISTEN_KEY), None)
+        .listen_unix(
+            socket_path.to_path(),
+            Some(&AuthKey::new(LISTEN_KEY).unwrap()),
+            None,
+        )
         .await
         .unwrap();
     assert!(!listener.is_local());
@@ -2314,9 +2338,9 @@ async fn remote_glob_stream_yields_what_glob_returns() {
         std::fs::create_dir_all(temp.path().join(file).parent().unwrap()).unwrap();
         std::fs::write(temp.path().join(file), "").unwrap();
     }
-    let root = crate::path::PathBuf::from_native(temp.path().to_path_buf()).unwrap();
+    let root = crate::path::PathBuf::from_native(temp.path()).unwrap();
     let (client, server_task) = connected_pair().await;
-    let options = GlobOptions::default();
+    let options = WalkOptions::default();
 
     let expected = client
         .glob("**/*.txt", root.to_path(), options)
@@ -2332,10 +2356,7 @@ async fn remote_glob_stream_yields_what_glob_returns() {
         found.push(path);
     }
     assert_eq!(found, expected);
-    let limited = GlobOptions {
-        limit: Some(1),
-        ..options
-    };
+    let limited = options.with_limit(Some(1));
     let first = client
         .glob("**/*.txt", root.to_path(), limited)
         .await
@@ -2359,9 +2380,9 @@ async fn remote_glob_takes_several_patterns_and_exclusions() {
         std::fs::create_dir_all(temp.path().join(file).parent().unwrap()).unwrap();
         std::fs::write(temp.path().join(file), "").unwrap();
     }
-    let root = crate::path::PathBuf::from_native(temp.path().to_path_buf()).unwrap();
+    let root = crate::path::PathBuf::from_native(temp.path()).unwrap();
     let (client, server_task) = connected_pair().await;
-    let options = GlobOptions::default();
+    let options = WalkOptions::default();
     let patterns = Patterns {
         include: vec!["**/*.txt".to_owned(), "a/*.rs".to_owned()],
         exclude: vec!["*/deep".to_owned(), "a/one.*".to_owned()],
@@ -2390,10 +2411,7 @@ async fn remote_glob_takes_several_patterns_and_exclusions() {
     }
     assert_eq!(found, expected);
     // Unordered, the server gives the same matches as it finds them
-    let unordered = GlobOptions {
-        unordered: true,
-        ..options
-    };
+    let unordered = options.with_unordered(true);
     let mut found = client
         .glob(patterns.clone(), root.to_path(), unordered)
         .await
@@ -2469,9 +2487,9 @@ async fn remote_glob_pages_its_matches() {
 
     let temp = tempdir().unwrap();
     let expected = paged_glob_tree(temp.path());
-    let root = crate::path::PathBuf::from_native(temp.path().to_path_buf()).unwrap();
+    let root = crate::path::PathBuf::from_native(temp.path()).unwrap();
     let (client, server_task) = connected_pair().await;
-    let options = GlobOptions::default();
+    let options = WalkOptions::default();
     let normal = |paths: Vec<crate::path::PathBuf>| -> Vec<String> {
         paths
             .iter()
@@ -2498,10 +2516,7 @@ async fn remote_glob_pages_its_matches() {
     assert!(stream.cite().is_none());
 
     // The limit is the peer's to keep, across pages
-    let limited = GlobOptions {
-        limit: Some(700),
-        ..options
-    };
+    let limited = options.with_limit(Some(700));
     let mut stream = client
         .glob_stream("**/*.txt", root.to_path(), limited)
         .await
@@ -2558,9 +2573,9 @@ async fn remote_glob_pages_its_matches() {
 async fn remote_glob_stream_releases_the_walk_when_closed() {
     let temp = tempdir().unwrap();
     paged_glob_tree(temp.path());
-    let root = crate::path::PathBuf::from_native(temp.path().to_path_buf()).unwrap();
+    let root = crate::path::PathBuf::from_native(temp.path()).unwrap();
     let (client, server_task) = connected_pair().await;
-    let options = GlobOptions::default();
+    let options = WalkOptions::default();
 
     let mut stream = client
         .glob_stream("**/*.txt", root.to_path(), options)
@@ -2592,11 +2607,11 @@ async fn remote_glob_stream_releases_the_walk_when_closed() {
 async fn remote_session_ends_with_a_glob_open() {
     let temp = tempdir().unwrap();
     paged_glob_tree(temp.path());
-    let root = crate::path::PathBuf::from_native(temp.path().to_path_buf()).unwrap();
+    let root = crate::path::PathBuf::from_native(temp.path()).unwrap();
     let (client, server_task) = connected_pair().await;
 
     let mut stream = client
-        .glob_stream("**/*.txt", root.to_path(), GlobOptions::default())
+        .glob_stream("**/*.txt", root.to_path(), WalkOptions::default())
         .await
         .unwrap();
     assert!(stream.next().await.unwrap().is_some());
@@ -2621,13 +2636,13 @@ async fn remote_glob_stream_raises_after_earlier_matches() {
         std::fs::create_dir_all(tree.join(sub)).unwrap();
         std::fs::write(tree.join(sub).join("f.txt"), "").unwrap();
     }
-    let root = crate::path::PathBuf::from_native(tree.to_path_buf()).unwrap();
+    let root = crate::path::PathBuf::from_native(tree).unwrap();
     let (client, server_task) = connected_pair().await;
     let locked = tree.join("locked");
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
 
     let mut stream = client
-        .glob_stream("**/*.txt", root.to_path(), GlobOptions::default())
+        .glob_stream("**/*.txt", root.to_path(), WalkOptions::default())
         .await
         .unwrap();
     let glob = stream.cite().expect("the error was dropped");
@@ -2641,7 +2656,7 @@ async fn remote_glob_stream_raises_after_earlier_matches() {
     };
     let after = stream.next().await;
     let eager = client
-        .glob("**/*.txt", root.to_path(), GlobOptions::default())
+        .glob("**/*.txt", root.to_path(), WalkOptions::default())
         .await;
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
 
